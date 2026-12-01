@@ -15,6 +15,8 @@ mod clip_echo;
 uniffi::setup_scaffolding!();
 
 mod audio;
+mod opus_enc;
+mod rt_threads;
 pub use audio::{AudioSink, PbAudioEnd, PbAudioOut};
 
 #[derive(Debug, uniffi::Error)]
@@ -98,9 +100,60 @@ fn fail(e: impl std::fmt::Display) -> PbError {
     }
 }
 
+/// What this phone knows about one paired PC (see pb-transport `presence`): the one source for every status.
+#[derive(uniffi::Enum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PbLinkState {
+    /// Nothing heard from it yet in this run.
+    Unknown,
+    /// A dial to it is in flight.
+    Connecting,
+    /// A connection to it is open right now.
+    Connected,
+    /// Nothing is open; the last thing seen said it is there.
+    Ready,
+    /// It said it was going away (quit, paused, asleep).
+    Away,
+    /// The last attempt to reach it failed, or a connection to it went silent.
+    CantReach,
+}
+
+#[derive(uniffi::Record, Clone, Debug, PartialEq, Eq)]
+pub struct PbLink {
+    pub peer_id: String,
+    pub state: PbLinkState,
+    /// Unix ms of the last sign of life, 0 if none in this run.
+    pub last_contact_ms: u64,
+    /// The last dial reached a device with another identity.
+    pub changed: bool,
+}
+
+fn links_of(node: &Node) -> Vec<PbLink> {
+    use pb_transport::presence::Link;
+    node.link_states()
+        .into_iter()
+        .map(|i| PbLink {
+            peer_id: i.peer.to_string(),
+            state: match i.link {
+                Link::Unknown => PbLinkState::Unknown,
+                Link::Connecting => PbLinkState::Connecting,
+                Link::Connected => PbLinkState::Connected,
+                Link::Ready => PbLinkState::Ready,
+                Link::Away => PbLinkState::Away,
+                Link::CantReach => PbLinkState::CantReach,
+            },
+            last_contact_ms: i.last_contact_ms.unwrap_or(0),
+            changed: node.peer_changed(&i.peer),
+        })
+        .collect()
+}
+
 /// Something the UI should show.
 #[derive(uniffi::Enum)]
 pub enum PbEvent {
+    /// The state of every paired PC, sent whole whenever one of them changes (no ordering to get wrong).
+    Links {
+        links: Vec<PbLink>,
+    },
     Connected {
         peer_name: String,
         peer_id: String,
@@ -240,6 +293,9 @@ pub enum PbEvent {
         source: u8,
         sample_rate: u32,
         channels: u32,
+        /// The PC's retry after a dead link, within the grace: re-attach the kept capture and accept at once,
+        /// without asking. If nothing is kept any more, refuse it (no question).
+        resume: bool,
     },
     /// The question `id` is over without an answer from the app (the PC gave
     /// up, the link dropped, the time ran out or `stop_audio(0)`): close the dialog.
@@ -642,6 +698,9 @@ pub struct PbScreen {
     /// A waiting frame was refused when the streams opened: the next
     /// advice asks the encoder for a key frame.
     want_key: std::sync::atomic::AtomicBool,
+    /// The last control report (`SCREEN_CONTROL_*`, 0 none): one made before the streams open is sent from
+    /// [`PbScreen::ready`].
+    control: std::sync::atomic::AtomicU32,
 }
 
 impl PbScreen {
@@ -658,7 +717,13 @@ impl PbScreen {
             stopped: std::sync::atomic::AtomicBool::new(false),
             locked: std::sync::atomic::AtomicBool::new(false),
             want_key: std::sync::atomic::AtomicBool::new(false),
+            control: std::sync::atomic::AtomicU32::new(0),
         }
+    }
+
+    #[cfg(test)]
+    fn pending_control(&self) -> u32 {
+        self.control.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// The streams are open: send what waited.
@@ -671,6 +736,13 @@ impl PbScreen {
         });
         let _ = self.sink.set(sink);
         drop(pending);
+        // A control report made at share start, before the streams opened, goes out now.
+        let control = self.control.load(std::sync::atomic::Ordering::Acquire);
+        if control != 0 {
+            if let Some(s) = self.sink.get() {
+                s.control_state(control);
+            }
+        }
         if refused {
             self.pacer
                 .lock()
@@ -759,6 +831,16 @@ impl PbScreen {
     pub fn notice(&self, text: String) {
         if let Some(s) = self.sink.get() {
             s.notice(&text);
+        }
+    }
+
+    /// Whether this phone can act on the PC window's touch and keys now: 1 available, 2 Relay control is off,
+    /// 3 this PC is not allowed to control the phone, 4 paused (locked, or a Relay prompt showing).
+    pub fn control_state(&self, state: u32) {
+        self.control
+            .store(state, std::sync::atomic::Ordering::Release);
+        if let Some(s) = self.sink.get() {
+            s.control_state(state);
         }
     }
 
@@ -902,6 +984,8 @@ pub struct PbNode {
     joining: tokio::sync::Mutex<Option<Joining>>,
     shared: Arc<Shared>,
     spawner: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    /// Sends [`PbEvent::Links`] on every change; holds the node, so it is ended at shutdown.
+    link_watch: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
 /// Which PCs a switch applies to: everyone (the global switch decides) or only the listed ids.
@@ -1307,11 +1391,32 @@ pub async fn start_node(
             tokio::spawn(pump(s, sh.clone()));
         }
     });
+    let link_watch = {
+        let (node, l) = (node.clone(), listener.clone());
+        let mut changes = node.subscribe_links();
+        tokio::spawn(async move {
+            push(
+                &l,
+                PbEvent::Links {
+                    links: links_of(&node),
+                },
+            );
+            while changes.changed().await.is_ok() {
+                push(
+                    &l,
+                    PbEvent::Links {
+                        links: links_of(&node),
+                    },
+                );
+            }
+        })
+    };
     Ok(Arc::new(PbNode {
         node,
         joining: tokio::sync::Mutex::new(None),
         shared,
         spawner: Mutex::new(Some(spawner)),
+        link_watch: Mutex::new(Some(link_watch)),
     }))
 }
 
@@ -2703,6 +2808,27 @@ impl PbNode {
         self.shared.audio.refuse(id, reason);
     }
 
+    /// The operating-system ids of the threads that carry the network work (the
+    /// async runtime's workers), for the app to raise while audio is shared.
+    /// Empty off Linux/Android. Holds each worker for a moment (at most 200 ms
+    /// when one is busy): call it once, off the main thread, and keep the result.
+    pub fn network_thread_ids(&self) -> Vec<i32> {
+        let rt = &self.shared.rt;
+        let n = rt.metrics().num_workers();
+        let mut ids: Vec<i32> = rt_threads::on_each_worker(
+            rt,
+            n,
+            std::time::Duration::from_millis(200),
+            rt_threads::this_thread_id,
+        )
+        .into_iter()
+        .flatten()
+        .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        ids
+    }
+
     /// End the audio session (or the open question) of `direction` (0 phone to
     /// PC, 1 PC to phone). The PC is told. False when none is running.
     pub fn stop_audio(&self, direction: u8) -> bool {
@@ -2824,14 +2950,30 @@ impl PbNode {
         self.node.rediscover().await;
     }
 
-    /// The phone's network changed (a roam, another band): iroh can't see this on Android.
+    /// The phone's network changed (a roam, another band): iroh can't see this on Android. A link waiting for an
+    /// event tries again.
     pub async fn network_changed(&self) {
         self.node.network_changed().await;
+        self.node.kick_links();
+    }
+
+    /// The state of every paired PC now (a fresh process reads this before the first [`PbEvent::Links`]).
+    pub fn links(&self) -> Vec<PbLink> {
+        links_of(&self.node)
+    }
+
+    /// `true` while the phone's screen is on and "Stay connected while the screen is on" is set: hold one quiet
+    /// session to each paired PC. `false` closes them as idle. Safe to call often.
+    pub fn set_link_wanted(&self, on: bool) {
+        self.node.set_link_wanted(on);
     }
 
     /// Stop the node. (Never name a UniFFI method `close`.)
     pub async fn shutdown(&self) {
         if let Some(h) = self.spawner.lock().ok().and_then(|mut g| g.take()) {
+            h.abort();
+        }
+        if let Some(h) = self.link_watch.lock().ok().and_then(|mut g| g.take()) {
             h.abort();
         }
         if let Ok(mut g) = self.shared.input.lock() {
@@ -3371,6 +3513,25 @@ mod image_tests {
 }
 
 #[cfg(test)]
+mod screen_control_tests {
+    use super::*;
+
+    /// Audit a2: the report sent at share start comes before the streams are open; it must wait, not vanish.
+    #[test]
+    fn a_control_report_made_before_the_streams_open_is_kept() {
+        let s = PbScreen::new(pb_video::Codec::H264 as u8);
+        s.control_state(2);
+        assert_eq!(s.pending_control(), 2);
+        s.control_state(1);
+        assert_eq!(
+            s.pending_control(),
+            1,
+            "the newest one is what the PC must see"
+        );
+    }
+}
+
+#[cfg(test)]
 mod attention_tests {
     use super::*;
     use pb_identity::{Identity, MemoryPeerStore, PairedPeer};
@@ -3385,6 +3546,29 @@ mod attention_tests {
         Node::bind(&Identity::from_seed([seed; 32]), store, config)
             .await
             .unwrap()
+    }
+
+    /// Every paired PC is listed, once, and a PC nothing was heard from yet reads Unknown (never Connected).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn links_name_every_paired_pc_and_start_unknown() {
+        let store: SharedStore = Arc::new(Mutex::new(MemoryPeerStore::default()));
+        let pc = Identity::from_seed([3; 32]).peer_id();
+        store.lock().unwrap().pin(PairedPeer {
+            id: pc,
+            name: "PC".into(),
+            addrs: vec![],
+        });
+        let (node, _ev) = bind(9, store).await;
+        let links = links_of(&node);
+        assert_eq!(
+            links,
+            vec![PbLink {
+                peer_id: pc.to_string(),
+                state: PbLinkState::Unknown,
+                last_contact_ms: 0,
+                changed: false,
+            }]
+        );
     }
 
     #[tokio::test(flavor = "multi_thread")]
