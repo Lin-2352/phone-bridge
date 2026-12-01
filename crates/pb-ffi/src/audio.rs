@@ -10,12 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use pb_protocol::control::{
-    AudioAccept, AudioReason, AudioStart, AUDIO_PC_TO_PHONE, AUDIO_PHONE_TO_PC,
+    AudioAccept, AudioReason, AudioStart, AUDIO_CODEC_OPUS, AUDIO_PC_TO_PHONE, AUDIO_PHONE_TO_PC,
 };
 use pb_transport::audio::{serve_audio, AudioEvent, AudioSession, AudioSlots};
 use pb_transport::Session;
 use tokio::sync::{mpsc, oneshot, Notify};
 
+use crate::opus_enc::OpusEnc;
 use crate::{fail, push, Events, PbError, PbEvent};
 
 /// How long the user has to answer an audio request (the PC waits 40 s).
@@ -30,6 +31,9 @@ pub enum PbAudioEnd {
     LocalStop,
     /// The link dropped.
     LinkLost,
+    /// The link died (heartbeat silence) during a phone-to-PC share: keep the capture for
+    /// [`AUDIO_RESUME_GRACE`], that PC's retry resumes it without asking.
+    LinkDown,
     /// The PC broke the audio rules (bad frame, bad stream); the session was closed.
     Violation { message: String },
     /// Writing to the PC failed.
@@ -51,6 +55,17 @@ pub struct PbAudioOut {
     session: Mutex<Option<Arc<AudioSession>>>,
     ended: AtomicBool,
     ctl: Arc<Ctl>,
+    /// [`Self::send_pcm`]'s encoder, made at its first frame the PC can receive.
+    enc: Mutex<Option<OpusEnc>>,
+    /// The slowest hand-over to the transport since the last stats line, in microseconds.
+    send_max_us: AtomicU64,
+}
+
+/// Whether [`PbAudioOut::send_pcm`] can encode this format (the app falls back
+/// to Android's encoder when it cannot).
+#[uniffi::export]
+pub fn native_opus_supported(sample_rate: u32, channels: u32) -> bool {
+    OpusEnc::new(sample_rate, channels).is_ok()
 }
 
 /// Stop request shared by the session task and its handles.
@@ -76,10 +91,48 @@ impl PbAudioOut {
     pub fn send_frame(&self, frame: Vec<u8>) -> Result<(), PbError> {
         let session = lock(&self.session).clone();
         match session {
-            Some(s) => s.send_frame(frame).map_err(fail),
+            Some(s) => self.timed(|| s.send_frame(frame)).map_err(fail),
             None if self.ended.load(Ordering::SeqCst) => Err(fail(pb_transport::Error::Closed)),
             None => Ok(()),
         }
+    }
+
+    /// Send one PCM frame (as for [`Self::send_frame`]) as Opus, encoded here
+    /// on the calling thread: for a session accepted with the Opus codec. A
+    /// 20 ms packet leaves with every 20 ms of frames given. Frames given before
+    /// the PC has the stream are dropped, not encoded.
+    pub fn send_pcm(&self, frame: Vec<u8>) -> Result<(), PbError> {
+        let session = lock(&self.session).clone();
+        let Some(s) = session else {
+            return if self.ended.load(Ordering::SeqCst) {
+                Err(fail(pb_transport::Error::Closed))
+            } else {
+                Ok(())
+            };
+        };
+        let packets = {
+            let mut enc = lock(&self.enc);
+            if enc.is_none() {
+                if s.accept.codec != AUDIO_CODEC_OPUS {
+                    return Err(fail("this share was accepted as PCM, not Opus"));
+                }
+                *enc = Some(OpusEnc::new(s.accept.sample_rate, s.accept.channels).map_err(fail)?);
+            }
+            match enc.as_mut() {
+                Some(e) => e.push(&frame).map_err(fail)?,
+                None => return Ok(()),
+            }
+        };
+        for p in packets {
+            self.timed(|| s.send_frame(p)).map_err(fail)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the session has ended (a send then fails with "closed"): the app keeps its capture after a dead
+    /// link, so a send that fails on an ended session must not end the capture.
+    pub fn ended(&self) -> bool {
+        self.ended.load(Ordering::SeqCst)
     }
 
     /// End the session (the PC is told). Idempotent.
@@ -93,13 +146,38 @@ impl PbAudioOut {
         match session {
             Some(s) => {
                 let n = s.stats();
-                format!(
+                let mut line = format!(
                     "packets={} quic_lost={} paths={} rtt_ms={} skipped_frames={} peak_backlog_bytes={}",
                     n.packets, n.quic_lost, n.paths, n.rtt_ms, n.skipped_frames, n.peak_backlog_bytes
-                )
+                );
+                line += &format!(
+                    " transport_send_max_us={}",
+                    self.send_max_us.swap(0, Ordering::Relaxed)
+                );
+                if let Some(e) = lock(&self.enc).as_mut() {
+                    let t = e.take_timing();
+                    line += &format!(
+                        " encoded={} encode_avg_us={} encode_max_us={}",
+                        t.packets,
+                        t.total_us / t.packets.max(1),
+                        t.max_us
+                    );
+                }
+                line
             }
             None => "no session yet".into(),
         }
+    }
+}
+
+impl PbAudioOut {
+    /// Runs one hand-over to the transport and keeps the slowest for the stats line.
+    fn timed<R>(&self, send: impl FnOnce() -> R) -> R {
+        let began = std::time::Instant::now();
+        let r = send();
+        self.send_max_us
+            .fetch_max(began.elapsed().as_micros() as u64, Ordering::Relaxed);
+        r
     }
 }
 
@@ -151,17 +229,84 @@ pub(crate) fn gate(direction: u32, valid: bool, has_sink: bool, busy: bool) -> G
     }
 }
 
-/// How a session ended, from the transport's report and whether this phone
-/// asked for the stop.
-pub(crate) fn end_cause(ev: Option<AudioEvent>, local_stop: bool) -> PbAudioEnd {
+/// How a session ended, from the transport's report, whether this phone
+/// asked for the stop and whether the PC retries after a dead link (`audio-resume`).
+pub(crate) fn end_cause(
+    ev: Option<AudioEvent>,
+    local_stop: bool,
+    peer_resumes: bool,
+) -> PbAudioEnd {
     if local_stop {
         return PbAudioEnd::LocalStop;
     }
     match ev {
         Some(AudioEvent::Stopped { by_peer: true }) => PbAudioEnd::PeerStopped,
+        Some(AudioEvent::LinkDown) if peer_resumes => PbAudioEnd::LinkDown,
+        Some(AudioEvent::LinkDown) => PbAudioEnd::LinkLost,
         Some(AudioEvent::Violation(message)) => PbAudioEnd::Violation { message },
         Some(AudioEvent::WriteFailed(message)) => PbAudioEnd::WriteFailed { message },
         Some(AudioEvent::Stopped { by_peer: false }) | None => PbAudioEnd::LinkLost,
+    }
+}
+
+/// How long a phone-to-PC capture is kept after its link died, for the PC's retries. Longer than the PC's 120 s of
+/// retries: each side's 45 s watchdog fires on its own clock.
+pub(crate) const AUDIO_RESUME_GRACE: Duration = Duration::from_secs(150);
+
+/// The PC whose phone-to-PC share lost its link, and until when its retry may resume it.
+#[derive(Debug, Clone)]
+pub(crate) struct AudioGrace {
+    peer: String,
+    until: std::time::Instant,
+}
+
+impl AudioGrace {
+    pub(crate) fn new(peer: String, now: std::time::Instant) -> Self {
+        Self {
+            peer,
+            until: now + AUDIO_RESUME_GRACE,
+        }
+    }
+}
+
+/// What a phone-to-PC request gets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ResumeGate {
+    /// A share the user started: the usual question.
+    Ask,
+    /// The PC's retry within the grace: the app re-attaches the capture it kept, without asking.
+    Resume,
+    /// A retry with nothing to resume: declined without a word to the user, never a new question.
+    DeclineQuietly,
+}
+
+/// `resume`: the request says it is a retry. A request the user started drops what was kept.
+pub(crate) fn resume_gate(
+    resume: bool,
+    grace: &mut Option<AudioGrace>,
+    peer: &str,
+    now: std::time::Instant,
+) -> ResumeGate {
+    if !resume {
+        *grace = None;
+        return ResumeGate::Ask;
+    }
+    if grace
+        .as_ref()
+        .is_some_and(|g| g.peer == peer && now < g.until)
+    {
+        *grace = None;
+        ResumeGate::Resume
+    } else {
+        ResumeGate::DeclineQuietly
+    }
+}
+
+/// A resumed session that never started gives back the grace it took (same PC, same deadline), so the next
+/// retry still resumes. Never replaces a grace set meanwhile.
+pub(crate) fn restore_grace(slot: &mut Option<AudioGrace>, taken: Option<AudioGrace>) {
+    if slot.is_none() {
+        *slot = taken;
     }
 }
 
@@ -175,6 +320,8 @@ pub(crate) struct AudioHub {
     next_id: AtomicU64,
     /// The receiving session's last stats line (PC to phone).
     rx_line: Mutex<String>,
+    /// A phone-to-PC share whose link died, kept for that PC's retry.
+    grace: Mutex<Option<AudioGrace>>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -195,6 +342,7 @@ impl AudioHub {
             pending: Mutex::default(),
             next_id: AtomicU64::new(1),
             rx_line: Mutex::default(),
+            grace: Mutex::default(),
         }
     }
 
@@ -238,6 +386,8 @@ impl AudioHub {
             session: Mutex::new(None),
             ended: AtomicBool::new(false),
             ctl: Arc::default(),
+            enc: Mutex::new(None),
+            send_max_us: AtomicU64::new(0),
         });
         tx.send(Answer::Accept {
             sample_rate,
@@ -272,9 +422,15 @@ impl AudioHub {
                 .busy
                 .swap(true, Ordering::SeqCst);
         let g = gate(direction, valid, has_sink, was_busy);
+        let resume = start.resume;
         if let Gate::Refuse(reason) = g {
             if valid && !was_busy {
                 self.release(direction);
+            }
+            // A retry the phone cannot take now (still busy with the old session) tries again in 5 s: no notice.
+            if resume {
+                let _ = serve_audio(s, start, Err(reason), &self.slots).await;
+                return format!("audio retry refused: {reason:?}");
             }
             push(
                 &self.events,
@@ -291,7 +447,24 @@ impl AudioHub {
         }
         let ctl: Arc<Ctl>;
         let mut out: Option<Arc<PbAudioOut>> = None;
+        // A resume that fails before the session runs gives the grace back.
+        let mut resumed: Option<AudioGrace> = None;
         let accept = if g == Gate::Ask {
+            let before = lock(&self.grace).clone();
+            let rg = resume_gate(
+                resume,
+                &mut lock(&self.grace),
+                &pid,
+                std::time::Instant::now(),
+            );
+            if rg == ResumeGate::Resume {
+                resumed = before;
+            }
+            if rg == ResumeGate::DeclineQuietly {
+                self.release(direction);
+                let _ = serve_audio(s, start, Err(AudioReason::Declined), &self.slots).await;
+                return "audio retry declined: nothing kept to resume".into();
+            }
             let id = self.next_id.fetch_add(1, Ordering::Relaxed);
             let (tx, rx) = oneshot::channel();
             lock(&self.pending).insert(id, tx);
@@ -307,9 +480,13 @@ impl AudioHub {
                     source: start.source as u8,
                     sample_rate: start.sample_rate,
                     channels: start.channels,
+                    resume: rg == ResumeGate::Resume,
                 },
             );
+            // An answer that is ready wins over a close or a Stop ready at the same moment: dropping it would leave
+            // the app capturing for a session that never starts.
             let answer = tokio::select! {
+                biased;
                 r = tokio::time::timeout(ASK_TIMEOUT, rx) => r.ok().and_then(|r| r.ok()),
                 () = s.closed() => None,
                 () = ask_ctl.notify.notified() => None,
@@ -340,6 +517,7 @@ impl AudioHub {
                         _ => AudioReason::Declined,
                     };
                     push(&self.events, PbEvent::AudioAskEnded { id });
+                    restore_grace(&mut lock(&self.grace), resumed.take());
                     self.release(direction);
                     let _ = serve_audio(s, start, Err(reason), &self.slots).await;
                     return format!("audio not accepted: {reason:?}");
@@ -365,13 +543,15 @@ impl AudioHub {
                     &self.events,
                     PbEvent::AudioEnded {
                         direction: direction as u8,
-                        cause: end_cause(None, ctl.local.load(Ordering::SeqCst)),
+                        cause: end_cause(None, ctl.local.load(Ordering::SeqCst), false),
                     },
                 );
+                restore_grace(&mut lock(&self.grace), resumed.take());
                 self.release(direction);
                 return e.to_string();
             }
         };
+        let peer_resumes = session.peer_resumes();
         push(
             &self.events,
             PbEvent::AudioStarted {
@@ -396,7 +576,7 @@ impl AudioHub {
             };
             o.ended.store(true, Ordering::SeqCst);
             *lock(&o.session) = None;
-            end_cause(ev, ctl.local.load(Ordering::SeqCst))
+            end_cause(ev, ctl.local.load(Ordering::SeqCst), peer_resumes)
         } else {
             let ev;
             let mut seen = 0u32;
@@ -429,8 +609,11 @@ impl AudioHub {
                     }
                 }
             }
-            end_cause(ev, ctl.local.load(Ordering::SeqCst))
+            end_cause(ev, ctl.local.load(Ordering::SeqCst), peer_resumes)
         };
+        if direction == AUDIO_PHONE_TO_PC && cause == PbAudioEnd::LinkDown {
+            *lock(&self.grace) = Some(AudioGrace::new(pid.clone(), std::time::Instant::now()));
+        }
         // The app hears the end before another request can start.
         push(
             &self.events,
@@ -498,9 +681,97 @@ mod tests {
         );
     }
 
+    /// Only a dead link (heartbeat silence) leaves the capture kept for a resume; every other end releases it.
+    #[test]
+    fn a_dead_link_is_its_own_end() {
+        assert_eq!(
+            end_cause(Some(AudioEvent::LinkDown), false, true),
+            PbAudioEnd::LinkDown
+        );
+        assert_eq!(
+            end_cause(Some(AudioEvent::LinkDown), true, true),
+            PbAudioEnd::LocalStop,
+            "a stop on the phone wins"
+        );
+    }
+
+    /// Fable review I5: the link flaps during the resumed handshake. The grace must come back (same PC, same
+    /// deadline) so the next retry still resumes instead of being declined.
+    #[test]
+    fn a_resume_that_fails_to_start_keeps_the_grace() {
+        let t0 = std::time::Instant::now();
+        let before = Some(AudioGrace::new("pc-a".into(), t0));
+        let mut g = before.clone();
+        assert_eq!(resume_gate(true, &mut g, "pc-a", t0), ResumeGate::Resume);
+        restore_grace(&mut g, before);
+        assert_eq!(
+            resume_gate(true, &mut g, "pc-a", t0 + Duration::from_secs(1)),
+            ResumeGate::Resume
+        );
+        let mut g = Some(AudioGrace::new("pc-a".into(), t0));
+        restore_grace(&mut g, None);
+        assert_eq!(
+            resume_gate(true, &mut g, "pc-a", t0 + AUDIO_RESUME_GRACE),
+            ResumeGate::DeclineQuietly,
+            "same deadline, never extended"
+        );
+    }
+
+    /// Adversarial pass I7: an older PC never retries, so the phone must not hold its capture for it.
+    #[test]
+    fn holds_only_for_a_pc_that_retries() {
+        assert_eq!(
+            end_cause(Some(AudioEvent::LinkDown), false, false),
+            PbAudioEnd::LinkLost
+        );
+    }
+
+    #[test]
+    fn a_retry_resumes_only_the_same_pc_within_the_grace_and_is_declined_quietly_otherwise() {
+        let t0 = std::time::Instant::now();
+        let kept = || Some(AudioGrace::new("pc-a".into(), t0));
+        let mut g = kept();
+        assert_eq!(resume_gate(false, &mut g, "pc-a", t0), ResumeGate::Ask);
+        assert!(
+            g.is_none(),
+            "a share the user starts replaces what was kept"
+        );
+        let mut g = kept();
+        assert_eq!(
+            resume_gate(true, &mut g, "pc-b", t0),
+            ResumeGate::DeclineQuietly
+        );
+        assert!(g.is_some(), "another PC does not take it");
+        assert_eq!(
+            resume_gate(
+                true,
+                &mut g,
+                "pc-a",
+                t0 + AUDIO_RESUME_GRACE - Duration::from_millis(1)
+            ),
+            ResumeGate::Resume
+        );
+        assert!(g.is_none(), "taken once");
+        assert_eq!(
+            resume_gate(true, &mut g, "pc-a", t0),
+            ResumeGate::DeclineQuietly
+        );
+        let mut g = kept();
+        assert_eq!(
+            resume_gate(true, &mut g, "pc-a", t0 + AUDIO_RESUME_GRACE),
+            ResumeGate::DeclineQuietly,
+            "ran out"
+        );
+        assert_eq!(
+            AUDIO_RESUME_GRACE,
+            Duration::from_secs(150),
+            "longer than the PC's 120 s of retries: the two watchdogs fire apart"
+        );
+    }
+
     #[test]
     fn end_causes_follow_who_stopped() {
-        let c = |ev, local| end_cause(ev, local);
+        let c = |ev, local| end_cause(ev, local, true);
         assert_eq!(
             c(Some(AudioEvent::Stopped { by_peer: true }), false),
             PbAudioEnd::PeerStopped
@@ -573,6 +844,7 @@ mod tests {
                 source,
                 sample_rate,
                 channels,
+                resume,
             } => PbEvent::AudioRequest {
                 id: *id,
                 peer_name: peer_name.clone(),
@@ -580,6 +852,7 @@ mod tests {
                 source: *source,
                 sample_rate: *sample_rate,
                 channels: *channels,
+                resume: *resume,
             },
             PbEvent::AudioStarted {
                 peer_name,
@@ -687,6 +960,7 @@ mod tests {
             channels: 2,
             direction,
             source,
+            resume: false,
         }
     }
 
@@ -805,6 +1079,10 @@ mod tests {
             out.send_frame(vec![0; 3]).is_err(),
             "misaligned frame is rejected"
         );
+        assert!(
+            out.send_pcm(vec![0; 1920]).is_err(),
+            "a share accepted as PCM has no Opus to encode"
+        );
         assert!(r.hub.stop(0));
         let PbEvent::AudioEnded { direction, cause } = r.rec.wait_for("ended").await else {
             unreachable!()
@@ -813,6 +1091,51 @@ mod tests {
         assert_eq!(pump.await.unwrap(), "audio ended");
         assert!(!r.hub.active(0));
         assert!(out.send_frame(frame(9)).is_err(), "closed after the end");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn pcm_encoded_on_the_phone_reaches_the_pc_as_opus_it_decodes() {
+        use crate::opus_enc::testing::{frame as tone, Dec};
+        let mut r = rig().await;
+        let pump = r.phone_pump();
+        let pcs = r.phone.peer_id();
+        let pc = r.pc.clone();
+        let req = tokio::spawn(async move { pc.open_audio(&pcs, start(0, 0), || {}).await });
+        let PbEvent::AudioRequest { id, .. } = r.rec.wait_for("request").await else {
+            unreachable!()
+        };
+        let out = r
+            .hub
+            .accept(id, 48000, 2, AUDIO_CODEC_OPUS)
+            .expect("accepted");
+        let mut pc_session = req.await.unwrap().expect("pc side");
+        assert_eq!(pc_session.accept.codec, AUDIO_CODEC_OPUS);
+        r.rec.wait_for("started").await;
+        // The session reaches `out` just after the started event.
+        while lock(&out.session).is_none() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        for f in 0..10 {
+            out.send_pcm(tone(f * 480)).unwrap();
+        }
+        let mut dec = Dec::new();
+        for _ in 0..5 {
+            let f = tokio::time::timeout(Duration::from_secs(5), pc_session.recv_frame())
+                .await
+                .expect("a packet for every 20 ms")
+                .unwrap();
+            assert_eq!(dec.decode(&f.samples).len(), 1920, "20 ms of stereo");
+        }
+        let line = out.stats_line();
+        assert!(line.contains(" encoded=5 "), "{line}");
+        assert!(
+            out.send_pcm(vec![0; 1922]).is_err(),
+            "a frame that splits a sample"
+        );
+        assert!(r.hub.stop(0));
+        r.rec.wait_for("ended").await;
+        pump.await.unwrap();
+        assert!(out.send_pcm(tone(0)).is_err(), "closed after the end");
     }
 
     #[tokio::test(flavor = "multi_thread")]
