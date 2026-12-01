@@ -36,10 +36,48 @@ pub fn classify(if_type: u32, names: &str) -> Path {
     }
 }
 
+/// Whether the adapter of interface type `if_type` named `names` is a tunnel: a VPN, WireGuard, TAP or Wintun
+/// adapter (Part 9, ruling P18: the PC blames its own VPN only when its route to the phone leaves through one).
+pub fn is_tunnel(if_type: u32, names: &str) -> bool {
+    /// `IF_TYPE_PROP_VIRTUAL` and `IF_TYPE_TUNNEL` (ipifcons.h).
+    const IF_TYPE_PROP_VIRTUAL: u32 = 53;
+    const IF_TYPE_TUNNEL: u32 = 131;
+    let n = names.to_ascii_lowercase();
+    if_type == IF_TYPE_PROP_VIRTUAL
+        || if_type == IF_TYPE_TUNNEL
+        || [
+            "vpn",
+            "tunnel",
+            "tap-windows",
+            "wireguard",
+            "wintun",
+            "protun",
+        ]
+        .iter()
+        .any(|w| n.contains(w))
+}
+
 /// The path to `addr` (`ip:port`, the address a session used), from the
 /// adapter Windows routes it through; `Unknown` if that cannot be told.
 #[cfg(windows)]
 pub fn path_to(addr: std::net::SocketAddr) -> Path {
+    route_adapter(addr).map_or(Path::Unknown, |(t, names)| classify(t, &names))
+}
+
+/// Whether this PC's route to `addr` leaves through a tunnel adapter (its own VPN).
+#[cfg(windows)]
+pub fn route_is_tunnel(addr: std::net::SocketAddr) -> bool {
+    route_adapter(addr).is_some_and(|(t, names)| is_tunnel(t, &names))
+}
+
+#[cfg(not(windows))]
+pub fn route_is_tunnel(_addr: std::net::SocketAddr) -> bool {
+    false
+}
+
+/// The interface type and names (description and alias) of the adapter Windows routes `addr` through.
+#[cfg(windows)]
+fn route_adapter(addr: std::net::SocketAddr) -> Option<(u32, String)> {
     use std::net::SocketAddr;
     use windows::Win32::{
         NetworkManagement::IpHelper::{GetBestInterfaceEx, GetIfEntry2, MIB_IF_ROW2},
@@ -83,7 +121,7 @@ pub fn path_to(addr: std::net::SocketAddr) -> Path {
         }
     };
     if r != 0 {
-        return Path::Unknown;
+        return None;
     }
     let mut row = MIB_IF_ROW2 {
         InterfaceIndex: index,
@@ -91,19 +129,32 @@ pub fn path_to(addr: std::net::SocketAddr) -> Path {
     };
     // SAFETY: `row` is a MIB_IF_ROW2 with InterfaceIndex set, as required.
     if unsafe { GetIfEntry2(&mut row) }.is_err() {
-        return Path::Unknown;
+        return None;
     }
     let text = |w: &[u16]| {
         let end = w.iter().position(|&c| c == 0).unwrap_or(w.len());
         String::from_utf16_lossy(&w[..end])
     };
     let names = format!("{} {}", text(&row.Description), text(&row.Alias));
-    classify(row.Type, &names)
+    Some((row.Type, names))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 9 (ruling P18): the PC blames its own VPN only when its route to the phone leaves through a tunnel.
+    #[test]
+    fn tunnel_adapters_are_tunnels_and_real_ones_are_not() {
+        assert!(is_tunnel(131, "Some adapter"));
+        assert!(is_tunnel(53, "Proton VPN Windows Tunnel ProTUN"));
+        assert!(is_tunnel(6, "TAP-Windows Adapter V9"));
+        assert!(is_tunnel(53, "Tailscale Tunnel Tailscale"));
+        assert!(is_tunnel(6, "WireGuard Tunnel wg0"));
+        assert!(!is_tunnel(71, "Intel(R) Wi-Fi 6E AX211 160MHz Wi-Fi"));
+        assert!(!is_tunnel(6, "Realtek PCIe GbE Family Controller Ethernet"));
+        assert!(!is_tunnel(6, "Remote NDIS based Internet Sharing Device"));
+    }
 
     #[test]
     fn usb_tether_adapters_are_usb_whatever_their_type() {

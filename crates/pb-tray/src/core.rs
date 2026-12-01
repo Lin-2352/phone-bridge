@@ -181,12 +181,62 @@ pub struct Contact {
     /// How this PC reached it last this run (from the adapter that routes
     /// to the address the exchange used).
     pub path: crate::netpath::Path,
+    /// The address its last session used (ruling P18).
+    pub addr: Option<std::net::SocketAddr>,
+    /// The hardware address seen at `addr` while it was in contact, and the address it was seen at.
+    pub mac: Option<(std::net::Ipv4Addr, [u8; 6])>,
+    /// The last failed check found it on this network (the same hardware address at `addr`).
+    pub here: bool,
+    /// The last failed check found this PC's route to `addr` leaving through a VPN tunnel.
+    pub own_vpn: bool,
+}
+
+/// A link change: "on this network" and "through this PC's VPN" are answers of a failed check, over once it is up.
+fn after_link(c: &mut Contact, link: pb_transport::presence::Link) {
+    if link == pb_transport::presence::Link::Connected {
+        c.here = false;
+        c.own_vpn = false;
+    }
+}
+
+/// After a failed check of `id`: is it on this network, and does this PC route it into a VPN? Blocking.
+fn neighbor_answer(c: &Contact) -> (bool, bool) {
+    let Some(addr) = c.addr else {
+        return (false, false);
+    };
+    if crate::netpath::route_is_tunnel(addr) {
+        return (false, true);
+    }
+    let answer = crate::neighbor::lookup_ip(Some(addr)).and_then(crate::neighbor::hardware_addr);
+    (
+        crate::neighbor::on_network(c.mac.map(|(_, m)| m), answer),
+        false,
+    )
 }
 
 static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 
 /// What the transport knows about each paired phone (pb-transport `presence`), kept by `watch_links`.
 static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+mod neighbor_answer_tests {
+    use pb_transport::presence::Link;
+
+    /// Part 9: "on this network" is the answer of the last check only; a link that comes up again ends it.
+    #[test]
+    fn the_answer_goes_when_the_link_changes() {
+        let mut c = super::Contact {
+            here: true,
+            own_vpn: true,
+            ..Default::default()
+        };
+        super::after_link(&mut c, Link::CantReach);
+        assert!(c.here && c.own_vpn, "a failed check keeps its answer");
+        super::after_link(&mut c, Link::Connected);
+        assert!(!c.here && !c.own_vpn);
+    }
+}
 
 #[cfg(test)]
 mod retry_rule_tests {
@@ -311,6 +361,7 @@ fn watch_links(node: &Node, log: Log, peers: Peers, ui: Arc<dyn Fn(UiEvent) + Se
                     .and_then(|g| g.iter().find(|(p, _)| p == peer).map(|(_, n)| n.clone()))
                     .unwrap_or_else(|| "phone".into());
                 log.line(&format!("LINK \"{name}\" {link:?}"));
+                with_contact(peer, |c| after_link(c, *link));
             }
             // Home, the flyout and the tooltip read the state when they draw: repaint them now.
             ui(UiEvent::PeersChecked);
@@ -365,7 +416,24 @@ fn seen_at(id: &PeerId, addr: Option<std::net::SocketAddr>) {
     if let Some(a) = addr {
         // Outside the lock: a quick routing-table query.
         let path = crate::netpath::path_to(a);
-        with_contact(id, |c| c.path = path);
+        let mut ask = None;
+        with_contact(id, |c| {
+            c.path = path;
+            c.addr = Some(a);
+            c.here = false;
+            c.own_vpn = false;
+            // The hardware address at a new address is noted once, while the phone is surely there (ruling P18).
+            ask = crate::neighbor::lookup_ip(Some(a))
+                .filter(|ip| c.mac.map(|(at, _)| at) != Some(*ip));
+        });
+        if let (Some(ip), Ok(rt)) = (ask, tokio::runtime::Handle::try_current()) {
+            let id = *id;
+            rt.spawn_blocking(move || {
+                if let Some(m) = crate::neighbor::hardware_addr(ip) {
+                    with_contact(&id, |c| c.mac = Some((ip, m)));
+                }
+            });
+        }
     }
 }
 
@@ -1293,7 +1361,7 @@ pub async fn run(
                 }
                 Some(Cmd::CheckPeers) => {
                     let targets: Vec<PeerId> = peers.lock().map(|g| g.iter().map(|(id, _)| *id).collect()).unwrap_or_default();
-                    let (node, ui) = (node.clone(), ui.clone());
+                    let (node, ui, log) = (node.clone(), ui.clone(), log.clone());
                     tokio::spawn(async move {
                         for id in targets {
                             if !needs_check(link_of(&id).map_or(pb_transport::presence::Link::Unknown, |l| l.link)) {
@@ -1304,6 +1372,18 @@ pub async fn run(
                             // a dropped dial would have left the Ready from before.
                             if let Ok(Ok(_)) = tokio::time::timeout(std::time::Duration::from_secs(6), dial(&node, &id, node.check_peer(&id, std::time::Duration::from_secs(4)))).await {
                                 seen(&node, &id);
+                            } else {
+                                // Ruling P18: is the phone on this network although Relay there did not answer?
+                                let c = contact(&id);
+                                let (here, own_vpn) = tokio::task::spawn_blocking(move || neighbor_answer(&c)).await.unwrap_or((false, false));
+                                let before = contact(&id);
+                                if (before.here, before.own_vpn) != (here, own_vpn) {
+                                    log.line(&format!("CHECK phone on this network={here} via this PC's VPN={own_vpn}"));
+                                }
+                                with_contact(&id, |c| {
+                                    c.here = here;
+                                    c.own_vpn = own_vpn;
+                                });
                             }
                         }
                         refresh_changed(&node);

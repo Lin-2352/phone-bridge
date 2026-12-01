@@ -370,7 +370,8 @@ fn draw(c: &mut Canvas, snap: &Snapshot, mica: bool) {
     let (title, sub, sub_rgb, tint) = match &m.phone {
         Some(card) => {
             let tint = if card.connected { p.primary } else { p.text2 };
-            match home::warning(card) {
+            // Only the reinstalled-phone note replaces the status line here; Home shows the other notes under it.
+            match home::warning(card).filter(|_| card.changed) {
                 Some(w) => (card.name.clone(), w, p.warning, tint),
                 None => (
                     card.name.clone(),
@@ -1361,6 +1362,8 @@ mod tests {
             path: Path::Usb,
             changed: false,
             link: None,
+            here: false,
+            own_vpn: false,
         };
         let phones = [
             None,
