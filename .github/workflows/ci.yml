@@ -25,7 +25,11 @@ jobs:
           components: rustfmt, clippy
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # The test-only audio impairment (impair.rs, the `link down at` rule) and the code behind pb-tray's `test-hooks`
+      # are compiled only with the feature: lint it too, or a break there is found only on a developer's machine.
+      - run: cargo clippy -p pb-transport -p pb-tray --all-targets --features pb-transport/test-hooks,pb-tray/test-hooks -- -D warnings
       - run: cargo test --workspace
+      - run: cargo test -p pb-transport --features test-hooks
 
   android:
     # Kotlin compile, lint and unit tests against bindings generated from this

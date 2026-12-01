@@ -55,5 +55,21 @@ if git rev-parse --git-dir >/dev/null 2>&1 && [ -f "$progress" ]; then
         grep -qE "(^|[^0-9A-Za-z.])$id([^0-9A-Za-z]|$)" <<<"$subjects" || fail "$progress ticks $id but no commit subject names it"
     done
 fi
+# 5. The phone keeps a held audio capture for the same time pb-ffi lets a retry resume it (Kotlin and Rust each
+#    hold their own copy), and for longer than the PC retries (each side's 45 s watchdog fires on its own clock).
+kt=android/app/src/main/java/dev/phonebridge/app/audio/AudioGrace.kt
+ffi=crates/pb-ffi/src/audio.rs
+tray=crates/pb-tray/src/audio_state.rs
+if [ -f "$kt" ] && [ -f "$ffi" ] && [ -f "$tray" ]; then
+    kt_ms="$(grep -E 'const val AUDIO_GRACE_MS' "$kt" | sed -E 's/.*= *([0-9_]+)L.*/\1/' | tr -d _)"
+    ffi_s="$(grep -E 'AUDIO_RESUME_GRACE: Duration' "$ffi" | sed -E 's/.*from_secs\(([0-9_]+)\).*/\1/' | tr -d _)"
+    retry_ms="$(grep -E 'pub const RETRY_FOR_MS' "$tray" | sed -E 's/.*= *([0-9_]+);.*/\1/' | tr -d _)"
+    if ! [[ "$kt_ms" =~ ^[0-9]+$ && "$ffi_s" =~ ^[0-9]+$ && "$retry_ms" =~ ^[0-9]+$ ]]; then
+        fail "could not read the audio grace constants (AUDIO_GRACE_MS, AUDIO_RESUME_GRACE, RETRY_FOR_MS)"
+    else
+        [ "$kt_ms" -eq $((ffi_s * 1000)) ] || fail "AUDIO_GRACE_MS ($kt_ms ms) in $kt differs from AUDIO_RESUME_GRACE ($ffi_s s) in $ffi"
+        [ "$kt_ms" -gt "$retry_ms" ] || fail "AUDIO_GRACE_MS ($kt_ms ms) must outlast the PC's retries (RETRY_FOR_MS $retry_ms ms)"
+    fi
+fi
 [ "$status" -eq 0 ] && echo "docs match the code"
 exit "$status"

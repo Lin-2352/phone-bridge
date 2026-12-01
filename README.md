@@ -128,4 +128,4 @@ The [changelog](docs/CHANGELOG.md) lists more for each release.
 
 ## License
 
-Licensed under either of [Apache License 2.0](LICENSE-APACHE) or [MIT](LICENSE-MIT), at your option.
+Licensed under either of [Apache License 2.0](License/LICENSE-APACHE) or [MIT](License/LICENSE-MIT), at your option.

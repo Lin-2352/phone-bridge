@@ -4,19 +4,16 @@
 $ErrorActionPreference = "Stop"
 $out = Join-Path ([IO.Path]::GetTempPath()) "relay test $(Get-Random)"
 try {
-    & "$PSScriptRoot\..\make-portable.ps1" -OutDir $out -Zip
+    $bin = if ($env:RELAY_TEST_BINDIR) { $env:RELAY_TEST_BINDIR } else { "$PSScriptRoot\..\..\target\release" }
+    & "$PSScriptRoot\..\make-portable.ps1" -OutDir $out -BinDir $bin -Zip
     $dir = Join-Path $out "Relay"
     $fail = @()
-    foreach ($f in "Relay.exe", "README.txt", "Relay.cmd") {
+    foreach ($f in "Relay.exe", "README.txt", "LICENSE-APACHE", "LICENSE-MIT") {
         if (-not (Test-Path (Join-Path $dir $f))) { $fail += "missing $f" }
     }
     if (-not (Test-Path (Join-Path $dir "data") -PathType Container)) { $fail += "missing data folder" }
-    $cmd = Get-Content (Join-Path $dir "Relay.cmd") -Raw
-    if ($cmd -notmatch [regex]::Escape('%~dp0data')) { $fail += "Relay.cmd does not use a relative data folder" }
-    $repo = (Resolve-Path "$PSScriptRoot\..\..").Path
-    if ($cmd -match [regex]::Escape($repo)) { $fail += "Relay.cmd holds the repo path" }
-    $zip = Join-Path $out "Relay-portable.zip"
-    if (-not (Test-Path $zip)) { $fail += "missing Relay-portable.zip" } else {
+    $zip = (Get-ChildItem $out -Filter "Relay-*-windows-x64-portable.zip" | Select-Object -First 1).FullName
+    if (-not $zip) { $fail += "missing Relay-<version>-windows-x64-portable.zip" } else {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $archive = [IO.Compression.ZipFile]::OpenRead($zip)
         try {
@@ -24,7 +21,9 @@ try {
         } finally {
             $archive.Dispose()
         }
-        if ($names -notcontains "Relay/Relay.exe") { $fail += "zip lacks Relay/Relay.exe" }
+        foreach ($n in "Relay/Relay.exe", "Relay/LICENSE-APACHE", "Relay/LICENSE-MIT") {
+            if ($names -notcontains $n) { $fail += "zip lacks $n" }
+        }
     }
     if ($fail) { $fail | ForEach-Object { Write-Error $_ -ErrorAction Continue }; exit 1 }
     "OK: $dir"
