@@ -938,7 +938,10 @@ fn page_model(st: &State) -> crate::pages::Model {
         camera_pending: crate::camera::pending(),
         screen_pending: crate::core::screen_pending(),
         audio: [
-            crate::audio::phase(crate::audio_state::Dir::PhoneToPc),
+            crate::audio_state::shown_phase(
+                crate::audio::phase(crate::audio_state::Dir::PhoneToPc),
+                crate::audio::stalled(),
+            ),
             crate::audio::phase(crate::audio_state::Dir::PcToPhone),
         ],
         notes: &notes,
@@ -2376,6 +2379,10 @@ fn disconnect_everything(hwnd: HWND, st: &State) {
 }
 
 fn set_paused(hwnd: HWND, st: &State, on: bool) {
+    // Pausing ends any request still asking the phone: its "Asking…" pill goes too (audit, Part 8).
+    if on {
+        crate::status::close_if_asking();
+    }
     let was = st
         .settings
         .lock()
@@ -2493,12 +2500,26 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
 fn camera_summary(st: &State) -> crate::camera_status::Summary {
     let streaming = crate::camera::is_running();
     let installed = crate::camera_register::is_registered();
+    // The phone the camera is asked from (the default), and whether it can be reached now (audit, Part 8).
+    let saved = st
+        .settings
+        .lock()
+        .map(|s| s.default_device.clone())
+        .unwrap_or_default();
+    let shown = st
+        .peers
+        .lock()
+        .ok()
+        .and_then(|g| crate::pages::home::shown_phone(&g, &saved));
+    let phone_connected = shown.as_ref().is_some_and(|(id, _)| {
+        matches!(
+            crate::core::link_of(id).map(|l| l.link),
+            Some(pb_transport::presence::Link::Connected | pb_transport::presence::Link::Ready)
+        )
+    });
     let inputs = crate::camera_status::Inputs {
-        phone: st
-            .peers
-            .lock()
-            .ok()
-            .and_then(|g| g.first().map(|(_, n)| n.clone())),
+        phone: shown.map(|(_, n)| n),
+        phone_connected,
         installed,
         update_ready: installed && crate::camera_register::needs_install(),
         access: crate::camera_register::camera_access(),
@@ -3386,6 +3407,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             refresh_flyout(st);
             let flyout_open = crate::flyout::is_open();
+            // Someone is looking at the phone's state: keep it checked (at most every 30 s), so a phone that came back
+            // is not shown as unreachable for as long as the window stays open (audit, Part 8).
+            if main_open || flyout_open {
+                check_peers(&st.cmds);
+            }
             if !timeline_timer_needed(wants_flush, main_open, flyout_open) {
                 // Idle: no more wake-ups until an add or a window opens.
                 kill_timer(hwnd, TIMER_TIMELINE);
@@ -3446,7 +3472,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let peak = PEAK_IDLE_MS
                     .fetch_max(idle_ms, std::sync::atomic::Ordering::Relaxed)
                     .max(idle_ms);
-                if let Some(pc_changed_ago_ms) = crate::clip_auto::poll(idle, locked) {
+                // Input the phone injects while it controls this PC is not the person coming back (audit, Part 8).
+                let pulled = if crate::core::phone_controlling() {
+                    None
+                } else {
+                    crate::clip_auto::poll(idle, locked)
+                };
+                if let Some(pc_changed_ago_ms) = pulled {
                     PEAK_IDLE_MS.store(0, std::sync::atomic::Ordering::Relaxed);
                     st.log.line(&format!(
                         "PULL auto: back after being away (idle {peak} ms, changed {pc_changed_ago_ms} ms ago)"
