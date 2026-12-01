@@ -34,11 +34,9 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import dev.phonebridge.app.Bridge
-import dev.phonebridge.app.CameraShare
 import dev.phonebridge.app.MainActivity
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.AudioShare
-import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.relayStatus
 import dev.phonebridge.app.ui.relayDarkScheme
@@ -70,10 +68,8 @@ class RelayWidget : GlanceAppWidget() {
     private fun Content(ctx: Context) {
         // The same answer as the status notification, tile and Home (relayStatus): "Starting" until the node is up.
         val pc = Bridge.linked.value
-        val connected = widgetConnected(
-            Bridge.running.value, pc, Bridge.liveSessions.intValue, Bridge.controlledBy.value,
-            inContact(ScreenShare.sharingWith.value, ScreenShare.waiting.value), inContact(CameraShare.usedBy.value, CameraShare.waiting.value), AudioShare.activePeer(),
-        )
+        // The text names the default PC: the colour follows that PC's own link only (M8), never another PC's session.
+        val connected = widgetHighlighted(Bridge.running.value, Bridge.defaultLink(ctx))
         val now = System.currentTimeMillis()
         val label = relayStatus(Bridge.running.value, Bridge.nodeReady.value, pc, Bridge.defaultLink(ctx), identityLost = Prefs(ctx).identityLost, audioHeld = AudioShare.heldFor.value).line
         // "As of": a Connected drawn by a process that was killed later cannot be told from a live one otherwise.

@@ -42,4 +42,14 @@ class WidgetStateTest {
         val shown = inContact("DESK", waitingForResume = true)
         assertFalse(widgetConnected(running = true, pc = "DESK", sessions = 0, controlledBy = null, screenTo = shown, cameraTo = null))
     }
+
+    /** M8: the text names the default PC, so the colour follows only that PC's link (another PC's session does not count). */
+    @Test
+    fun the_colour_follows_the_default_pcs_link_only() {
+        assertTrue(widgetHighlighted(running = true, defaultLink = LinkState.Connected))
+        assertFalse("another PC connected, the default only paired", widgetHighlighted(running = true, defaultLink = LinkState.Ready))
+        assertFalse(widgetHighlighted(running = true, defaultLink = LinkState.Away))
+        assertFalse(widgetHighlighted(running = true, defaultLink = null))
+        assertFalse("Relay off", widgetHighlighted(running = false, defaultLink = LinkState.Connected))
+    }
 }

@@ -70,9 +70,10 @@ fun RelayDialog(
 }
 
 /**
- * The consent prompt shared by camera, screen and control: heading, one line
- * on what is shared with which PC, then Deny and Allow, both plainly tappable
- * (Deny is tonal, not a bare text button). [onAlways] adds "Always allow".
+ * The consent prompt shared by camera, screen, control and phone audio: heading, one line
+ * on what is shared with which PC, then Deny and Allow once, both plainly tappable
+ * (Deny is tonal, not a bare text button). [onAlways] adds "Always allow", stored for that PC;
+ * "Allow once" answers only this request and is never stored (ruling P5).
  */
 @Composable
 fun ConsentDialog(
@@ -82,6 +83,7 @@ fun ConsentDialog(
     onDeny: () -> Unit,
     onAlways: (() -> Unit)? = null,
 ) {
+    val answers = dev.phonebridge.app.devices.consentAnswers(alwaysOffered = onAlways != null)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDeny,
         // These windows open on their own, sometimes under a finger: a stray tap beside one must not answer it.
@@ -91,10 +93,10 @@ fun ConsentDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 Text(body, style = MaterialTheme.typography.bodyMedium)
-                if (onAlways != null) TextButton(onClick = onAlways) { Text("Always allow") }
+                if (onAlways != null) TextButton(onClick = onAlways) { Text(answers[2]) }
             }
         },
-        dismissButton = { FilledTonalButton(onClick = onDeny) { Text("Deny") } },
-        confirmButton = { Button(onClick = onAllow) { Text("Allow") } },
+        dismissButton = { FilledTonalButton(onClick = onDeny) { Text(answers[0]) } },
+        confirmButton = { Button(onClick = onAllow) { Text(answers[1]) } },
     )
 }

@@ -9,6 +9,7 @@ import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.PbService
+import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.vpnActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -116,9 +117,18 @@ object PairingFlow {
         AppLog.event("events", "pair_step", "step" to if (accept) "confirmed" else "rejected")
         val n = Bridge.node ?: run { fail("Relay stopped. Turn it on and scan again."); return }
         try {
+            // Taken before the answer: the PC this pairing adds is the one not in this list.
+            val pairedBefore = n.peers().map { it.id }
             val name = n.confirmPairing(accept)
             Log.i(TAG, "PAIRED with $name")
             AppLog.event("events", "pair_step", "step" to "paired", "paired_now" to n.peers().size)
+            val pairedAfter = n.peers().map { it.id }
+            val prefs = Prefs(ctx)
+            // The new PC starts at "Ask each time" (ruling P12; moved here from the unused Bridge.confirm, M9).
+            prefs.applyNewPcs(pairedBefore, pairedAfter)
+            Bridge.allowControl.value = prefs.allowControl
+            // The node and the touch window follow the new list (each PC's own clipboard, notification and accept switches).
+            Bridge.applyPeerSwitches(ctx, n)
             // The default PC's name (a second pairing does not change which PC the surfaces describe).
             Bridge.linked.value = Bridge.defaultLabel(ctx) ?: name
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".

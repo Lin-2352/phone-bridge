@@ -98,8 +98,18 @@ class AudioGraceTest {
 
     /** Audit e2: a fresh request from another PC must not drop the share held for the PC whose link died. */
     @Test fun a_fresh_request_from_another_pc_leaves_the_hold_alone() {
-        assertFalse(freshRequestTakesHold(heldFor = "DESK", requester = "LAPTOP"))
-        assertTrue(freshRequestTakesHold(heldFor = "DESK", requester = "DESK"))
-        assertTrue(freshRequestTakesHold(heldFor = null, requester = "LAPTOP"))
+        assertFalse(freshRequestTakesHold(heldForId = idDesk, requesterId = idLaptop))
+        assertTrue(freshRequestTakesHold(heldForId = idDesk, requesterId = idDesk))
+        assertTrue(freshRequestTakesHold(heldForId = null, requesterId = idLaptop))
     }
+
+    /** M10: PCs are told apart by id, never by name: two PCs may share a name, and an unknown id matches nothing. */
+    @Test fun the_hold_is_matched_by_pc_id_not_by_name() {
+        assertFalse("an unknown requester never takes the hold", freshRequestTakesHold(heldForId = "", requesterId = ""))
+        assertFalse(freshRequestTakesHold(heldForId = idDesk, requesterId = ""))
+        assertFalse("held for a PC whose id was unknown", freshRequestTakesHold(heldForId = "", requesterId = idDesk))
+    }
+
+    private val idDesk = "d".repeat(64)
+    private val idLaptop = "1".repeat(64)
 }

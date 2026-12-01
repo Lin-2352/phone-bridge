@@ -54,10 +54,9 @@ private const val CH_PROGRESS = "progress"
 private const val PROGRESS_IN_ID = 2
 private const val PROGRESS_OUT_ID = 3
 private const val CH_CONTROL = "control"
+/** "Turn on Relay control" for a waiting control request; the questions themselves have one id each ([askNoteId]). */
 const val CONTROL_ASK_ID = 4
-const val SCREEN_ASK_ID = 6
 const val SCREEN_SHARE_ID = 7
-const val CAMERA_ASK_ID = 8
 const val CAMERA_SHARE_ID = 9
 
 /** Process-wide handle to the running node, shared by the service and the UI. */
@@ -88,6 +87,9 @@ object Bridge {
     val controlledBy = mutableStateOf<String?>(null)
     /** Mirrors [Prefs.allowControl] for the UI. */
     val allowControl = mutableStateOf(false)
+
+    /** Counts changes to the stored per-PC answers, so Settings rows that read them (audio, screen) redraw. */
+    val answersChanged = mutableIntStateOf(0)
     /** Sessions from the PC open right now (Connected minus Disconnected events); 0 when the node stops. */
     val liveSessions = mutableIntStateOf(0)
     /** Relay's own screen is visible (started activities, counted by MainActivity). */
@@ -182,6 +184,9 @@ object Bridge {
         // Which PC may skip the question is decided here, per PC (askControl); the node always asks us.
         node?.setAllowControl(false)
         if (!on) node?.stopControl()
+        // On clears a PC's earlier Never for control: a share running view only for it can now be used, so the PC
+        // window and the share notice learn it at once, as after the per-PC dialog.
+        ScreenShare.controlChanged()
     }
 
     /** The previous node's shutdown; a new node waits for it so the ports are free. */
@@ -242,36 +247,6 @@ object Bridge {
         }
     }
 
-    /** Pairing, step 2: the user compared the codes. */
-    suspend fun confirm(ctx: Context, accept: Boolean) {
-        sas.value = null
-        AppLog.event("events", "pair_step", "step" to if (accept) "confirmed" else "rejected")
-        val n = node ?: run { pairMessage.value = "$APP_NAME stopped. Turn it on and pair again"; return }
-        try {
-            val pairedBefore = n.peers().map { it.id }.toSet()
-            val name = n.confirmPairing(accept)
-            Log.i(TAG, "PAIRED with $name")
-            val prefs = Prefs(ctx)
-            // "Share this phone's audio without asking" covers the PC paired just now (it used to wait for the next
-            // service start), and the node and the touch window follow the new list.
-            prefs.healHandsFree(n.peers().map { it.id })
-            applyPeerSwitches(ctx, n)
-            if (n.peers().any { it.id !in pairedBefore && !prefs.pcFlag(it.id, "clipboard_sync") }) {
-                notifyInfo(ctx, "Paired with $name", NEW_PC_CLIPBOARD_NOTICE)
-            }
-            AppLog.event("events", "pair_step", "step" to "paired")
-            linked.value = name
-            // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
-            stampSeen(ctx)
-            // A new PC gets its link at once (the screen is on: someone just paired it).
-            syncLink(ctx)
-            PbService.refresh(ctx)
-        } catch (e: Throwable) {
-            Log.i(TAG, "Pairing not completed: ${e.message}")
-            AppLog.event("events", "pair_step", "step" to "not_completed", "type" to e.javaClass.simpleName)
-            pairMessage.value = "Pairing not completed"
-        }
-    }
 }
 
 /** Hands the Application context to Rust (iroh needs it for system network config). */
@@ -451,7 +426,9 @@ class PbService : Service() {
     }
 
     override fun onDestroy() {
-        destroyed = true
+        // Under the monitor updateStatus and applyTypes hold (M6): a status post already running finishes first, and
+        // none starts after this.
+        synchronized(this) { destroyed = true }
         runCatching { unregisterReceiver(screenWatch) }
         runCatching { unregisterReceiver(statusDismissed) }
         TouchWatch.stop(this)
@@ -602,6 +579,10 @@ class PbService : Service() {
         n.setAutoAccept(prefs.autoAccept)
         prefs.migrateAllowances(n.peers().map { it.id })
         prefs.migrateToPerPc(n.peers().map { it.id })
+        // What a PC removed while Relay was away was allowed (or refused) goes with it, for all four kinds (G9).
+        prefs.pruneAnswers(n.peers().map { it.id })
+        // The all-PCs switches speak for these PCs while Relay is off too.
+        prefs.rememberPaired(n.peers().map { it.id })
         prefs.healHandsFree(n.peers().map { it.id })
         Bridge.applyPeerSwitches(this, n)
         n.setAllowControl(false) // per-PC "Always allow" is applied in askControl
@@ -640,8 +621,8 @@ class PbService : Service() {
         }
         Bridge.linked.value = Bridge.defaultLabel(this)
         Bridge.nodeReady.value = true
-        // What the node already knows (a fresh process gets no event for it), then hold the link if wanted.
-        Bridge.linksChanged(this, n.links())
+        // No snapshot of the links here (M16): it ran on this thread and could overwrite a newer Links event handled on
+        // the events thread. The node's link watcher sends the current links as its first event (pb-ffi start_node).
         syncLink(this)
         Prefs(this).let { if (it.identityLost) it.identityLost = identityLostAfter(it.identityLost, failure = null) }
         AppLog.event("events", "node_ready", "paired" to n.peers().size, "ids" to n.peers().joinToString(",") { it.id.take(8) })
@@ -662,20 +643,24 @@ class PbService : Service() {
         rediscoverSoon()
     }
 
-    /** Question id -> notification id still on screen for it (file offers get a new id each). */
-    private val askNotes = java.util.concurrent.ConcurrentHashMap<ULong, Int>()
+    /** A question's notification on screen: its id (one per request, see [askNoteId]) and its kind (null: a file offer). */
+    private data class AskNote(val id: Int, val kind: ConsentKind?)
+
+    /** Question id -> notification still on screen for it. */
+    private val askNotes = java.util.concurrent.ConcurrentHashMap<ULong, AskNote>()
 
     /** Answered (from a notification button or a window): AskEnded will not come for it. */
     fun askAnswered(id: ULong) { askNotes.remove(id) }
 
-    /** The PC gave up on question `id` before it was answered (or the time ran out). */
+    /** The PC gave up on question `id` before it was answered (or the time ran out): exactly its notification goes. */
     private fun askEnded(id: ULong) {
         val note = askNotes.remove(id) ?: return
-        getSystemService(NotificationManager::class.java).cancel(note)
-        when (note) {
-            CONTROL_ASK_ID -> ControlRequestActivity.answeredElsewhere(id.toLong())
-            SCREEN_ASK_ID -> ScreenConsentActivity.withdrawn(id)
-            CAMERA_ASK_ID -> CameraConsentActivity.withdrawn(id)
+        getSystemService(NotificationManager::class.java).cancel(note.id)
+        when (note.kind) {
+            ConsentKind.Control -> ControlRequestActivity.answeredElsewhere(id.toLong())
+            ConsentKind.Screen -> ScreenConsentActivity.withdrawn(id)
+            ConsentKind.Camera -> CameraConsentActivity.withdrawn(id)
+            ConsentKind.Audio, null -> {}
         }
         Log.i(TAG, "ASK $id ended without an answer")
     }
@@ -881,7 +866,7 @@ class PbService : Service() {
             .setAutoCancel(false)
             .build()
         getSystemService(NotificationManager::class.java).notify(id, n)
-        askNotes[e.id] = id
+        askNotes[e.id] = AskNote(id, null)
     }
 
     private fun notifyClip(from: String, text: String, sensitive: Boolean) {
@@ -941,7 +926,8 @@ class PbService : Service() {
             Log.i(TAG, "SCREEN request from ${e.peerName}: instant")
             return
         }
-        askNotes[e.id] = SCREEN_ASK_ID
+        val noteId = askNoteId(ConsentKind.Screen, e.id)
+        askNotes[e.id] = AskNote(noteId, ConsentKind.Screen)
         val ask = Intent(this, ScreenConsentActivity::class.java)
             .putExtra("id", e.id.toLong())
             .putExtra("peer", e.peerName)
@@ -961,11 +947,11 @@ class PbService : Service() {
                 .setSmallIcon(R.drawable.ic_stat_bridge)
                 .setContentTitle(askTitle("share your screen", e.peerName, locked))
                 .setContentText(askBody(locked))
-                .setContentIntent(PendingIntent.getActivity(this, 43, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(PendingIntent.getActivity(this, askPendingCode(noteId, 0), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .setTimeoutAfter(30_000)
                 .setAutoCancel(true)
                 .build()
-            getSystemService(NotificationManager::class.java).notify(SCREEN_ASK_ID, n)
+            getSystemService(NotificationManager::class.java).notify(noteId, n)
         }
         runCatching { startActivity(ask) }.onFailure { Log.i(TAG, "SCREEN ask window not allowed: $it") }
         Log.i(TAG, "SCREEN request from ${e.peerName} resume=${e.resume}")
@@ -978,7 +964,8 @@ class PbService : Service() {
             return
         }
         if (e.resume && CameraShare.resume(e.id)) return
-        askNotes[e.id] = CAMERA_ASK_ID
+        val noteId = askNoteId(ConsentKind.Camera, e.id)
+        askNotes[e.id] = AskNote(noteId, ConsentKind.Camera)
         val ask = Intent(this, CameraConsentActivity::class.java)
             .putExtra("id", e.id.toLong())
             .putExtra("peer", e.peerName)
@@ -995,11 +982,11 @@ class PbService : Service() {
                 .setSmallIcon(R.drawable.ic_stat_bridge)
                 .setContentTitle(askTitle("use your camera", e.peerName, locked))
                 .setContentText(askBody(locked))
-                .setContentIntent(PendingIntent.getActivity(this, 44, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+                .setContentIntent(PendingIntent.getActivity(this, askPendingCode(noteId, 0), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
                 .setTimeoutAfter(30_000)
                 .setAutoCancel(true)
                 .build()
-            getSystemService(NotificationManager::class.java).notify(CAMERA_ASK_ID, n)
+            getSystemService(NotificationManager::class.java).notify(noteId, n)
         }
         runCatching { startActivity(ask) }.onFailure { Log.i(TAG, "CAMERA ask window not allowed: $it") }
         Log.i(TAG, "CAMERA request from ${e.peerName} resume=${e.resume}")
@@ -1033,28 +1020,30 @@ class PbService : Service() {
         val audioPeer = askPeerId(e.peerId, Bridge.node?.peers()?.map { it.id }.orEmpty())
         val src = if (mic) dev.phonebridge.app.audio.AudioSource.MICROPHONE else dev.phonebridge.app.audio.AudioSource.PLAYBACK
         if (blockedByNever(ConsentKind.Audio, audioPeer, e.peerName)) {
-            AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.DECLINED, teardown = false)
+            AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt(), audioPeer), dev.phonebridge.app.audio.AudioReason.DECLINED, teardown = false)
             return
         }
-        // Held for a PC whose link died: only that PC replaces it (audit e2); another one is told it is busy.
-        if (!dev.phonebridge.app.audio.freshRequestTakesHold(AudioShare.heldFor.value, e.peerName)) {
+        // Held for a PC whose link died: only that PC replaces it (audit e2); another one is told it is busy. By id
+        // (M10): two PCs may share a name.
+        if (!dev.phonebridge.app.audio.freshRequestTakesHold(AudioShare.heldPcId(), audioPeer)) {
             Log.i(TAG, "AUDIO request from ${e.peerName} refused: the capture is held for ${AudioShare.heldFor.value}")
-            AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
+            AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt(), audioPeer), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
             return
         }
         AudioShare.dropKept()
-        // One capture grant at a time (audit e1): never end a running screen share to start this one.
+        // One capture grant at a time (audit e1): never end a running screen share to start this one. Instant screen's
+        // idle kept capture is no share: the consent window lets it go when phone audio takes the grant (M15).
         if (!mic && !HelperAudio.alive(this)) {
             captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false)?.let { why ->
                 Log.i(TAG, "AUDIO request from ${e.peerName} refused: the screen is shared")
                 notifyInfo(this, "Phone audio did not start", why)
-                AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
+                AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt(), audioPeer), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
                 return
             }
         }
         if (AudioShare.debugTone && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val src = dev.phonebridge.app.audio.AudioSource.PLAYBACK
-            AudioShare.launchTone(this, AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()))
+            AudioShare.launchTone(this, AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt(), audioPeer))
             return
         }
         if (!mic) {
@@ -1063,7 +1052,7 @@ class PbService : Service() {
                 dev.phonebridge.app.audio.AudioSource.PLAYBACK, prefs.audioSilencePhone, HelperAudio.alive(this),
             )
             if (dev.phonebridge.app.audio.startsWithoutWindow(kind, allowsUnasked(ConsentKind.Audio, audioPeer))) {
-                val a = AudioAsk(e.id, e.peerName, dev.phonebridge.app.audio.AudioSource.PLAYBACK, e.sampleRate.toInt(), e.channels.toInt())
+                val a = AudioAsk(e.id, e.peerName, dev.phonebridge.app.audio.AudioSource.PLAYBACK, e.sampleRate.toInt(), e.channels.toInt(), audioPeer)
                 val reason = AudioShare.prepareHelper()
                 if (reason != null) AudioShare.abort(a, reason, teardown = false) else AudioShare.launch(this, a, null, helper = true)
                 return
@@ -1079,15 +1068,16 @@ class PbService : Service() {
             .putExtra("at", android.os.SystemClock.elapsedRealtime())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         val locked = getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked
+        val noteId = askNoteId(ConsentKind.Audio, e.id)
         val n = Notification.Builder(this, CH_CONTROL)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(askTitle(if (mic) "hear your microphone" else "hear this phone's audio", e.peerName, locked))
             .setContentText(askBody(locked))
-            .setContentIntent(PendingIntent.getActivity(this, 45, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setContentIntent(PendingIntent.getActivity(this, askPendingCode(noteId, 0), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setTimeoutAfter(30_000)
             .setAutoCancel(true)
             .build()
-        getSystemService(NotificationManager::class.java).notify(AUDIO_ASK_ID, n)
+        getSystemService(NotificationManager::class.java).notify(noteId, n)
         runCatching { startActivity(ask) }.onFailure { Log.i(TAG, "AUDIO ask window not allowed: $it") }
         Log.i(TAG, "AUDIO request from ${e.peerName} source=${e.source}")
     }
@@ -1105,7 +1095,8 @@ class PbService : Service() {
         nm.cancel(CAMERA_SHARE_ID)
         nm.cancel(AUDIO_SHARE_ID)
         nm.cancel(AUDIO_PLAY_ID)
-        nm.cancel(AUDIO_ASK_ID)
+        // Questions of the old process can no longer be answered (each has its own id now, e7).
+        runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) }.forEach { nm.cancel(it.id) } }
     }
 
     // Same monitor as updateStatus: an older title must not be posted after a newer one (review I3).
@@ -1218,10 +1209,11 @@ class PbService : Service() {
             Log.i(TAG, "CONTROL request from ${e.peerName}: always allowed")
             return
         }
-        askNotes[e.id] = CONTROL_ASK_ID
+        val noteId = askNoteId(ConsentKind.Control, e.id)
+        askNotes[e.id] = AskNote(noteId, ConsentKind.Control)
         fun answer(accept: Boolean) = PendingIntent.getBroadcast(
-            this, if (accept) 41 else 40,
-            Intent(this, OfferReceiver::class.java).putExtra("offer", e.id.toLong()).putExtra("accept", accept).putExtra("nid", CONTROL_ASK_ID),
+            this, askPendingCode(noteId, if (accept) 2 else 1),
+            Intent(this, OfferReceiver::class.java).putExtra("offer", e.id.toLong()).putExtra("accept", accept).putExtra("nid", noteId),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val ask = Intent(this, ControlRequestActivity::class.java)
@@ -1234,15 +1226,16 @@ class PbService : Service() {
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("${e.peerName} wants to control this phone")
             .setContentText("Its mouse and keyboard would work here until you stop it")
-            .setContentIntent(PendingIntent.getActivity(this, 42, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-            .addAction(Notification.Action.Builder(null, "Deny", answer(false)).build())
+            .setContentIntent(PendingIntent.getActivity(this, askPendingCode(noteId, 0), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .addAction(Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_DENY, answer(false)).build())
             .addAction(
                 // Control of the phone must not be granted from a locked screen: from Android 12 the
-                // action asks for the unlock; before that, Allow opens the question (behind the unlock).
+                // action asks for the unlock; before that, Allow once opens the question (behind the unlock).
+                // "Always allow" is in the question only: a notification button never stores an answer.
                 if (allowActionOpensActivity(Build.VERSION.SDK_INT)) {
-                    Notification.Action.Builder(null, "Allow", PendingIntent.getActivity(this, 43, ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
+                    Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_ALLOW_ONCE, PendingIntent.getActivity(this, askPendingCode(noteId, 3), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
                 } else {
-                    Notification.Action.Builder(null, "Allow", answer(true)).apply {
+                    Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_ALLOW_ONCE, answer(true)).apply {
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) setAuthenticationRequired(true)
                     }.build()
                 },
@@ -1251,7 +1244,7 @@ class PbService : Service() {
             .setTimeoutAfter(30_000)
             .setAutoCancel(true)
             .build()
-        getSystemService(NotificationManager::class.java).notify(CONTROL_ASK_ID, n)
+        getSystemService(NotificationManager::class.java).notify(noteId, n)
         runCatching { startActivity(ask) }.onFailure { Log.i(TAG, "CONTROL ask window not allowed: $it") }
         Log.i(TAG, "CONTROL request from ${e.peerName}")
     }
@@ -1342,6 +1335,8 @@ class PbService : Service() {
         val st = Bridge.status(this, serviceUp = true)
         val text = st.title
         if (statusPostNeeded(statusText, text, statusSwiped, forced = false, important = Bridge.controlledBy.value != null)) {
+            // Checked again right before the post: the service may have been destroyed while the status was worked out.
+            if (destroyed) return
             statusText = text
             getSystemService(NotificationManager::class.java).notify(ONGOING_ID, statusNotification(st))
         }
@@ -1458,7 +1453,8 @@ fun notifySharing(ctx: Context, peer: String?) {
     )
     val n = Notification.Builder(ctx, "control")
         .setSmallIcon(R.drawable.ic_stat_bridge)
-        .setContentTitle("Sharing screen with $peer")
+        // During the grace after a dropped link nothing is sent: it says "Reconnecting", not "Sharing" (e8).
+        .setContentTitle(screenShareTitle(peer, reconnecting = ScreenShare.waiting.value))
         .setContentText(screenShareText(ScreenShare.touchUsable(), ScreenShare.inputWasIgnored()))
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 50)).build())

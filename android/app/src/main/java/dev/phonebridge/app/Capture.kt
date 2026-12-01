@@ -15,3 +15,9 @@ fun captureClash(wanted: Capture, screenLive: Boolean, audioCapturing: Boolean):
         "The screen can't be shared while phone audio is: Android lets an app capture one at a time. Stop phone audio first"
     else -> null
 }
+
+/**
+ * Whether taking the grant for [wanted] must first release Instant screen's idle kept capture ([screenArmed]): the
+ * new grant ends it anyway, so Relay lets it go knowingly instead of finding it gone.
+ */
+fun releasesArmedScreen(wanted: Capture, screenArmed: Boolean): Boolean = wanted == Capture.PhoneAudio && screenArmed

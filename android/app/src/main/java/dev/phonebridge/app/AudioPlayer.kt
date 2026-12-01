@@ -20,7 +20,7 @@ private const val TAG = "PhoneBridgeAudio"
  * [release] are safe from any thread, in any order, and idempotent; [push] after [stop] is ignored.
  * A player is single-use: create a new one per session.
  */
-class AudioPlayer(sampleRate: Int, channels: Int) {
+class AudioPlayer(sampleRate: Int, channels: Int, private val onWriteFailed: () -> Unit = {}) {
     private val converter = PcmConverter(sampleRate, channels)
     private val jitter = JitterBuffer(OUT_RATE, 2, TARGET_MS, MAX_MS)
     private var convBuf = ShortArray(PcmConverter.maxOutShorts(sampleRate, channels, 65536))
@@ -104,12 +104,22 @@ class AudioPlayer(sampleRate: Int, channels: Int) {
         val block = ShortArray(BLOCK_SHORTS)
         while (running) {
             jitter.read(block, BLOCK_SHORTS) // fills silence when priming or underrun
+            var error: String? = null
             val w = try {
                 t.write(block, 0, BLOCK_SHORTS) // blocking write paces the loop
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                error = e.javaClass.simpleName
                 -1
             }
-            if (w < 0) break
+            if (w < 0) {
+                // e9: a failure while still playing ends the share through the normal end path, so the PC and the
+                // notice learn it; after Stop (release() pauses and flushes the track) it is the stop itself.
+                if (dev.phonebridge.app.audio.playerWriteEnds(w, running)) {
+                    Log.e(TAG, "AUDIO playback write failed (${error ?: "error $w"}): ending PC audio")
+                    onWriteFailed()
+                }
+                break
+            }
         }
     }
 

@@ -1,5 +1,9 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.devices.Allow
+import dev.phonebridge.app.devices.ConsentKind
+import dev.phonebridge.app.devices.SecondAsk
+import dev.phonebridge.app.devices.secondAsk
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.ui.RelayTheme
@@ -18,14 +22,16 @@ private const val TAG = "PhoneBridge"
 
 /**
  * "Let <PC> control this phone?" Shown when the PC asks for control and the
- * user has not set "Let my PC control this phone". Allow once, always allow,
- * or deny; no answer within 30 s counts as deny (the request times out).
+ * user has not set "Let my PC control this phone". Deny, Allow once (never
+ * stored) or Always allow; no answer within 30 s counts as deny (the request times out).
  */
 class ControlRequestActivity : FragmentActivity() {
+    /** One request as it was shown: the answer goes to exactly this one (fix round 1, I2). */
+    private data class Shown(val id: Long, val peerId: String, val name: String)
+
     private var answered = false
-    private var id = -1L
-    private var peerId = ""
-    private var peerName by mutableStateOf<String?>(null)
+    private var shown by mutableStateOf<Shown?>(null)
+    private val id get() = shown?.id ?: -1L
     private val main = Handler(Looper.getMainLooper())
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
@@ -38,13 +44,15 @@ class ControlRequestActivity : FragmentActivity() {
         current = this
         setContent {
             RelayTheme {
-                peerName?.let { peer ->
+                // The request is captured when the dialog is drawn, so a tap (and the unlock it may wait for) answers
+                // the request the person read, never one that arrived meanwhile.
+                shown?.takeIf { !answered }?.let { r ->
                     ConsentDialog(
-                        title = "Let $peer control this phone?",
+                        title = "Let ${r.name} control this phone?",
                         body = "Its mouse and keyboard will work here. Stop any time from $APP_NAME or with Ctrl+Alt+P on the PC.",
-                        onAllow = { gated(Guarded.AllowDecision, "Allow PC control") { answer(true, always = false) } },
-                        onDeny = { answer(false, always = false) },
-                        onAlways = if (peerId.isNotEmpty()) ({ gated(Guarded.AlwaysAllow, "Always allow PC control") { answer(true, always = true) } }) else null,
+                        onAllow = { gated(Guarded.AllowDecision, "Allow PC control") { answer(r, true, always = false) } },
+                        onDeny = { answer(r, false, always = false) },
+                        onAlways = if (r.peerId.isNotEmpty()) ({ gated(Guarded.AlwaysAllow, "Always allow PC control") { answer(r, true, always = true) } }) else null,
                     )
                 }
             }
@@ -54,16 +62,32 @@ class ControlRequestActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
-        // Only one request can be pending; a new id means the old one ended.
-        main.removeCallbacksAndMessages(null)
-        answered = false
-        show(intent)
+        val incoming = intent.getLongExtra("id", -1)
+        when (secondAsk(shown?.id?.takeIf { !answered }, incoming)) {
+            // The one shown was answered and this window is closing: the new request gets it.
+            SecondAsk.Show -> {
+                main.removeCallbacksAndMessages(null)
+                answered = false
+                show(intent)
+            }
+            // Its notification tapped again: nothing changes, its timer included.
+            SecondAsk.Same -> {}
+            // Another request while the person reads this one: refused as busy, never put in its place.
+            SecondAsk.Busy -> {
+                Log.i(TAG, "CONTROL request $incoming refused: another request is on screen")
+                Bridge.node?.answerOffer(incoming.toULong(), false)
+                PbService.instance?.askAnswered(incoming.toULong())
+                getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Control, incoming.toULong()))
+            }
+        }
     }
 
     private fun show(intent: android.content.Intent) {
-        id = intent.getLongExtra("id", -1)
-        peerId = intent.getStringExtra("peerId").orEmpty()
-        val peer = intent.getStringExtra("peer") ?: "Your PC"
+        val r = Shown(
+            id = intent.getLongExtra("id", -1),
+            peerId = intent.getStringExtra("peerId").orEmpty(),
+            name = intent.getStringExtra("peer") ?: "Your PC",
+        )
         // The phone stops waiting 30 s after the request arrived, not after
         // this window opened (it may be opened late from the notification).
         val left = 30_000 - (android.os.SystemClock.elapsedRealtime() - intent.getLongExtra("at", android.os.SystemClock.elapsedRealtime()))
@@ -72,21 +96,23 @@ class ControlRequestActivity : FragmentActivity() {
             finish()
             return
         }
-        peerName = peer
-        main.postDelayed({ if (!answered) answer(false, always = false) }, left)
+        shown = r
+        main.postDelayed({ if (!answered) answer(r, false, always = false) }, left)
     }
 
-    private fun answer(accept: Boolean, always: Boolean) {
-        if (answered) return
+    /** Answers [r], the request that was on screen when the button was tapped; nothing if it is no longer the one shown. */
+    private fun answer(r: Shown, accept: Boolean, always: Boolean) {
+        if (answered || shown != r) return
         answered = true
-        peerName = null
         if (always) {
-            // Only this PC, as for the camera: another PC's request still asks.
-            Prefs(this).let { it.allowedControlPcs = withAllowed(it.allowedControlPcs, peerId, true) }
-            Bridge.allowControl.value = true
+            // Only this PC, as for the camera: another PC's request still asks. The Settings switch reads every PC,
+            // so it shows what that now adds up to, not simply "on" (G8).
+            Prefs(this).setPcAllow(r.peerId, ConsentKind.Control, Allow.Always)
         }
-        Bridge.node?.answerOffer(id.toULong(), accept)
-        getSystemService(NotificationManager::class.java).cancel(CONTROL_ASK_ID)
+        Bridge.node?.answerOffer(r.id.toULong(), accept)
+        PbService.instance?.askAnswered(r.id.toULong())
+        // Exactly this question's notification (e7): another PC's question may still be waiting.
+        getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Control, r.id.toULong()))
         Log.i(TAG, "CONTROL request answered accept=$accept always=$always")
         finish()
     }

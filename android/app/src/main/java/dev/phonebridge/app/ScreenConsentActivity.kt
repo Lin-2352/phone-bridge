@@ -1,7 +1,9 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.devices.Allow
 import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.devices.ConsentStep
+import dev.phonebridge.app.devices.alwaysStoredNow
 import dev.phonebridge.app.devices.consentStep
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
@@ -52,6 +54,8 @@ class ScreenConsentActivity : FragmentActivity() {
     private var ask: ScreenAsk? = null
     private var peerId = ""
     private var answered = false
+    /** "Always allow" was chosen: stored once Android's capture prompt said yes (G7), never before. */
+    private var alwaysChosen = false
     private var asking by mutableStateOf(false)
     private var askedAt = 0L
     private var promptAt = 0L
@@ -79,7 +83,7 @@ class ScreenConsentActivity : FragmentActivity() {
         peerId = i.getStringExtra("peerId").orEmpty()
         askedAt = i.getLongExtra("at", SystemClock.elapsedRealtime())
         Log.i(TAG, "SCREEN ask window open after ${SystemClock.elapsedRealtime() - askedAt} ms")
-        getSystemService(NotificationManager::class.java).cancel(SCREEN_ASK_ID)
+        getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Screen, a.id))
         val left = ASK_MS - (SystemClock.elapsedRealtime() - i.getLongExtra("at", SystemClock.elapsedRealtime()))
         if (left <= 0) {
             android.widget.Toast.makeText(this, "That request has expired", android.widget.Toast.LENGTH_SHORT).show()
@@ -113,8 +117,15 @@ class ScreenConsentActivity : FragmentActivity() {
         answered = true
         asking = false
         main.removeCallbacksAndMessages(null)
-        if (always) Prefs(this).let { it.allowedScreenPcs = withAllowed(it.allowedScreenPcs, peerId, true) }
+        // Not stored yet (G7): a cancelled Android prompt must leave this PC at "Ask each time".
+        alwaysChosen = always
         capturePrompt()
+    }
+
+    /** The person said yes to every prompt in the way: an "Always allow" chosen here is stored now. */
+    private fun storeAlways(androidPromptOk: Boolean) {
+        if (alwaysStoredNow(alwaysChosen, androidPromptOk)) Prefs(this).setPcAllow(peerId, ConsentKind.Screen, Allow.Always)
+        alwaysChosen = false
     }
 
     private fun capturePrompt() {
@@ -122,7 +133,10 @@ class ScreenConsentActivity : FragmentActivity() {
         // Instant screen: the capture is already allowed and running idle.
         ask?.let { a ->
             if (ScreenShare.armed != null) {
-                if (!ScreenShare.startArmed(a)) Bridge.node?.answerScreen(a.id, null)
+                // Android's grant is already held (Instant screen): no prompt of its own, the share starting is the yes.
+                val started = ScreenShare.startArmed(a)
+                storeAlways(androidPromptOk = started)
+                if (!started) Bridge.node?.answerScreen(a.id, null)
                 finish()
                 return
             }
@@ -145,12 +159,17 @@ class ScreenConsentActivity : FragmentActivity() {
         Log.i(TAG, "SCREEN capture prompt answered after ${SystemClock.elapsedRealtime() - promptAt} ms")
         if (resultCode != RESULT_OK || data == null) {
             Log.i(TAG, "SCREEN capture prompt cancelled")
+            storeAlways(androidPromptOk = false)
             decline()
             return
         }
-        // Phone audio started while this window was open: taking the grant now would end it (audit e1).
-        if (captureClash(Capture.Screen, screenLive = false, audioCapturing = PbService.instance?.audioCapturing() == true) != null) {
+        // Both Relay's question and Android's prompt said yes: "Always allow" holds from now on (G7).
+        storeAlways(androidPromptOk = true)
+        // Phone audio started while this window was open: taking the grant now would end it (audit e1). Said on the
+        // phone as when the request first arrived (M15), not only to the PC.
+        captureClash(Capture.Screen, screenLive = false, audioCapturing = PbService.instance?.audioCapturing() == true)?.let { why ->
             Log.i(TAG, "SCREEN not started: phone audio holds the capture now")
+            notifyInfo(this, "Screen sharing did not start", why)
             decline()
             return
         }

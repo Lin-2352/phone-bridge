@@ -14,6 +14,12 @@ fun widgetLabel(running: Boolean, pcName: String?, link: LinkState?, starting: B
 fun inContact(peer: String?, waitingForResume: Boolean): String? = if (waitingForResume) null else peer
 
 /**
+ * The widget's "connected" colour (M8): it follows the default PC's own link, as its text does, so another PC's
+ * session never colours a line that names the default PC.
+ */
+fun widgetHighlighted(running: Boolean, defaultLink: LinkState?): Boolean = running && defaultLink == LinkState.Connected
+
+/**
  * Connected as Home means it (ui/home/HomeTab.kt `live`, worded "Connected" by `pcStatus`): only while
  * the PC really has a session open with this phone, or controls it, or sees its screen or camera.
  */

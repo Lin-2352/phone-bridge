@@ -61,6 +61,8 @@ class CameraConsentActivity : FragmentActivity() {
     private var ask: CameraAsk? = null
     private var peerId = ""
     private var answered = false
+    /** "Always allow" was chosen: stored once Android's camera permission is granted, never before. */
+    private var alwaysChosen = false
     private var asking by mutableStateOf(false)
     private val main = Handler(Looper.getMainLooper())
 
@@ -83,7 +85,7 @@ class CameraConsentActivity : FragmentActivity() {
         ask = a
         showing = this
         peerId = i.getStringExtra("peerId").orEmpty()
-        getSystemService(NotificationManager::class.java).cancel(CAMERA_ASK_ID)
+        getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Camera, a.id))
         val left = ASK_MS - (SystemClock.elapsedRealtime() - i.getLongExtra("at", SystemClock.elapsedRealtime()))
         if (left <= 0) {
             android.widget.Toast.makeText(this, "That request has expired", android.widget.Toast.LENGTH_SHORT).show()
@@ -117,13 +119,23 @@ class CameraConsentActivity : FragmentActivity() {
         answered = true
         asking = false
         main.removeCallbacksAndMessages(null)
-        if (always) Prefs(this).let { it.allowedCameraPcs = withAllowed(it.allowedCameraPcs, peerId, true) }
+        // Not stored yet (fix round 1, minor 6, the G7 rule): a refused camera permission leaves this PC at "Ask".
+        alwaysChosen = always
         ensurePermission()
+    }
+
+    /** Android's camera permission answered: an "Always allow" chosen here is stored only if it said yes. */
+    private fun storeAlways(granted: Boolean) {
+        if (dev.phonebridge.app.devices.alwaysStoredNow(alwaysChosen, granted)) {
+            Prefs(this).setPcAllow(peerId, ConsentKind.Camera, dev.phonebridge.app.devices.Allow.Always)
+        }
+        alwaysChosen = false
     }
 
     private fun ensurePermission() {
         answered = true
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            storeAlways(granted = true)
             begin()
         } else {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
@@ -134,8 +146,10 @@ class CameraConsentActivity : FragmentActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CAMERA) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+            storeAlways(granted = true)
             begin()
         } else {
+            storeAlways(granted = false)
             Log.i(TAG, "CAMERA permission denied")
             // Silent otherwise, and after "don't ask again" every request declines at once (F11).
             notifyInfo(this, "Camera access is off for $APP_NAME", "Allow it in Android Settings, Apps, $APP_NAME, Permissions, to use the phone as a webcam")

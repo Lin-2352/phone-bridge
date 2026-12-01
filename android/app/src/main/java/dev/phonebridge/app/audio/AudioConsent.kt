@@ -25,6 +25,18 @@ fun consentSteps(source: AudioSource, skipRelayDialog: Boolean, hasRecordAudio: 
     if (source == AudioSource.PLAYBACK) add(ConsentStep.PROJECTION)
 }
 
+/**
+ * Whether the question offers "Always allow" (G6): phone audio (playback) does, for a PC whose id is known; the
+ * microphone asks every time, so it offers only Deny and Allow once.
+ */
+fun audioOffersAlways(source: AudioSource, peerKnown: Boolean): Boolean = source == AudioSource.PLAYBACK && peerKnown
+
+/**
+ * A write to the phone's audio output that ends PC audio (e9): a failed write while the player still runs. A failed
+ * write after Stop is the stop itself and says nothing.
+ */
+fun playerWriteEnds(written: Int, stillRunning: Boolean): Boolean = written < 0 && stillRunning
+
 /** [wire] is `AudioStart.direction`. */
 enum class AudioDirection(val wire: Int) {
     PHONE_TO_PC(0),

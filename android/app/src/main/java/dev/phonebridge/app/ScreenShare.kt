@@ -484,6 +484,8 @@ object ScreenShare : ScreenListener {
         // never leaked, and its grace timer must not end this share.
         main.removeCallbacks(graceEnd)
         capture?.stop()
+        // The replaced capture's wait is over too (M7): this share is in contact.
+        waiting.value = false
         capture = c
         screen = s
         ask = a
@@ -512,6 +514,8 @@ object ScreenShare : ScreenListener {
         // The reopened PC window starts blank: it learns about touch again, and a dropped input says so again.
         inputIgnored = false
         reportControl()
+        // The notice said "Reconnecting" through the grace: it says "Sharing" again (e8).
+        refreshNotification()
         Log.i(TAG, "SCREEN resumed")
         return true
     }
@@ -538,6 +542,10 @@ object ScreenShare : ScreenListener {
         armed = null
         ready.value = false
         node.setScreenListener(this)
+        // A capture still waiting for a resume is replaced, never leaked, and its wait ends with it (M7).
+        main.removeCallbacks(graceEnd)
+        capture?.takeIf { it !== c }?.stop()
+        waiting.value = false
         capture = c
         screen = s
         ask = a
@@ -551,6 +559,16 @@ object ScreenShare : ScreenListener {
         reportControl()
         Log.i(TAG, "SCREEN sharing with ${a.peer} (instant)")
         return true
+    }
+
+    /**
+     * Phone audio is about to take Android's capture grant, which ends the kept capture anyway (M15): release it
+     * knowingly, with one line in the log. Main thread.
+     */
+    fun releaseArmedFor(what: String) {
+        if (!releasesArmedScreen(Capture.PhoneAudio, armed != null)) return
+        Log.i(TAG, "SCREEN instant share released: $what takes the capture grant")
+        disarm()
     }
 
     /** Release a kept capture (toggle off, or a full stop). */
@@ -739,6 +757,8 @@ object ScreenShare : ScreenListener {
                 capture?.pause()
                 waiting.value = true
                 main.postDelayed(graceEnd, RESUME_GRACE_MS)
+                // Nothing is sent now: the notice says "Reconnecting to <PC>…" until a resume or the grace's end (e8).
+                sharingWith.value?.let { peer -> PbService.instance?.let { notifySharing(it, peer) } }
                 Log.i(TAG, "SCREEN link lost; waiting for a resume")
             } else {
                 stop(userStopped = false)

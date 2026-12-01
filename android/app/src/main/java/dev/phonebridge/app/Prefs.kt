@@ -4,6 +4,17 @@ import android.content.Context
 import android.net.Uri
 import dev.phonebridge.app.devices.Allow
 import dev.phonebridge.app.devices.ConsentKind
+import dev.phonebridge.app.devices.AllPcsState
+import dev.phonebridge.app.devices.afterRemoval
+import dev.phonebridge.app.devices.allPcsOn
+import dev.phonebridge.app.devices.allPcsState
+import dev.phonebridge.app.devices.allowListKey
+import dev.phonebridge.app.devices.askedKey
+import dev.phonebridge.app.devices.pairedNowOrStored
+import dev.phonebridge.app.devices.prunedAnswers
+import dev.phonebridge.app.devices.withAllPcs
+import dev.phonebridge.app.devices.withNewPcs
+import dev.phonebridge.app.devices.withPcAnswer
 import dev.phonebridge.app.devices.cleanNickname
 import dev.phonebridge.app.devices.defaultIfStillPaired
 import dev.phonebridge.app.devices.keysOfUnpaired
@@ -131,53 +142,107 @@ class Prefs(context: Context) {
 
     /**
      * PCs (by peer id) whose control requests start without asking. "Always allow" in the question adds
-     * only the PC that asked (as the camera list does). On = any PC in the list; setting it on from
-     * Settings allows the PCs paired now, off clears the list. A value saved by an older version
+     * only the PC that asked (as the camera list does). A value saved by an older version
      * ("allow_control": every PC) stays pending until [migrateAllowances] turns it into the paired PCs.
      */
     var allowedControlPcs: Set<String>
         get() = sp.getStringSet("allow_control_pcs", emptySet()).orEmpty().toSet()
         set(v) = sp.edit().putStringSet("allow_control_pcs", v).apply()
 
+    /** "Let my PC control this phone": On only while every paired PC is Always for control (see [allPcsOn]). */
     var allowControl: Boolean
-        get() = allowedControlPcs.isNotEmpty() || sp.getBoolean("allow_control", false)
-        set(v) = setAllowAll("allow_control", "allow_control_pcs", v)
+        get() = allPcsOn(sp.all, ConsentKind.Control, pairedForSwitches())
+        set(v) = setAllPcs(ConsentKind.Control, v)
 
-    private fun setAllowAll(legacyKey: String, setKey: String, on: Boolean) {
-        val ids = Bridge.node?.peers()?.map { it.id }.orEmpty()
-        val cur = sp.getStringSet(setKey, emptySet()).orEmpty()
+    /**
+     * The paired PCs as the node listed them when Relay last ran, so the all-PCs switches can speak for every PC
+     * while it is off (the node and its list are only there while it runs).
+     */
+    val pairedPcs: Set<String> get() = sp.getStringSet("paired_pcs", emptySet()).orEmpty().toSet()
+
+    /** Kept at every service start, pairing and removal. */
+    fun rememberPaired(ids: List<String>) {
+        if (ids.toSet() != pairedPcs) sp.edit().putStringSet("paired_pcs", ids.toSet()).apply()
+    }
+
+    /** The PCs a Settings switch speaks for: the node's list while Relay runs, the stored one while it is off. */
+    private fun pairedForSwitches(): List<String> = pairedNowOrStored(Bridge.node?.peers()?.map { it.id }, pairedPcs)
+
+    /** Writes what changed between the settings now and [after] (a pure rule's result), in one edit. */
+    private fun writeAll(before: Map<String, Any?>, after: Map<String, Any?>) {
+        val edit = prefsDiff(before, after)
+        if (edit.put.isEmpty() && edit.remove.isEmpty()) return
         val e = sp.edit()
-        when {
-            !on -> { e.remove(legacyKey); e.putStringSet(setKey, emptySet()) }
-            ids.isEmpty() -> e.putBoolean(legacyKey, true) // node off: migrated to the paired PCs at the next start
-            else -> { e.remove(legacyKey); e.putStringSet(setKey, migrateGlobalAllow(true, cur, ids)) }
+        edit.remove.forEach { e.remove(it) }
+        for ((k, v) in edit.put) {
+            when (v) {
+                is Boolean -> e.putBoolean(k, v)
+                is Int -> e.putInt(k, v)
+                is Long -> e.putLong(k, v)
+                is Float -> e.putFloat(k, v)
+                is String -> e.putString(k, v)
+                is Set<*> -> e.putStringSet(k, v.filterIsInstance<String>().toSet())
+            }
         }
         e.apply()
+    }
+
+    /** An all-PCs switch in Settings: every paired PC (from the stored list while Relay is off) follows it. */
+    private fun setAllPcs(kind: ConsentKind, on: Boolean) {
+        val before = sp.all
+        writeAll(before, withAllPcs(before, kind, pairedForSwitches(), on))
+        Bridge.answersChanged.intValue++
+    }
+
+    /** What an all-PCs switch's line says: every paired PC Always, some, or none. */
+    fun allPcs(kind: ConsentKind): AllPcsState = allPcsState(sp.all, kind, pairedForSwitches())
+
+    /**
+     * A PC was just paired: it starts at "Ask each time" for everything (ruling P12). Another PC's Always is never
+     * inherited; only a switch turned on while no PC was paired gives the first PC Always.
+     */
+    fun applyNewPcs(pairedBefore: List<String>, pairedAfter: List<String>) {
+        val before = sp.all
+        writeAll(before, withNewPcs(before, pairedBefore, pairedAfter))
+        rememberPaired(pairedAfter)
+        Bridge.answersChanged.intValue++
+    }
+
+    /** At service start (G9): the stored answers of PCs that are no longer paired go, for all four kinds. */
+    fun pruneAnswers(pairedIds: List<String>) {
+        val before = sp.all
+        writeAll(before, prunedAnswers(before, pairedIds))
     }
 
     /** Node up, [pairedIds] known: old global "always allow" values become per-PC; removed PCs are dropped. */
     fun migrateAllowances(pairedIds: List<String>) {
         if (pairedIds.isEmpty()) return
-        for ((legacy, key) in listOf("allow_control" to "allow_control_pcs", "allow_screen" to "allow_screen_pcs")) {
+        for ((legacy, kind) in listOf("allow_control" to ConsentKind.Control, "allow_screen" to ConsentKind.Screen)) {
+            val key = allowListKey(kind)
             val cur = sp.getStringSet(key, emptySet()).orEmpty()
-            val next = pruneAllowed(migrateGlobalAllow(sp.getBoolean(legacy, false), cur, pairedIds), pairedIds)
+            // A PC the person set to "Ask each time" keeps that answer.
+            val open = pairedIds.filter { !sp.getBoolean(askedKey(it, kind), false) }
+            val next = pruneAllowed(migrateGlobalAllow(sp.getBoolean(legacy, false), cur, open), pairedIds)
             if (sp.contains(legacy) || next != cur) sp.edit().remove(legacy).putStringSet(key, next).apply()
         }
     }
 
     /** A PC was removed: what it was allowed goes with it, so pairing it again asks again. */
     fun dropAllowancesExcept(pairedIds: List<String>) {
-        allowedCameraPcs = pruneAllowed(allowedCameraPcs, pairedIds)
-        allowedControlPcs = pruneAllowed(allowedControlPcs, pairedIds)
-        allowedScreenPcs = pruneAllowed(allowedScreenPcs, pairedIds)
-        val audio = sp.getStringSet("allow_audio_pcs", emptySet()).orEmpty()
-        val e = sp.edit().remove("allow_control").remove("allow_screen")
-        e.putStringSet("allow_audio_pcs", pruneAllowed(audio, pairedIds))
+        rememberPaired(pairedIds)
+        // All four Always lists keep only the remaining PCs, and no all-PCs pending flag survives (C1): a flag set for
+        // the PCs that are gone must not hand Always to the next PC paired.
+        val before = sp.all
+        writeAll(before, afterRemoval(before, pairedIds))
+        val e = sp.edit()
         // Everything stored for a PC that is gone (Never answers, switches, nickname) goes with it, so pairing it
         // again starts from the fresh defaults.
         keysOfUnpaired(sp.all.keys, pairedIds).forEach { e.remove(it) }
         defaultIfStillPaired(defaultPc, pairedIds).let { e.putString("default_pc", it ?: "") }
         e.apply()
+        // "Let my PC control this phone" reads every paired PC: one fewer can change what it says.
+        Bridge.allowControl.value = allowControl
+        Bridge.answersChanged.intValue++
     }
 
     /** The Keystore can no longer open this phone's identity (M3.7, B5): Relay stays off until it is reset. */
@@ -297,15 +362,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("audio_muted_by_relay", false)
         set(v) = sp.edit().putBoolean("audio_muted_by_relay", v).commit().let {}
 
+    /** "Share this phone's audio without asking": On only while every paired PC is Always for audio. */
     var audioSkipConfirmPhoneToPc: Boolean
-        get() = sp.getBoolean("audio_skip_confirm_phone_to_pc", false)
-        set(v) {
-            sp.edit().putBoolean("audio_skip_confirm_phone_to_pc", v).apply()
-            // The switch speaks for every paired PC: each one's own "Always" for audio follows it.
-            val ids = Bridge.node?.peers()?.map { it.id }.orEmpty()
-            val cur = sp.getStringSet("allow_audio_pcs", emptySet()).orEmpty()
-            sp.edit().putStringSet("allow_audio_pcs", if (v) cur + ids else cur - ids.toSet()).apply()
-        }
+        get() = allPcsOn(sp.all, ConsentKind.Audio, pairedForSwitches())
+        // The switch speaks for every paired PC, from the stored list while Relay is off: each one's own answer follows it.
+        set(v) = setAllPcs(ConsentKind.Audio, v)
 
 
     var autoAccept: Boolean
@@ -383,9 +444,10 @@ class Prefs(context: Context) {
         get() = sp.getStringSet("allow_screen_pcs", emptySet()).orEmpty().toSet()
         set(v) = sp.edit().putStringSet("allow_screen_pcs", v).apply()
 
+    /** "Show my screen on my PC without asking": On only while every paired PC is Always for the screen. */
     var allowScreen: Boolean
-        get() = allowedScreenPcs.isNotEmpty() || sp.getBoolean("allow_screen", false)
-        set(v) = setAllowAll("allow_screen", "allow_screen_pcs", v)
+        get() = allPcsOn(sp.all, ConsentKind.Screen, pairedForSwitches())
+        set(v) = setAllPcs(ConsentKind.Screen, v)
 
     /**
      * PCs (by peer id) that may use the camera without asking; Android's
@@ -407,15 +469,12 @@ class Prefs(context: Context) {
         set(v) = sp.edit().putBoolean("stay_connected", v).apply()
 
     /**
-     * Run at every service start: the "without asking" switches for audio and screen must do what they say.
-     * Audio: grant the paired PCs when the switch is on but the list drifted empty. Screen: make sure Instant
-     * screen is on (once), or Android's capture prompt keeps asking.
+     * Run at every service start: "Show my screen on my PC without asking" must do what it says, so Instant screen
+     * is turned on (once), or Android's capture prompt keeps asking. There is no audio heal any more (fix round 1,
+     * C1): it gave Always to PCs that never answered; each PC's own list is the truth, and an install from before
+     * the per-PC lists got them once from [migrateToPerPc].
      */
     fun healHandsFree(pairedIds: List<String>) {
-        val on = sp.getBoolean("audio_skip_confirm_phone_to_pc", false)
-        val cur = sp.getStringSet("allow_audio_pcs", emptySet()).orEmpty().toSet()
-        val healed = dev.phonebridge.app.devices.healedAudioAllow(on, cur, pairedIds)
-        if (healed != cur) sp.edit().putStringSet("allow_audio_pcs", healed).apply()
         val screenPcs = allowedScreenPcs.count { it in pairedIds }
         if (dev.phonebridge.app.devices.shouldEnableInstantScreen(screenPcs, instantScreen, sp.getBoolean("instant_screen_healed", false))) {
             instantScreen = true
@@ -438,28 +497,26 @@ class Prefs(context: Context) {
         get() = sp.getString("last_pc_name", null)
         set(v) = sp.edit().putString("last_pc_name", v).apply()
 
-    private fun allowSetKey(kind: ConsentKind) = when (kind) {
-        ConsentKind.Control -> "allow_control_pcs"
-        ConsentKind.Screen -> "allow_screen_pcs"
-        ConsentKind.Camera -> "allow_camera_pcs"
-        ConsentKind.Audio -> "allow_audio_pcs"
-    }
-
     /** What this PC may do without asking: Never if refused, Always if on the allow list, otherwise Ask. */
     fun pcAllow(id: String, kind: ConsentKind): Allow = when {
         id.isEmpty() -> Allow.Ask
         sp.getBoolean("$id/never_${kind.key}", false) -> Allow.Never
-        id in sp.getStringSet(allowSetKey(kind), emptySet()).orEmpty() -> Allow.Always
+        id in sp.getStringSet(allowListKey(kind), emptySet()).orEmpty() -> Allow.Always
         else -> Allow.Ask
     }
 
+    /**
+     * One PC's answer for one kind: from its permissions in Settings, or "Always allow" in a question. Anything but
+     * Always is recorded as the person's own choice, so no heal or all-PCs rule turns it back into Always.
+     */
     fun setPcAllow(id: String, kind: ConsentKind, allow: Allow) {
         if (id.isEmpty()) return
-        val set = sp.getStringSet(allowSetKey(kind), emptySet()).orEmpty()
-        sp.edit()
-            .putStringSet(allowSetKey(kind), if (allow == Allow.Always) set + id else set - id)
-            .apply { if (allow == Allow.Never) putBoolean("$id/never_${kind.key}", true) else remove("$id/never_${kind.key}") }
-            .apply()
+        val before = sp.all
+        writeAll(before, withPcAnswer(before, id, kind, allow))
+        // "Let my PC control this phone" reads every PC's control answer: it shows the new truth at once (G8).
+        if (kind == ConsentKind.Control) Bridge.allowControl.value = allowControl
+        // The audio and screen switch rows redraw from this too (fix round 1, minor 9).
+        Bridge.answersChanged.intValue++
     }
 
     /** The all-PCs switches in Settings speak for every paired PC; each PC's own switch follows them. */

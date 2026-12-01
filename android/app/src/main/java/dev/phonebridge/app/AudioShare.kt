@@ -52,7 +52,6 @@ private const val TAG = "PhoneBridgeAudio"
 /** How long the share waits for the phone to go silent before it answers the PC anyway. */
 private const val SILENCE_WAIT_MS = 1_500L
 
-const val AUDIO_ASK_ID = 10
 const val AUDIO_SHARE_ID = 11
 const val AUDIO_PLAY_ID = 12
 const val AUDIO_NOTICE_ID = 13
@@ -66,6 +65,8 @@ class AudioAsk(
     val source: AudioSource,
     val sampleRate: Int,
     val channels: Int,
+    /** The PC's id while it is paired, else empty: a hold is matched by it, never by the name (M10). */
+    val peerId: String = "",
 )
 
 /**
@@ -92,6 +93,12 @@ object AudioShare {
      */
     val heldFor = mutableStateOf<String?>(null)
 
+    /** The id of the PC [heldFor] names (empty when it was not known): only that PC's fresh request takes the hold. */
+    @Volatile private var heldForId: String = ""
+
+    /** The held PC's id while a capture is held, else null (see [dev.phonebridge.app.audio.freshRequestTakesHold]). */
+    fun heldPcId(): String? = if (heldFor.value == null) null else heldForId
+
     /** Notification, tile and widget read [heldFor] and the share state: redraw them when either changes. */
     private fun redraw() { PbService.instance?.updateStatus() }
 
@@ -100,6 +107,7 @@ object AudioShare {
 
     private val startedAt = LongArray(AudioDirection.entries.size)
     private val peerOf = arrayOfNulls<String>(AudioDirection.entries.size)
+    private val peerIdOf = arrayOfNulls<String>(AudioDirection.entries.size)
 
     private val out = AtomicReference<PbAudioOut?>(null)
     @Volatile private var player: AudioPlayer? = null
@@ -317,7 +325,7 @@ object AudioShare {
         out.set(o)
         sharingSource.value = a.source
 
-        began(AudioDirection.PHONE_TO_PC, a.peer)
+        began(AudioDirection.PHONE_TO_PC, a.peer, a.peerId)
         notifySession(ctx, AudioDirection.PHONE_TO_PC, a.source, a.peer)
         if (a.source == AudioSource.PLAYBACK) {
             noSound = NoSoundHint(NO_SOUND_HINT_MS)
@@ -352,9 +360,11 @@ object AudioShare {
         }
         kept = null
         heldFor.value = null
+        heldForId = ""
         out.set(o)
         val ctx = PbService.instance
-        began(AudioDirection.PHONE_TO_PC, e.peerName)
+        // pb-ffi checked this is the same PC as before: its id is the one the share was held for.
+        began(AudioDirection.PHONE_TO_PC, e.peerName, e.peerId)
         redraw()
         if (ctx != null) notifySession(ctx, AudioDirection.PHONE_TO_PC, captureSource ?: AudioSource.PLAYBACK, e.peerName)
         if (captureSource == AudioSource.PLAYBACK) {
@@ -373,8 +383,9 @@ object AudioShare {
     }
 
     /** The link died: keep capturing (nothing is sent) and stay silent, for the PC's retry, until [AUDIO_GRACE_MS]. */
-    private fun hold(ctx: Context?, peer: String?) {
+    private fun hold(ctx: Context?, peer: String?, peerId: String?) {
         kept = format
+        heldForId = peerId.orEmpty()
         heldFor.value = peer ?: "the PC"
         out.set(null)
         // finished() let the locks go; the phone must stay reachable for the PC's retry.
@@ -448,7 +459,7 @@ object AudioShare {
         out.set(o)
         val app = ctx.applicationContext
         VolumeJobs.shared.submit { PhoneSpeaker.begin(app, AudioStreamer.FRAME_MS) }
-        began(AudioDirection.PHONE_TO_PC, a.peer)
+        began(AudioDirection.PHONE_TO_PC, a.peer, a.peerId)
         notifySession(ctx, AudioDirection.PHONE_TO_PC, a.source, a.peer)
         tone = Thread({
             val bytes = a.sampleRate * 2 * a.channels * AudioStreamer.FRAME_MS / 1000
@@ -550,7 +561,9 @@ object AudioShare {
             }
             is PbEvent.AudioStarted -> if (e.direction.toInt() == AudioDirection.PC_TO_PHONE.wire) startPlayback(e)
             is PbEvent.AudioAskEnded -> {
-                PbService.instance?.getSystemService(NotificationManager::class.java)?.cancel(AUDIO_ASK_ID)
+                // Exactly this question's notification (e7): another PC's question may still be waiting.
+                PbService.instance?.getSystemService(NotificationManager::class.java)
+                    ?.cancel(askNoteId(dev.phonebridge.app.devices.ConsentKind.Audio, e.id))
                 AudioConsentActivity.closeFor(e.id)
             }
             is PbEvent.AudioRefused -> {
@@ -571,7 +584,16 @@ object AudioShare {
             notice(ctx, "PC audio did not start", "This phone's audio is being shared with a PC. Stop that first, then start PC audio again.")
             return
         }
-        val p = AudioPlayer(e.sampleRate.toInt(), e.channels.toInt())
+        lateinit var p: AudioPlayer
+        p = AudioPlayer(e.sampleRate.toInt(), e.channels.toInt()) {
+            // The writer thread: never wait for this object's lock here (the end path joins that thread).
+            ends.execute {
+                synchronized(this) {
+                    // Only this player's share: a newer one must not be stopped by an old writer.
+                    if (player === p) stop(AudioDirection.PC_TO_PHONE)
+                }
+            }
+        }
         if (!p.start()) {
             sessions.end(AudioDirection.PC_TO_PHONE)
             notice(ctx, "PC audio did not start", "Relay could not open this phone's audio output. Close other apps that use it, then ask again from the PC.")
@@ -597,12 +619,13 @@ object AudioShare {
     private fun ended(d: AudioDirection, cause: EndCause) {
         val ctx = PbService.instance
         val peer = peerOf[d.ordinal]
+        val peerId = peerIdOf[d.ordinal]
         finished(d)
         when (d) {
             AudioDirection.PHONE_TO_PC -> {
                 val src = captureSource
                 if (keepsCapture(cause, streamer != null)) {
-                    hold(ctx, peer)
+                    hold(ctx, peer, peerId)
                     return
                 }
                 teardownCapture()
@@ -629,7 +652,7 @@ object AudioShare {
     }
 
     /** A session is up: Home shows it until [finished]. */
-    private fun began(d: AudioDirection, peer: String) {
+    private fun began(d: AudioDirection, peer: String, peerId: String = "") {
         val app = PbService.instance
         if (app != null) {
             val l = locks ?: AudioSessionLocks(app).also { locks = it }
@@ -641,6 +664,7 @@ object AudioShare {
         }
         startedAt[d.ordinal] = System.currentTimeMillis()
         peerOf[d.ordinal] = peer
+        peerIdOf[d.ordinal] = peerId
         if (d == AudioDirection.PHONE_TO_PC) sharingWith.value = peer else playingFrom.value = peer
     }
 
@@ -649,6 +673,7 @@ object AudioShare {
         val peer = peerOf[d.ordinal]
         val began = startedAt[d.ordinal]
         peerOf[d.ordinal] = null
+        peerIdOf[d.ordinal] = null
         startedAt[d.ordinal] = 0
         if (d == AudioDirection.PHONE_TO_PC) sharingWith.value = null else playingFrom.value = null
         // A capture kept for the PC's retry (PC audio ending meanwhile must not drop the locks it needs) holds the locks.
@@ -664,6 +689,7 @@ object AudioShare {
     private fun teardownCapture() {
         kept = null
         heldFor.value = null
+        heldForId = ""
         format = null
         main.removeCallbacks(graceEnd)
         lifecycle?.beginTeardown()

@@ -30,6 +30,29 @@ class ConsentTest {
         assertEquals(ConsentStep.Ask, consentStep(Allow.Ask, keyguardLocked = true))
     }
 
+    /** Ruling P5: Deny, Allow once (never stored) and, when the PC is known, Always allow. */
+    @Test
+    fun every_question_offers_deny_allow_once_and_always() {
+        assertEquals(listOf("Deny", "Allow once", "Always allow"), consentAnswers(alwaysOffered = true))
+        assertEquals("an unknown PC cannot be remembered", listOf("Deny", "Allow once"), consentAnswers(alwaysOffered = false))
+    }
+
+    /** G7: "Always" chosen in Relay's question is stored only after Android's capture prompt said yes. */
+    @Test
+    fun always_is_stored_only_after_androids_prompt_said_yes() {
+        assertEquals(true, alwaysStoredNow(chosenAlways = true, androidPromptOk = true))
+        assertEquals("a cancelled Android prompt stores nothing", false, alwaysStoredNow(chosenAlways = true, androidPromptOk = false))
+        assertEquals(false, alwaysStoredNow(chosenAlways = false, androidPromptOk = true))
+    }
+
+    /** Fix round 1, I2: a second control request never takes over the question the person is answering. */
+    @Test
+    fun a_second_request_never_replaces_the_one_shown() {
+        assertEquals(SecondAsk.Show, secondAsk(openId = null, incomingId = 7L))
+        assertEquals("the same request again", SecondAsk.Same, secondAsk(openId = 7L, incomingId = 7L))
+        assertEquals("another PC's request", SecondAsk.Busy, secondAsk(openId = 7L, incomingId = 8L))
+    }
+
     @Test
     fun clipboard_goes_only_to_pcs_with_sync_on() {
         val all = mapOf<String, Any?>("a/clipboard_sync" to true, "b/clipboard_sync" to false, "c/other" to true)
