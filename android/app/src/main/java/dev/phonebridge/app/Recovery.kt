@@ -44,10 +44,15 @@ class BootReceiver : BroadcastReceiver() {
 
 fun ensureRunning(ctx: Context, why: String) {
     // A fresh process (the job or boot woke it): the widget may still show the dead process's "Connected".
-    if (!Bridge.running.value) RelayWidget.update(ctx)
+    if (!Bridge.running.value) {
+        RelayWidget.update(ctx)
+        refreshTile(ctx)
+    }
     if (honourUserStop(ctx)) {
         // A forced stop can land mid-share, and no service will run to put the volume back.
         restoreVolumeOutsideService(ctx)
+        // Nor to take down the dead process's "Camera in use", "Sharing with" or "Waiting for" notice.
+        if (!Bridge.running.value) clearStaleSharing(ctx)
         return
     }
     val p = Prefs(ctx)
@@ -62,6 +67,8 @@ fun ensureRunning(ctx: Context, why: String) {
         Log.i(TAG, "RECOVERY refused ($why): $t")
         // A process killed mid-share (or mid-hold) left the phone muted; with no service coming, put the volume back now.
         restoreVolumeOutsideService(ctx)
+        // No service is coming to clear the dead process's share notices either.
+        if (!Bridge.running.value) clearStaleSharing(ctx)
         notifyStopped(ctx)
         // Killed without onDestroy (OEM task manager): the widget may still show the old state.
         RelayWidget.update(ctx)

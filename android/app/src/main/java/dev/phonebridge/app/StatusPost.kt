@@ -11,6 +11,19 @@ fun statusPostNeeded(lastText: String?, newText: String, dismissed: Boolean, for
     forced || (newText != lastText && (!dismissed || important))
 
 /**
+ * Whether the swipe still holds after a status update. A posted title puts the notification back on screen, so the
+ * swipe is over: without this, "X is controlling this phone" (posted after a swipe as [statusPostNeeded]'s important
+ * text) stayed after control ended, because the ordinary title was never posted again.
+ */
+fun statusSwipedAfter(posted: Boolean, swiped: Boolean): Boolean = swiped && !posted
+
+/**
+ * Every notice that claims a share is going on (screen, camera, phone audio, PC audio). None may outlive the service:
+ * a process that died or was refused a restart shares nothing. The audio end notice ("Audio stopped") is not one.
+ */
+val SHARE_NOTICE_IDS: List<Int> = listOf(SCREEN_SHARE_ID, CAMERA_SHARE_ID, AUDIO_SHARE_ID, AUDIO_PLAY_ID)
+
+/**
  * The link is held while the screen is on (ruling P1: no switch; it costs about 0.09% of one core per side, measured
  * 2026-12-01, and nothing with the screen off).
  */

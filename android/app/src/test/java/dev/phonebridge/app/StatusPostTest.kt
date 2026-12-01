@@ -23,6 +23,30 @@ class StatusPostTest {
         assertFalse(statusPostNeeded("DESK is controlling this phone", "DESK is controlling this phone", dismissed = true, forced = false, important = true))
     }
 
+    /** P8 item 1: after a swipe, the controller's title is posted; when control ends the ordinary title must follow. */
+    @Test fun a_post_after_a_swipe_ends_the_swipe() {
+        var last: String? = "Connected to DESK"
+        var swiped = true
+        val control = "DESK is controlling this phone"
+        val posted = statusPostNeeded(last, control, swiped, forced = false, important = true)
+        assertTrue(posted)
+        last = control
+        swiped = statusSwipedAfter(posted, swiped)
+        assertTrue(statusPostNeeded(last, "Connected to DESK", swiped, forced = false))
+        // Nothing posted: the swipe still holds.
+        assertTrue(statusSwipedAfter(posted = false, swiped = true))
+        assertFalse(statusSwipedAfter(posted = false, swiped = false))
+    }
+
+    /** P8 item 3: every share notice goes with the service; the end notice that says what happened stays. */
+    @Test fun every_share_notice_is_cleared() {
+        for (id in listOf(SCREEN_SHARE_ID, CAMERA_SHARE_ID, AUDIO_SHARE_ID, AUDIO_PLAY_ID)) {
+            assertTrue("share notice $id", id in SHARE_NOTICE_IDS)
+        }
+        assertFalse(AUDIO_NOTICE_ID in SHARE_NOTICE_IDS)
+        assertFalse(STOPPED_ID in SHARE_NOTICE_IDS)
+    }
+
     @Test fun the_link_is_held_only_while_someone_can_see_the_phone() {
         // Ruling P1: no switch; connected means the two can reach each other while someone can look.
         assertTrue(linkWanted(screenOn = true, nodeUp = true))

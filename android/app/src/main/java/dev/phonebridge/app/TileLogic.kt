@@ -18,6 +18,17 @@ fun tileClick(shownOn: Boolean, locked: Boolean): TileClick = when {
     else -> TileClick.StartViaActivity
 }
 
+/**
+ * When a tile showing "Starting…" must paint again by itself (ms from [nowMs], uptime clock), or null when it is not
+ * starting or the start already lapsed: a start that never comes up sends no event, and the tile must not keep
+ * saying "Starting…" while the shade stays open (P8 item 5).
+ */
+fun startingRepaintMs(startingSince: Long, nowMs: Long): Long? {
+    if (startingSince == 0L) return null
+    val left = startingSince + STARTING_SHOWN_MS - nowMs
+    return if (left > 0L) left + 100L else null
+}
+
 /** The tile's second line, from what is really running. */
 fun tileSubtitle(
     wished: Boolean, running: Boolean, starting: Boolean, linked: String?,

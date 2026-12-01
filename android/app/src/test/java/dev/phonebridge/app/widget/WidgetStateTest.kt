@@ -52,4 +52,14 @@ class WidgetStateTest {
         assertFalse(widgetHighlighted(running = true, defaultLink = null))
         assertFalse("Relay off", widgetHighlighted(running = false, defaultLink = LinkState.Connected))
     }
+
+    /**
+     * P8 item 2: "Connecting", "Not connected" and "Waiting" go stale as much as "Connected" when the process dies
+     * without onDestroy, so the alarm is armed whenever Relay runs; "Relay is off" is what a fresh process draws.
+     */
+    @Test
+    fun the_stale_alarm_runs_whenever_relay_runs() {
+        assertTrue(widgetStaleAlarm(running = true))
+        assertFalse(widgetStaleAlarm(running = false))
+    }
 }

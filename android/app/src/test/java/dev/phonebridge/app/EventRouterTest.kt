@@ -24,4 +24,16 @@ class EventRouterTest {
         events.tasks.single().run() // the save is still queued on its own thread
         assertEquals(listOf("control"), handled)
     }
+
+    /** P8 item 7: a stopped node's late Links event must not bring back its "Connected". */
+    @Test fun onlyTheCurrentNodesLinksCount() {
+        val gen = NodeGeneration()
+        val first = gen.begin()
+        org.junit.Assert.assertTrue("the new node's first event, before it is published", gen.isCurrent(first))
+        gen.end()
+        org.junit.Assert.assertFalse("stopped: its queued events are dropped", gen.isCurrent(first))
+        val second = gen.begin()
+        org.junit.Assert.assertTrue(gen.isCurrent(second))
+        org.junit.Assert.assertFalse("the old node, after a quick restart", gen.isCurrent(first))
+    }
 }

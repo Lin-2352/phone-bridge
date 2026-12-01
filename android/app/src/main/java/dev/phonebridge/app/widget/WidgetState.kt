@@ -20,6 +20,13 @@ fun inContact(peer: String?, waitingForResume: Boolean): String? = if (waitingFo
 fun widgetHighlighted(running: Boolean, defaultLink: LinkState?): Boolean = running && defaultLink == LinkState.Connected
 
 /**
+ * Whether the widget's staleness alarm is armed (P8 item 2). Anything drawn while Relay runs (Connected, Connecting,
+ * Not connected, Waiting) is wrong once the process dies without onDestroy; "Relay is off" is what a fresh process
+ * draws anyway, so only then is there nothing to correct.
+ */
+fun widgetStaleAlarm(running: Boolean): Boolean = running
+
+/**
  * Connected as Home means it (ui/home/HomeTab.kt `live`, worded "Connected" by `pcStatus`): only while
  * the PC really has a session open with this phone, or controls it, or sees its screen or camera.
  */

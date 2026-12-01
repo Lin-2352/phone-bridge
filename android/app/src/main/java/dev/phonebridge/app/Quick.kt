@@ -7,7 +7,6 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -67,9 +66,17 @@ fun setBridgeEnabled(ctx: Context, on: Boolean) {
     refreshTile(ctx)
 }
 
-fun refreshTile(ctx: Context) {
-    TileService.requestListeningState(ctx, ComponentName(ctx, BridgeTileService::class.java))
+/**
+ * Repaints the Relay tile now if the shade shows it (the system binds the tile only then). Android's
+ * `requestListeningState` would do nothing here: it works only for tiles declared ACTIVE_TILE, and an active tile is
+ * not bound when the shade opens, so after a kill without onDestroy it would say "On" until some later start. While
+ * the shade is closed nothing is drawn, and the next opening paints from the real state.
+ */
+fun refreshTile(@Suppress("UNUSED_PARAMETER") ctx: Context) {
+    tileMain.post { BridgeTileService.listening?.repaint() }
 }
+
+private val tileMain = android.os.Handler(android.os.Looper.getMainLooper())
 
 /** Clipboard text and whether its app marked it sensitive. Only works while we have focus. */
 fun readClipboard(ctx: Context): Pair<String, Boolean>? {
@@ -88,10 +95,25 @@ fun readClipboard(ctx: Context): Pair<String, Boolean>? {
 class BridgeTileService : TileService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
-    override fun onStartListening() = paint()
+    override fun onStartListening() {
+        listening = this
+        paint()
+    }
 
     override fun onStopListening() {
+        if (listening === this) listening = null
         main.removeCallbacksAndMessages(null)
+    }
+
+    override fun onDestroy() {
+        if (listening === this) listening = null
+        main.removeCallbacksAndMessages(null)
+        super.onDestroy()
+    }
+
+    /** [refreshTile]: the state changed while the shade shows the tile. Main thread. */
+    fun repaint() {
+        if (listening === this) paint()
     }
 
     /**
@@ -117,6 +139,8 @@ class BridgeTileService : TileService() {
             }
             updateTile()
         }
+        // A start that never comes up sends no event: paint again once "Starting…" lapses (cleared when the shade closes).
+        startingRepaintMs(Bridge.startingSince, android.os.SystemClock.uptimeMillis())?.let { main.postDelayed({ repaint() }, it) }
     }
 
     override fun onClick() {
@@ -144,6 +168,11 @@ class BridgeTileService : TileService() {
         paint()
         // While the panel keeps us bound, catch the service coming up or down.
         for (d in longArrayOf(500, 1500, 3000)) main.postDelayed({ paint() }, d)
+    }
+
+    companion object {
+        /** The tile while the shade shows it (between onStartListening and onStopListening), else null. Main thread. */
+        @Volatile var listening: BridgeTileService? = null
     }
 }
 
