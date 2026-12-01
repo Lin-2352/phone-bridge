@@ -77,6 +77,8 @@ pub enum Phase {
     /// Asked; the phone (or this PC's own user) has not answered.
     Asking,
     Running,
+    /// The link died; the PC asks the phone again shortly (only the retry loop leaves this, or Stop).
+    Retrying,
 }
 
 /// One phase per direction: at most one session each.
@@ -94,7 +96,34 @@ impl Tracker {
 
     /// Start asking. False when that direction is already asking or running.
     pub fn begin(&mut self, d: Dir) -> bool {
-        if self.0[d.index()] != Phase::Idle {
+        if self.0[d.index()] != Phase::Idle || self.busy_other(d).is_some() {
+            return false;
+        }
+        self.0[d.index()] = Phase::Asking;
+        true
+    }
+
+    /// The other direction, when it is asking, running or retrying (ruling R12: one audio share at a time).
+    pub fn busy_other(&self, d: Dir) -> Option<Dir> {
+        let other = match d {
+            Dir::PhoneToPc => Dir::PcToPhone,
+            Dir::PcToPhone => Dir::PhoneToPc,
+        };
+        (self.0[other.index()] != Phase::Idle).then_some(other)
+    }
+
+    /// Between retries after a dead link. False unless the direction is idle.
+    pub fn retrying(&mut self, d: Dir) -> bool {
+        if self.0[d.index()] != Phase::Idle || self.busy_other(d).is_some() {
+            return false;
+        }
+        self.0[d.index()] = Phase::Retrying;
+        true
+    }
+
+    /// The retry loop asks again. False unless the direction is waiting to retry (Stop ended it).
+    pub fn begin_retry(&mut self, d: Dir) -> bool {
+        if self.0[d.index()] != Phase::Retrying {
             return false;
         }
         self.0[d.index()] = Phase::Asking;
@@ -130,11 +159,20 @@ pub fn needs_pc_confirm(d: Dir, skip_pc_to_phone: bool) -> bool {
 pub fn confirm_text(phone: &str) -> (String, String, &'static str, &'static str) {
     (
         format!("Play this PC's audio on {phone}?"),
-        "Everything this PC plays through its speakers will play on the phone until you stop it. \
+        "Everything this PC plays will play on the phone, and this PC's own speakers go quiet until you stop it. \
          You can turn this question off in Relay settings."
             .into(),
         "Play",
         "Cancel",
+    )
+}
+
+/// Said when `wanted` cannot start because `running` is on (one audio share at a time).
+pub fn busy_text(wanted: Dir, running: Dir) -> String {
+    format!(
+        "{} is on. Stop it first to start {}",
+        running.title(),
+        wanted.title().to_lowercase().replacen("pc", "PC", 1)
     )
 }
 
@@ -203,6 +241,8 @@ pub enum End {
     PeerStopped,
     /// The link dropped, or the stream ended.
     LinkLost,
+    /// The control channel went silent past the watchdog: the link died. The only end the PC retries.
+    LinkDown,
     /// The PC's audio device failed or changed.
     DeviceFailed(String),
     /// The phone sent something the limits forbid.
@@ -219,8 +259,101 @@ pub fn ended_text(d: Dir, phone: &str, end: &End) -> Option<String> {
         End::LinkLost => Some(format!(
             "{t} stopped: lost the connection to {phone}. Start it again when it is back."
         )),
+        // Only the phone's audio is retried (`RetryPlan::after`); PC audio on the phone is not restarted by itself.
+        End::LinkDown if d == Dir::PhoneToPc => Some(format!(
+            "{t} stopped: lost the connection to {phone}. Trying again for 2 minutes."
+        )),
+        End::LinkDown => Some(format!(
+            "{t} stopped: lost the connection to {phone}. Start it again when it is back."
+        )),
         End::DeviceFailed(why) => Some(format!("{t} stopped: {why}")),
         End::Violation => Some(format!("{t} stopped: {phone} sent audio Relay can't use")),
+    }
+}
+
+/// How one attempt to share ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Attempt {
+    /// A session ran, and ended so.
+    Ended(End),
+    /// The phone said no (a retry with nothing kept, or its user declined).
+    Declined,
+    /// It never started: unreachable, busy, cancelled, or this PC's own question not confirmed.
+    NotStarted,
+}
+
+/// After a retry that did not resume the share: ask again only if the phone did not say no.
+pub fn keep_retrying(a: &Attempt) -> bool {
+    matches!(a, Attempt::NotStarted)
+}
+
+/// The retries after a dead link ran out.
+pub fn gave_up_text(d: Dir, phone: &str) -> String {
+    format!(
+        "{} could not reconnect to {phone}. Start it again when it is back.",
+        d.title()
+    )
+}
+
+/// After a share ends with [`End::LinkDown`] the PC asks the same phone again this often...
+pub const RETRY_EVERY_MS: u64 = 5_000;
+/// ...for this long. The phone keeps its capture for as long, so it resumes without asking.
+pub const RETRY_FOR_MS: u64 = 120_000;
+
+/// What to do after an attempt that did not resume the share (or before the first).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Retry {
+    /// Ask again after this many ms.
+    Wait(u64),
+    /// Two minutes are up.
+    GiveUp,
+}
+
+/// The retries of one share whose link died. Times are ms on one monotonic clock, passed in.
+#[derive(Debug, Clone, Copy)]
+pub struct RetryPlan {
+    lost_ms: u64,
+}
+
+impl RetryPlan {
+    /// A plan only for a share whose link died, never for one the user, the phone or a fault ended.
+    /// Only the phone's audio is asked for again: the phone keeps that capture for it. PC audio on the phone is not
+    /// restarted on its speaker minutes later.
+    pub fn after(d: Dir, end: &End, now_ms: u64) -> Option<Self> {
+        (d == Dir::PhoneToPc && *end == End::LinkDown).then_some(Self { lost_ms: now_ms })
+    }
+
+    pub fn next(&self, now_ms: u64) -> Retry {
+        if now_ms + RETRY_EVERY_MS <= self.lost_ms + RETRY_FOR_MS {
+            Retry::Wait(RETRY_EVERY_MS)
+        } else {
+            Retry::GiveUp
+        }
+    }
+}
+
+/// Cancels a direction's pending retries: anything the user does to that direction (start, stop, pause, quit,
+/// unpair) takes a new ticket, and a retry holding an older one gives up.
+pub struct RetryCancel([std::sync::atomic::AtomicU64; 2]);
+
+impl RetryCancel {
+    pub const fn new() -> Self {
+        Self([
+            std::sync::atomic::AtomicU64::new(0),
+            std::sync::atomic::AtomicU64::new(0),
+        ])
+    }
+
+    pub fn ticket(&self, d: Dir) -> u64 {
+        self.0[d.index()].load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    pub fn cancel(&self, d: Dir) {
+        self.0[d.index()].fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    pub fn valid(&self, d: Dir, ticket: u64) -> bool {
+        self.ticket(d) == ticket
     }
 }
 
@@ -332,6 +465,98 @@ pub fn duration_text(secs: u64) -> String {
     }
 }
 
+/// How many shares need the process out of EcoQoS right now (see [`EcoLift`]).
+#[derive(Default)]
+pub struct EcoLiftState(std::sync::atomic::AtomicUsize);
+
+impl EcoLiftState {
+    pub const fn new() -> Self {
+        Self(std::sync::atomic::AtomicUsize::new(0))
+    }
+}
+
+/// Keeps the tray out of EcoQoS (Windows "efficiency mode") while a share that needs even timing runs: the first
+/// guard lifts it, the last one to drop puts it back, on every way out (normal end, error, panic). `set_eco(on)`
+/// is the call that turns EcoQoS on or off.
+pub struct EcoLift<'a> {
+    state: &'a EcoLiftState,
+    set_eco: fn(bool),
+}
+
+impl<'a> EcoLift<'a> {
+    pub fn new(state: &'a EcoLiftState, set_eco: fn(bool)) -> Self {
+        if state.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0 {
+            set_eco(false);
+        }
+        Self { state, set_eco }
+    }
+}
+
+impl Drop for EcoLift<'_> {
+    fn drop(&mut self) {
+        if self
+            .state
+            .0
+            .fetch_sub(1, std::sync::atomic::Ordering::SeqCst)
+            == 1
+        {
+            (self.set_eco)(true);
+        }
+    }
+}
+
+#[cfg(test)]
+mod eco_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    /// Records what the guard asked Windows for: +1 per "lift" (EcoQoS off), -1 per "restore" (EcoQoS on).
+    static CALLS: AtomicI32 = AtomicI32::new(0);
+    fn record(eco_on: bool) {
+        CALLS.fetch_add(if eco_on { -1 } else { 1 }, Ordering::SeqCst);
+    }
+
+    /// PC audio to the phone: under EcoQoS the PC captured unevenly (median largest gap 48-51 ms per 10 s against
+    /// 33 ms without) and the phone ran dry 5 to 7 times in two minutes against once (2026-11-15). The lift must
+    /// last exactly as long as a share needs it and be restored on every way out, panics included.
+    #[test]
+    fn the_lift_lasts_while_any_share_needs_it_and_is_restored_on_every_exit() {
+        let state = EcoLiftState::default();
+        {
+            let _a = EcoLift::new(&state, record);
+            assert_eq!(CALLS.load(Ordering::SeqCst), 1, "lifted at the start");
+            {
+                let _b = EcoLift::new(&state, record);
+                assert_eq!(
+                    CALLS.load(Ordering::SeqCst),
+                    1,
+                    "a second share does not lift twice"
+                );
+            }
+            assert_eq!(
+                CALLS.load(Ordering::SeqCst),
+                1,
+                "still lifted: the first share runs"
+            );
+        }
+        assert_eq!(
+            CALLS.load(Ordering::SeqCst),
+            0,
+            "restored when the last share ends"
+        );
+        let r = std::panic::catch_unwind(|| {
+            let _c = EcoLift::new(&state, record);
+            panic!("a share that fails");
+        });
+        assert!(r.is_err());
+        assert_eq!(
+            CALLS.load(Ordering::SeqCst),
+            0,
+            "restored after a panic too"
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #[test]
@@ -368,19 +593,38 @@ mod tests {
         assert!(!needs_pc_confirm(Dir::PhoneToPc, true));
     }
 
+    /// Ruling R12 (2026-12-01): one audio share at a time. With both on, the PC's speakers are muted while phone
+    /// audio is said to play on them, the phone's silencer mutes Relay's own player for PC audio, and the PC's
+    /// capture sends the phone's own sound back to it.
     #[test]
-    fn one_session_per_direction_and_the_other_direction_is_free() {
+    fn one_audio_share_at_a_time_in_either_direction() {
         let mut t = Tracker::new();
         assert!(t.begin(Dir::PhoneToPc));
         assert!(!t.begin(Dir::PhoneToPc), "already asking");
-        assert!(t.begin(Dir::PcToPhone));
+        assert!(
+            !t.begin(Dir::PcToPhone),
+            "the other direction waits while one asks"
+        );
+        assert_eq!(t.busy_other(Dir::PcToPhone), Some(Dir::PhoneToPc));
         assert!(t.running(Dir::PhoneToPc));
-        assert!(!t.begin(Dir::PhoneToPc), "already running");
-        assert_eq!(t.phase(Dir::PhoneToPc), Phase::Running);
-        assert_eq!(t.phase(Dir::PcToPhone), Phase::Asking);
+        assert!(!t.begin(Dir::PcToPhone), "or runs");
+        assert_eq!(t.phase(Dir::PcToPhone), Phase::Idle);
         assert_eq!(t.end(Dir::PhoneToPc), Phase::Running);
-        assert_eq!(t.phase(Dir::PhoneToPc), Phase::Idle);
-        assert!(t.begin(Dir::PhoneToPc), "free again");
+        assert_eq!(t.busy_other(Dir::PcToPhone), None);
+        assert!(t.begin(Dir::PcToPhone), "free once the other ended");
+        assert!(
+            !t.retrying(Dir::PhoneToPc),
+            "a retry waits for the other direction too"
+        );
+    }
+
+    #[test]
+    fn the_refusal_says_which_share_to_stop() {
+        let text = busy_text(Dir::PcToPhone, Dir::PhoneToPc);
+        assert!(text.contains("Phone audio on this PC"), "{text}");
+        assert!(text.contains("Stop"), "{text}");
+        let text = busy_text(Dir::PhoneToPc, Dir::PcToPhone);
+        assert!(text.contains("PC audio on the phone"), "{text}");
     }
 
     #[test]
@@ -535,6 +779,10 @@ mod tests {
         let (title, body, yes, no) = confirm_text("Pixel");
         assert!(title.contains("Pixel"));
         assert!(body.contains("settings"));
+        assert!(
+            body.contains("speakers go quiet"),
+            "the question must say the PC goes quiet, as it now does"
+        );
         assert_ne!(yes, no);
     }
 
@@ -542,5 +790,121 @@ mod tests {
     fn wording_uses_the_user_facing_names() {
         assert_eq!(Dir::PhoneToPc.title(), "Phone audio on this PC");
         assert_eq!(Dir::PcToPhone.title(), "PC audio on the phone");
+    }
+}
+
+#[cfg(test)]
+mod retry_tests {
+    use super::*;
+
+    /// D5 (2026-11-15): the link died for 50 s and the share stayed off until the owner restarted it by hand.
+    #[test]
+    fn only_a_share_whose_link_died_is_retried() {
+        assert!(RetryPlan::after(Dir::PhoneToPc, &End::LinkDown, 0).is_some());
+        for end in [
+            End::LocalStop,
+            End::PeerStopped,
+            End::LinkLost,
+            End::DeviceFailed("no device".into()),
+            End::Violation,
+        ] {
+            assert!(
+                RetryPlan::after(Dir::PhoneToPc, &end, 0).is_none(),
+                "{end:?}"
+            );
+        }
+    }
+
+    /// Adversarial pass C2: PC audio restarted on the phone's speaker minutes later, unasked. Only the phone's audio,
+    /// whose capture the phone keeps for it, is ever asked for again.
+    #[test]
+    fn pc_audio_on_the_phone_is_never_retried() {
+        assert!(RetryPlan::after(Dir::PcToPhone, &End::LinkDown, 0).is_none());
+    }
+
+    #[test]
+    fn retries_come_every_5_s_for_2_minutes_then_stop() {
+        let plan = RetryPlan::after(Dir::PhoneToPc, &End::LinkDown, 1_000).unwrap();
+        assert_eq!(plan.next(1_000), Retry::Wait(RETRY_EVERY_MS));
+        assert_eq!(
+            plan.next(1_000 + RETRY_FOR_MS - RETRY_EVERY_MS),
+            Retry::Wait(RETRY_EVERY_MS),
+            "the last attempt lands exactly at 2 minutes"
+        );
+        assert_eq!(
+            plan.next(1_001 + RETRY_FOR_MS - RETRY_EVERY_MS),
+            Retry::GiveUp
+        );
+        assert_eq!((RETRY_EVERY_MS, RETRY_FOR_MS), (5_000, 120_000));
+    }
+
+    #[test]
+    fn anything_the_user_does_to_that_direction_cancels_its_retries() {
+        let c = RetryCancel::new();
+        let ticket = c.ticket(Dir::PhoneToPc);
+        assert!(c.valid(Dir::PhoneToPc, ticket));
+        c.cancel(Dir::PcToPhone);
+        assert!(
+            c.valid(Dir::PhoneToPc, ticket),
+            "the other direction is separate"
+        );
+        c.cancel(Dir::PhoneToPc);
+        assert!(!c.valid(Dir::PhoneToPc, ticket));
+        assert!(
+            c.valid(Dir::PhoneToPc, c.ticket(Dir::PhoneToPc)),
+            "a new ticket is valid"
+        );
+    }
+
+    #[test]
+    fn a_dead_link_says_it_is_trying_again_and_giving_up_says_start_it_again() {
+        let t = ended_text(Dir::PhoneToPc, "Pixel", &End::LinkDown).unwrap();
+        assert!(t.contains("Pixel") && t.contains("Trying again"), "{t}");
+        let g = gave_up_text(Dir::PhoneToPc, "Pixel");
+        assert!(g.contains("Pixel") && g.contains("Start it again"), "{g}");
+    }
+
+    /// Part 5 A4: PC audio on the phone is never retried (`pc_audio_on_the_phone_is_never_retried`), so its notice
+    /// must not promise a retry that never comes.
+    #[test]
+    fn pc_audio_lost_on_a_dead_link_does_not_promise_a_retry() {
+        let t = ended_text(Dir::PcToPhone, "Pixel", &End::LinkDown).unwrap();
+        assert!(!t.contains("Trying again"), "{t}");
+        assert!(t.contains("Pixel") && t.contains("Start it again"), "{t}");
+    }
+}
+
+#[cfg(test)]
+mod retry_phase_tests {
+    use super::*;
+
+    /// Between attempts the direction is Retrying: a user start is refused (the tile sends Stop instead), only the
+    /// retry loop moves on to asking, and the end of the share leaves it idle.
+    #[test]
+    fn retrying_takes_only_an_idle_direction_and_only_a_retry_may_ask_from_it() {
+        let mut t = Tracker::new();
+        let d = Dir::PhoneToPc;
+        assert!(t.retrying(d));
+        assert_eq!(t.phase(d), Phase::Retrying);
+        assert!(!t.begin(d), "a user start waits for Stop");
+        assert!(t.begin_retry(d));
+        assert_eq!(t.phase(d), Phase::Asking);
+        assert!(!t.retrying(d), "only from idle");
+        t.end(d);
+        assert!(!t.begin_retry(d), "nothing to retry");
+        assert!(t.retrying(d));
+        t.end(d);
+        assert_eq!(t.phase(d), Phase::Idle);
+    }
+
+    /// Fable review I3 / adversarial I2: the phone said no (it kept nothing, or its user pressed Stop): stop asking.
+    #[test]
+    fn a_declined_retry_ends_the_retries() {
+        assert!(!keep_retrying(&Attempt::Declined));
+        assert!(
+            keep_retrying(&Attempt::NotStarted),
+            "busy or unreachable: try again"
+        );
+        assert!(!keep_retrying(&Attempt::Ended(End::LocalStop)));
     }
 }

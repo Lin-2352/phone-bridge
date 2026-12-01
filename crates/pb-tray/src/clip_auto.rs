@@ -8,56 +8,14 @@ use std::time::{Duration, Instant};
 /// Away at least this long before coming back counts as "went to the phone": copying on the phone and walking back takes a few seconds, and a longer wait made the usual quick copy-and-paste miss.
 pub const AWAY: Duration = Duration::from_secs(4);
 
-/// Two automatic requests are never closer than this.
-pub const MIN_GAP: Duration = Duration::from_secs(8);
+/// Two automatic requests are never closer than this. Equal to [`AWAY`]: a second return to the PC always means
+/// a new away, and with no checks while the PC sits idle a longer gap would miss "back, copy on the phone, back".
+pub const MIN_GAP: Duration = Duration::from_secs(4);
 
-/// While the PC sits idle the phone is asked this often, as a safety net. The phone itself sends a copy a moment
-/// after the person's touches stop (see `TouchWatch.kt`), so this only catches copies made without a touch; asking
-/// more often makes the phone flicker while text is being selected.
-pub const POLL_EVERY: Duration = Duration::from_secs(30);
-
-/// Polling stops this long into an away: after that the phone is probably not being used either.
-pub const POLL_WINDOW: Duration = Duration::from_secs(90);
-
-/// Asks the phone every [`POLL_EVERY`] while the PC is idle, for [`POLL_WINDOW`] after the away began; stops for the
-/// rest of that away when the phone says it cannot read (locked or screen off).
-#[derive(Default)]
-pub struct Poller {
-    last: Option<Instant>,
-    stopped: bool,
-}
-
-impl Poller {
-    pub const fn new() -> Self {
-        Self {
-            last: None,
-            stopped: false,
-        }
-    }
-
-    /// One sample. True when the phone should be asked now.
-    pub fn tick(&mut self, idle: Duration, now: Instant) -> bool {
-        if idle < AWAY {
-            *self = Self::new();
-            return false;
-        }
-        if idle > POLL_WINDOW || self.stopped {
-            return false;
-        }
-        if self
-            .last
-            .is_some_and(|at| now.saturating_duration_since(at) < POLL_EVERY)
-        {
-            return false;
-        }
-        self.last = Some(now);
-        true
-    }
-
-    /// The phone could not read: no more asks until the person has been back at the PC.
-    pub fn stop(&mut self) {
-        self.stopped = true;
-    }
+/// Whether the idle-time timer needs to run: a return to the PC can only pull a clipboard while sharing is on and Relay
+/// is not paused (the core refuses every request when paused). Otherwise the 250 ms timer would wake the PC for nothing.
+pub fn away_timer_wanted(sharing: bool, paused: bool) -> bool {
+    sharing && !paused
 }
 
 /// A PC copy made after the request went out is newer than the clip that was asked for: the arriving clip must not
@@ -69,7 +27,7 @@ pub fn superseded(request_started: Option<Instant>, last_local_change: Option<In
     }
 }
 
-/// Watches the idle time, sampled about once a second.
+/// Watches the idle time, sampled four times a second.
 #[derive(Default)]
 pub struct Away {
     was_away: bool,
@@ -105,8 +63,22 @@ impl Away {
     }
 }
 
+/// One sample of the idle time: true when the phone should be asked now. Only a return to the PC asks.
+pub fn ask_now(away: &mut Away, idle: Duration, now: Instant) -> bool {
+    away.tick(idle, now)
+}
+
+/// Like [`ask_now`], but while the PC is locked input is someone typing the password: the PC still counts as away,
+/// so the ask waits for the first input after the unlock instead of being spent at the lock screen.
+pub fn ask_now_unless_locked(away: &mut Away, idle: Duration, now: Instant, locked: bool) -> bool {
+    if locked {
+        ask_now(away, AWAY.max(idle), now);
+        return false;
+    }
+    ask_now(away, idle, now)
+}
+
 static AWAY_STATE: Mutex<Away> = Mutex::new(Away::new());
-static POLLER: Mutex<Poller> = Mutex::new(Poller::new());
 static LOCAL_CHANGE: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// Something other than Relay changed this PC's clipboard just now.
@@ -114,25 +86,17 @@ pub fn note_local_copy() {
     *LOCAL_CHANGE.lock().unwrap_or_else(|p| p.into_inner()) = Some(Instant::now());
 }
 
-/// One sample of the idle time. `Some(age)` when the phone should be asked now: `age` is what goes in the
-/// request as `pc_changed_ago_ms`.
-pub fn poll(idle: Duration) -> Option<u64> {
+/// One sample of the idle time. `Some(age)` when the phone should be asked now (the person just came back to
+/// this PC, and it is unlocked): `age` is what goes in the request as `pc_changed_ago_ms`.
+pub fn poll(idle: Duration, locked: bool) -> Option<u64> {
     let now = Instant::now();
-    let came_back = AWAY_STATE
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .tick(idle, now);
-    let poll = POLLER
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .tick(idle, now);
-    let ask = came_back || poll;
+    let ask = ask_now_unless_locked(
+        &mut AWAY_STATE.lock().unwrap_or_else(|p| p.into_inner()),
+        idle,
+        now,
+        locked,
+    );
     ask.then(|| changed_ago_ms(*LOCAL_CHANGE.lock().unwrap_or_else(|p| p.into_inner()), now))
-}
-
-/// The phone could not read (locked, screen off): stop polling until the person has been back at the PC.
-pub fn stop_polling() {
-    POLLER.lock().unwrap_or_else(|p| p.into_inner()).stop();
 }
 
 /// When the PC's own clipboard last changed (None: not since Relay started).
@@ -240,35 +204,66 @@ mod tests {
         );
     }
 
+    /// While the PC sits idle its owner is most likely on the phone: a request then makes the phone take focus for
+    /// a moment, which can interrupt text selection (measured 2026-11-15). The PC asks only when someone is back.
     #[test]
-    fn polling_starts_after_the_away_and_asks_every_few_seconds() {
+    fn nothing_is_asked_while_the_pc_stays_idle() {
         let t0 = Instant::now();
-        let mut p = Poller::default();
-        assert!(!p.tick(AWAY - secs(1), t0), "still at the PC");
-        assert!(p.tick(AWAY, t0), "away: ask now");
-        assert!(!p.tick(AWAY + secs(1), t0 + secs(1)));
-        assert!(p.tick(AWAY + POLL_EVERY, t0 + POLL_EVERY));
+        let mut a = Away::default();
+        for step in 0..480u64 {
+            let idle = Duration::from_millis(step * 250);
+            assert!(
+                !ask_now(&mut a, idle, t0 + idle),
+                "asked while idle for {idle:?}"
+            );
+        }
     }
 
+    /// Coming back to a locked PC: typing the password is input, but nobody can paste yet. The ask must wait for the
+    /// first input after the unlock, or the copy made on the phone never arrives (no checks while idle any more).
     #[test]
-    fn polling_stops_after_the_window_and_when_the_phone_cannot_read() {
+    fn a_return_to_a_locked_pc_asks_after_the_unlock() {
         let t0 = Instant::now();
-        let mut p = Poller::default();
+        let mut a = Away::default();
+        assert!(!ask_now_unless_locked(&mut a, AWAY, t0, false));
+        let typing = t0 + secs(5);
         assert!(
-            !p.tick(POLL_WINDOW + secs(1), t0),
-            "away too long: the phone is not being used"
+            !ask_now_unless_locked(&mut a, secs(0), typing, true),
+            "locked: no ask"
         );
-        let mut q = Poller::default();
-        assert!(q.tick(AWAY, t0));
-        q.stop();
         assert!(
-            !q.tick(AWAY + POLL_EVERY, t0 + POLL_EVERY),
-            "phone locked: stay quiet"
+            ask_now_unless_locked(&mut a, secs(0), typing + secs(2), false),
+            "the first input after the unlock asks"
         );
-        assert!(!q.tick(secs(1), t0 + secs(5)), "back at the PC");
+    }
+
+    /// Back, a quick copy on the phone, back again: with no checks while idle, the second return must ask too.
+    #[test]
+    fn two_returns_four_seconds_apart_both_ask() {
+        let t0 = Instant::now();
+        let mut a = Away::default();
+        assert!(!ask_now(&mut a, AWAY, t0));
+        assert!(ask_now(&mut a, secs(0), t0 + Duration::from_millis(250)));
+        assert!(!ask_now(&mut a, AWAY, t0 + AWAY));
         assert!(
-            q.tick(AWAY, t0 + secs(20)),
-            "a new away starts polling again"
+            ask_now(&mut a, secs(0), t0 + AWAY + Duration::from_millis(250)),
+            "the second return was swallowed by the gap"
         );
+    }
+
+    /// Part 5 D1: the 250 ms idle-time timer ran from start-up whatever the settings (about 345,600 wakeups a day, even
+    /// paused, unpaired or with sharing off). It runs only when a return to the PC can do something.
+    #[test]
+    fn the_away_timer_runs_only_while_clipboard_sharing_can_pull() {
+        assert!(away_timer_wanted(true, false));
+        assert!(
+            !away_timer_wanted(false, false),
+            "sharing off: nothing to pull"
+        );
+        assert!(
+            !away_timer_wanted(true, true),
+            "paused: the core refuses every request"
+        );
+        assert!(!away_timer_wanted(false, true));
     }
 }

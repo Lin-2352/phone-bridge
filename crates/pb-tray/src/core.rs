@@ -185,6 +185,54 @@ pub struct Contact {
 
 static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 
+/// What the transport knows about each paired phone (pb-transport `presence`), kept by `watch_links`.
+static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
+mod retry_slot_tests {
+    use super::*;
+
+    /// Audit c1: a reconnect task is kept so Stop, Pause or a new request can end it; a newer one replaces the old.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kept_retry_is_cancelled_and_a_newer_one_replaces_it() {
+        static SLOT: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+        let a = tokio::spawn(std::future::pending::<()>());
+        keep_retry(&SLOT, a.abort_handle());
+        let b = tokio::spawn(std::future::pending::<()>());
+        keep_retry(&SLOT, b.abort_handle());
+        assert!(
+            a.await.unwrap_err().is_cancelled(),
+            "the older retry is ended"
+        );
+        cancel_retry(&SLOT);
+        assert!(b.await.unwrap_err().is_cancelled());
+        assert!(SLOT.lock().unwrap().is_none());
+    }
+}
+
+pub fn link_of(id: &PeerId) -> Option<pb_transport::presence::LinkInfo> {
+    LINKS
+        .lock()
+        .ok()
+        .and_then(|g| g.iter().find(|l| l.peer == *id).copied())
+}
+
+/// Keeps [`LINKS`] current; the views that show it repaint on their own timer while open.
+fn watch_links(node: &Node) {
+    let node = node.clone();
+    let mut changes = node.subscribe_links();
+    tokio::spawn(async move {
+        loop {
+            if let Ok(mut g) = LINKS.lock() {
+                *g = node.link_states();
+            }
+            if changes.changed().await.is_err() {
+                break;
+            }
+        }
+    });
+}
+
 pub fn contact(id: &PeerId) -> Contact {
     CONTACT
         .lock()
@@ -257,6 +305,22 @@ static CONTROL_REQUEST: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(Non
 static CAMERA_REQUEST: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
 /// The task that is waiting for the phone to accept a screen request.
 static SCREEN_REQUEST: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+/// The reconnect after a dropped screen or camera session (audit c1: kept so Stop, Pause and a new request end it,
+/// instead of it closing or replacing a window the person opened since).
+static SCREEN_RETRY: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+static CAMERA_RETRY: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+
+fn keep_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>, h: tokio::task::AbortHandle) {
+    if let Some(old) = slot.lock().unwrap_or_else(|p| p.into_inner()).replace(h) {
+        old.abort();
+    }
+}
+
+fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) {
+    if let Some(h) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        h.abort();
+    }
+}
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
 /// The phone -> PC control session running now, so turning the setting off ends it.
@@ -322,6 +386,8 @@ pub fn pause_now() {
     crate::transfers::cancel_all(crate::transfers::CancelBy::Pause);
     crate::pause::close_all();
     stop_phone_control();
+    cancel_retry(&SCREEN_RETRY);
+    cancel_retry(&CAMERA_RETRY);
     for slot in [&CONTROL_REQUEST, &CAMERA_REQUEST, &SCREEN_REQUEST] {
         if let Some(h) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
             h.abort();
@@ -341,6 +407,9 @@ pub fn stop_phone_control() {
 }
 
 pub enum Cmd {
+    /// `Some(reason)`: refuse new sessions and close open ones as "going away" (paused, or the PC is going to
+    /// sleep); `None`: back, and a discovery probe so the phones' links come back at once.
+    Away(Option<&'static [u8]>),
     Pair,
     /// Try each paired device once, to learn which ones answer as someone else now.
     CheckPeers,
@@ -558,6 +627,7 @@ pub enum UiEvent {
     /// The phone-screen window's Pin changed (to remember it).
     ScreenPinned(bool),
     ScreenDim(bool),
+    ScreenTouch(bool),
     /// Files dropped on the phone-screen window.
     ScreenFiles(Vec<PathBuf>),
     /// An action on a toast did not work on the phone.
@@ -627,6 +697,17 @@ pub fn perms_of(_settings: &SharedSettings, id: &str) -> crate::devices::DeviceP
         .unwrap_or_default()
 }
 
+/// What the PC tells its user right after a pairing. A phone paired now starts with the clipboard closed (see
+/// THREAT_MODEL "Fresh devices start closed"); the only control that opens it is the Share clipboard switch, which
+/// grants every paired phone when it is turned on.
+pub fn paired_notice(name: &str, share_clipboard_on: bool) -> String {
+    if share_clipboard_on {
+        format!("Paired with {name}. Share clipboard is on, but not yet for this phone: turn Share clipboard off and on again to include it, and allow it for this PC on the phone")
+    } else {
+        format!("Paired with {name}. Share clipboard is off: turn it on to include this phone, and allow it for this PC on the phone")
+    }
+}
+
 /// Re-read authority at admission and delivery; queued data never preserves a revoked grant.
 pub fn clipboard_allowed(settings: &SharedSettings, id: &str, explicit: bool, image: bool) -> bool {
     let Ok((sharing, paused, images)) = settings
@@ -654,12 +735,7 @@ pub fn sync_mirror(settings: &SharedSettings) {
     let (control, auto) = DEVICES
         .get()
         .and_then(|(d, _)| d.lock().ok())
-        .map(|d| {
-            (
-                d.any(|p| p.control == crate::devices::Allow::Always),
-                d.any(|p| p.auto_accept),
-            )
-        })
+        .map(|d| d.mirror_flags())
         .unwrap_or((false, false));
     if let Ok(mut s) = settings.lock() {
         s.allow_control = control;
@@ -848,7 +924,11 @@ pub async fn run(
     let images = Arc::new(ToastImages::new(opts.dir.join("toast-images")));
     // What this PC remembers per paired device (their Relay version, for now).
     let devices_path = opts.dir.join("devices.txt");
-    let devices = Arc::new(Mutex::new(crate::devices::DeviceStore::load(&devices_path)));
+    let loaded = crate::devices::DeviceStore::load(&devices_path);
+    if loaded.save_blocked() {
+        log.line("DEVICES could not be read: every phone is treated as closed this run, devices.txt left unchanged");
+    }
+    let devices = Arc::new(Mutex::new(loaded));
     let _ = DEVICES.set((devices.clone(), devices_path.clone()));
     let identity = pb_identity::vault::open_identity(&opts.dir, &pb_platform_win_wrapper())?;
     let store: SharedStore = Arc::new(Mutex::new(FilePeerStore::open(opts.dir.join("peers.txt"))?));
@@ -866,11 +946,17 @@ pub async fn run(
     .await?;
     // Which peers speak keyed discovery lives next to the peer list (never inside it).
     node.set_discovery2_path(opts.dir.join("discovery2.txt"));
-    // Peers may have moved to a new network since we last saw them.
+    // Peers may have moved to a new network since we last saw them. The probe is also what tells a phone whose
+    // link waits for this PC that it is back.
     tokio::spawn({
         let node = node.clone();
         async move { node.rediscover().await }
     });
+    watch_links(&node);
+    // Started paused: peers read this PC as away until it is resumed.
+    if settings.lock().map(|s| s.paused).unwrap_or(false) {
+        node.set_away(Some(b"paused"));
+    }
     log.line(&format!(
         "READY id={} port={} discovery={}",
         node.peer_id(),
@@ -1017,16 +1103,19 @@ pub async fn run(
                 }
                 Some(Cmd::Decide { id, accept }) => {
                     if let Some(p) = pending.remove(&id) {
-                        let (node, peers, log, ui) = (node.clone(), peers.clone(), log.clone(), ui.clone());
+                        let (node, peers, log, ui, settings) = (node.clone(), peers.clone(), log.clone(), ui.clone(), settings.clone());
                         tokio::spawn(async move {
                             match p.decide(accept).await {
                                 Ok(peer) => {
                                     log.line(&format!("PAIRED {} \"{}\"", peer.id, peer.name));
                                     // A phone paired now starts from fresh defaults, never from the old global switches.
                                     update_devices(|d| d.mark_new(&peer.id.to_string()));
+                                    // The all-phones switches show the phones paired now.
+                                    sync_mirror(&settings);
                                     on_paired(&node);
                                     refresh(&node, &peers);
-                                    ui(UiEvent::Info(format!("Paired with {}. Share clipboard starts off for this phone; enable it in Devices on this PC and for this PC on the phone", peer.name)));
+                                    let sharing = settings.lock().map(|s| s.universal_clipboard).unwrap_or(false);
+                                    ui(UiEvent::Info(paired_notice(&peer.name, sharing)));
                                 }
                                 Err(e) => {
                                     log.line(&format!("PAIRING not completed: {e}"));
@@ -1034,6 +1123,13 @@ pub async fn run(
                                 }
                             }
                         });
+                    }
+                }
+                Some(Cmd::Away(reason)) => {
+                    node.set_away(reason);
+                    if reason.is_none() {
+                        let node = node.clone();
+                        tokio::spawn(async move { node.rediscover().await });
                     }
                 }
                 Some(Cmd::CheckPeers) => {
@@ -1066,6 +1162,8 @@ pub async fn run(
                                     let _ = d.save(&devices_path);
                                 }
                             }
+                            // The all-phones switches stop counting the phone that is gone.
+                            sync_mirror(&settings);
                             refresh(&node, &peers);
                             // If it was the default device, the next one by name takes over (or none).
                             let rest: Vec<(String, String)> = peers
@@ -1274,17 +1372,20 @@ pub async fn run(
                     let (node, log, ui, settings): (_, _, Arc<dyn Fn(UiEvent) + Send + Sync>, _) = (node.clone(), log.clone(), ui.clone(), settings.clone());
                     tokio::spawn(async move {
                         let sent = async {
-                            let s = dial(&node, &id, node.connect(&id)).await?;
+                            let mut s = dial(&node, &id, node.connect(&id)).await?;
                             if !clipboard_allowed(&settings, &id.to_string(), true, false) {
                                 return Err(pb_transport::Error::Declined);
                             }
                             s.send(ControlMsg::ClipboardPull(pb_protocol::control::ClipboardPull { want_image, auto, pc_changed_ago_ms })).await?;
+                            // A phone that cannot answer on a connection of its own refuses on this one.
+                            let reply = crate::clip_pull::reply_on_request(&mut s, crate::clip_pull::REPLY_WAIT).await;
                             s.finish().await;
-                            Ok::<_, pb_transport::Error>(())
+                            Ok::<_, pb_transport::Error>(reply)
                         }
                         .await;
                         match sent {
-                            Ok(()) => {
+                            Ok(Some(r)) => pull_result(&id.to_string(), &name, r, &log, &*ui),
+                            Ok(None) => {
                                 tokio::time::sleep(crate::clip_pull::PULL_WAIT).await;
                                 let timed_out = PULL.lock().unwrap_or_else(|p| p.into_inner()).timed_out_auto(std::time::Instant::now());
                                 if let Some(was_auto) = timed_out {
@@ -1423,6 +1524,10 @@ pub async fn run(
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
                     };
+                    // A new request from the person replaces a reconnect still pending for a window they closed.
+                    if !crate::screen_window::is_open() {
+                        cancel_retry(&SCREEN_RETRY);
+                    }
                     let mut request = SCREEN_REQUEST.lock().unwrap_or_else(|p| p.into_inner());
                     // One request at a time: a second click must not ask the phone twice.
                     if crate::screen_window::is_open()
@@ -1438,6 +1543,7 @@ pub async fn run(
                     );
                 }
                 Some(Cmd::CancelScreen) => {
+                    cancel_retry(&SCREEN_RETRY);
                     if cancel_request(&SCREEN_REQUEST) {
                         log.line("SCREEN request cancelled by the user");
                         ui(UiEvent::Info("You cancelled the screen request".into()));
@@ -1458,6 +1564,7 @@ pub async fn run(
                     *request = Some(tokio::spawn(show_camera(node, id, name, log, ui, false)).abort_handle());
                 }
                 Some(Cmd::StopCamera) => {
+                    cancel_retry(&CAMERA_RETRY);
                     // Stop also cancels a request the phone has not answered yet.
                     if let Some(h) = CAMERA_REQUEST.lock().unwrap_or_else(|p| p.into_inner()).take() {
                         if !h.is_finished() {
@@ -1480,7 +1587,10 @@ pub async fn run(
                         continue;
                     };
                     let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = ui.clone();
-                    if !crate::audio::start(node.clone(), id, name, d, log.clone(), ui, settings.clone()) {
+                    if let Some(other) = crate::audio::busy_other(d) {
+                        log.line("AUDIO start refused: the other direction is on (one share at a time)");
+                        ui(UiEvent::Info(crate::audio_state::busy_text(d, other)));
+                    } else if !crate::audio::start(node.clone(), id, name, d, log.clone(), ui, settings.clone()) {
                         log.line("AUDIO start ignored: already asking or running");
                     }
                 }
@@ -1687,7 +1797,7 @@ fn start_rotation(
         for round in 0..ROUNDS {
             match node.open_pairing_for(node.addrs(), CODE_TTL) {
                 Ok(code) => {
-                    log.line(&format!("CODE round={} {code}", round + 1));
+                    log.line(&code_log_line(round + 1, &code.to_string()));
                     ui(UiEvent::Code {
                         code: code.to_string(),
                         refresh_in: ROTATE,
@@ -2121,6 +2231,46 @@ async fn pump(
     .await;
 }
 
+/// The log line for a new pairing code. The code holds a one-time secret, so only the round is written; a
+/// `test-hooks` build (never shipped: CI checks release exes for test-hook strings) keeps the code for the
+/// local harness that pairs its CLI from the log.
+fn code_log_line(round: u32, code: &str) -> String {
+    if cfg!(feature = "test-hooks") {
+        format!("CODE round={round} {code}")
+    } else {
+        format!("CODE round={round}")
+    }
+}
+
+/// The phone's answer to a clipboard request that sent nothing, from a connection of its own or on the PC's
+/// request connection (a refusal there). Only the phone that was asked completes the request, once.
+fn pull_result(
+    peer_id: &str,
+    peer_name: &str,
+    r: pb_protocol::control::ClipboardPullResult,
+    log: &Log,
+    ui: &(impl Fn(UiEvent) + ?Sized),
+) {
+    let Some(was_auto) = PULL
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .answered_from_auto(peer_id)
+    else {
+        log.line("PULL ignored an unsolicited clipboard result");
+        return;
+    };
+    log.line(&format!("PULL answer from \"{peer_name}\": {}", r.reason));
+    // A request the PC made by itself ends quietly: there was nothing new, or the phone could not read.
+    if !was_auto || (!r.ok && crate::clip_pull::refusal_is_about_the_clip(&r.reason)) {
+        let reason = if r.reason.is_empty() {
+            "The phone sent nothing".to_owned()
+        } else {
+            r.reason
+        };
+        ui(UiEvent::Pill(reason, 6));
+    }
+}
+
 async fn pump_session(
     mut s: Session,
     log: Log,
@@ -2210,31 +2360,7 @@ async fn pump_session(
                 });
             }
             Ok(Some(ControlMsg::ClipboardPullResult(r))) => {
-                // Only the phone we asked may complete this request.
-                let Some(was_auto) = PULL
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .answered_from_auto(&s.peer.to_string())
-                else {
-                    log.line("PULL ignored an unsolicited clipboard result");
-                    continue;
-                };
-                log.line(&format!(
-                    "PULL answer from \"{}\": {}",
-                    s.peer_name, r.reason
-                ));
-                // A request the PC made by itself ends quietly: there was nothing new, or the phone could not read.
-                if was_auto && !r.ok {
-                    crate::clip_auto::stop_polling();
-                }
-                if !was_auto || (!r.ok && crate::clip_pull::refusal_is_about_the_clip(&r.reason)) {
-                    let reason = if r.reason.is_empty() {
-                        "The phone sent nothing".to_owned()
-                    } else {
-                        r.reason
-                    };
-                    ui(UiEvent::Pill(reason, 6));
-                }
+                pull_result(&s.peer.to_string(), &s.peer_name, r, &log, &*ui);
             }
             Ok(Some(ControlMsg::ClipboardUpdate(u))) => {
                 // A clip the PC asked for is wanted even with Universal Clipboard off.
@@ -2648,9 +2774,16 @@ fn show_screen(
     again: bool,
 ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
-        let (pinned, dim, sharp) = settings
+        let (pinned, dim, touch_on, sharp) = settings
             .lock()
-            .map(|s| (s.screen_pinned, s.screen_dim, s.screen_sharp))
+            .map(|s| {
+                (
+                    s.screen_pinned,
+                    s.screen_dim,
+                    s.screen_touch,
+                    s.screen_sharp,
+                )
+            })
             .unwrap_or_default();
         let codecs = crate::screen_decode::supported_codecs();
         let start = pb_protocol::control::ScreenStart {
@@ -2714,7 +2847,7 @@ fn show_screen(
                             log.line(&format!("SCREEN ended: {why}"));
                             if crate::screen_end::retries(&why) {
                                 // Maybe only the link: try again for 30 s.
-                                rt.spawn(show_screen(
+                                let h = rt.spawn(show_screen(
                                     node.clone(),
                                     id,
                                     name.clone(),
@@ -2723,11 +2856,20 @@ fn show_screen(
                                     settings.clone(),
                                     true,
                                 ));
+                                keep_retry(&SCREEN_RETRY, h.abort_handle());
                             } else {
+                                // Over for good (the phone locked, the user stopped it there): the window goes, so
+                                // nothing reads "Reconnecting" for a share that will not come back (audit c4).
+                                crate::screen_window::close();
                                 ui(UiEvent::Info(why));
                             }
                         }
                     };
+                    // Read now, not at the start: Touch or Pin changed while "Reconnecting…" wins (review I1).
+                    let (pinned, touch_on) = settings
+                        .lock()
+                        .map(|s| (s.screen_pinned, s.screen_touch))
+                        .unwrap_or((pinned, touch_on));
                     let opts = crate::screen_window::WindowOpts {
                         log: Box::new({
                             let log = log.clone();
@@ -2736,6 +2878,7 @@ fn show_screen(
                         name: name.clone(),
                         pinned,
                         dim,
+                        touch: touch_on,
                         codecs: codecs.clone(),
                         on_pin: Box::new({
                             let ui = ui.clone();
@@ -2744,6 +2887,10 @@ fn show_screen(
                         on_dim: Box::new({
                             let ui = ui.clone();
                             move |d| ui(UiEvent::ScreenDim(d))
+                        }),
+                        on_touch: Box::new({
+                            let ui = ui.clone();
+                            move |t| ui(UiEvent::ScreenTouch(t))
                         }),
                         on_files: Box::new({
                             let ui = ui.clone();
@@ -2942,7 +3089,7 @@ fn show_camera(
                             log.line(&format!("CAMERA ended: {why}"));
                             if why.starts_with("Phone camera stopped") {
                                 // Maybe only the link: try again for 30 s.
-                                rt.spawn(show_camera(
+                                let h = rt.spawn(show_camera(
                                     node.clone(),
                                     id,
                                     name.clone(),
@@ -2950,6 +3097,7 @@ fn show_camera(
                                     ui.clone(),
                                     true,
                                 ));
+                                keep_retry(&CAMERA_RETRY, h.abort_handle());
                             } else {
                                 crate::camera::stop();
                                 ui(UiEvent::Info(why));
@@ -3010,6 +3158,42 @@ fn pb_platform_win_wrapper() -> pb_platform_win::Dpapi {
 
 #[cfg(test)]
 mod tests {
+    /// Part 5 C2: the notice after pairing promised "Devices on this PC", which has no clipboard control; the only way
+    /// to include a phone paired later is the Share clipboard switch itself (it grants every paired phone).
+    #[test]
+    fn the_pairing_notice_names_a_control_that_exists() {
+        let on = super::paired_notice("Pixel", true);
+        assert!(on.starts_with("Paired with Pixel."), "{on}");
+        assert!(on.contains("off and on again"), "{on}");
+        assert!(!on.contains("Devices"), "{on}");
+        let off = super::paired_notice("Pixel", false);
+        assert!(
+            off.contains("Share clipboard") && !off.contains("Devices"),
+            "{off}"
+        );
+    }
+
+    /// The pairing code holds a one-time secret: whoever reads the log within its 30 s could pair. The log keeps
+    /// the round (the app log maps it), never the code.
+    #[test]
+    #[cfg(not(feature = "test-hooks"))]
+    fn the_pairing_code_line_names_the_round_only() {
+        let code = "pb1:aaaa:SECRETTOKEN:10.0.0.2:47200";
+        let line = super::code_log_line(2, code);
+        assert_eq!(line, "CODE round=2");
+        assert!(
+            !line.contains("pb1:") && !line.contains("SECRETTOKEN"),
+            "{line}"
+        );
+    }
+
+    /// Test builds keep the code: the local test harness pairs its CLI from it.
+    #[test]
+    #[cfg(feature = "test-hooks")]
+    fn a_test_build_keeps_the_pairing_code_for_the_harness() {
+        assert_eq!(super::code_log_line(2, "pb1:x"), "CODE round=2 pb1:x");
+    }
+
     #[test]
     fn a_send_to_choice_is_only_taken_by_its_own_command_and_expires() {
         clear_next_target();

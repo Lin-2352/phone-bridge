@@ -46,7 +46,9 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::StartAudio(_)
         | Cmd::SendText { .. }
         | Cmd::NotifyAction { .. } => true,
-        Cmd::CancelPair
+        // Pausing and resuming tell the transport: never refused for being paused.
+        Cmd::Away(_)
+        | Cmd::CancelPair
         | Cmd::QueuePause
         | Cmd::QueueRemove { .. }
         | Cmd::QueueHold { .. }
@@ -149,8 +151,9 @@ pub fn close_all() {
         .iter()
         .map(|(_, c)| c.clone())
         .collect();
+    // As "going away": the phones read this PC as away (and their links wait), not as an ordinary end.
     for c in all {
-        c.close(b"paused");
+        c.close_going_away(b"paused");
     }
 }
 

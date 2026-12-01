@@ -17,6 +17,9 @@ pub const MAX_NICKNAME: usize = 64;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DeviceStore {
     devices: BTreeMap<String, BTreeMap<String, String>>,
+    /// devices.txt exists but could not be read: this run treats every phone as closed (Ask, off), migrates nothing
+    /// and never writes over the file. Not saved.
+    save_blocked: bool,
 }
 
 fn valid_id(id: &str) -> bool {
@@ -239,6 +242,15 @@ impl DeviceStore {
         self.devices.keys().any(|id| f(&self.perms(id)))
     }
 
+    /// What the all-phones switches show: (some phone may control this PC without asking, some phone's files are
+    /// accepted automatically).
+    pub fn mirror_flags(&self) -> (bool, bool) {
+        (
+            self.any(|p| p.control == Allow::Always),
+            self.any(|p| p.auto_accept),
+        )
+    }
+
     /// This phone's permissions (all off or Ask when nothing is stored).
     pub fn perms(&self, id: &str) -> DevicePerms {
         DevicePerms {
@@ -266,6 +278,9 @@ impl DeviceStore {
     /// finds no `migrated` mark only if it was never saved with one, so new phones are marked with fresh defaults by
     /// [`Self::mark_new`] and never inherit a global. True when anything changed.
     pub fn migrate(&mut self, paired: &[String], g: &Globals) -> bool {
+        if self.save_blocked {
+            return false;
+        }
         let mut changed = false;
         for id in paired {
             if self.get(id, "migrated") == Some("1") {
@@ -292,6 +307,9 @@ impl DeviceStore {
     /// stale-closed on a phone whose person has Share clipboard on. Once per phone (`perm_clipboard_v=2`) the grant
     /// follows the global switch; from then on it is enforced and a later choice is the person's own.
     pub fn migrate_clipboard_grant(&mut self, paired: &[String], global_on: bool) -> bool {
+        if self.save_blocked {
+            return false;
+        }
         let mut changed = false;
         for id in paired {
             if self.get(id, "perm_clipboard_v") == Some("2") {
@@ -344,14 +362,30 @@ impl DeviceStore {
         self.devices.remove(id).is_some()
     }
 
+    /// A missing file is an empty store (no phone yet); one that exists but cannot be read blocks saving.
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path)
-            .map(|t| Self::parse(&t))
-            .unwrap_or_default()
+        match std::fs::read_to_string(path) {
+            Ok(t) => Self::parse(&t),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(_) => Self {
+                save_blocked: true,
+                ..Self::default()
+            },
+        }
+    }
+
+    /// Whether devices.txt could not be read at start (see [`Self::load`]).
+    pub fn save_blocked(&self) -> bool {
+        self.save_blocked
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         use std::io::Write;
+        if self.save_blocked {
+            return Err(std::io::Error::other(
+                "devices.txt could not be read at start, so it is not overwritten",
+            ));
+        }
         let tmp = path.with_extension("tmp");
         // Flush to disk before the rename, so a power cut leaves the old file or the new one, never half.
         let mut f = std::fs::File::create(&tmp)?;
@@ -412,6 +446,56 @@ mod tests {
         assert!(s.forget(A));
         assert!(!s.forget(A));
         assert_eq!(s.get(A, "app_version"), None);
+    }
+
+    /// devices.txt that exists but cannot be read is not a missing file. Loading it as empty let the start-up
+    /// migration hand every phone the old global switches ("Always" control, automatic accept), even a phone set
+    /// to Never, and then save that over the person's choices.
+    #[test]
+    fn an_unreadable_devices_file_grants_nothing_and_is_never_overwritten() {
+        let dir = std::env::temp_dir().join(format!("pb-dev-unreadable-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("devices.txt");
+        let bytes = format!("version=1\n{A}.\tperm_control=never\n").into_bytes();
+        let mut damaged = bytes.clone();
+        damaged.push(0xFF);
+        std::fs::write(&f, &damaged).unwrap();
+        let mut s = DeviceStore::load(&f);
+        assert!(
+            !s.migrate(&[A.to_owned()], &globals(true)),
+            "nothing migrated"
+        );
+        assert_eq!(
+            s.perms(A),
+            DevicePerms::default(),
+            "no grant from the globals"
+        );
+        assert!(
+            s.save(&f).is_err(),
+            "never written over what could not be read"
+        );
+        assert_eq!(std::fs::read(&f).unwrap(), damaged);
+    }
+
+    /// The menu and Settings switches "Accept files automatically" and "Let my phone control this PC" show this
+    /// mirror. It must follow pairing and unpairing, or a click on a stale switch writes the opposite.
+    #[test]
+    fn the_switch_mirror_follows_the_phones_that_are_paired() {
+        let mut s = DeviceStore::default();
+        s.mark_new(A);
+        let mut p = s.perms(A);
+        p.auto_accept = true;
+        p.control = Allow::Always;
+        s.set_perms(A, &p);
+        assert_eq!(s.mirror_flags(), (true, true), "control, automatic accept");
+        s.forget(A);
+        assert_eq!(s.mirror_flags(), (false, false), "that phone is gone");
+        s.mark_new(B);
+        assert_eq!(
+            s.mirror_flags(),
+            (false, false),
+            "a phone paired later starts off"
+        );
     }
 
     #[test]

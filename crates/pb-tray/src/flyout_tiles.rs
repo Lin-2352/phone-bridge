@@ -69,6 +69,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
                 crate::audio_state::Phase::Idle => "Phone audio",
                 crate::audio_state::Phase::Asking => "Cancel start",
                 crate::audio_state::Phase::Running if m.audio_stalled => "Reconnecting…",
+                crate::audio_state::Phase::Retrying => "Reconnecting…",
                 crate::audio_state::Phase::Running => "Stop audio",
             }
             .to_owned(),
@@ -126,10 +127,17 @@ pub fn status_line(m: &Model, max_chars: usize) -> String {
 /// instead of the last activity (the Stop is on Home and in the tray menu).
 fn audio_line(m: &Model) -> Option<String> {
     use crate::audio_state::{Dir, Phase};
-    let on: Vec<&str> = Dir::ALL
+    let on: Vec<String> = Dir::ALL
         .iter()
-        .filter(|d| m.audio[d.index()] == Phase::Running)
-        .map(|d| d.title())
+        .filter_map(|d| match m.audio[d.index()] {
+            // Reads like the tile above it: stalled, or between retries after a dead link.
+            Phase::Retrying => Some(format!("{}: Reconnecting…", d.title())),
+            Phase::Running if m.audio_stalled && *d == Dir::PhoneToPc => {
+                Some(format!("{}: Reconnecting…", d.title()))
+            }
+            Phase::Running => Some(d.title().to_owned()),
+            Phase::Idle | Phase::Asking => None,
+        })
         .collect();
     (!on.is_empty()).then(|| format!("{} · Stop in the tray menu", on.join(" and ")))
 }
@@ -207,6 +215,18 @@ mod tests {
         assert!(running.on && running.enabled);
     }
 
+    /// Fable review I2: between retries the tile must offer Stop, never a new share that would drop what the
+    /// phone kept and ask it again.
+    #[test]
+    fn retrying_shows_stop_not_start() {
+        use crate::audio_state::{Dir, Phase};
+        let mut m = paired();
+        m.audio[Dir::PhoneToPc.index()] = Phase::Retrying;
+        let t = audio_tile(&m);
+        assert_eq!(t.label, "Reconnecting…");
+        assert!(t.on && t.enabled);
+    }
+
     #[test]
     fn a_stalled_share_says_reconnecting_but_stays_stoppable() {
         use crate::audio_state::{Dir, Phase};
@@ -270,6 +290,47 @@ mod tests {
         m.audio[1] = Phase::Running;
         let line = status_line(&m, 80);
         assert!(line.contains("PC audio on the phone"), "{line}");
+    }
+
+    /// Part 5 C1: a share waiting to reconnect is named under the tiles too (the tile above says "Reconnecting…"), and
+    /// Asking still is not an audio session.
+    #[test]
+    fn a_share_waiting_to_reconnect_is_named_under_the_tiles() {
+        use crate::audio_state::{Dir, Phase};
+        let mut m = paired();
+        m.audio[Dir::PhoneToPc.index()] = Phase::Retrying;
+        let line = status_line(&m, 80);
+        assert!(
+            line.contains("Phone audio on this PC") && line.contains("Reconnecting"),
+            "{line}"
+        );
+        m.audio[Dir::PhoneToPc.index()] = Phase::Running;
+        m.audio_stalled = true;
+        let line = status_line(&m, 80);
+        assert!(
+            line.contains("Reconnecting"),
+            "a stalled running share reads the same as the tile: {line}"
+        );
+    }
+
+    /// Review of Part 5: `audio_stalled` describes the phone's audio only; PC audio that plays fine must not read
+    /// "Reconnecting…" because the other direction stalled.
+    #[test]
+    fn a_stalled_phone_share_does_not_make_pc_audio_read_reconnecting() {
+        use crate::audio_state::{Dir, Phase};
+        let mut m = paired();
+        m.audio[Dir::PhoneToPc.index()] = Phase::Running;
+        m.audio[Dir::PcToPhone.index()] = Phase::Running;
+        m.audio_stalled = true;
+        let line = status_line(&m, 120);
+        assert!(
+            line.contains("Phone audio on this PC: Reconnecting"),
+            "{line}"
+        );
+        assert!(
+            !line.contains("PC audio on the phone: Reconnecting"),
+            "{line}"
+        );
     }
 
     #[test]

@@ -573,6 +573,7 @@ fn flyout_run() {
         last_seen: None,
         path: crate::netpath::Path::Wifi,
         changed: false,
+        link: None,
     };
     let model = |paused: bool| flyout::Model {
         peer: Some("Pixel 8".into()),

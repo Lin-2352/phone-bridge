@@ -64,6 +64,8 @@ pub struct Settings {
     pub screen_pinned: bool,
     /// Dim the phone's backlight while its screen is shown here.
     pub screen_dim: bool,
+    /// The phone-screen window drives the phone (Touch) rather than only showing it.
+    pub screen_touch: bool,
     /// Native resolution instead of a 1920 long side.
     pub screen_sharp: bool,
     /// Record what moved in the PC timeline (metadata only).
@@ -87,6 +89,9 @@ pub struct Settings {
     pub version: u32,
     /// Keys this build doesn't know (from a newer or older build), written back unchanged.
     pub extra: Vec<(String, String)>,
+    /// The file exists but could not be read (locked, access denied, damaged): this run uses defaults in memory and
+    /// never writes them over the person's choices. Not saved.
+    pub save_blocked: bool,
 }
 
 impl Default for Settings {
@@ -125,6 +130,7 @@ impl Default for Settings {
             notify_apps: Vec::new(),
             screen_pinned: false,
             screen_dim: false,
+            screen_touch: true,
             screen_sharp: false,
             keep_history: true,
             audio_skip_confirm_pc_to_phone: false,
@@ -135,6 +141,7 @@ impl Default for Settings {
             timeline_days: String::new(),
             version: SETTINGS_VERSION,
             extra: Vec::new(),
+            save_blocked: false,
         }
     }
 }
@@ -215,7 +222,19 @@ impl Settings {
     /// version 0 on an old install that never saved its settings (Relay 0.2.0 wrote the file only
     /// when something changed).
     pub fn load_and_migrate(path: &Path, cx: &MigrateCtx) -> Self {
-        let Ok(text) = std::fs::read_to_string(path) else {
+        let text = match std::fs::read_to_string(path) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            // There, but unreadable: never mistake it for a missing file and write defaults over it.
+            Err(_) => {
+                return Self {
+                    log_dir: default_log_dir(path),
+                    save_blocked: true,
+                    ..Self::default()
+                };
+            }
+        };
+        let Some(text) = text else {
             if !cx.existing_install {
                 let s = Self::load(path);
                 let _ = s.save(path);
@@ -331,6 +350,7 @@ impl Settings {
                 }
                 "screen_pinned" => s.screen_pinned = parse_bool(v).unwrap_or(s.screen_pinned),
                 "screen_dim" => s.screen_dim = parse_bool(v).unwrap_or(s.screen_dim),
+                "screen_touch" => s.screen_touch = parse_bool(v).unwrap_or(s.screen_touch),
                 "screen_sharp" => s.screen_sharp = parse_bool(v).unwrap_or(s.screen_sharp),
                 "keep_history" => s.keep_history = parse_bool(v).unwrap_or(s.keep_history),
                 "keep_logs" => s.keep_logs = parse_bool(v).unwrap_or(s.keep_logs),
@@ -381,6 +401,11 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        if self.save_blocked {
+            return Err(std::io::Error::other(
+                "settings.txt could not be read at start, so it is not overwritten",
+            ));
+        }
         let mut text = format!("version={}\n", self.version);
         text += &format!(
             "universal_clipboard={}\nskip_private={}\nkeep_in_history={}\nshare_images={}\nauto_accept={}\ntheme={}\nlook={}\nunlock_gate={}\ndefault_device={}\nallow_control={}\nsave_dir={}\n",
@@ -415,8 +440,12 @@ gate_control={}
             self.notify_quiet_mirroring
         );
         text += &format!(
-            "screen_pinned={}\nscreen_dim={}\nscreen_sharp={}\nkeep_history={}\n",
-            self.screen_pinned, self.screen_dim, self.screen_sharp, self.keep_history
+            "screen_pinned={}\nscreen_dim={}\nscreen_touch={}\nscreen_sharp={}\nkeep_history={}\n",
+            self.screen_pinned,
+            self.screen_dim,
+            self.screen_touch,
+            self.screen_sharp,
+            self.keep_history
         );
         text += &format!(
             "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\nauto_copy_shared_text={}\ntoast_show_text={}\nallow_shortcut_files={}\nlog_dir={}\n",
@@ -554,6 +583,28 @@ mod tests {
         assert_eq!(first.save_dir, second.save_dir);
     }
 
+    /// A settings file that exists but cannot be read (locked, denied, damaged) is not a missing file: writing
+    /// defaults over it loses every choice the person made. Seen 2026-11-15: a start with unreadable data files
+    /// switched clipboard and pictures off and two Windows Hello gates on.
+    #[test]
+    fn an_unreadable_settings_file_is_never_overwritten() {
+        let d = mig_dir("unreadable");
+        let f = d.join("settings.txt");
+        let bytes = b"version=1\nuniversal_clipboard=true\n\xFF\n".to_vec();
+        std::fs::write(&f, &bytes).unwrap();
+        let s = Settings::load_and_migrate(&f, &cx(true));
+        assert_eq!(
+            std::fs::read(&f).unwrap(),
+            bytes,
+            "loading rewrote the file"
+        );
+        assert!(
+            s.save(&f).is_err(),
+            "a later save must not overwrite what could not be read"
+        );
+        assert_eq!(std::fs::read(&f).unwrap(), bytes, "saving rewrote the file");
+    }
+
     #[test]
     fn old_install_that_never_saved_keeps_phone_bridge() {
         // Relay 0.2.0 wrote settings.txt only on a settings change or when the main window moved.
@@ -636,6 +687,27 @@ theme=dark
         );
         s.unlock_gate = false;
         assert!(!s.gate_on(G::AllowAudio), "gate off: nothing asks");
+    }
+
+    #[test]
+    fn view_only_is_remembered_for_the_next_screen_window() {
+        let dir = std::env::temp_dir().join(format!("pb-touch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("settings.txt");
+        assert!(
+            Settings::default().screen_touch,
+            "a first window drives the phone"
+        );
+        let s = Settings {
+            screen_touch: false,
+            ..Settings::default()
+        };
+        s.save(&f).unwrap();
+        assert!(
+            !Settings::load(&f).screen_touch,
+            "a reconnect must not re-enable touch"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -915,6 +987,7 @@ theme=dark
             ],
             screen_pinned: true,
             screen_dim: true,
+            screen_touch: false,
             screen_sharp: true,
             keep_history: false,
             keep_logs: false,
@@ -925,6 +998,7 @@ theme=dark
             timeline_days: "20000:1,19999:0".into(),
             version: SETTINGS_VERSION,
             extra: vec![("future_key".into(), "7".into())],
+            save_blocked: false,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);

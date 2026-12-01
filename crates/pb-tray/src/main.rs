@@ -90,6 +90,8 @@ mod notify;
 mod pages;
 #[cfg(windows)]
 mod pause;
+#[cfg(windows)]
+mod pc_mute;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod pipe;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -386,6 +388,12 @@ fn main() {
     let settings: core::SharedSettings = Arc::new(Mutex::new(
         settings::Settings::load_and_migrate(&settings_path, &migrate_cx),
     ));
+    if settings.lock().map(|s| s.save_blocked).unwrap_or(false) {
+        log.line("SETTINGS could not be read: running on defaults, settings.txt left unchanged");
+    }
+    // A note left by a Relay that was killed while it kept this PC quiet: put the speakers back first.
+    #[cfg(windows)]
+    pc_mute::init(&opts.dir);
     fluent::set_theme(settings.lock().map(|s| s.theme).unwrap_or(0));
     fluent::set_look(settings.lock().map(|s| s.look).unwrap_or(0));
     {
