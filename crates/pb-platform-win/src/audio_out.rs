@@ -15,7 +15,7 @@
 //! over [`FADE_MS`], so it is a soft gap and never a click or buzz.
 
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicI16, AtomicI32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI16, AtomicI32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 use cpal::{
@@ -34,7 +34,8 @@ pub const START_TARGET_MS: usize = 120;
 /// phone captures in 21 ms pieces, and the device takes 10 ms of sound at a time.
 pub const MIN_TARGET_MS: usize = 60;
 /// The longest queue, in ms: a longer Wi-Fi stall is heard as a short gap, rather
-/// than as delay on everything, all the time.
+/// than as delay on everything, all the time. The owner chose this over 260 ms on 2026-11-15 (lowest delay): two
+/// missed beacons (about 205 ms) are not covered by the queue; they have to be hidden some other way.
 pub const MAX_TARGET_MS: usize = 160;
 /// How far past the target the queue may go before old audio is skipped, in ms.
 /// Less than that is played off by a small change of speed.
@@ -128,6 +129,10 @@ pub struct Stats {
     trim_ppm: AtomicI32,
     /// What the device itself holds, in sample frames (for the log).
     buffer_frames: AtomicUsize,
+    /// Sample frames of silence played after the sound first started: the dropouts a listener hears.
+    dry_frames: AtomicU64,
+    /// Sound is coming out: false before the first start and from a dropout until the queue refills.
+    playing: AtomicBool,
 }
 
 impl Default for Stats {
@@ -145,6 +150,8 @@ impl Default for Stats {
             want_target_ms: AtomicUsize::new(START_TARGET_MS),
             trim_ppm: AtomicI32::new(0),
             buffer_frames: AtomicUsize::new(0),
+            dry_frames: AtomicU64::new(0),
+            playing: AtomicBool::new(false),
         }
     }
 }
@@ -163,6 +170,8 @@ pub struct PlaybackWindow {
     pub trim_ppm: i32,
     /// The delay the device's own buffer adds at most, in ms.
     pub device_buffer_ms: u64,
+    /// Silence played because nothing was in hand, after the sound first started, in ms.
+    pub dry_ms: u64,
 }
 
 impl Stats {
@@ -189,6 +198,7 @@ impl Stats {
             queue_peak_ms: ms(self.queue_peak.swap(0, Ordering::Relaxed)),
             trim_ppm: self.trim_ppm.load(Ordering::Relaxed),
             device_buffer_ms: frames_to_ms(self.buffer_frames.load(Ordering::Relaxed) as u64, rate),
+            dry_ms: frames_to_ms(self.dry_frames.swap(0, Ordering::Relaxed), rate),
         }
     }
 }
@@ -289,6 +299,17 @@ struct Shared {
     tail: AtomicUsize,
 }
 
+/// How much sound the ring holds, read from outside the callback: (ring, device rate, channels).
+struct Queued(Arc<Shared>, u32, usize);
+
+impl Queued {
+    fn ms(&self) -> u64 {
+        let tail = self.0.tail.load(Ordering::Acquire);
+        let fill = self.0.head.load(Ordering::Acquire).saturating_sub(tail);
+        frames_to_ms((fill / self.2.max(1)) as u64, self.1)
+    }
+}
+
 /// Queue limits in interleaved samples.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -344,6 +365,8 @@ pub struct RingConsumer {
     limits: Limits,
     channels: usize,
     playing: bool,
+    /// The sound has started at least once: silence from now on is a dropout.
+    started: bool,
     stats: Arc<Stats>,
     target: usize,
     /// The queue's highest point since the speed was last reconsidered.
@@ -385,6 +408,7 @@ pub fn ring(rate: u32, channels: usize) -> (RingProducer, RingConsumer, Arc<Stat
             limits,
             channels,
             playing: false,
+            started: false,
             stats: stats.clone(),
             target: limits.start_target,
             peak: 0,
@@ -469,6 +493,11 @@ impl RingConsumer {
     /// Silence, reached by a fade from the last value sent.
     fn fill_silence<T: Copy>(&mut self, out: &mut [T], conv: &impl Fn(i16) -> T) {
         let total = self.limits.fade_frames as i32;
+        if self.started {
+            self.stats
+                .dry_frames
+                .fetch_add((out.len() / self.channels) as u64, Ordering::Relaxed);
+        }
         for frame in out.chunks_mut(self.channels) {
             let left = self.fade_out as i32;
             for (c, o) in frame.iter_mut().enumerate() {
@@ -508,6 +537,8 @@ impl RingConsumer {
                 return;
             }
             self.playing = true;
+            self.started = true;
+            self.stats.playing.store(true, Ordering::Relaxed);
             self.frac = 0;
             self.trim_ppm = 0;
             self.peak = fill;
@@ -564,6 +595,7 @@ impl RingConsumer {
             .store(tail + read * channels, Ordering::Release);
         if made < wanted {
             self.playing = false;
+            self.stats.playing.store(false, Ordering::Relaxed);
             self.frac = 0;
             self.trim_ppm = 0;
             self.stats.underruns.fetch_add(1, Ordering::Relaxed);
@@ -584,6 +616,7 @@ pub struct AudioOut {
     stream: Option<Stream>,
     task: JoinHandle<()>,
     stats: Arc<Stats>,
+    queued: Queued,
 }
 
 impl AudioOut {
@@ -616,6 +649,7 @@ impl AudioOut {
         let dev_ch = usize::from(config.channels);
 
         let (mut producer, mut consumer, stats) = ring(dev_rate, dev_ch);
+        let queued = Queued(producer.shared.clone(), dev_rate, dev_ch);
         let src_ch = channels as usize;
         let mut resampler = Resampler::new(sample_rate, dev_rate, dev_ch);
         let task = tokio::spawn(async move {
@@ -670,7 +704,18 @@ impl AudioOut {
             stream: Some(stream),
             task,
             stats,
+            queued,
         })
+    }
+
+    /// Whether sound is coming out now: false before the first start and from a dropout until the queue refills.
+    pub fn playing(&self) -> bool {
+        self.stats.playing.load(Ordering::Relaxed)
+    }
+
+    /// The sound waiting in the queue now, in ms (not counting the device's own buffer).
+    pub fn queued_ms(&self) -> u64 {
+        self.queued.ms()
     }
 
     /// Audio discarded because the queue exceeded the maximum latency, in
@@ -838,6 +883,156 @@ mod tests {
         assert_eq!(stats.underruns.load(Ordering::Relaxed), 1);
         p.push(&[900; 40]); // now 240 = the target
         assert!(render_i16(&mut c, 20)[19] == 900, "plays at the target");
+    }
+
+    #[test]
+    fn silence_after_the_sound_started_is_counted_as_dry_time_and_waiting_to_start_is_not() {
+        let (mut p, mut c, stats) = small(); // 2 samples a millisecond
+        render_i16(&mut c, 100); // 50 ms before anything arrived: not a dropout
+        assert_eq!(stats.take_window(1000, 2).dry_ms, 0);
+        p.push(&[900; 240]);
+        render_i16(&mut c, 240); // plays all 120 ms
+        render_i16(&mut c, 20); // ran dry: 10 ms of silence
+        render_i16(&mut c, 40); // still below the target: 20 ms more
+        assert_eq!(stats.take_window(1000, 2).dry_ms, 30);
+        assert_eq!(
+            stats.take_window(1000, 2).dry_ms,
+            0,
+            "a window starts again from 0"
+        );
+    }
+
+    #[test]
+    fn the_owner_sees_whether_sound_is_playing_and_how_much_is_queued() {
+        let (mut p, mut c, stats) = small(); // 2 samples a millisecond
+        let sh = Queued(p.shared.clone(), 1000, 2);
+        assert!(!stats.playing.load(Ordering::Relaxed), "nothing played yet");
+        p.push(&[900; 240]);
+        assert_eq!(sh.ms(), 120);
+        render_i16(&mut c, 100);
+        assert!(stats.playing.load(Ordering::Relaxed));
+        assert_eq!(sh.ms(), 70);
+        render_i16(&mut c, 200); // runs dry
+        assert!(
+            !stats.playing.load(Ordering::Relaxed),
+            "a dropout ends playing"
+        );
+        assert_eq!(sh.ms(), 0);
+    }
+
+    /// What a scripted session did at the player: 1 kHz mono, so a sample is a ms; 20 ms packets; the device takes
+    /// 10 ms every 10 ms; the tray looks every 5 ms. `held` is a stall: packets due in `[from, to)` all arrive at `to`.
+    /// `ends` stops the stream for good. `clock` turns concealment on the clock on (arm B).
+    struct Sim {
+        dry_ms: u64,
+        underruns: u64,
+        conceal: crate::conceal::ConcealWindow,
+        queued_end_ms: u64,
+    }
+
+    fn simulate(held: Option<(u64, u64)>, ends: Option<u64>, clock: bool) -> Sim {
+        use crate::conceal::{ClockConceal, Slot};
+        let (mut p, mut c, stats) = ring(1000, 1);
+        let queued = Queued(p.shared.clone(), 1000, 1);
+        let mut cc = ClockConceal::default();
+        for now in 0..4000u64 {
+            // Packets due now (every 20 ms), or released together when a stall ends.
+            let mut due: Vec<u64> = Vec::new();
+            let sending = ends.is_none_or(|e| now < e);
+            if now % 20 == 0 && sending && !held.is_some_and(|(a, b)| (a..b).contains(&now)) {
+                due.push(now);
+            }
+            if let Some((a, b)) = held {
+                if now == b {
+                    due = (a..b).step_by(20).chain(due).collect();
+                }
+            }
+            for t in due {
+                let playing = stats.playing.load(Ordering::Relaxed);
+                if !clock || cc.on_slot(playing) == Slot::Play {
+                    p.push(&[1000 + (t / 20) as i16; 20]);
+                }
+            }
+            if clock && now % 5 == 0 {
+                let playing = stats.playing.load(Ordering::Relaxed);
+                if cc.on_tick(playing, queued.ms()) {
+                    p.push(&[7; 20]);
+                }
+            }
+            if now % 10 == 0 {
+                render_i16(&mut c, 10);
+            }
+            if now == 999 {
+                assert_eq!(
+                    stats.take_window(1000, 1).dry_ms,
+                    0,
+                    "starting is not a dropout"
+                );
+            }
+        }
+        Sim {
+            dry_ms: stats.take_window(1000, 1).dry_ms,
+            underruns: stats.underruns.load(Ordering::Relaxed),
+            conceal: cc.take_window(),
+            queued_end_ms: queued.ms(),
+        }
+    }
+
+    #[test]
+    fn a_clean_stream_plays_the_same_with_and_without_concealment() {
+        let (a, b) = (simulate(None, None, false), simulate(None, None, true));
+        assert_eq!((a.dry_ms, a.underruns), (0, 0));
+        assert_eq!((b.dry_ms, b.underruns, b.conceal.concealed), (0, 0, 0));
+        assert_eq!(a.queued_end_ms, b.queued_end_ms);
+    }
+
+    #[test]
+    fn a_stall_a_little_longer_than_the_queue_is_covered_and_costs_no_delay() {
+        let clean = simulate(None, None, true);
+        let (a, b) = (
+            simulate(Some((2000, 2140)), None, false),
+            simulate(Some((2000, 2140)), None, true),
+        );
+        assert!(
+            a.underruns == 1 && a.dry_ms > 0,
+            "today: a dropout, {} ms",
+            a.dry_ms
+        );
+        assert_eq!((b.dry_ms, b.underruns), (0, 0), "covered");
+        assert_eq!(
+            b.conceal.concealed, b.conceal.repaid,
+            "every made-up frame skipped a late one"
+        );
+        assert!(
+            b.queued_end_ms.abs_diff(clean.queued_end_ms) <= 20,
+            "delay after {} ms, clean {} ms",
+            b.queued_end_ms,
+            clean.queued_end_ms
+        );
+    }
+
+    #[test]
+    fn a_long_stall_is_shorter_by_the_made_up_frames_and_owes_nothing_after() {
+        let (a, b) = (
+            simulate(Some((2000, 2300)), None, false),
+            simulate(Some((2000, 2300)), None, true),
+        );
+        assert_eq!((a.underruns, b.underruns), (1, 1));
+        assert_eq!(b.conceal.concealed, 2);
+        assert_eq!(b.conceal.cleared, 2, "it ran dry: nothing skipped for them");
+        assert!(
+            b.dry_ms + 30 <= a.dry_ms,
+            "dry {} ms with, {} ms without",
+            b.dry_ms,
+            a.dry_ms
+        );
+    }
+
+    #[test]
+    fn when_the_stream_stops_two_frames_are_made_up_and_then_silence() {
+        let b = simulate(None, Some(2000), true);
+        assert_eq!(b.conceal.concealed, 2);
+        assert_eq!(b.underruns, 1);
     }
 
     #[test]
@@ -1075,6 +1270,21 @@ mod tests {
             t.note(90);
         }
         assert_eq!(t.note(90), 130, "a 90 ms gap three times, plus the margin");
+    }
+
+    /// The owner's choice (2026-11-15): lowest delay. On 2.4 GHz Wi-Fi two missed beacons (about 205 ms) keep
+    /// coming at times; the queue still stops at 160 ms rather than adding up to 100 ms of delay to everything.
+    #[test]
+    fn repeated_missed_beacons_do_not_raise_the_queue_past_the_owners_cap() {
+        let mut t = PlayoutTarget::default();
+        for _ in 0..10 {
+            t.note(103);
+        }
+        let mut last = 0;
+        for _ in 0..5 {
+            last = t.note(205);
+        }
+        assert_eq!(last, 160);
     }
 
     #[test]
