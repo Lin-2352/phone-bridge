@@ -53,9 +53,10 @@ if git rev-parse --git-dir >/dev/null 2>&1 && [ -f "$progress" ]; then
         }')"
     for id in $(grep -E '^- \[x\] M[0-9]+\.[0-9]+[a-z]?' "$progress" | sed -E 's/^- \[x\] (M[0-9]+\.[0-9]+[a-z]?).*/\1/' | sort -u); do
         # A pipe, not a here-string: past 64 KiB bash writes a here-string to a temp file, which hangs where that
-        # folder cannot be written (an ssh session).
+        # folder cannot be written (an ssh session). grep reads it all (no -q): a grep that stops at its first match
+        # cuts the writer off, and with pipefail that reads as "not found" once the subjects pass 64 KiB.
         printf '%s
-' "$subjects" | grep -qE "(^|[^0-9A-Za-z.])$id([^0-9A-Za-z]|$)" || fail "$progress ticks $id but no commit subject names it"
+' "$subjects" | grep -E "(^|[^0-9A-Za-z.])$id([^0-9A-Za-z]|$)" >/dev/null || fail "$progress ticks $id but no commit subject names it"
     done
 fi
 # 5. The phone keeps a held audio capture for the same time pb-ffi lets a retry resume it (Kotlin and Rust each
