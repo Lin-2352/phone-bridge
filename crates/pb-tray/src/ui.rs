@@ -3437,10 +3437,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if let Some(idle) = idle_time() {
                 // The longest idle before this "back": tells a person coming back from a device that moves the
                 // input clock every few seconds (134 automatic pulls in 65 min with nobody there, 2026-12-01).
-                let peak = PEAK_IDLE_MS.fetch_max(
-                    idle.as_millis() as u64,
-                    std::sync::atomic::Ordering::Relaxed,
-                );
+                let idle_ms = idle.as_millis() as u64;
+                let peak = PEAK_IDLE_MS
+                    .fetch_max(idle_ms, std::sync::atomic::Ordering::Relaxed)
+                    .max(idle_ms);
                 if let Some(pc_changed_ago_ms) = crate::clip_auto::poll(idle, locked) {
                     PEAK_IDLE_MS.store(0, std::sync::atomic::Ordering::Relaxed);
                     st.log.line(&format!(
