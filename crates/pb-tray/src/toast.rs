@@ -287,7 +287,8 @@ pub fn enabled() -> bool {
 
 /// Phone Bridge's toasts in the notification centre: (tag, group, launch
 /// arguments).
-pub fn history() -> Vec<(String, String, String)> {
+/// Tag, group, launch arguments and when Windows removes it by itself (unknown: `None`).
+pub fn history() -> Vec<(String, String, String, Option<std::time::SystemTime>)> {
     let Ok(list) =
         ToastNotificationManager::History().and_then(|h| h.GetHistoryWithId(&HSTRING::from(AUMID)))
     else {
@@ -301,8 +302,15 @@ pub fn history() -> Vec<(String, String, String)> {
             .and_then(|e| e.GetAttribute(&HSTRING::from("launch")))
             .map(|s| s.to_string())
             .unwrap_or_default();
+        // 100 ns ticks since 1601.
+        let expires = t
+            .ExpirationTime()
+            .and_then(|r| r.Value())
+            .ok()
+            .and_then(|d| u64::try_from(d.UniversalTime / 10_000_000 - 11_644_473_600).ok())
+            .map(|secs| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
         if let (Ok(tag), Ok(group)) = (t.Tag(), t.Group()) {
-            out.push((tag.to_string(), group.to_string(), launch));
+            out.push((tag.to_string(), group.to_string(), launch, expires));
         }
     }
     out

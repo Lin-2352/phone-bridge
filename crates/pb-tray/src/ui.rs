@@ -1820,7 +1820,7 @@ fn restore_from_history() -> (usize, usize) {
     let history = crate::toast::history();
     let mut ns = notify_ui();
     let mut restored = 0;
-    for (tag, group, launch) in &history {
+    for (tag, group, launch, expires) in &history {
         let (tag, group) = (tag.clone(), group.clone());
         if tag.starts_with("pb-") {
             continue;
@@ -1839,6 +1839,12 @@ fn restore_from_history() -> (usize, usize) {
                 package: ctx.package,
                 otp: ctx.otp,
             },
+            // Windows' own expiry for it, as a deadline on our clock.
+            expires.map(|at| {
+                std::time::Instant::now()
+                    + at.duration_since(std::time::SystemTime::now())
+                        .unwrap_or_default()
+            }),
         );
         ns.meta.insert(tag, (group, ctx.reply, None));
         restored += 1;
@@ -2225,6 +2231,10 @@ fn check_cleared(hwnd: HWND, st: &State) {
         return;
     }
     for e in gone {
+        st.log.line(&format!(
+            "NOTIFY cleared on this PC key={} (listed, then gone before its expiry): dismissing it on the phone",
+            e.key
+        ));
         let _ = st.cmds.send(Cmd::NotifyAction {
             peer: e.peer,
             key: e.key,
