@@ -1601,6 +1601,19 @@ impl Session {
         let _ = self.conn.closed().await;
     }
 
+    /// How the connection ended, in a few words for a log line, once it has ended (`None` while open).
+    pub fn end_word(&self) -> Option<&'static str> {
+        use presence::End;
+        self.conn.close_reason().map(|r| match end_of(&r) {
+            End::PeerIdle => "went idle",
+            End::PeerAway => "is going away",
+            End::PeerRefused => "refused it",
+            End::PeerDone => "closed it",
+            End::Local => "closed here",
+            End::Lost => "lost (no answer)",
+        })
+    }
+
     /// The peer's address on the path this session uses now.
     pub fn remote_addr(&self) -> Option<SocketAddr> {
         used_addr(&self.conn)

@@ -2831,7 +2831,14 @@ async fn pump_session(
             Ok(Some(_)) => {}
             Ok(None) => break,
             Err(e) => {
-                log.line(&format!("SESSION \"{}\" ended: {e}", s.peer_name));
+                // How the phone ended it (idle, going away...), not only the stream error it caused.
+                match s.end_word() {
+                    Some(how) => log.line(&format!(
+                        "SESSION \"{}\" ended: the phone {how}",
+                        s.peer_name
+                    )),
+                    None => log.line(&format!("SESSION \"{}\" ended: {e}", s.peer_name)),
+                }
                 break;
             }
         }
