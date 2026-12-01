@@ -565,8 +565,7 @@ pub enum UiEvent {
     /// A phone wants to control this PC and the user has not allowed it yet.
     AskControl {
         from: String,
-        /// The asking phone's id (hex). The core applies that phone's own permission; the dialog does not need it yet.
-        #[allow(dead_code)]
+        /// The asking phone's id (hex): "Always allow" is stored for this phone.
         peer_id: String,
         reply: oneshot::Sender<bool>,
     },
@@ -613,6 +612,8 @@ pub enum UiEvent {
     /// `reply` is no longer alive.
     AskAudioShare {
         from: String,
+        /// The asking phone's id (hex): "Always play" is stored for this phone.
+        peer_id: String,
         reply: OfferReply,
     },
     /// An audio session started, ended or is being asked for: repaint.
@@ -689,6 +690,21 @@ pub fn migrate_paired_at_start(settings: &SharedSettings, paired: &[String]) {
 
 /// This phone's permissions. Read only: a phone paired before M8 was migrated at start, a phone paired since was
 /// marked with fresh defaults, and anything else reads as closed.
+/// "Always allow" / "Always play" answered in a PC question: stored for that phone only (ruling P5).
+pub fn remember_always(settings: &SharedSettings, peer_hex: &str, control: bool) {
+    update_devices(|d| {
+        let mut p = d.perms(peer_hex);
+        if control {
+            p.control =
+                crate::devices::control_after(crate::dialog_window::Answer::Always, p.control);
+        } else {
+            p.audio_skip_confirm = true;
+        }
+        d.set_perms(peer_hex, &p)
+    });
+    sync_mirror(settings);
+}
+
 pub fn perms_of(_settings: &SharedSettings, id: &str) -> crate::devices::DevicePerms {
     DEVICES
         .get()
@@ -2428,7 +2444,7 @@ async fn pump_session(
                 if perm == crate::devices::Allow::Never {
                     log.line(&format!("INPUT from \"{from}\" refused: set to Never"));
                 } else if !allow {
-                    // First time: ask. "Yes" remembers it for this phone only (Settings can turn it off).
+                    // Ask. "Always allow" is stored by the dialog for this phone only; "Allow once" is not.
                     let (tx, rx) = oneshot::channel();
                     ui(UiEvent::AskControl {
                         from: from.clone(),
@@ -2440,14 +2456,6 @@ async fn pump_session(
                         .ok()
                         .and_then(Result::ok)
                         .unwrap_or(false);
-                    if allow {
-                        update_devices(|d| {
-                            let mut p = d.perms(&peer_hex);
-                            p.control = crate::devices::Allow::Always;
-                            d.set_perms(&peer_hex, &p)
-                        });
-                        sync_mirror(&settings);
-                    }
                 }
                 log.line(&format!("INPUT from \"{from}\" allowed={allow}"));
                 if allow {

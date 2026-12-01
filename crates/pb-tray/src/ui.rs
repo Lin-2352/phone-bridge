@@ -108,7 +108,10 @@ const ID_TOGGLE_PRIVATE: usize = 9;
 pub const ID_OPEN_FLYOUT: usize = 10;
 pub const ID_SETTINGS: usize = 11;
 pub const ID_MENU: usize = 12;
-const ID_CONTROL: usize = 13;
+pub const ID_CONTROL: usize = 13;
+/// Pause or resume Relay whatever it is now (a second launch with --pause / --resume).
+pub const ID_PAUSE_SET: usize = 9101;
+pub const ID_RESUME_SET: usize = 9102;
 pub const ID_SCREEN: usize = 14;
 pub const ID_SCREEN_SHOW: usize = 15;
 pub const ID_SCREEN_HIDE: usize = 16;
@@ -1479,25 +1482,37 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 ),
             );
         }
-        UiEvent::AskControl { from, reply, .. } => {
-            ask_yes_no(
-                Dialog::question(
+        UiEvent::AskControl {
+            from,
+            peer_id,
+            reply,
+        } => {
+            let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
+            crate::dialog_window::ask_consent(
+                Dialog::consent(
                     format!("Allow {from} to control this PC?"),
-                    "It will be able to use this PC's mouse and keyboard. You can turn this off any time in Relay settings.".into(),
-                    "Allow",
+                    "It will be able to use this PC's mouse and keyboard. \"Always allow\" stops asking for this phone; Relay settings can take it back.".into(),
+                    "Allow once",
+                    "Always allow",
                     "Don't allow",
                 ),
-                crate::unlock::gate_answer(
-                    crate::unlock::Guarded::AllowControl,
-                    st.settings.clone(),
-                    hwnd.0 as isize,
-                    "Allow PC control",
-                    move |yes| {
-                        // An answer after the request timed out changes nothing.
-                        // The core remembers a yes for this phone only (Settings can turn it off again).
-                        let _ = reply.send(yes);
-                    },
-                ),
+                move |a| {
+                    log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
+                    let s2 = settings.clone();
+                    crate::unlock::gate_answer(
+                        crate::unlock::Guarded::AllowControl,
+                        settings,
+                        raw,
+                        "Allow PC control",
+                        move |yes| {
+                            // An answer after the request timed out changes nothing.
+                            if yes && a == crate::dialog_window::Answer::Always {
+                                crate::core::remember_always(&s2, &peer_id, true);
+                            }
+                            let _ = reply.send(yes);
+                        },
+                    )(a.is_yes());
+                },
             );
         }
         UiEvent::IncomingOffer {
@@ -1548,21 +1563,33 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         }
         UiEvent::AudioAsking(text) => crate::status::show(&text, 40),
         UiEvent::AudioAskEnded => crate::status::close_if_asking(),
-        UiEvent::AskAudioShare { from, reply } => {
+        UiEvent::AskAudioShare {
+            from,
+            peer_id,
+            reply,
+        } => {
             let alive = reply.clone();
-            let (title, body, yes, no) = crate::audio_state::confirm_text(&from);
-            crate::dialog_window::ask_while(
-                Dialog::question(title, body, yes, no),
+            let (title, body, once, always, no) = crate::audio_state::confirm_text(&from);
+            let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
+            crate::dialog_window::ask_consent_while(
+                Dialog::consent(title, body, once, always, no),
                 move || alive.alive(),
-                crate::unlock::gate_answer(
-                    crate::unlock::Guarded::AllowAudio,
-                    st.settings.clone(),
-                    hwnd.0 as isize,
-                    "Allow audio sharing",
-                    move |ok| {
-                        let _ = reply.answer(ok);
-                    },
-                ),
+                move |a| {
+                    log.line(&format!("AUDIO question for \"{from}\" answered {a:?}"));
+                    let s2 = settings.clone();
+                    crate::unlock::gate_answer(
+                        crate::unlock::Guarded::AllowAudio,
+                        settings,
+                        raw,
+                        "Allow audio sharing",
+                        move |ok| {
+                            if ok && a == crate::dialog_window::Answer::Always {
+                                crate::core::remember_always(&s2, &peer_id, false);
+                            }
+                            let _ = reply.answer(ok);
+                        },
+                    )(a.is_yes());
+                },
             );
         }
         UiEvent::Info(msg) => {
@@ -2707,10 +2734,18 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         }
         // Read by the next PC audio request: no restart needed.
         Action::Toggle(Key::AudioSkipConfirm) => {
-            let _ = st
+            let on = st
                 .settings
                 .lock()
-                .map(|mut s| s.audio_skip_confirm_pc_to_phone = !s.audio_skip_confirm_pc_to_phone);
+                .map(|mut s| {
+                    s.audio_skip_confirm_pc_to_phone = !s.audio_skip_confirm_pc_to_phone;
+                    s.audio_skip_confirm_pc_to_phone
+                })
+                .unwrap_or(false);
+            // Off asks every phone again, also one that said "Always play" (ruling P5).
+            if !on {
+                crate::core::update_devices(|d| d.clear_audio_skips());
+            }
             save_settings(st);
         }
         Action::Toggle(Key::KeepLogs) => {
@@ -3065,6 +3100,12 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         crate::menu_model::ID_PAUSE => {
             let now = st.settings.lock().map(|s| s.paused).unwrap_or(false);
             set_paused(hwnd, st, !now);
+        }
+        ID_PAUSE_SET | ID_RESUME_SET => {
+            let want = id == ID_PAUSE_SET;
+            if st.settings.lock().map(|s| s.paused).unwrap_or(false) != want {
+                set_paused(hwnd, st, want);
+            }
         }
         // Takes access away and asks nothing: no confirmation and no unlock (it only removes access).
         crate::menu_model::ID_DISCONNECT => disconnect_everything(hwnd, st),

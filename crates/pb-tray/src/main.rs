@@ -270,6 +270,24 @@ fn main() {
             "--stop-camera" => ui_request = Some(ipc::Request::StopCamera),
             "--audio-phone" => ui_request = Some(ipc::Request::AudioPhone),
             "--audio-pc" => ui_request = Some(ipc::Request::AudioPc),
+            "--quit" => ui_request = Some(ipc::Request::Quit),
+            "--pause" => ui_request = Some(ipc::Request::Pause),
+            "--resume" => ui_request = Some(ipc::Request::Resume),
+            "--control-phone" => ui_request = Some(ipc::Request::ControlPhone),
+            // once | always | deny | ask: how the next consent questions answer themselves (test builds only).
+            #[cfg(feature = "test-hooks")]
+            "--test-answer" => {
+                ui_request = args
+                    .next()
+                    .and_then(|a| match a.as_str() {
+                        "ask" => Some(0),
+                        "once" => Some(1),
+                        "always" => Some(2),
+                        "deny" => Some(3),
+                        _ => None,
+                    })
+                    .map(ipc::Request::TestAnswer)
+            }
             a if is_test_audio_synth(a) => {
                 audio::TEST_SYNTH.store(true, std::sync::atomic::Ordering::Relaxed)
             }
@@ -482,6 +500,10 @@ fn main() {
                     ipc::Request::StopCamera => ui::ID_CAMERA_STOP,
                     ipc::Request::AudioPhone => menu_model::ID_AUDIO_PHONE,
                     ipc::Request::AudioPc => menu_model::ID_AUDIO_PC,
+                    ipc::Request::Quit => ui::ID_QUIT,
+                    ipc::Request::Pause => ui::ID_PAUSE_SET,
+                    ipc::Request::Resume => ui::ID_RESUME_SET,
+                    ipc::Request::ControlPhone => ui::ID_CONTROL,
                     _ => ui::ID_SEND_CLIPBOARD,
                 },
             )

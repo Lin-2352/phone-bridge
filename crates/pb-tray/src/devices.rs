@@ -172,6 +172,14 @@ pub fn send_target(
     }
 }
 
+/// A phone's control permission after it was asked (ruling P5): "Allow once" stores nothing.
+pub fn control_after(a: crate::dialog_window::Answer, now: Allow) -> Allow {
+    match a {
+        crate::dialog_window::Answer::Always => Allow::Always,
+        _ => now,
+    }
+}
+
 impl DeviceStore {
     /// Reads the text; bad lines and anything over the limits are skipped.
     pub fn parse(text: &str) -> Self {
@@ -260,6 +268,20 @@ impl DeviceStore {
             notifications: flag(self.get(id, "perm_notifications")),
             auto_accept: flag(self.get(id, "perm_auto_accept")),
         }
+    }
+
+    /// "Play PC audio without asking" was turned off: every phone that said "Always play" is asked again.
+    pub fn clear_audio_skips(&mut self) -> bool {
+        let ids: Vec<String> = self.devices.keys().cloned().collect();
+        let mut changed = false;
+        for id in ids {
+            let mut p = self.perms(&id);
+            if p.audio_skip_confirm {
+                p.audio_skip_confirm = false;
+                changed |= self.set_perms(&id, &p);
+            }
+        }
+        changed
     }
 
     /// Stores this phone's permissions. True when anything changed.
@@ -626,6 +648,33 @@ mod tests {
             !s.perms(A).auto_accept,
             "only the exact word true turns a switch on"
         );
+    }
+
+    /// Ruling P5: "Allow once" is never stored; "Always allow" is stored for that phone only.
+    #[test]
+    fn allow_once_is_not_stored() {
+        use crate::dialog_window::Answer;
+        assert_eq!(control_after(Answer::Once, Allow::Ask), Allow::Ask);
+        assert_eq!(control_after(Answer::No, Allow::Ask), Allow::Ask);
+        assert_eq!(control_after(Answer::Always, Allow::Ask), Allow::Always);
+    }
+
+    /// Turning "Play PC audio without asking" off asks every phone again, also one that said "Always play".
+    #[test]
+    fn the_switch_off_asks_every_phone_again() {
+        let mut s = DeviceStore::default();
+        for id in [A, B] {
+            s.set_perms(
+                id,
+                &DevicePerms {
+                    audio_skip_confirm: true,
+                    ..DevicePerms::default()
+                },
+            );
+        }
+        assert!(s.clear_audio_skips());
+        assert!(!s.perms(A).audio_skip_confirm && !s.perms(B).audio_skip_confirm);
+        assert!(!s.clear_audio_skips(), "nothing left to clear");
     }
 
     #[test]
