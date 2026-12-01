@@ -5045,7 +5045,12 @@ mod link {
         phone.set_link_wanted(false);
         while let Ok(Some(_)) = s.recv().await {}
         s.closed().await;
-        assert_eq!(s.end_word(), Some("went idle"), "{:?}", s.conn.close_reason());
+        assert_eq!(
+            s.end_word(),
+            Some("went idle"),
+            "{:?}",
+            s.conn.close_reason()
+        );
     }
 
     /// Review a7: a node that was shut down starts no link task.

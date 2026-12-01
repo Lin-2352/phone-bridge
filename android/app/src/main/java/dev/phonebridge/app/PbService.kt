@@ -1078,6 +1078,8 @@ class PbService : Service() {
             .setAutoCancel(true)
             .build()
         getSystemService(NotificationManager::class.java).notify(noteId, n)
+        // Like the other questions: withdrawn by the PC, it goes at once (not after its 30 s timeout).
+        askNotes[e.id] = AskNote(noteId, ConsentKind.Audio)
         runCatching { startActivity(ask) }.onFailure { Log.i(TAG, "AUDIO ask window not allowed: $it") }
         Log.i(TAG, "AUDIO request from ${e.peerName} source=${e.source}")
     }

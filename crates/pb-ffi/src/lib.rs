@@ -2962,7 +2962,7 @@ impl PbNode {
         links_of(&self.node)
     }
 
-    /// `true` while the phone's screen is on and "Stay connected while the screen is on" is set: hold one quiet
+    /// `true` while the phone's screen is on and Relay is up: hold one quiet
     /// session to each paired PC. `false` closes them as idle. Safe to call often.
     pub fn set_link_wanted(&self, on: bool) {
         self.node.set_link_wanted(on);
