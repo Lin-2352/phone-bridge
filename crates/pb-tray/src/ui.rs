@@ -3473,7 +3473,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     .fetch_max(idle_ms, std::sync::atomic::Ordering::Relaxed)
                     .max(idle_ms);
                 // Input the phone injects while it controls this PC is not the person coming back (audit, Part 8).
+                // The away clock is still fed (with no idle), so the end of control does not read as coming back.
                 let pulled = if crate::core::phone_controlling() {
+                    let _ = crate::clip_auto::poll(std::time::Duration::ZERO, locked);
                     None
                 } else {
                     crate::clip_auto::poll(idle, locked)

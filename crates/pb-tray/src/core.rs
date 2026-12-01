@@ -189,6 +189,17 @@ static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
+mod retry_rule_tests {
+    /// Review I3: a reconnect to a phone that is no longer paired ends at once (it showed 30 s of "Reconnecting…").
+    #[test]
+    fn a_reconnect_to_a_removed_phone_gives_up_at_once() {
+        assert!(!super::retry_after(&pb_transport::Error::UnknownPeer));
+        assert!(!super::retry_after(&pb_transport::Error::Declined));
+        assert!(super::retry_after(&pb_transport::Error::Timeout));
+    }
+}
+
+#[cfg(test)]
 mod check_tests {
     use pb_transport::presence::Link;
 
@@ -196,13 +207,9 @@ mod check_tests {
     #[test]
     fn a_connected_phone_is_not_dialled_to_check_it() {
         assert!(!super::needs_check(Link::Connected));
-        for l in [
-            Link::Ready,
-            Link::Unknown,
-            Link::CantReach,
-            Link::Away,
-            Link::Connecting,
-        ] {
+        // Review I2: Ready is a phone whose screen is off; dialling it every 30 s wakes it for nothing.
+        assert!(!super::needs_check(Link::Ready));
+        for l in [Link::Unknown, Link::CantReach, Link::Away, Link::Connecting] {
             assert!(super::needs_check(l), "{l:?}");
         }
     }
@@ -426,9 +433,22 @@ pub fn phone_controlling() -> bool {
     PHONE_CONTROL.lock().map(|g| g.is_some()).unwrap_or(false)
 }
 
-/// Whether a check dials this phone: one already Connected is known to be there.
+/// Whether a check dials this phone: one Connected is known to be there, and one Ready answered last time and has
+/// its screen off (its link is idle); dialling it every 30 s would wake it for nothing (review I2).
 fn needs_check(l: pb_transport::presence::Link) -> bool {
-    l != pb_transport::presence::Link::Connected
+    !matches!(
+        l,
+        pb_transport::presence::Link::Connected | pb_transport::presence::Link::Ready
+    )
+}
+
+/// Whether a screen or camera reconnect tries again after `e`: not when the phone said no, and not for a phone that
+/// is no longer paired (review I3).
+fn retry_after(e: &pb_transport::Error) -> bool {
+    !matches!(
+        e,
+        pb_transport::Error::Declined | pb_transport::Error::UnknownPeer
+    )
 }
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
@@ -1263,7 +1283,8 @@ pub async fn run(
                         // be up for the first probe and a lost probe would leave a phone reading Away (audit, Part 8).
                         let node = node.clone();
                         tokio::spawn(async move {
-                            for wait in [0u64, 5, 20] {
+                            // At 0, 5 and 20 s (the waits add up).
+                            for wait in [0u64, 5, 15] {
                                 tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                                 node.rediscover().await;
                             }
@@ -3054,11 +3075,7 @@ fn show_screen(
                     crate::screen_window::open(view, opts, &tokio::runtime::Handle::current());
                     return;
                 }
-                Err(e)
-                    if again
-                        && !matches!(e, pb_transport::Error::Declined)
-                        && Instant::now() < deadline =>
-                {
+                Err(e) if again && retry_after(&e) && Instant::now() < deadline => {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 }
                 Err(e) => {
@@ -3278,11 +3295,7 @@ fn show_camera(
                     }
                     return;
                 }
-                Err(e)
-                    if again
-                        && !matches!(e, pb_transport::Error::Declined)
-                        && Instant::now() < deadline =>
-                {
+                Err(e) if again && retry_after(&e) && Instant::now() < deadline => {
                     tokio::time::sleep(std::time::Duration::from_secs(3)).await;
                 }
                 Err(e) => {

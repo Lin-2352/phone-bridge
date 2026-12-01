@@ -378,7 +378,7 @@ mod tests {
     fn a_test_answer_is_refused_without_test_hooks() {
         assert!(decode(
             "test-answer
-always
+2
 "
         )
         .is_none());
