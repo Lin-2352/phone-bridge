@@ -108,6 +108,8 @@ const ID_TOGGLE_PRIVATE: usize = 9;
 pub const ID_OPEN_FLYOUT: usize = 10;
 pub const ID_SETTINGS: usize = 11;
 pub const ID_MENU: usize = 12;
+/// The longest input idle seen since the last automatic pull (for its log line).
+static PEAK_IDLE_MS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 pub const ID_CONTROL: usize = 13;
 /// Pause or resume Relay whatever it is now (a second launch with --pause / --resume).
 pub const ID_PAUSE_SET: usize = 9101;
@@ -3433,9 +3435,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // so the first input after the unlock asks.
             let locked = notify_ui().locked;
             if let Some(idle) = idle_time() {
+                // The longest idle before this "back": tells a person coming back from a device that moves the
+                // input clock every few seconds (134 automatic pulls in 65 min with nobody there, 2026-12-01).
+                let peak = PEAK_IDLE_MS.fetch_max(
+                    idle.as_millis() as u64,
+                    std::sync::atomic::Ordering::Relaxed,
+                );
                 if let Some(pc_changed_ago_ms) = crate::clip_auto::poll(idle, locked) {
+                    PEAK_IDLE_MS.store(0, std::sync::atomic::Ordering::Relaxed);
                     st.log.line(&format!(
-                        "PULL auto: back after being away (changed {pc_changed_ago_ms} ms ago)"
+                        "PULL auto: back after being away (idle {peak} ms, changed {pc_changed_ago_ms} ms ago)"
                     ));
                     let _ = st.cmds.send(Cmd::PullClipboard {
                         auto: true,
