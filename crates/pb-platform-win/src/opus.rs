@@ -186,6 +186,73 @@ mod tests {
         assert!(peak(&as_i16(&hidden)) > 0, "concealment, not a hole");
     }
 
+    /// 20 ms of a stereo sweep (300 Hz rising about 2 kHz a second) starting at sample `at`, peak 8000: unlike a
+    /// steady tone, concealment cannot predict it, so a badly joined frame shows as a jump.
+    fn sweep(at: usize) -> Vec<i16> {
+        (at..at + 960)
+            .flat_map(|i| {
+                let t = i as f64 / 48_000.0;
+                let v = ((300.0 * t + 1000.0 * t * t) * std::f64::consts::TAU).sin() * 8000.0;
+                [v as i16, v as i16]
+            })
+            .collect()
+    }
+
+    /// The largest jump between two neighbouring samples of the left channel in `a` followed by `b`, at their join,
+    /// over the first 48 samples after it.
+    fn join_step(a: &[i16], b: &[i16]) -> i32 {
+        let mut prev = i32::from(a[a.len() - 2]);
+        b.chunks(2).take(48).fold(0, |m, s| {
+            let d = (i32::from(s[0]) - prev).abs();
+            prev = i32::from(s[0]);
+            m.max(d)
+        })
+    }
+
+    /// Two frames concealed for packets 10 and 11, then packets 10 and 11 arrive late. Skipping them (never decoding
+    /// them) lets the decoder blend its concealment into packet 12; decoding and discarding them makes packet 12
+    /// follow packet 11 inside the decoder, not the concealment the listener heard.
+    #[test]
+    fn late_packets_after_concealment_join_best_when_skipped_not_decoded() {
+        let packets: Vec<Vec<u8>> = {
+            let mut e = Enc::new();
+            (0..14).map(|f| e.encode(&sweep(f * 960))).collect()
+        };
+        let run = |decode_late: bool| {
+            let mut d = OpusDec::new(48_000, 2).unwrap();
+            for p in &packets[..10] {
+                d.decode(p);
+            }
+            d.decode(&[]);
+            let hidden = as_i16(&d.decode(&[]));
+            if decode_late {
+                d.decode(&packets[10]);
+                d.decode(&packets[11]);
+            }
+            join_step(&hidden, &as_i16(&d.decode(&packets[12])))
+        };
+        let normal = {
+            let mut d = OpusDec::new(48_000, 2).unwrap();
+            let mut prev = Vec::new();
+            let mut worst = 0;
+            for p in &packets {
+                let cur = as_i16(&d.decode(p));
+                if !prev.is_empty() {
+                    worst = worst.max(join_step(&prev, &cur));
+                }
+                prev = cur;
+            }
+            worst
+        };
+        let (skipped, decoded) = (run(false), run(true));
+        eprintln!("join step: normal {normal}, skipped {skipped}, decoded and discarded {decoded}");
+        assert!(skipped <= decoded, "skipped {skipped} > decoded {decoded}");
+        assert!(
+            skipped <= normal * 3,
+            "skipped {skipped}, a normal join {normal}"
+        );
+    }
+
     #[test]
     fn garbage_never_panics_and_is_counted_or_concealed() {
         let mut d = OpusDec::new(48_000, 2).unwrap();

@@ -7,9 +7,12 @@ pub mod audio_conv;
 pub mod audio_out;
 #[cfg(windows)]
 pub mod clipboard;
+pub mod conceal;
 pub mod dib;
 #[cfg(windows)]
 mod dpapi;
+#[cfg(windows)]
+pub mod endpoint_mute;
 pub mod hello;
 #[cfg(windows)]
 pub mod input;
