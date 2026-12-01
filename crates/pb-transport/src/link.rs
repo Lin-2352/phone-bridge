@@ -114,6 +114,8 @@ pub(crate) struct Links {
     rt: tokio::runtime::Handle,
     /// Link dials made (tests count them).
     dials: std::sync::atomic::AtomicU32,
+    /// Set by shutdown: no link task starts after it.
+    stopped: std::sync::atomic::AtomicBool,
 }
 
 impl Links {
@@ -126,6 +128,7 @@ impl Links {
             failed_at: Mutex::default(),
             rt: tokio::runtime::Handle::current(),
             dials: 0.into(),
+            stopped: false.into(),
         }
     }
 }
@@ -135,6 +138,9 @@ impl Node {
     /// to each paired peer. `false` closes them as idle and leaves no task and no timer behind. Safe to call often.
     pub fn set_link_wanted(&self, on: bool) {
         let links = &self.inner.links;
+        if links.stopped.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         links.wanted.send_replace(on);
         if !on {
             return;
@@ -166,6 +172,10 @@ impl Node {
 
     /// Ends every link task now (shutdown: a task that holds the node keeps its port).
     pub(crate) fn stop_links(&self) {
+        self.inner
+            .links
+            .stopped
+            .store(true, std::sync::atomic::Ordering::SeqCst);
         self.inner.links.wanted.send_replace(false);
         for (_, h) in lock(&self.inner.links.tasks).drain() {
             h.abort();
@@ -274,6 +284,28 @@ async fn hold(mut s: Session, wanted: &mut watch::Receiver<bool>) -> Option<Outc
 }
 
 async fn run_link(node: Node, peer: PeerId) {
+    loop {
+        keep_link(&node, peer).await;
+        // Leave only under the tasks lock, after looking at `wanted` once more: a quick off-on that saw this task
+        // still running did not start another one, so this one must carry on.
+        let mut tasks = lock(&node.inner.links.tasks);
+        let again = *node.inner.links.wanted.borrow()
+            && !node
+                .inner
+                .links
+                .stopped
+                .load(std::sync::atomic::Ordering::SeqCst)
+            && lock(&node.inner.store).get(&peer).is_some();
+        if !again {
+            tasks.remove(&peer);
+            return;
+        }
+    }
+}
+
+/// One stretch of wanting the link: returns when it is no longer wanted, or the peer is gone.
+async fn keep_link(node: &Node, peer: PeerId) {
+    let node = node.clone();
     let mut wanted = node.inner.links.wanted.subscribe();
     let since_failure = lock(&node.inner.links.failed_at)
         .get(&peer)
@@ -312,7 +344,13 @@ async fn run_link(node: Node, peer: PeerId) {
             .links
             .dials
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let outcome = match node.connect_with(&peer, LINK_DIAL, false).await {
+        // The dial ends as soon as the link is no longer wanted (the screen went off): no dial runs on with it off.
+        let dialed = tokio::select! {
+            biased;
+            () = until_unwanted(&mut wanted) => return,
+            r = node.connect_with(&peer, LINK_DIAL, false) => r,
+        };
+        let outcome = match dialed {
             (Ok(s), _) => {
                 failures = 0;
                 lock(&node.inner.links.failed_at).remove(&peer);
@@ -332,8 +370,24 @@ async fn run_link(node: Node, peer: PeerId) {
         };
         if matches!(outcome, Outcome::DialFailed | Outcome::Lost) {
             failures += 1;
+        } else {
+            // The peer answered for itself (away, refused, done): network changes from before that are old news.
+            kicks = node
+                .inner
+                .links
+                .kick_gen
+                .load(std::sync::atomic::Ordering::SeqCst);
         }
         step = next_step(outcome, failures);
+    }
+}
+
+/// Returns once the link is no longer wanted.
+async fn until_unwanted(wanted: &mut watch::Receiver<bool>) {
+    while *wanted.borrow_and_update() {
+        if wanted.changed().await.is_err() {
+            return;
+        }
     }
 }
 
