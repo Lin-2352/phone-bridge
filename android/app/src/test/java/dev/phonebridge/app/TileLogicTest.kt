@@ -35,7 +35,7 @@ class TileLogicTest {
     fun theSubtitleFollowsTheRealState() {
         assertEquals("Starting\u2026", tileSubtitle(wished = true, running = false, starting = true, linked = null))
         assertEquals("On", tileSubtitle(wished = true, running = true, starting = false, linked = null))
-        assertEquals("Connected to RMX PC", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", link = LinkState.Connected))
+        assertEquals("On", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", link = LinkState.Connected))
     }
 
     @Test
@@ -43,8 +43,9 @@ class TileLogicTest {
         // F1: the active tile used to print the PC name whether or not it was reachable.
         // No last-seen time on the tile (owner, 2026-11-09): Home is the one place for it.
         assertEquals("On", tileSubtitle(true, true, false, "RMX PC", link = LinkState.Ready))
-        assertEquals("Can't reach RMX PC", tileSubtitle(true, true, false, "RMX PC", link = LinkState.CantReach))
-        assertEquals("RMX PC is away", tileSubtitle(true, true, false, "RMX PC", link = LinkState.Away))
+        assertEquals("On", tileSubtitle(true, true, false, "RMX PC", link = LinkState.CantReach))
+        // Ruling P2 (owner: "in quick tiles it's okay now, it shows Relay On"): the tile is Relay's on/off switch.
+        assertEquals("On", tileSubtitle(true, true, false, "RMX PC", link = LinkState.Away))
         assertEquals("On", tileSubtitle(true, true, false, null, link = null))
     }
 

@@ -20,23 +20,22 @@ fun lastSeenFor(link: PcLink?, savedMs: Long, anyPcMs: Long): Long {
     return if (own > 0L) own else anyPcMs
 }
 
-/** The status line for one PC (notification, Quick panel, widget). */
+/**
+ * The status line for one PC (notification, Quick panel, widget, Settings). Ruling P2 (owner, 2026-12-01): connected
+ * means the two can reach each other through Relay right now; anything else is "not connected", and [linkReason]
+ * says why when it is known.
+ */
 fun linkTitle(state: LinkState?, pc: String): String = when (state) {
     LinkState.Connected -> "Connected to $pc"
     LinkState.Connecting -> "Connecting to $pc…"
-    LinkState.Away -> "$pc is away"
-    LinkState.CantReach -> "Can't reach $pc"
-    // Nothing open and nothing failed (the phone's screen was off, or the link is turned off): they are paired.
-    LinkState.Ready, LinkState.Unknown, null -> "Paired with $pc"
+    LinkState.Away, LinkState.CantReach, LinkState.Ready, LinkState.Unknown, null -> "Not connected to $pc"
 }
 
-/** The tile's second line: short, and "On" when nothing more is known. */
-fun linkTile(state: LinkState?, pc: String): String = when (state) {
-    LinkState.Connected -> "Connected to $pc"
-    LinkState.Connecting -> "Connecting…"
-    LinkState.Away -> "$pc is away"
-    LinkState.CantReach -> "Can't reach $pc"
-    LinkState.Ready, LinkState.Unknown, null -> "On"
+/** Why it is not connected, when that is known (the notification's second line). */
+fun linkReason(state: LinkState?): String? = when (state) {
+    LinkState.Away -> "Relay on the PC is paused or closed"
+    LinkState.CantReach -> "The PC is off or on another network"
+    else -> null
 }
 
 fun linkStateOf(s: uniffi.pb_ffi.PbLinkState): LinkState = when (s) {
@@ -48,12 +47,12 @@ fun linkStateOf(s: uniffi.pb_ffi.PbLinkState): LinkState = when (s) {
     uniffi.pb_ffi.PbLinkState.CANT_REACH -> LinkState.CantReach
 }
 
-/** Tell the node whether to hold the link now (screen on/off, service start, pairing, the switch). */
+/** Tell the node whether to hold the link now (screen on/off, service start, pairing). */
 fun syncLink(ctx: android.content.Context) {
     val app = ctx.applicationContext
     val screenOn = app.getSystemService(android.os.PowerManager::class.java).isInteractive
     val node = Bridge.node
-    val on = linkWanted(screenOn, Prefs(app).stayConnected, node != null)
+    val on = linkWanted(screenOn, node != null)
     if (!on && node != null) {
         // The idle close must leave before the CPU sleeps, or the PC waits for its watchdog instead.
         runCatching {

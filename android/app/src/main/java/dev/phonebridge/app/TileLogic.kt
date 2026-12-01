@@ -28,7 +28,8 @@ fun tileSubtitle(
     // The PC name only while it is really in contact. The last-seen time is on Home only.
     // The service runs but its node is not up yet: Starting, as every other surface says.
     running && !nodeReady -> "Starting\u2026"
-    running -> if (linked == null) "On" else linkTile(link, linked)
+    // Relay's on/off switch (ruling P2): the link is the notification's to say.
+    running -> "On"
     starting -> "Starting\u2026"
     // Wanted on, but Android killed it: say so; a tap starts it again.
     wished -> "Stopped. Tap to start"

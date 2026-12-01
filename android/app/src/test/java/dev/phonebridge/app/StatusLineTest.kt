@@ -12,7 +12,7 @@ class StatusLineTest {
 
     @Test fun a_taken_discovery_port_is_said_when_the_pc_cannot_be_reached() {
         val s = relayStatus(true, true, "DESK", LinkState.CantReach, null, discoveryOff = true)
-        assertEquals("Can't reach DESK", s.title)
+        assertEquals("Not connected to DESK", s.title)
         assertEquals("Can't look for it on a new network: another app uses port 47199", s.detail)
         // Connected: nothing to say.
         assertNull(relayStatus(true, true, "DESK", LinkState.Connected, null, discoveryOff = true).detail)
@@ -38,9 +38,10 @@ class StatusLineTest {
     @Test fun every_link_state_is_said_as_it_is() {
         assertEquals("Connected to DESK", st(link = LinkState.Connected).title)
         assertEquals("Connecting to DESK\u2026", st(link = LinkState.Connecting).title)
-        assertEquals("DESK is away", st(link = LinkState.Away).title)
-        assertEquals("Can't reach DESK", st(link = LinkState.CantReach).title)
-        assertEquals("Paired with DESK", st(link = LinkState.Ready).title)
+        assertEquals("Not connected to DESK", st(link = LinkState.Away).title)
+        assertEquals("Relay on the PC is paused or closed", st(link = LinkState.Away).detail)
+        assertEquals("Not connected to DESK", st(link = LinkState.CantReach).title)
+        assertEquals("Not connected to DESK", st(link = LinkState.Ready).title)
         assertNull(st(link = LinkState.Connected).detail)
     }
 
@@ -51,7 +52,7 @@ class StatusLineTest {
     @Test fun the_status_line_never_carries_a_last_seen_time() {
         // Last seen lives on the Home card only (owner, 2026-11-09).
         assertNull(st().detail)
-        assertNull(st(link = LinkState.CantReach).detail)
+        assertEquals("The PC is off or on another network", st(link = LinkState.CantReach).detail)
     }
 
     /** M3.7 (B5): the service has stopped on purpose, so "Relay is off" would send the user the wrong way. */
