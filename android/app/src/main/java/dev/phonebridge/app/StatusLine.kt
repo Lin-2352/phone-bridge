@@ -9,6 +9,9 @@ import dev.phonebridge.app.ui.home.pcStatus
 data class RelayStatus(val title: String, val detail: String?) {
     /** Both parts on one line (widget). */
     val line: String get() = if (detail == null) title else "$title \u00b7 ${detail.replaceFirstChar { it.lowercase() }}"
+
+    /** What the notification shows, both lines: it is posted again when this changes, not only the title. */
+    val key: String get() = if (detail == null) title else "$title\n$detail"
 }
 
 /**
@@ -18,7 +21,7 @@ data class RelayStatus(val title: String, val detail: String?) {
 fun relayStatus(
     running: Boolean, ready: Boolean, pc: String?, link: LinkState?,
     controller: String? = null, discoveryOff: Boolean = false,
-    identityLost: Boolean = false, audioHeld: String? = null,
+    identityLost: Boolean = false, audioHeld: String? = null, net: LanFact = LanFact.Ok,
 ): RelayStatus = when {
     // The service stopped on purpose: "is off" would send the user the wrong way.
     identityLost -> RelayStatus("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen")
@@ -29,8 +32,8 @@ fun relayStatus(
     link == LinkState.Connected -> RelayStatus(linkTitle(link, pc), null)
     // The phone's audio capture waits for the PC's retry (muted, capturing, nothing sent): say so on every surface.
     audioHeld != null -> RelayStatus("Waiting for $audioHeld", "Phone audio goes on when it is back")
-    link == LinkState.CantReach && discoveryOff -> RelayStatus(linkTitle(link, pc), DISCOVERY_OFF_TEXT)
-    else -> RelayStatus(linkTitle(link, pc), linkReason(link))
+    link == LinkState.CantReach && discoveryOff && net == LanFact.Ok -> RelayStatus(linkTitle(link, pc), DISCOVERY_OFF_TEXT)
+    else -> RelayStatus(linkTitle(link, pc), linkReason(link, net))
 }
 
 /** Said while the PC is away and another app holds the discovery port. */

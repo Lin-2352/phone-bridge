@@ -81,7 +81,6 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.APP_NAME
-import dev.phonebridge.app.vpnActive
 import dev.phonebridge.app.AudioShare
 import dev.phonebridge.app.audio.AudioDirection
 import dev.phonebridge.app.Bridge
@@ -189,7 +188,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             pcForgot = forgot,
             appNotificationsOn = ctx.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled(),
             identityLost = prefs.identityLost,
-            vpnOn = vpnHint(vpnActive(ctx), paired = pc != null, reachFailed = Bridge.attemptFailed.value) != null,
+            vpnOn = vpnHint(dev.phonebridge.app.LanRoute.fact == dev.phonebridge.app.LanFact.VpnBlocked, paired = pc != null, connected = linkUp) != null,
         )
     }
     var confirmReset by remember { mutableStateOf(false) }
@@ -440,8 +439,8 @@ private fun needText(need: Need): Triple<String, String, String> = when (need) {
         "Turn on",
     )
     Need.VpnOn -> Triple(
-        "A VPN is on",
-        vpnHint(vpnOn = true, paired = true, reachFailed = true).orEmpty(),
+        "A VPN is blocking Relay",
+        vpnHint(blocked = true, paired = true, connected = false).orEmpty(),
         "VPN settings",
     )
 }

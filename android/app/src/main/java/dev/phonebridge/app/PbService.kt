@@ -198,6 +198,7 @@ object Bridge {
             discoveryOff = node?.let { !it.discoveryActive() } ?: false,
             identityLost = Prefs(ctx).identityLost,
             audioHeld = AudioShare.heldFor.value,
+            net = LanRoute.fact,
         )
     }
 
@@ -326,6 +327,16 @@ class PbService : Service() {
     private var lanCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var rediscoverJob: kotlinx.coroutines.Job? = null
 
+    private val lanSeen = TransportsSeen()
+
+    /** A network or the VPN changed: bind again if needed, measure the route, and tell the node and every surface. */
+    private fun lanChanged() {
+        if (LanRoute.refresh(this)) {
+            rediscoverSoon()
+            updateStatus()
+        }
+    }
+
     /** New Wi-Fi or new address: find the paired PC again (debounced). */
     private fun rediscoverSoon() {
         rediscoverJob?.cancel()
@@ -354,7 +365,7 @@ class PbService : Service() {
         nm.createNotificationChannel(NotificationChannel(CH_CONTROL, "Control requests", NotificationManager.IMPORTANCE_HIGH))
         try {
             startForeground(ONGOING_ID, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-            statusText = Bridge.status(this, serviceUp = true).title
+            statusText = Bridge.status(this, serviceUp = true).key
             statusSwiped = false
         } catch (t: Throwable) {
             // A background restart (after a low-memory kill) may be refused on
@@ -429,9 +440,18 @@ class PbService : Service() {
             .onSuccess { netCallback = cb }
         // The default network is the tunnel while a VPN is up and never reports the Wi-Fi: watch every network, so
         // the Wi-Fi binding follows a VPN coming or going.
+        // A VPN changing its routes (reconnecting on a new network, a LAN setting flipped) shows as a change of its link
+        // properties; signal-strength updates only change capabilities, so those count only when a transport changed.
         val lan = object : android.net.ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: android.net.Network) { if (LanRoute.refresh(this@PbService)) rediscoverSoon() }
-            override fun onLost(network: android.net.Network) { if (LanRoute.refresh(this@PbService)) rediscoverSoon() }
+            override fun onAvailable(network: android.net.Network) = lanChanged()
+            override fun onLost(network: android.net.Network) {
+                lanSeen.forget(network.networkHandle)
+                lanChanged()
+            }
+            override fun onLinkPropertiesChanged(network: android.net.Network, lp: android.net.LinkProperties) = lanChanged()
+            override fun onCapabilitiesChanged(network: android.net.Network, c: android.net.NetworkCapabilities) {
+                if (lanSeen.changed(network.networkHandle, transportBits(c))) lanChanged()
+            }
         }
         runCatching {
             getSystemService(android.net.ConnectivityManager::class.java)
@@ -1149,7 +1169,7 @@ class PbService : Service() {
         if (cameraOn && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         val st = Bridge.status(this, serviceUp = true)
         startForeground(ONGOING_ID, statusNotification(st), types)
-        statusText = st.title
+        statusText = st.key
         statusSwiped = false
         true
     } catch (t: Throwable) {
@@ -1348,8 +1368,10 @@ class PbService : Service() {
         )
         return Notification.Builder(this, CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
-            // The title alone: "last seen" is on Home and the tile, and a notification that sits for hours isn't the place for it.
+            // No "last seen" here (Home has it): a notification that sits for hours isn't the place for a time.
             .setContentTitle(st.title)
+            // Why it is not connected, when this phone knows (ruling P17): the line ruling P2 promised.
+            .setContentText(st.detail)
             .setOngoing(true)
             .setShowWhen(false)
             .setContentIntent(open)
@@ -1374,7 +1396,7 @@ class PbService : Service() {
         if (destroyed) return
         // One look at the status: the title recorded is the one posted.
         val st = Bridge.status(this, serviceUp = true)
-        val text = st.title
+        val text = st.key
         if (statusPostNeeded(statusText, text, statusSwiped, forced = false, important = Bridge.controlledBy.value != null)) {
             // Checked again right before the post: the service may have been destroyed while the status was worked out.
             if (destroyed) return

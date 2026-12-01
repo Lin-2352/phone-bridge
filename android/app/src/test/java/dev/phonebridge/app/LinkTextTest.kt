@@ -21,6 +21,18 @@ class LinkTextTest {
     }
 
     /** Audit d5: Home's "last seen" is that PC's own, not the last contact with any PC. */
+    /** Ruling P17 (2026-12-01): what this phone knows itself comes first; nothing is said that it does not know. */
+    @Test fun the_reason_is_what_this_phone_knows_first() {
+        assertEquals("A VPN on this phone is blocking Relay", linkReason(LinkState.CantReach, LanFact.VpnBlocked))
+        assertEquals("A VPN on this phone is blocking Relay", linkReason(LinkState.Away, LanFact.VpnBlocked))
+        assertEquals("This phone isn't on Wi-Fi", linkReason(LinkState.CantReach, LanFact.NoLan))
+        assertEquals("This phone isn't on Wi-Fi", linkReason(LinkState.Unknown, LanFact.NoLan))
+        assertEquals("Relay on the PC is paused or closed", linkReason(LinkState.Away, LanFact.Ok))
+        assertEquals("The PC is off or on another network", linkReason(LinkState.CantReach, LanFact.Ok))
+        assertEquals(null, linkReason(LinkState.Connected, LanFact.VpnBlocked))
+        assertEquals(null, linkReason(LinkState.Connecting, LanFact.NoLan))
+    }
+
     @Test fun last_seen_is_the_pcs_own() {
         assertEquals(900L, lastSeenFor(PcLink(LinkState.Away, 900L), savedMs = 500L, anyPcMs = 2_000L))
         assertEquals(500L, lastSeenFor(PcLink(LinkState.Ready, 0L), savedMs = 500L, anyPcMs = 2_000L))
