@@ -720,7 +720,13 @@ pub fn update_devices(f: impl FnOnce(&mut crate::devices::DeviceStore) -> bool) 
     };
     let changed = f(&mut g);
     if changed {
-        let _ = g.save(path);
+        // A permission the person just set that is not on disk would be lost at the next start: say so (b5).
+        if let Err(e) = g.save(path) {
+            crate::applog::emit(crate::applog::error(
+                "devices",
+                &format!("the phones' permissions were not saved: {e}"),
+            ));
+        }
     }
     changed
 }
@@ -1227,6 +1233,9 @@ pub async fn run(
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link.
                     crate::audio::stop_all();
+                    // Nor may a screen or camera reconnect keep dialling a phone that is gone (review M11).
+                    cancel_retry(&SCREEN_RETRY);
+                    cancel_retry(&CAMERA_RETRY);
                     match node.try_unpair(&id) {
                         Ok(_) => {
                             refresh_changed(&node);
