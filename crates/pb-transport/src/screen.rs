@@ -350,6 +350,11 @@ impl ScreenServer {
         self.sink.notice(text);
     }
 
+    /// See [`ScreenSink::control_state`].
+    pub fn control_state(&self, state: u32) {
+        self.sink.control_state(state);
+    }
+
     pub fn close(&self) {
         self.sink.close();
     }
@@ -362,9 +367,13 @@ pub struct ScreenSink {
     queue: ByteQueue,
     ctl: mpsc::UnboundedSender<ControlMsg>,
     closer: SessionCloser,
+    /// The PC's Hello lists `screen-control`: it reads [`ScreenSink::control_state`]. An older PC reads every
+    /// phone `ScreenState` as a notice, so it is never sent one.
+    control_reports: bool,
 }
 
 impl ScreenSink {
+    /// A sink that never sends control reports (camera sessions have no touch).
     pub(crate) fn new(
         video: mpsc::UnboundedSender<Vec<u8>>,
         queue: ByteQueue,
@@ -376,6 +385,7 @@ impl ScreenSink {
             queue,
             ctl,
             closer,
+            control_reports: false,
         }
     }
 
@@ -405,6 +415,19 @@ impl ScreenSink {
         let _ = self.ctl.send(ControlMsg::ScreenState(ScreenState {
             active: true,
             notice: text.to_owned(),
+            ..Default::default()
+        }));
+    }
+
+    /// Whether this phone can act on the window's touch and keys now (one of `pb_protocol::control::SCREEN_CONTROL_*`).
+    /// The PC window shows Touch unavailable, with the reason, for anything but "available".
+    pub fn control_state(&self, state: u32) {
+        if !self.control_reports {
+            return;
+        }
+        let _ = self.ctl.send(ControlMsg::ScreenState(ScreenState {
+            active: true,
+            control: state,
             ..Default::default()
         }));
     }
@@ -495,6 +518,9 @@ pub async fn serve_screen(
     tokio::spawn(write_video(out, video_rx, queue.clone(), conn.clone()));
     // Control both ways.
     let closer = session.closer();
+    let control_reports = session
+        .remote_hello
+        .supports(pb_protocol::CAP_SCREEN_CONTROL);
     let (ctl, mut ctl_rx) = mpsc::unbounded_channel::<ControlMsg>();
     tokio::spawn(async move {
         loop {
@@ -533,6 +559,7 @@ pub async fn serve_screen(
             queue,
             ctl,
             closer,
+            control_reports,
         },
     })
 }

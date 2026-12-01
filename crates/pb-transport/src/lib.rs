@@ -11,10 +11,14 @@ pub mod camera;
 pub mod discovery;
 pub mod discovery2;
 pub mod files;
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod impair;
 pub mod input;
+pub mod link;
 pub mod notify;
 pub mod pairing;
 pub mod partials;
+pub mod presence;
 pub mod quota;
 pub mod screen;
 pub mod tuning;
@@ -75,6 +79,10 @@ const CLOSE_DISCONNECTED: u32 = 410;
 const CLOSE_PAIR_NOT_SAVED: u32 = 500;
 /// The peer's `Hello` names a protocol version this build does not speak.
 const CLOSE_INCOMPATIBLE: u32 = 426;
+/// The peer closed a link it holds only while its screen is on: it is still there (see `link`).
+pub const CLOSE_IDLE: u32 = 204;
+/// The peer is going away: it quit, was paused, is suspending or was switched off.
+pub const CLOSE_GOING_AWAY: u32 = 503;
 
 #[derive(Debug)]
 pub enum Error {
@@ -85,6 +93,9 @@ pub enum Error {
     Pairing(PairError),
     Rejected,
     Timeout,
+    /// The dial never connected: nothing answered at any address in time (the phone is off, away or on another
+    /// network). Not [`Error::Timeout`]: the other device was never asked.
+    Unreachable,
     Closed,
     /// The other device declined the offer.
     Declined,
@@ -125,6 +136,7 @@ impl fmt::Display for Error {
             Self::Pairing(e) => write!(f, "pairing failed: {e}"),
             Self::Rejected => f.write_str("pairing refused: the code expired or was already used, or the other device declined"),
             Self::Timeout => f.write_str("timed out"),
+            Self::Unreachable => f.write_str("could not be reached"),
             Self::Closed => f.write_str("connection closed"),
             Self::Declined => f.write_str("the other device declined"),
             Self::TooLarge => f.write_str("too large to send"),
@@ -298,6 +310,15 @@ struct Inner {
     last_probe: Mutex<Option<Instant>>,
     /// Paired peers whose last dial reached a device with a different identity.
     changed: Mutex<Changed>,
+    /// What this device knows about each peer (see [`presence`]); the counter changes when a shown state does.
+    presence: Mutex<presence::Presence>,
+    presence_tx: tokio::sync::watch::Sender<u64>,
+    /// A paired peer was just heard from (an authenticated discovery packet, or a session it opened).
+    contact_tx: tokio::sync::broadcast::Sender<PeerId>,
+    /// Set while this device refuses every new session (the PC is paused): the reason sent with the refusal.
+    away: Mutex<Option<&'static [u8]>>,
+    /// The quiet sessions held while this device's screen is on (see [`link`]).
+    links: link::Links,
 }
 
 /// The "reinstalled or reset" bookkeeping, under one lock.
@@ -417,6 +438,11 @@ impl Node {
                 live: Mutex::default(),
                 last_probe: Mutex::new(None),
                 changed: Mutex::default(),
+                presence: Mutex::default(),
+                presence_tx: tokio::sync::watch::channel(0u64).0,
+                contact_tx: tokio::sync::broadcast::channel(16).0,
+                away: Mutex::new(None),
+                links: link::Links::new(),
             }),
         };
         tokio::spawn(node.clone().accept_loop());
@@ -564,6 +590,9 @@ impl Node {
         // No discovery key or PBD2 mark outlives a pairing.
         lock(&self.inner.marks).unmark(peer);
         lock(&self.inner.dkeys).remove(peer);
+        self.note_presence(|p, _| p.forget(peer));
+        self.stop_link(peer);
+        self.forget_link_failure(peer);
         lock(&self.inner.live).retain(|(p, w)| {
             if p != peer {
                 return true;
@@ -595,11 +624,76 @@ impl Node {
             .map_err(storage)
     }
 
-    /// Remember an authenticated connection (and forget finished ones).
-    fn track(&self, peer: PeerId, conn: &Connection) {
-        let mut live = lock(&self.inner.live);
-        live.retain(|(_, w)| w.upgrade().is_some_and(|c| c.close_reason().is_none()));
-        live.push((peer, conn.weak_handle()));
+    /// Remember an authenticated connection (and forget finished ones). The returned mark is told when the
+    /// connection finishes its Hello ([`ConnMark::opened`]); a watcher tells presence how it ended.
+    fn track(&self, peer: PeerId, conn: &Connection) -> Arc<ConnMark> {
+        let weak = conn.weak_handle();
+        {
+            let mut live = lock(&self.inner.live);
+            live.retain(|(_, w)| w.upgrade().is_some_and(|c| c.close_reason().is_none()));
+            live.push((peer, weak.clone()));
+        }
+        let mark = Arc::new(ConnMark {
+            peer,
+            state: std::sync::atomic::AtomicU8::new(MARK_PENDING),
+            inner: Arc::downgrade(&self.inner),
+        });
+        // The watcher keeps neither the connection nor the node alive. It registers now, while the connection is
+        // surely alive: registered inside the task, a connection dropped before its first poll would read as
+        // closed here and not as lost.
+        let watched = mark.clone();
+        let closed = weak.closed();
+        tokio::spawn(async move {
+            let end = match closed.await {
+                Some(closed) => end_of(&closed.reason),
+                // Dropped without a close: this device let it go.
+                None => presence::End::Local,
+            };
+            watched.ended(end);
+        });
+        mark
+    }
+
+    /// Apply one presence event; subscribers are told when a shown state changed.
+    pub(crate) fn note_presence(&self, f: impl FnOnce(&mut presence::Presence, u64) -> bool) {
+        note_presence_in(&self.inner, f);
+    }
+
+    /// Fires when a paired peer was just heard from: an authenticated discovery packet, or a session it opened.
+    pub fn subscribe_contact(&self) -> tokio::sync::broadcast::Receiver<PeerId> {
+        self.inner.contact_tx.subscribe()
+    }
+
+    /// `Some(reason)`: this device is away (the PC is paused). Every open connection is closed as "going away"
+    /// and new sessions are refused before Hello with the same code, so peers read Away and stop asking.
+    /// `None`: back to normal.
+    pub fn set_away(&self, reason: Option<&'static [u8]>) {
+        *lock(&self.inner.away) = reason;
+        if let Some(reason) = reason {
+            let conns: Vec<_> = lock(&self.inner.live)
+                .drain(..)
+                .filter_map(|(_, w)| w.upgrade())
+                .collect();
+            for c in &conns {
+                c.close(CLOSE_GOING_AWAY.into(), reason);
+            }
+        }
+    }
+
+    /// The state of every paired peer, for the screens that show it.
+    pub fn link_states(&self) -> Vec<presence::LinkInfo> {
+        let peers: Vec<PeerId> = lock(&self.inner.store)
+            .list()
+            .iter()
+            .map(|k| k.id)
+            .collect();
+        let p = lock(&self.inner.presence);
+        peers.into_iter().map(|id| p.info(id)).collect()
+    }
+
+    /// Changes whenever a peer's shown state changes (read [`Self::link_states`] then).
+    pub fn subscribe_links(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.inner.presence_tx.subscribe()
     }
 
     /// The paired peers that have at least one open connection right now, each once.
@@ -697,11 +791,29 @@ impl Node {
 
     /// Open a session to a paired peer using its stored addresses.
     pub async fn connect(&self, peer: &PeerId) -> Result<Session, Error> {
-        let known = lock(&self.inner.store)
-            .get(peer)
-            .ok_or(Error::UnknownPeer)?;
+        self.connect_with(peer, Duration::from_secs(15), true)
+            .await
+            .0
+    }
+
+    /// [`Self::connect`] with the first dial capped at `first_wait`, and the slower rediscovery after a failure only
+    /// when `rediscover`. Also returns how the peer ended the connection when it closed it during the handshake.
+    pub(crate) async fn connect_with(
+        &self,
+        peer: &PeerId,
+        first_wait: Duration,
+        rediscover: bool,
+    ) -> (Result<Session, Error>, Option<presence::End>) {
+        let Some(known) = lock(&self.inner.store).get(peer) else {
+            return (Err(Error::UnknownPeer), None);
+        };
         let epoch = self.changed_epoch(peer);
-        let conn = match self.dial_known(*peer, &known.addrs).await {
+        // Reads "Connecting" until this returns, whichever way it goes.
+        let _dialing = Dialing::begin(self, *peer);
+        let conn = match self
+            .dial_known(*peer, &known.addrs, first_wait, rediscover)
+            .await
+        {
             Ok(c) => {
                 self.forget_changed(peer);
                 c
@@ -723,22 +835,31 @@ impl Node {
             // cause, and removing the pairing asks for confirmation.
             Err(e) if is_identity_mismatch(&e) => {
                 if self.note_mismatch(peer, epoch) {
-                    return Err(Error::PeerChanged);
+                    return (Err(Error::PeerChanged), None);
                 }
                 if lock(&self.inner.store).get(peer).is_none() {
-                    return Err(Error::UnknownPeer);
+                    return (Err(Error::UnknownPeer), None);
                 }
-                return Err(Error::Transport(
-                    "a device with another identity answered for this peer".into(),
-                ));
+                return (
+                    Err(Error::Transport(
+                        "a device with another identity answered for this peer".into(),
+                    )),
+                    None,
+                );
             }
-            Err(e) => return Err(e),
+            Err(e) => {
+                // It was not reached: a screen should say so until the peer is heard again.
+                if matches!(e, Error::Unreachable | Error::Timeout | Error::Transport(_)) {
+                    self.note_presence(|p, _| p.dial_failed(*peer));
+                }
+                return (Err(e), None);
+            }
         };
-        self.track(*peer, &conn);
+        let mark = self.track(*peer, &conn);
         // Unpaired while we were dialling: do not use the new connection.
         if lock(&self.inner.store).get(peer).is_none() {
             conn.close(CLOSE_NOT_PAIRED.into(), b"unpaired");
-            return Err(Error::UnknownPeer);
+            return (Err(Error::UnknownPeer), None);
         }
         let started = async {
             let (send, recv) = conn.open_bi().await.map_err(tx)?;
@@ -754,10 +875,19 @@ impl Node {
         }
         .await;
         // Whichever step noticed the peer's close, report why it closed.
-        let mut session = started.map_err(|e| closed_by_peer(&conn, e))?;
+        let mut session = match started {
+            Ok(s) => s,
+            Err(e) => {
+                let end = conn.close_reason().map(|r| end_of(&r));
+                return (Err(closed_by_peer(&conn, e)), end);
+            }
+        };
         session.quotas = self.inner.quotas.clone();
         self.note_peer_capabilities(*peer, &session.remote_hello);
-        Ok(session)
+        // Hello is done: only now does it count as connected.
+        mark.opened();
+        session.mark = Some(mark);
+        (Ok(session), None)
     }
 
     /// Tell the node the device's network changed (a roam, another band, a new address). iroh can't
@@ -767,7 +897,16 @@ impl Node {
     }
 
     pub async fn shutdown(&self) {
+        self.stop_links();
         self.stop_discovery();
+        // Say why first: closing the endpoint alone reads as an ordinary close on the other side.
+        let conns: Vec<_> = lock(&self.inner.live)
+            .drain(..)
+            .filter_map(|(_, w)| w.upgrade())
+            .collect();
+        for c in &conns {
+            c.close(CLOSE_GOING_AWAY.into(), b"going away");
+        }
         self.inner.endpoint.close().await;
     }
 
@@ -775,7 +914,13 @@ impl Node {
     /// learned by discovery and the saved ones are tried together; if none
     /// answers, probe the local network and try what answers. Learned
     /// addresses are saved only after the authenticated connection succeeds.
-    async fn dial_known(&self, peer: PeerId, saved: &[String]) -> Result<Connection, Error> {
+    async fn dial_known(
+        &self,
+        peer: PeerId,
+        saved: &[String],
+        first_wait: Duration,
+        rediscover: bool,
+    ) -> Result<Connection, Error> {
         let try_candidates = |cands: Vec<SocketAddr>, also: &[String], wait: Duration| {
             let mut strs: Vec<String> = cands.iter().map(|a| a.to_string()).collect();
             strs.extend(
@@ -809,7 +954,7 @@ impl Node {
         let cands = self.candidates(&peer);
         let had_candidates = !cands.is_empty();
         let unsaved = has_unsaved_candidate(&cands, saved);
-        let mut first = try_candidates(cands, saved, Duration::from_secs(15)).await;
+        let mut first = try_candidates(cands, saved, first_wait).await;
         if had_candidates && matches!(&first, Err(e) if is_identity_mismatch(e)) {
             // The wrong key may have come from a planted candidate (any LAN
             // host can send the discovery tag); those were dropped above.
@@ -820,10 +965,10 @@ impl Node {
                 self.distrust_mismatches(&peer);
             }
             if !saved.is_empty() {
-                first = try_candidates(Vec::new(), saved, Duration::from_secs(15)).await;
+                first = try_candidates(Vec::new(), saved, first_wait).await;
             }
         }
-        if first.is_ok() || lock(&self.inner.discovery).is_none() {
+        if first.is_ok() || !rediscover || lock(&self.inner.discovery).is_none() {
             return first;
         }
         // Saved addresses failed: maybe the network changed. Ask once and
@@ -878,7 +1023,7 @@ impl Node {
         let addr = EndpointAddr::from_parts(id, parts);
         tokio::time::timeout(wait, self.inner.endpoint.connect(addr, alpn))
             .await
-            .map_err(|_| Error::Timeout)?
+            .map_err(|_| Error::Unreachable)?
             .map_err(tx)
     }
 
@@ -930,6 +1075,12 @@ impl Node {
             conn.close(CLOSE_NOT_PAIRED.into(), b"not paired");
             return;
         };
+        // Away (the PC is paused): refused before Hello, with the reason, so the peer never reads this as a
+        // connection and does not keep asking.
+        if let Some(reason) = *lock(&self.inner.away) {
+            conn.close(CLOSE_GOING_AWAY.into(), reason);
+            return;
+        }
         // A paired peer may only have so many sessions open at once; the rest are told it is busy.
         let Some(permit) = self.inner.quotas.open_session(peer) else {
             conn.close(CLOSE_BUSY.into(), b"busy");
@@ -943,7 +1094,7 @@ impl Node {
         });
         // The TLS handshake proved it holds the paired key: not changed.
         self.forget_changed(&peer);
-        self.track(peer, &conn);
+        let mark = self.track(peer, &conn);
         // Unpaired between the check above and `track`: `unpair` closed only
         // the connections it could see, not this one.
         if lock(&self.inner.store).get(&peer).is_none() {
@@ -959,6 +1110,10 @@ impl Node {
         {
             session.quotas = self.inner.quotas.clone();
             self.note_peer_capabilities(peer, &session.remote_hello);
+            mark.opened();
+            session.mark = Some(mark);
+            // A session the peer opened is a contact: whoever waits for this peer may try it now.
+            let _ = self.inner.contact_tx.send(peer);
             let _ = self.inner.sessions.send(session).await;
         }
     }
@@ -1112,6 +1267,104 @@ fn used_addr(conn: &Connection) -> Option<SocketAddr> {
     any
 }
 
+fn note_presence_in(inner: &Inner, f: impl FnOnce(&mut presence::Presence, u64) -> bool) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    let changed = f(&mut lock(&inner.presence), now);
+    if changed {
+        inner.presence_tx.send_modify(|n| *n = n.wrapping_add(1));
+    }
+}
+
+const MARK_PENDING: u8 = 0;
+const MARK_OPEN: u8 = 1;
+const MARK_ENDED: u8 = 2;
+
+/// One tracked connection's place in [`presence`]: whether it was counted as open, and whether it has ended.
+/// The state only changes under the presence lock, so an end that races the Hello is never counted as open.
+pub struct ConnMark {
+    peer: PeerId,
+    state: std::sync::atomic::AtomicU8,
+    inner: std::sync::Weak<Inner>,
+}
+
+impl ConnMark {
+    /// The connection finished its Hello: it counts as open from now.
+    fn opened(&self) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        note_presence_in(&inner, |p, now| {
+            self.state
+                .compare_exchange(MARK_PENDING, MARK_OPEN, SeqCst, SeqCst)
+                .is_ok()
+                && p.opened(self.peer, now)
+        });
+    }
+
+    fn ended(&self, end: presence::End) {
+        use std::sync::atomic::Ordering::SeqCst;
+        let Some(inner) = self.inner.upgrade() else {
+            return;
+        };
+        note_presence_in(&inner, |p, now| match self.state.swap(MARK_ENDED, SeqCst) {
+            MARK_ENDED => false,
+            was => p.closed(self.peer, end, was == MARK_OPEN, now),
+        });
+    }
+
+    /// A session's watchdog gave up on the peer: as far as anyone can tell, it is gone.
+    fn lost(&self) {
+        self.ended(presence::End::Lost);
+    }
+}
+
+/// How a connection ended, from its close reason.
+fn end_of(reason: &ConnectionError) -> presence::End {
+    use presence::End;
+    match reason {
+        ConnectionError::ApplicationClosed(c) => {
+            let is = |code: u32| c.error_code == code.into();
+            if is(CLOSE_IDLE) {
+                End::PeerIdle
+            } else if is(CLOSE_GOING_AWAY) || is(CLOSE_DISCONNECTED) {
+                End::PeerAway
+            } else if is(CLOSE_NOT_PAIRED)
+                || is(CLOSE_BUSY)
+                || is(CLOSE_INCOMPATIBLE)
+                || is(CLOSE_PAIR_FAILED)
+                || is(CLOSE_PAIR_NOT_SAVED)
+            {
+                End::PeerRefused
+            } else {
+                End::PeerDone
+            }
+        }
+        // The peer's own QUIC stack closed it: it was there to do so.
+        ConnectionError::ConnectionClosed(_) => End::PeerDone,
+        ConnectionError::LocallyClosed => End::Local,
+        _ => End::Lost,
+    }
+}
+
+/// Marks a dial in flight in [`presence`] until dropped.
+struct Dialing<'a>(&'a Node, PeerId);
+
+impl<'a> Dialing<'a> {
+    fn begin(node: &'a Node, peer: PeerId) -> Self {
+        node.note_presence(|p, _| p.dialing(peer, true));
+        Dialing(node, peer)
+    }
+}
+
+impl Drop for Dialing<'_> {
+    fn drop(&mut self) {
+        self.0.note_presence(|p, _| p.dialing(self.1, false));
+    }
+}
+
 fn closed_by_peer(conn: &Connection, fallback: Error) -> Error {
     match conn.close_reason() {
         Some(ConnectionError::ApplicationClosed(c)) if c.error_code == CLOSE_NOT_PAIRED.into() => {
@@ -1187,6 +1440,8 @@ pub struct Session {
     last_rx: Instant,
     /// The node's per-peer quotas, so an app can admit a file offer (see [`Session::offer_permit`]).
     quotas: quota::PeerQuotas,
+    /// This connection's place in the node's presence, told when the watchdog gives up on the peer.
+    mark: Option<Arc<ConnMark>>,
 }
 
 impl Session {
@@ -1256,6 +1511,7 @@ impl Session {
             watchdog: DEFAULT_WATCHDOG,
             last_rx: Instant::now(),
             quotas: quota::PeerQuotas::default(),
+            mark: None,
         })
     }
 
@@ -1273,9 +1529,17 @@ impl Session {
     pub async fn recv(&mut self) -> Result<Option<ControlMsg>, Error> {
         loop {
             let deadline = tokio::time::Instant::from_std(self.last_rx + self.watchdog);
-            let next = tokio::time::timeout_at(deadline, self.recv.next::<Control>())
-                .await
-                .map_err(|_| Error::Timeout)??;
+            let next = match tokio::time::timeout_at(deadline, self.recv.next::<Control>()).await {
+                Ok(next) => next?,
+                Err(_) => {
+                    // Silent for the whole watchdog. QUIC may hold the connection for up to a minute more (its
+                    // own idle timeout); what is shown must not wait for that.
+                    if let Some(m) = &self.mark {
+                        m.lost();
+                    }
+                    return Err(Error::Timeout);
+                }
+            };
             self.last_rx = Instant::now();
             match next.map(|c| c.msg) {
                 None => return Ok(None),
@@ -1291,6 +1555,12 @@ impl Session {
         let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.closed()).await;
         self.conn.close(0u32.into(), b"bye");
     }
+
+    /// Ends a link held only while this device's screen is on: the peer reads "still there", not "gone".
+    pub fn close_idle(self) {
+        self.heartbeat.abort();
+        self.conn.close(CLOSE_IDLE.into(), b"idle");
+    }
 }
 
 /// Ends a session from elsewhere, e.g. the user stops PC control while the
@@ -1302,6 +1572,13 @@ impl SessionCloser {
     pub fn close(&self, reason: &[u8]) {
         if let Some(c) = self.0.upgrade() {
             c.close(0u32.into(), reason);
+        }
+    }
+
+    /// Ends it as "going away" (paused, quitting): the other side reads Away and does not ask again by itself.
+    pub fn close_going_away(&self, reason: &[u8]) {
+        if let Some(c) = self.0.upgrade() {
+            c.close(CLOSE_GOING_AWAY.into(), reason);
         }
     }
 }

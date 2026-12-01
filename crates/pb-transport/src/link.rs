@@ -1,0 +1,384 @@
+//! The link: while this device's screen is on, one quiet session to each paired peer, so both ends can say
+//! "Connected" and mean it (see `docs/DECISIONS.md`, "How the two sides know they are connected").
+//!
+//! Nothing here runs on a timer while the link is not wanted. It is opened by events only: the app saying it is
+//! wanted (screen on, service start), a kick (network change), or a contact from that peer (an authenticated
+//! discovery packet, or a session it opened). While held it costs the session heartbeat (5 s) both ways. A link
+//! that is lost is tried twice more (5 s, 30 s) and then waits for the next event; a peer that said it is going
+//! away, or refused, is not tried again until such an event.
+
+use std::{
+    collections::HashMap,
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
+use pb_identity::PeerId;
+use tokio::sync::{watch, Notify};
+
+use crate::{lock, presence::End, Error, Node, Session};
+
+/// How long a link dial may take. A link is a nicety: it must never hold the radio or the user's unlock for long,
+/// and it never starts the slower rediscovery of a normal dial.
+#[cfg(not(test))]
+pub const LINK_DIAL: Duration = Duration::from_secs(4);
+#[cfg(test)]
+pub const LINK_DIAL: Duration = Duration::from_millis(600);
+
+/// The waits after the first and the second failure in a row; after the third the link waits for an event.
+#[cfg(not(test))]
+const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
+#[cfg(test)]
+const RETRY: [Duration; 2] = [Duration::from_millis(60), Duration::from_millis(120)];
+
+/// After a failed link dial, the screen coming on again does not dial sooner than this (an unlock away from home
+/// must not cost a dial every time).
+#[cfg(not(test))]
+const AFTER_FAILURE: Duration = Duration::from_secs(60);
+#[cfg(test)]
+const AFTER_FAILURE: Duration = Duration::from_millis(400);
+
+/// How the last link attempt ended, as the keeper sees it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The dial did not reach the peer.
+    DialFailed,
+    /// The link was up and went silent (its watchdog gave up), or reset.
+    Lost,
+    /// The peer said it is going away (quit, pause, suspend).
+    Away,
+    /// The peer refused this device (not paired there, busy, another version, a changed key).
+    Refused,
+    /// The peer closed it in an ordinary way.
+    Ended,
+}
+
+/// What the keeper does next.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Dial,
+    Wait(Duration),
+    WaitForEvent,
+}
+
+/// After an attempt ended in `o`, with `failures` failures in a row counting this one.
+pub fn next_step(o: Outcome, failures: u32) -> Step {
+    match o {
+        Outcome::DialFailed | Outcome::Lost => match failures {
+            0 | 1 => Step::Wait(RETRY[0]),
+            2 => Step::Wait(RETRY[1]),
+            _ => Step::WaitForEvent,
+        },
+        Outcome::Away | Outcome::Refused | Outcome::Ended => Step::WaitForEvent,
+    }
+}
+
+/// The first step when a link is wanted again: a dial, unless a link dial to that peer failed a moment ago.
+pub fn first_step(since_failure: Option<Duration>) -> Step {
+    match since_failure {
+        Some(d) if d < AFTER_FAILURE => Step::WaitForEvent,
+        _ => Step::Dial,
+    }
+}
+
+fn outcome_of_end(end: Option<End>) -> Outcome {
+    match end {
+        Some(End::PeerAway) => Outcome::Away,
+        Some(End::PeerRefused) => Outcome::Refused,
+        Some(End::PeerIdle | End::PeerDone) => Outcome::Ended,
+        Some(End::Lost) | None => Outcome::Lost,
+        Some(End::Local) => Outcome::Ended,
+    }
+}
+
+fn outcome_of_error(e: &Error, end: Option<End>) -> Outcome {
+    match (e, end) {
+        (_, Some(End::PeerAway)) => Outcome::Away,
+        (Error::NotPaired | Error::Busy | Error::VersionMismatch(_) | Error::PeerChanged, _) => {
+            Outcome::Refused
+        }
+        (Error::Rejected, _) => Outcome::Refused,
+        (_, Some(End::PeerRefused)) => Outcome::Refused,
+        _ => Outcome::DialFailed,
+    }
+}
+
+/// The node's links: wanted or not, one task per peer while wanted.
+pub(crate) struct Links {
+    wanted: watch::Sender<bool>,
+    tasks: Mutex<HashMap<PeerId, tokio::task::JoinHandle<()>>>,
+    kick: Notify,
+    /// Bumped by every kick, so a kick that lands while a task is dialing (not waiting) is not lost.
+    kick_gen: std::sync::atomic::AtomicU64,
+    failed_at: Mutex<HashMap<PeerId, Instant>>,
+    rt: tokio::runtime::Handle,
+    /// Link dials made (tests count them).
+    dials: std::sync::atomic::AtomicU32,
+}
+
+impl Links {
+    pub(crate) fn new() -> Self {
+        Self {
+            wanted: watch::channel(false).0,
+            tasks: Mutex::default(),
+            kick: Notify::new(),
+            kick_gen: 0.into(),
+            failed_at: Mutex::default(),
+            rt: tokio::runtime::Handle::current(),
+            dials: 0.into(),
+        }
+    }
+}
+
+impl Node {
+    /// `true` while this device's screen is on (and the person did not turn the link off): hold one quiet session
+    /// to each paired peer. `false` closes them as idle and leaves no task and no timer behind. Safe to call often.
+    pub fn set_link_wanted(&self, on: bool) {
+        let links = &self.inner.links;
+        links.wanted.send_replace(on);
+        if !on {
+            return;
+        }
+        let peers: Vec<PeerId> = lock(&self.inner.store)
+            .list()
+            .iter()
+            .map(|p| p.id)
+            .collect();
+        let mut tasks = lock(&links.tasks);
+        tasks.retain(|_, h| !h.is_finished());
+        for peer in peers {
+            if tasks.contains_key(&peer) {
+                continue;
+            }
+            let node = self.clone();
+            tasks.insert(peer, links.rt.spawn(run_link(node, peer)));
+        }
+    }
+
+    /// Something changed that may make a peer reachable (the network): links waiting for an event dial now.
+    pub fn kick_links(&self) {
+        self.inner
+            .links
+            .kick_gen
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.inner.links.kick.notify_waiters();
+    }
+
+    /// Ends every link task now (shutdown: a task that holds the node keeps its port).
+    pub(crate) fn stop_links(&self) {
+        self.inner.links.wanted.send_replace(false);
+        for (_, h) in lock(&self.inner.links.tasks).drain() {
+            h.abort();
+        }
+    }
+
+    /// A pairing made again starts with a clean link (no "failed a moment ago").
+    pub(crate) fn forget_link_failure(&self, peer: &PeerId) {
+        lock(&self.inner.links.failed_at).remove(peer);
+    }
+
+    /// Ends `peer`'s link task (unpaired).
+    pub(crate) fn stop_link(&self, peer: &PeerId) {
+        if let Some(h) = lock(&self.inner.links.tasks).remove(peer) {
+            h.abort();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn link_tasks(&self) -> usize {
+        let mut tasks = lock(&self.inner.links.tasks);
+        tasks.retain(|_, h| !h.is_finished());
+        tasks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn link_dials(&self) -> u32 {
+        self.inner
+            .links
+            .dials
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+/// Waits for the next reason to dial. `false`: the link is no longer wanted, end the task.
+async fn wait_for(
+    node: &Node,
+    peer: PeerId,
+    wanted: &mut watch::Receiver<bool>,
+    contact: &mut tokio::sync::broadcast::Receiver<PeerId>,
+    timeout: Option<Duration>,
+    kicked_since: u64,
+) -> bool {
+    let sleep = async {
+        match timeout {
+            Some(d) => tokio::time::sleep(d).await,
+            None => std::future::pending().await,
+        }
+    };
+    tokio::pin!(sleep);
+    loop {
+        // Registered before the counter is read, so a kick between the two is not lost (a kick during the last
+        // attempt counts too).
+        let kicked = node.inner.links.kick.notified();
+        tokio::pin!(kicked);
+        kicked.as_mut().enable();
+        if node
+            .inner
+            .links
+            .kick_gen
+            .load(std::sync::atomic::Ordering::SeqCst)
+            != kicked_since
+        {
+            return true;
+        }
+        tokio::select! {
+            biased;
+            r = wanted.changed() => {
+                if r.is_err() || !*wanted.borrow() {
+                    return false;
+                }
+            }
+            () = &mut kicked => return true,
+            c = contact.recv() => match c {
+                Ok(p) if p == peer => return true,
+                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+            },
+            () = &mut sleep => return true,
+        }
+    }
+}
+
+/// Holds a link until it ends. `None`: it was closed because it is no longer wanted.
+async fn hold(mut s: Session, wanted: &mut watch::Receiver<bool>) -> Option<Outcome> {
+    loop {
+        tokio::select! {
+            biased;
+            r = wanted.changed() => {
+                if r.is_err() || !*wanted.borrow() {
+                    s.close_idle();
+                    return None;
+                }
+            }
+            m = s.recv() => match m {
+                // Nothing is expected on a link; anything that comes is ignored.
+                Ok(Some(_)) => {}
+                Err(Error::Timeout) => return Some(Outcome::Lost),
+                Ok(None) | Err(_) => {
+                    let _ = tokio::time::timeout(Duration::from_secs(2), s.closed()).await;
+                    return Some(outcome_of_end(s.conn.close_reason().map(|r| crate::end_of(&r))));
+                }
+            },
+        }
+    }
+}
+
+async fn run_link(node: Node, peer: PeerId) {
+    let mut wanted = node.inner.links.wanted.subscribe();
+    let since_failure = lock(&node.inner.links.failed_at)
+        .get(&peer)
+        .map(|t| t.elapsed());
+    let mut step = first_step(since_failure);
+    let mut failures = 0u32;
+    let mut kicks = node
+        .inner
+        .links
+        .kick_gen
+        .load(std::sync::atomic::Ordering::SeqCst);
+    loop {
+        if !*wanted.borrow() || lock(&node.inner.store).get(&peer).is_none() {
+            return;
+        }
+        // Only contacts newer than the last attempt count: those that came while the link was up, or during the
+        // dial, are old news (they would skip the waits).
+        let mut contact = node.inner.contact_tx.subscribe();
+        let go = match step {
+            Step::Dial => true,
+            Step::Wait(d) => wait_for(&node, peer, &mut wanted, &mut contact, Some(d), kicks).await,
+            Step::WaitForEvent => {
+                wait_for(&node, peer, &mut wanted, &mut contact, None, kicks).await
+            }
+        };
+        if !go || lock(&node.inner.store).get(&peer).is_none() {
+            return;
+        }
+        // Kicks from now on count for the next wait.
+        kicks = node
+            .inner
+            .links
+            .kick_gen
+            .load(std::sync::atomic::Ordering::SeqCst);
+        node.inner
+            .links
+            .dials
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let outcome = match node.connect_with(&peer, LINK_DIAL, false).await {
+            (Ok(s), _) => {
+                failures = 0;
+                lock(&node.inner.links.failed_at).remove(&peer);
+                match hold(s, &mut wanted).await {
+                    Some(o) => o,
+                    None => return,
+                }
+            }
+            (Err(Error::UnknownPeer), _) => return,
+            (Err(e), end) => {
+                let o = outcome_of_error(&e, end);
+                if o == Outcome::DialFailed {
+                    lock(&node.inner.links.failed_at).insert(peer, Instant::now());
+                }
+                o
+            }
+        };
+        if matches!(outcome, Outcome::DialFailed | Outcome::Lost) {
+            failures += 1;
+        }
+        step = next_step(outcome, failures);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_is_tried_twice_more_then_waits_for_an_event() {
+        assert_eq!(next_step(Outcome::DialFailed, 1), Step::Wait(RETRY[0]));
+        assert_eq!(next_step(Outcome::Lost, 1), Step::Wait(RETRY[0]));
+        assert_eq!(next_step(Outcome::DialFailed, 2), Step::Wait(RETRY[1]));
+        assert_eq!(next_step(Outcome::DialFailed, 3), Step::WaitForEvent);
+        assert_eq!(next_step(Outcome::Lost, 9), Step::WaitForEvent);
+    }
+
+    #[test]
+    fn a_peer_that_said_no_or_went_away_is_not_tried_again_by_itself() {
+        for o in [Outcome::Away, Outcome::Refused, Outcome::Ended] {
+            assert_eq!(next_step(o, 0), Step::WaitForEvent, "{o:?}");
+        }
+    }
+
+    #[test]
+    fn the_screen_coming_on_right_after_a_failed_dial_does_not_dial_again() {
+        assert_eq!(first_step(None), Step::Dial);
+        assert_eq!(first_step(Some(Duration::ZERO)), Step::WaitForEvent);
+        assert_eq!(first_step(Some(AFTER_FAILURE)), Step::Dial);
+    }
+
+    #[test]
+    fn ends_and_errors_map_to_what_the_keeper_does() {
+        assert_eq!(outcome_of_end(Some(End::PeerAway)), Outcome::Away);
+        assert_eq!(outcome_of_end(Some(End::Lost)), Outcome::Lost);
+        assert_eq!(outcome_of_end(None), Outcome::Lost);
+        assert_eq!(outcome_of_end(Some(End::PeerDone)), Outcome::Ended);
+        assert_eq!(
+            outcome_of_error(&Error::Unreachable, None),
+            Outcome::DialFailed
+        );
+        assert_eq!(
+            outcome_of_error(&Error::Closed, Some(End::PeerAway)),
+            Outcome::Away
+        );
+        assert_eq!(outcome_of_error(&Error::NotPaired, None), Outcome::Refused);
+        assert_eq!(outcome_of_error(&Error::Busy, None), Outcome::Refused);
+    }
+}

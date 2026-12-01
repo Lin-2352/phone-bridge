@@ -213,14 +213,19 @@ impl Node {
             let mut buf = [0u8; discovery2::MAX_PACKET2];
             // At most one answer per peer per second (no reflection floods).
             let mut answered: Vec<(PeerId, Instant)> = Vec::new();
+            let mut failures = 0u32;
             loop {
                 let (n, from) = match rx.recv_from(&mut buf).await {
-                    Ok(v) => v,
+                    Ok(v) => {
+                        failures = 0;
+                        v
+                    }
                     // Windows reports an earlier send to a closed port (ICMP
                     // unreachable) as an error on the next receive: ignore it.
-                    Err(e) if e.kind() == ErrorKind::ConnectionReset => continue,
+                    Err(e) if is_per_packet_error(&e) => continue,
                     Err(_) => {
-                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        failures = failures.saturating_add(1);
+                        tokio::time::sleep(recv_error_pause(failures)).await;
                         continue;
                     }
                 };
@@ -269,6 +274,10 @@ impl Node {
     /// Ask paired peers on this network where they are. Answers become
     /// candidate addresses tried on the next connect.
     pub async fn rediscover(&self) {
+        // Away (paused): no probe either; it would read as "back" on the phones.
+        if lock(&self.inner.away).is_some() {
+            return;
+        }
         let Some((sock, port)) = lock(&self.inner.discovery)
             .as_ref()
             .map(|d| (d.sock.clone(), d.port))
@@ -369,8 +378,16 @@ impl Node {
         if !lock(&self.inner.replay).insert(peer, p.nonce) {
             return;
         }
+        // Authenticated with the pair's key and fresh: the peer's node is up right now.
+        self.note_presence(|s, now| s.heard(peer, now));
+        // Whoever waits for this peer (a link that is down) may try it now.
+        let _ = self.inner.contact_tx.send(peer);
         match p.kind {
             PROBE2 => {
+                // Away (paused): not answered, so a phone keeps reading this PC as away.
+                if lock(&self.inner.away).is_some() {
+                    return;
+                }
                 answered.retain(|(_, at)| at.elapsed() < Duration::from_secs(1));
                 if answered.iter().any(|(q, _)| *q == peer) {
                     return;
@@ -510,9 +527,54 @@ pub(crate) fn test_tag(id: &PeerId) -> [u8; 16] {
     tag(id, window(0))
 }
 
+/// A receive error about one packet, not about the socket: an earlier send to a closed port (ICMP unreachable, read as
+/// a reset) or a datagram bigger than the buffer (Windows WSAEMSGSIZE, 10040). The socket is fine; no back-off.
+pub(crate) fn is_per_packet_error(e: &std::io::Error) -> bool {
+    e.kind() == ErrorKind::ConnectionReset || e.raw_os_error() == Some(10040)
+}
+
+/// How long to wait after the `failures`-th receive error in a row: 200 ms, doubling, at most 30 s. A socket that keeps
+/// failing used to be retried every 200 ms for ever.
+pub(crate) fn recv_error_pause(failures: u32) -> Duration {
+    let doublings = failures.saturating_sub(1).min(8);
+    Duration::from_millis(200 << doublings).min(Duration::from_secs(30))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Part 5 D3: a socket that keeps failing used to be retried every 200 ms for ever (5 wakeups a second, idle).
+    /// The pause doubles from 200 ms and stops at 30 s; one good packet starts it over.
+    /// Review of Part 5: one oversized packet from any LAN host makes `recv_from` fail on Windows (WSAEMSGSIZE, 10040)
+    /// but the socket is fine: that must not feed the back-off, or real probes wait up to 30 s.
+    #[test]
+    fn a_single_bad_packet_is_not_a_failing_socket() {
+        assert!(is_per_packet_error(&std::io::Error::from_raw_os_error(
+            10040
+        )));
+        assert!(is_per_packet_error(&std::io::Error::from(
+            ErrorKind::ConnectionReset
+        )));
+        assert!(!is_per_packet_error(&std::io::Error::from(
+            ErrorKind::PermissionDenied
+        )));
+    }
+
+    #[test]
+    fn a_failing_receive_backs_off_to_30_seconds() {
+        assert_eq!(recv_error_pause(1), Duration::from_millis(200));
+        assert_eq!(recv_error_pause(2), Duration::from_millis(400));
+        assert_eq!(recv_error_pause(3), Duration::from_millis(800));
+        assert_eq!(recv_error_pause(8), Duration::from_millis(25_600));
+        assert_eq!(recv_error_pause(9), Duration::from_secs(30));
+        assert_eq!(recv_error_pause(10_000), Duration::from_secs(30));
+        assert_eq!(
+            recv_error_pause(0),
+            Duration::from_millis(200),
+            "never zero"
+        );
+    }
 
     #[test]
     fn packets_round_trip_and_reject_noise() {
