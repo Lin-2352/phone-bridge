@@ -39,7 +39,7 @@ These are protections, so only lift them for a build you trust, and check its SH
 ### If it doesn't connect
 
 - **Windows firewall and the *Public* network type:** Relay is allowed on **Private** networks only, and Windows blocks the phone on a network it calls *Public*. Many shared Wi-Fi networks count as Public. If yours does, either set that network to Private in Windows settings (your decision: it also relaxes Windows' other rules for that network) or use USB tethering or a hotspot you trust.
-- **VPN:** a VPN on the phone or PC can block the local network unless its LAN access option is on.
+- **VPN:** a VPN on the phone or PC can block the local network unless its LAN access option is on. Relay says so: the phone shows "A VPN on this phone is blocking Relay", and the PC says the phone is on the network but Relay on it isn't answering. Some VPN apps apply that option only when they connect, so reconnect the VPN after joining a new Wi-Fi.
 - **Device isolation:** some shared Wi-Fi networks stop devices reaching each other at all. USB tethering or a phone hotspot avoids that.
 
 Requires Android 10 or later and Windows 10 2004 or later. The webcam needs Windows 11, and icons look best there too.

@@ -269,3 +269,10 @@ Round 5, final builds (2026-12-01 18:41-18:44, phone APK `6db8626fd821`, PC rele
 - **Link with no tap: PASS.** `LINK 66ac5ddd Connecting` 18:42:04.767, `Connected` 18:42:04.813; notification "Connected to ASUS-ROG-STRIX-".
 - **PC stopped, then started: PASS.** Killed 18:42:36, phone `CantReach` 18:42:49 (13 s); started 18:43:37, phone `Connected` 18:43:37.7, PC `LINK "RMX3561" Connected` at 0.245 s.
 - The phone's media volume read 11 at 18:44 (raised on the phone since 12:22; not set by Claude, left).
+
+Round 6, a VPN on the phone (2026-12-01 22:06 to 12-02 01:46, owner at the phone; phone APK `0fe809d16cbe` from 01:40, PC release exe `6fbb1a143a42`):
+- **Cause of "Not connected" on the same Wi-Fi: Proton VPN on the phone.** 22:06: phone `10.21.12.26/20`, PC `10.21.7.75/20` on KIIT Wi-Fi; `ip route get 10.21.7.75 uid 10767` = `dev tun0 table 1614 src 10.2.0.2`; `ping -I wlan0` phone to PC 3/3; PC to phone 3/3. The phone dialled about every 64 s (ruling P13), each time into the tunnel.
+- **Proton connected on mobile data, then Wi-Fi joined (01:12-01:18):** this time the route was `dev wlan0` and the link came up with no tap (`LINK Connecting 01:18:31.734`, `Connected 01:18:31.772`). The tunnel table then held every private range except `10.21.0.0/20`. Proton's "Allow LAN connections" was on.
+- **New build, VPN refusing the binding (01:40:49): PASS.** `LANROUTE refused: the VPN does not let apps route around it`, then `Connected` 0.3 s later: a refusal alone is not reported as a block.
+- **LAN option off (owner), Proton reconnected (01:42:36): PASS.** `LANROUTE fact=VpnBlocked`, route `dev tun0 table 1622`, `LINK CantReach` 01:42:49; notification "Not connected to ASUS-ROG-STRIX-" / "A VPN on this phone is blocking Relay"; Home "Needs attention: A VPN is blocking Relay" with what to do.
+- **LAN option on (tapped by Claude), Proton reconnected (01:45:56): PASS.** `LANROUTE fact=Ok`, `LINK Connected` 01:45:58 with no tap in Relay; PC `LINK "RMX3561" Connected` (t=25340.7).
