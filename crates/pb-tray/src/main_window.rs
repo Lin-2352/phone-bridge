@@ -459,7 +459,8 @@ fn note_page(hwnd: HWND) {
     }) else {
         return;
     };
-    if matches!(page, Page::Settings | Page::Devices) {
+    // Someone looks at a phone's state: check it (at most every 30 s; ruling P3).
+    if matches!(page, Page::Home | Page::Settings | Page::Devices) {
         if let Some(host) = HOST.get() {
             (host.check_peers)();
         }

@@ -319,14 +319,14 @@ pub fn status_line(c: &PhoneCard, now: u64) -> String {
             return "Not connected".to_owned();
         }
         let seen = c.last_seen.map(|at| format!("last seen {}", ago(at, now)));
-        let with_seen = |what: &str| match &seen {
-            Some(s) => format!("{what} \u{b7} {s}"),
-            None => what.to_owned(),
-        };
         return match c.link {
             Some(Link::Connecting) => "Connecting\u{2026}".to_owned(),
-            Some(Link::Away) => with_seen("Away"),
-            Some(Link::CantReach) => with_seen("Can't reach it"),
+            // Ruling P2: connected or not, and why not.
+            Some(Link::Away) => "Not connected \u{b7} Relay is off on the phone".to_owned(),
+            Some(Link::CantReach) => match &seen {
+                Some(s) => format!("Not connected \u{b7} can't reach it, {s}"),
+                None => "Not connected \u{b7} can't reach it".to_owned(),
+            },
             _ => match c.last_seen {
                 Some(at) => format!("Last seen {}", ago(at, now)),
                 None => "Not seen since Relay started".to_owned(),
@@ -1123,11 +1123,11 @@ mod tests {
         );
         assert_eq!(
             status_line(&card(Link::Away), NOW),
-            "Away \u{b7} last seen 5 min ago"
+            "Not connected \u{b7} Relay is off on the phone"
         );
         assert_eq!(
             status_line(&card(Link::CantReach), NOW),
-            "Can't reach it \u{b7} last seen 5 min ago"
+            "Not connected \u{b7} can't reach it, last seen 5 min ago"
         );
         assert_eq!(status_line(&card(Link::Ready), NOW), "Last seen 5 min ago");
         // An open link reads Connected, with the path.

@@ -801,6 +801,12 @@ impl Node {
             .0
     }
 
+    /// A quick look at whether a paired peer answers (someone opened a window that shows it): one dial capped at
+    /// `cap`, no rediscovery. A failure reads Can't reach, as any failed dial does.
+    pub async fn check_peer(&self, peer: &PeerId, cap: Duration) -> Result<Session, Error> {
+        self.connect_with(peer, cap, false).await.0
+    }
+
     /// [`Self::connect`] with the first dial capped at `first_wait`, and the slower rediscovery after a failure only
     /// when `rediscover`. Also returns how the peer ended the connection when it closed it during the handshake.
     pub(crate) async fn connect_with(
