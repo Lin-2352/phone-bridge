@@ -36,6 +36,10 @@ pub struct PhoneCard {
     pub changed: bool,
     /// What the transport knows about it (see pb-transport `presence`); `None` before it said anything.
     pub link: Option<pb_transport::presence::Link>,
+    /// Found on this network by the last check although Relay on it did not answer (ruling P18).
+    pub here: bool,
+    /// This PC's route to it leaves through a VPN tunnel.
+    pub own_vpn: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +107,10 @@ pub struct PhoneIn {
     pub path: Path,
     /// What the transport knows about it now.
     pub link: Option<pb_transport::presence::Link>,
+    /// The last check found it on this network although Relay on it did not answer (ruling P18).
+    pub here: bool,
+    /// This PC's route to its last address leaves through a VPN tunnel.
+    pub own_vpn: bool,
 }
 
 /// Everything `build` reads, gathered by the UI thread.
@@ -193,6 +201,8 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
         name: p.name,
         fingerprint: p.fingerprint,
         link: p.link,
+        here: p.here,
+        own_vpn: p.own_vpn,
     }
 }
 
@@ -284,8 +294,21 @@ pub fn build(i: Inputs) -> HomeModel {
 
 /// The warning under the phone's name, when it was reinstalled or reset.
 pub fn warning(c: &PhoneCard) -> Option<String> {
-    c.changed
-        .then(|| settings_rows::device_note(&c.fingerprint, true))
+    use pb_transport::presence::Link;
+    if c.changed {
+        return Some(settings_rows::device_note(&c.fingerprint, true));
+    }
+    // Ruling P18: what may stop Relay when the PC can't reach a phone it finds (or routes) as below.
+    if c.connected || c.link != Some(Link::CantReach) {
+        return None;
+    }
+    if c.own_vpn {
+        Some("Allow LAN connections in the VPN app on this PC, or turn that VPN off".to_owned())
+    } else if c.here {
+        Some("Relay may be off on the phone, or a VPN on the phone may be blocking it".to_owned())
+    } else {
+        None
+    }
 }
 
 /// "5 min ago", "3 h ago": how long before `now` the time `at` was.
@@ -323,6 +346,13 @@ pub fn status_line(c: &PhoneCard, now: u64) -> String {
             Some(Link::Connecting) => "Connecting\u{2026}".to_owned(),
             // Ruling P2: connected or not, and why not.
             Some(Link::Away) => "Not connected \u{b7} Relay is off on the phone".to_owned(),
+            Some(Link::CantReach) if c.own_vpn => {
+                "Not connected \u{b7} a VPN on this PC routes the phone's address away".to_owned()
+            }
+            Some(Link::CantReach) if c.here => {
+                "Not connected \u{b7} the phone is on this network, but Relay on it isn't answering"
+                    .to_owned()
+            }
             Some(Link::CantReach) => match &seen {
                 Some(s) => format!("Not connected \u{b7} can't reach it, {s}"),
                 None => "Not connected \u{b7} can't reach it".to_owned(),
@@ -603,9 +633,10 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
             }
         }
         Some(p) => {
-            let h = HERO_H + if p.changed { WARN_H + SPACE[3] } else { 0.0 };
+            let warned = warning(p).is_some();
+            let h = HERO_H + if warned { WARN_H + SPACE[3] } else { 0.0 };
             let hero = take(h);
-            let warn = p.changed.then(|| {
+            let warn = warned.then(|| {
                 rectf(
                     hero.left + SPACE[3] * s,
                     hero.bottom - (SPACE[3] + WARN_H) * s,
@@ -1013,6 +1044,8 @@ mod tests {
             last_seen: Some(NOW - 300),
             path: Path::Wifi,
             link: None,
+            here: false,
+            own_vpn: false,
         }
     }
 
@@ -1099,6 +1132,8 @@ mod tests {
             name: "P".into(),
             fingerprint: String::new(),
             link: None,
+            here: false,
+            own_vpn: false,
         };
         assert_eq!(status_text(&card, 0, true), "Relay is paused");
         assert_eq!(status_text(&card, 0, false), "Connected \u{b7} USB");
@@ -1140,6 +1175,54 @@ mod tests {
         );
         assert!(up.connected);
         assert_eq!(status_line(&up, NOW), "Connected \u{b7} Wi-Fi");
+    }
+
+    /// Part 9 (ruling P18): a phone the PC can't reach but finds on this network says so, and what may stop Relay.
+    #[test]
+    fn a_phone_on_this_network_that_relay_cannot_reach_says_so() {
+        use pb_transport::presence::Link;
+        let card = |link, here, own_vpn| {
+            phone_card(
+                PhoneIn {
+                    link: Some(link),
+                    here,
+                    own_vpn,
+                    ..phone(false, false)
+                },
+                false,
+            )
+        };
+        let here = card(Link::CantReach, true, false);
+        assert_eq!(
+            status_line(&here, NOW),
+            "Not connected \u{b7} the phone is on this network, but Relay on it isn't answering"
+        );
+        assert_eq!(
+            warning(&here).as_deref(),
+            Some("Relay may be off on the phone, or a VPN on the phone may be blocking it")
+        );
+        let gone = card(Link::CantReach, false, false);
+        assert_eq!(
+            status_line(&gone, NOW),
+            "Not connected \u{b7} can't reach it, last seen 5 min ago"
+        );
+        assert_eq!(warning(&gone), None);
+        // The PC's own VPN first: its route to the phone leaves through a tunnel.
+        for here in [false, true] {
+            let vpn = card(Link::CantReach, here, true);
+            assert_eq!(
+                status_line(&vpn, NOW),
+                "Not connected \u{b7} a VPN on this PC routes the phone's address away"
+            );
+            assert_eq!(
+                warning(&vpn).as_deref(),
+                Some("Allow LAN connections in the VPN app on this PC, or turn that VPN off")
+            );
+        }
+        // Connected says none of it.
+        let up = card(Link::Connected, true, true);
+        assert_eq!(status_line(&up, NOW), "Connected \u{b7} Wi-Fi");
+        assert_eq!(warning(&up), None);
     }
 
     #[test]
