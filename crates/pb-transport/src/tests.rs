@@ -5053,6 +5053,45 @@ mod link {
         );
     }
 
+    /// Seen on the device 2026-12-01: the phone came back to Wi-Fi and the link stayed down for two hours. A wanted
+    /// link that is down keeps trying on a slow timer, whatever events were missed (ruling P13).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wanted_link_that_is_down_keeps_trying_without_any_event() {
+        let (pc, phone, _served) = paired(88, 89).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("three dials", || phone.link_dials() >= 3).await;
+        let three = phone.link_dials();
+        tokio::time::sleep(
+            crate::link::LINK_DIAL + crate::link::STEADY + Duration::from_millis(500),
+        )
+        .await;
+        assert!(
+            phone.link_dials() > three,
+            "the link waited for an event that never came"
+        );
+    }
+
+    /// A network change starts the retry schedule over (ruling P14): a dial that fails just after it is tried again
+    /// soon, not left to the slow timer.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_kick_after_three_failures_retries_on_the_full_schedule() {
+        let (pc, phone, _served) = paired(90, 91).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("three dials", || phone.link_dials() >= 3).await;
+        tokio::time::sleep(crate::link::LINK_DIAL + Duration::from_millis(200)).await;
+        let before = phone.link_dials();
+        phone.kick_links();
+        until("the kicked dial", || phone.link_dials() > before).await;
+        // The kicked dial fails after its cap; the next one follows after the first short wait.
+        tokio::time::sleep(crate::link::LINK_DIAL + Duration::from_millis(400)).await;
+        assert!(
+            phone.link_dials() >= before + 2,
+            "after a network change the schedule did not start over"
+        );
+    }
+
     /// Review a7: a node that was shut down starts no link task.
     #[tokio::test(flavor = "multi_thread")]
     async fn no_link_task_after_shutdown() {

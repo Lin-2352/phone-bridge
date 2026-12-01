@@ -1,11 +1,11 @@
 //! The link: while this device's screen is on, one quiet session to each paired peer, so both ends can say
 //! "Connected" and mean it (see `docs/DECISIONS.md`, "How the two sides know they are connected").
 //!
-//! Nothing here runs on a timer while the link is not wanted. It is opened by events only: the app saying it is
-//! wanted (screen on, service start), a kick (network change), or a contact from that peer (an authenticated
-//! discovery packet, or a session it opened). While held it costs the session heartbeat (5 s) both ways. A link
-//! that is lost is tried twice more (5 s, 30 s) and then waits for the next event; a peer that said it is going
-//! away, or refused, is not tried again until such an event.
+//! Nothing here runs on a timer while the link is not wanted. While wanted it dials at once, and again on a kick
+//! (network change) or a contact from that peer (an authenticated discovery packet, or a session it opened). While
+//! held it costs the session heartbeat (5 s) both ways. A link that is lost or refused is tried again after 5 s and
+//! 30 s, then every 60 s ([`STEADY`]) while it is still wanted, so a missed event never leaves it down for long (seen
+//! on the device: two hours after the phone came back to Wi-Fi). A kick starts that schedule over.
 
 use std::{
     collections::HashMap,
@@ -25,11 +25,18 @@ pub const LINK_DIAL: Duration = Duration::from_secs(4);
 #[cfg(test)]
 pub const LINK_DIAL: Duration = Duration::from_millis(600);
 
-/// The waits after the first and the second failure in a row; after the third the link waits for an event.
+/// The waits after the first and the second failure in a row; after the third the slow [`STEADY`] timer.
 #[cfg(not(test))]
 const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 #[cfg(test)]
 const RETRY: [Duration; 2] = [Duration::from_millis(60), Duration::from_millis(120)];
+
+/// The slow timer of a wanted link that is down (ruling P13): a missed event (a network change, the PC's answer to
+/// a probe) leaves it down for at most this long while someone can look. Nothing runs with the screen off.
+#[cfg(not(test))]
+pub const STEADY: Duration = Duration::from_secs(60);
+#[cfg(test)]
+pub const STEADY: Duration = Duration::from_millis(1500);
 
 /// After a failed link dial, the screen coming on again does not dial sooner than this (an unlock away from home
 /// must not cost a dial every time).
@@ -58,7 +65,6 @@ pub enum Outcome {
 pub enum Step {
     Dial,
     Wait(Duration),
-    WaitForEvent,
 }
 
 /// After an attempt ended in `o`, with `failures` failures in a row counting this one.
@@ -67,16 +73,17 @@ pub fn next_step(o: Outcome, failures: u32) -> Step {
         Outcome::DialFailed | Outcome::Lost => match failures {
             0 | 1 => Step::Wait(RETRY[0]),
             2 => Step::Wait(RETRY[1]),
-            _ => Step::WaitForEvent,
+            _ => Step::Wait(STEADY),
         },
-        Outcome::Away | Outcome::Refused | Outcome::Ended => Step::WaitForEvent,
+        // Events usually bring it back sooner (the PC's probe at start or resume); the timer is the safety net.
+        Outcome::Away | Outcome::Refused | Outcome::Ended => Step::Wait(STEADY),
     }
 }
 
 /// The first step when a link is wanted again: a dial, unless a link dial to that peer failed a moment ago.
 pub fn first_step(since_failure: Option<Duration>) -> Step {
     match since_failure {
-        Some(d) if d < AFTER_FAILURE => Step::WaitForEvent,
+        Some(d) if d < AFTER_FAILURE => Step::Wait(STEADY),
         _ => Step::Dial,
     }
 }
@@ -161,7 +168,7 @@ impl Node {
         }
     }
 
-    /// Something changed that may make a peer reachable (the network): links waiting for an event dial now.
+    /// Something changed that may make a peer reachable (the network): waiting links dial now, on a fresh schedule.
     pub fn kick_links(&self) {
         self.inner
             .links
@@ -210,21 +217,27 @@ impl Node {
     }
 }
 
-/// Waits for the next reason to dial. `false`: the link is no longer wanted, end the task.
+/// Why a wait ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Wake {
+    /// The link is no longer wanted: end the task.
+    Unwanted,
+    /// A network change: the retry schedule starts over (ruling P14).
+    Kicked,
+    /// A contact from the peer, or the timer.
+    Due,
+}
+
+/// Waits for the next reason to dial.
 async fn wait_for(
     node: &Node,
     peer: PeerId,
     wanted: &mut watch::Receiver<bool>,
     contact: &mut tokio::sync::broadcast::Receiver<PeerId>,
-    timeout: Option<Duration>,
+    timeout: Duration,
     kicked_since: u64,
-) -> bool {
-    let sleep = async {
-        match timeout {
-            Some(d) => tokio::time::sleep(d).await,
-            None => std::future::pending().await,
-        }
-    };
+) -> Wake {
+    let sleep = tokio::time::sleep(timeout);
     tokio::pin!(sleep);
     loop {
         // Registered before the counter is read, so a kick between the two is not lost (a kick during the last
@@ -239,22 +252,22 @@ async fn wait_for(
             .load(std::sync::atomic::Ordering::SeqCst)
             != kicked_since
         {
-            return true;
+            return Wake::Kicked;
         }
         tokio::select! {
             biased;
             r = wanted.changed() => {
                 if r.is_err() || !*wanted.borrow() {
-                    return false;
+                    return Wake::Unwanted;
                 }
             }
-            () = &mut kicked => return true,
+            () = &mut kicked => return Wake::Kicked,
             c = contact.recv() => match c {
-                Ok(p) if p == peer => return true,
+                Ok(p) if p == peer => return Wake::Due,
                 Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return false,
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => return Wake::Unwanted,
             },
-            () = &mut sleep => return true,
+            () = &mut sleep => return Wake::Due,
         }
     }
 }
@@ -326,13 +339,15 @@ async fn keep_link(node: &Node, peer: PeerId) {
         // Only contacts newer than the last attempt count: those that came while the link was up, or during the
         // dial, are old news (they would skip the waits).
         let mut contact = node.inner.contact_tx.subscribe();
-        let go = match step {
-            Step::Dial => true,
-            Step::Wait(d) => wait_for(&node, peer, &mut wanted, &mut contact, Some(d), kicks).await,
-            Step::WaitForEvent => {
-                wait_for(&node, peer, &mut wanted, &mut contact, None, kicks).await
-            }
+        let wake = match step {
+            Step::Dial => Wake::Due,
+            Step::Wait(d) => wait_for(&node, peer, &mut wanted, &mut contact, d, kicks).await,
         };
+        if wake == Wake::Kicked {
+            // A new network: the failures on the old one say nothing about this one.
+            failures = 0;
+        }
+        let go = wake != Wake::Unwanted;
         if !go || lock(&node.inner.store).get(&peer).is_none() {
             return;
         }
@@ -402,21 +417,21 @@ mod tests {
         assert_eq!(next_step(Outcome::DialFailed, 1), Step::Wait(RETRY[0]));
         assert_eq!(next_step(Outcome::Lost, 1), Step::Wait(RETRY[0]));
         assert_eq!(next_step(Outcome::DialFailed, 2), Step::Wait(RETRY[1]));
-        assert_eq!(next_step(Outcome::DialFailed, 3), Step::WaitForEvent);
-        assert_eq!(next_step(Outcome::Lost, 9), Step::WaitForEvent);
+        assert_eq!(next_step(Outcome::DialFailed, 3), Step::Wait(STEADY));
+        assert_eq!(next_step(Outcome::Lost, 9), Step::Wait(STEADY));
     }
 
     #[test]
     fn a_peer_that_said_no_or_went_away_is_not_tried_again_by_itself() {
         for o in [Outcome::Away, Outcome::Refused, Outcome::Ended] {
-            assert_eq!(next_step(o, 0), Step::WaitForEvent, "{o:?}");
+            assert_eq!(next_step(o, 0), Step::Wait(STEADY), "{o:?}");
         }
     }
 
     #[test]
     fn the_screen_coming_on_right_after_a_failed_dial_does_not_dial_again() {
         assert_eq!(first_step(None), Step::Dial);
-        assert_eq!(first_step(Some(Duration::ZERO)), Step::WaitForEvent);
+        assert_eq!(first_step(Some(Duration::ZERO)), Step::Wait(STEADY));
         assert_eq!(first_step(Some(AFTER_FAILURE)), Step::Dial);
     }
 
