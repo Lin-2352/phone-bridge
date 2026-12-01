@@ -89,11 +89,21 @@ impl Entry {
         }
     }
 
+    /// A last contact at `at`, kept only if it is newer than the one known.
+    fn heard_until(&mut self, at: u64) {
+        if self.last_contact_ms.is_none_or(|c| c < at) {
+            self.last_contact_ms = Some(at);
+        }
+    }
+
     fn alive(&mut self, now: u64) {
         self.rest = Rest::Ready;
         self.last_contact_ms = Some(now);
     }
 }
+
+/// How long an open connection may be silent before the session watchdog ends it (lib.rs `DEFAULT_WATCHDOG`).
+const SILENT_MS: u64 = 15_000;
 
 #[derive(Default)]
 pub struct Presence {
@@ -131,8 +141,19 @@ impl Presence {
                 }
                 // Alive, but it will not talk to this device: the last resting state stands.
                 End::PeerRefused => e.last_contact_ms = Some(now),
-                End::Local => {}
-                End::Lost => e.rest = Rest::CantReach,
+                // An open connection that ended here or went silent was answering until at most the session
+                // watchdog's time before the end (a quieter one is ended by it): never later than the truth.
+                End::Local => {
+                    if was_open {
+                        e.heard_until(now.saturating_sub(SILENT_MS));
+                    }
+                }
+                End::Lost => {
+                    e.rest = Rest::CantReach;
+                    if was_open {
+                        e.heard_until(now.saturating_sub(SILENT_MS));
+                    }
+                }
             }
         })
     }
@@ -176,6 +197,14 @@ impl Presence {
         }
     }
 
+    /// Changes whenever any peer's last contact does (a newer one alone changes no state, but is shown).
+    pub fn contact_stamp(&self) -> u64 {
+        self.peers
+            .values()
+            .map(|e| e.last_contact_ms.unwrap_or(0))
+            .fold(0u64, u64::wrapping_add)
+    }
+
     fn change(&mut self, peer: PeerId, f: impl FnOnce(&mut Entry)) -> bool {
         let before = self.link(&peer);
         f(self.peers.entry(peer).or_default());
@@ -189,6 +218,20 @@ mod tests {
 
     fn p(n: u8) -> PeerId {
         pb_identity::Identity::from_seed([n; 32]).peer_id()
+    }
+
+    /// Audit (Part 8): the phone's Home said "last seen 2 h ago" right after a two-hour link closed. A connection
+    /// that was open until it closed here or was lost was contact until then.
+    #[test]
+    fn a_link_that_ends_here_or_is_lost_keeps_a_fresh_last_contact() {
+        let mut s = Presence::default();
+        s.opened(p(1), 10_000);
+        s.closed(p(1), End::Local, true, 7_200_000);
+        assert_eq!(s.info(p(1)).last_contact_ms, Some(7_200_000 - 15_000));
+        s.opened(p(1), 7_300_000);
+        s.closed(p(1), End::Lost, true, 9_000_000);
+        assert_eq!(s.info(p(1)).last_contact_ms, Some(9_000_000 - 15_000));
+        assert_eq!(s.link(&p(1)), Link::CantReach);
     }
 
     #[test]

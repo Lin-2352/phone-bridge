@@ -1283,7 +1283,12 @@ fn note_presence_in(inner: &Inner, f: impl FnOnce(&mut presence::Presence, u64) 
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as u64);
-    let changed = f(&mut lock(&inner.presence), now);
+    let changed = {
+        let mut p = lock(&inner.presence);
+        let before = p.contact_stamp();
+        // A newer last contact alone is news too: the apps show "last seen" from it.
+        f(&mut p, now) || p.contact_stamp() != before
+    };
     if changed {
         inner.presence_tx.send_modify(|n| *n = n.wrapping_add(1));
     }
