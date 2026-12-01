@@ -1,7 +1,9 @@
 package dev.phonebridge.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class StatusLineTest {
@@ -53,6 +55,24 @@ class StatusLineTest {
         // Last seen lives on the Home card only (owner, 2026-11-09).
         assertNull(st().detail)
         assertEquals("The PC is off or on another network", st(link = LinkState.CantReach).detail)
+    }
+
+    /** Part 9: with a VPN swallowing Relay's traffic the phone said "The PC is off or on another network". */
+    @Test fun a_vpn_that_blocks_relay_is_the_reason_given() {
+        val s = relayStatus(true, true, "DESK", LinkState.CantReach, net = LanFact.VpnBlocked, discoveryOff = true)
+        assertEquals("Not connected to DESK", s.title)
+        assertEquals("A VPN on this phone is blocking Relay", s.detail)
+        assertEquals("This phone isn't on Wi-Fi", relayStatus(true, true, "DESK", LinkState.CantReach, net = LanFact.NoLan).detail)
+        assertNull(relayStatus(true, true, "DESK", LinkState.Connected, net = LanFact.VpnBlocked).detail)
+    }
+
+    /** Part 9: the notification was posted again only for a new title, so a new reason never reached it. */
+    @Test fun a_new_reason_under_the_same_title_is_a_new_status() {
+        val a = relayStatus(true, true, "DESK", LinkState.CantReach)
+        val b = relayStatus(true, true, "DESK", LinkState.CantReach, net = LanFact.VpnBlocked)
+        assertEquals(a.title, b.title)
+        assertTrue(statusPostNeeded(a.key, b.key, dismissed = false, forced = false))
+        assertFalse(statusPostNeeded(b.key, b.key, dismissed = false, forced = false))
     }
 
     /** M3.7 (B5): the service has stopped on purpose, so "Relay is off" would send the user the wrong way. */

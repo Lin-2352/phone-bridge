@@ -85,17 +85,20 @@ class AttentionTest {
         assertTrue(Need.IdentityLost !in needs(true, true, true, true, false, false, appNotificationsOn = true))
     }
 
-    /** L1: a VPN may keep the PC out; the hint is only a hint, and only for a paired phone. */
-    @Test fun vpn_hint_shows_only_with_a_vpn_and_a_paired_pc() {
-        val text = "A VPN is on. If your PC can't reach this phone, turn the VPN off or allow local network access"
-        assertEquals(text, vpnHint(vpnOn = true, paired = true, reachFailed = true))
-        assertEquals(null, vpnHint(vpnOn = false, paired = true, reachFailed = true))
-        assertEquals(null, vpnHint(vpnOn = true, paired = false, reachFailed = true))
+    /**
+     * Part 9: the card is shown while a VPN is measured to swallow Relay's traffic and the PC is not connected. It
+     * used to wait for a send from this phone to fail, so a link that could not connect never showed it.
+     */
+    @Test fun the_vpn_card_shows_while_a_vpn_blocks_a_paired_pc() {
+        val text = vpnHint(blocked = true, paired = true, connected = false)!!
+        assertTrue(text, "Reconnect the VPN" in text && "LAN" in text && "turn the VPN off" in text)
+        assertEquals(null, vpnHint(blocked = false, paired = true, connected = false))
+        assertEquals(null, vpnHint(blocked = true, paired = false, connected = false))
     }
 
-    /** A VPN that lets the LAN through (a split tunnel) must not leave a card on Home that never goes away. */
-    @Test fun a_working_link_with_a_vpn_shows_no_hint() {
-        assertEquals(null, vpnHint(vpnOn = true, paired = true, reachFailed = false))
+    /** A VPN that lets the LAN through must not leave a card on Home that never goes away. */
+    @Test fun a_working_link_shows_no_vpn_card() {
+        assertEquals(null, vpnHint(blocked = true, paired = true, connected = true))
     }
 
     @Test fun vpn_on_comes_after_every_other_need() {

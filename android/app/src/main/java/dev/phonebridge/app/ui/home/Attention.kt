@@ -33,11 +33,15 @@ fun needs(notifyAccess: Boolean, screenshotsOn: Boolean, photosGranted: Boolean,
 }
 
 /**
- * The VPN hint's body, or null when there is nothing to say: no VPN, no PC paired yet, or the link works
- * (a split-tunnel VPN lets the LAN through, and a card that never goes away would only nag).
+ * The VPN card's body, or null when there is nothing to say (Part 9, ruling P16): shown while a VPN is measured to
+ * swallow Relay's traffic ([blocked], `LanRoute.fact`) and the PC is not [connected]. It used to wait for a send from
+ * this phone to fail, so a link that could not connect never showed it. A VPN that lets the LAN through shows nothing.
  */
-fun vpnHint(vpnOn: Boolean, paired: Boolean, reachFailed: Boolean): String? =
-    if (vpnOn && paired && reachFailed) "A VPN is on. If your PC can't reach this phone, turn the VPN off or allow local network access" else null
+fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
+    if (blocked && paired && !connected) {
+        "A VPN on this phone is sending Relay's traffic away from your Wi-Fi. Reconnect the VPN now that you are on " +
+            "Wi-Fi, allow LAN connections (or exclude Relay) in the VPN app, or turn the VPN off."
+    } else null
 
 /**
  * The hero card's status line, worded as on the PC: "Connected" only while a session is live,

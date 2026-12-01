@@ -41,10 +41,16 @@ fun linkTitle(state: LinkState?, pc: String): String = when (state) {
     LinkState.Away, LinkState.CantReach, LinkState.Ready, LinkState.Unknown, null -> "Not connected to $pc"
 }
 
-/** Why it is not connected, when that is known (the notification's second line). */
-fun linkReason(state: LinkState?): String? = when (state) {
-    LinkState.Away -> "Relay on the PC is paused or closed"
-    LinkState.CantReach -> "The PC is off or on another network"
+/**
+ * Why it is not connected, when that is known (the notification's second line). Ruling P17 (2026-12-01): what this
+ * phone knows itself ([net]: a VPN swallowing Relay's traffic, no Wi-Fi) comes before what it guesses about the PC.
+ */
+fun linkReason(state: LinkState?, net: LanFact = LanFact.Ok): String? = when {
+    state == LinkState.Connected || state == LinkState.Connecting -> null
+    net == LanFact.VpnBlocked -> "A VPN on this phone is blocking Relay"
+    net == LanFact.NoLan -> "This phone isn't on Wi-Fi"
+    state == LinkState.Away -> "Relay on the PC is paused or closed"
+    state == LinkState.CantReach -> "The PC is off or on another network"
     else -> null
 }
 
