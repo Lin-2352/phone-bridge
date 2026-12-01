@@ -175,6 +175,8 @@ private fun ControlFromPc() {
     val restricted = remember(resumed, serviceOn) { needsRestrictedSettingsHelp(Build.VERSION.SDK_INT, packageSource(ctx), serviceOn) }
     val apBlocks = remember(resumed) { advancedProtectionBlocksControl(Build.VERSION.SDK_INT, advancedProtectionOn(ctx)) }
     val allow = Bridge.allowControl.value
+    val answers = Bridge.answersChanged.intValue
+    val someControl = remember(answers, allow) { Prefs(ctx).allPcs(dev.phonebridge.app.devices.ConsentKind.Control) == dev.phonebridge.app.devices.AllPcsState.Some }
     val controller = Bridge.controlledBy.value
     if (controller != null) LiveBanner("$controller is controlling this phone") { Bridge.node?.stopControl() }
     val opener = rememberAccessOpener()
@@ -186,6 +188,8 @@ private fun ControlFromPc() {
             !serviceOn && restricted -> RESTRICTED_HELP + ". Then turn this on"
             !serviceOn -> "Needs “$APP_NAME control” in Accessibility settings. Tap to turn it on"
             allow -> "On, without asking. Ctrl+Alt+P on your PC uses its mouse and keyboard here, and again to return"
+            // Some PCs Always, some not: "asks you first" would be false for the Always ones.
+            someControl -> dev.phonebridge.app.devices.SOME_PCS_ALLOWED
             else -> "Off. When your PC asks, this phone asks you first"
         },
         checked = allow,
@@ -225,7 +229,10 @@ private fun ControlFromPc() {
 private fun AudioToPc() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    var skip by remember { mutableStateOf(prefs.audioSkipConfirmPhoneToPc) }
+    // Re-read when a PC's own answer changes (its permissions dialog, a question's "Always allow"): minor 9.
+    val answers = Bridge.answersChanged.intValue
+    var skip by remember(answers) { mutableStateOf(prefs.audioSkipConfirmPhoneToPc) }
+    val someAudio = remember(answers, skip) { prefs.allPcs(dev.phonebridge.app.devices.ConsentKind.Audio) == dev.phonebridge.app.devices.AllPcsState.Some }
     var silence by remember { mutableStateOf(prefs.audioSilencePhone) }
     var silenceEarphones by remember { mutableStateOf(prefs.audioSilenceEarphones) }
     val listener = AudioShare.sharingWith.value
@@ -236,10 +243,15 @@ private fun AudioToPc() {
     if (held != null) LiveBanner("Waiting for $held to reconnect") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }
     RelayRow(
         title = "Share this phone's audio without asking",
-        supporting = if (skip) "On. $APP_NAME's own question is skipped. The microphone is never skipped" else "Off. This phone asks you first, then Android asks to capture",
+        supporting = when {
+            skip -> "On. $APP_NAME's own question is skipped. The microphone is never skipped"
+            someAudio -> dev.phonebridge.app.devices.SOME_PCS_ALLOWED
+            else -> "Off. This phone asks you first, then Android asks to capture"
+        },
         checked = skip,
         onChecked = { v ->
-            val apply = { skip = v; prefs.audioSkipConfirmPhoneToPc = v }
+            // Read back: the switch shows what every paired PC now has, not only what was tapped.
+            val apply = { prefs.audioSkipConfirmPhoneToPc = v; skip = prefs.audioSkipConfirmPhoneToPc }
             val a = (ctx as? androidx.fragment.app.FragmentActivity)
             // Skipping the question lets a PC start listening without asking: turning it on is guarded; off only removes access.
             if (v && a != null) a.gated(Guarded.AlwaysAllow, "Share audio without asking") { apply() } else apply()
@@ -335,7 +347,10 @@ private fun AudioToPc() {
 private fun ScreenToPc() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    var always by remember { mutableStateOf(prefs.allowScreen) }
+    // Re-read when a PC's own answer changes (its permissions dialog, a question's "Always allow"): minor 9.
+    val answers = Bridge.answersChanged.intValue
+    var always by remember(answers) { mutableStateOf(prefs.allowScreen) }
+    val someScreen = remember(answers, always) { prefs.allPcs(dev.phonebridge.app.devices.ConsentKind.Screen) == dev.phonebridge.app.devices.AllPcsState.Some }
     val viewer = ScreenShare.sharingWith.value
     if (viewer != null) LiveBanner("$viewer can see this screen") { ScreenShare.stop(userStopped = true) }
     var instant by remember { mutableStateOf(prefs.instantScreen) }
@@ -357,14 +372,16 @@ private fun ScreenToPc() {
     RelayRow(
         title = "Show my screen on my PC without asking",
         supporting = when {
+            !always && someScreen -> dev.phonebridge.app.devices.SOME_PCS_ALLOWED
             !always -> "Off. This phone asks you first"
             instant -> "On. With Instant screen on, your PC's shares start with no prompt at all"
             else -> "On. Android still asks before each share"
         },
         checked = always,
         onChecked = { v ->
-            always = v
             prefs.allowScreen = v
+            // Read back: the switch shows what every paired PC now has, not only what was tapped.
+            always = prefs.allowScreen
             // Without Instant screen Android's own prompt still shows on every share, so asking for "no prompt" turns it on.
             if (v && !instant) {
                 instant = true
@@ -579,6 +596,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                 dev.phonebridge.app.devices.Allow.Never -> dev.phonebridge.app.devices.Allow.Ask
                             }
                             // A screen share already running learns a new Control answer at once (Never = view only).
+                            // setPcAllow also puts "Let my PC control this phone" (Bridge.allowControl) right (G8).
                             fun apply() {
                                 prefs.setPcAllow(p.id, k, next)
                                 if (k == dev.phonebridge.app.devices.ConsentKind.Control) dev.phonebridge.app.ScreenShare.controlChanged()
@@ -757,7 +775,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                 }
                                 peers.forEachIndexed { i, p ->
                                     if (i > 0) RowDivider()
-                                    val status = dev.phonebridge.app.devices.pcStatus(link = links[p.id]?.state, paired = true)
+                                    val status = dev.phonebridge.app.devices.pcStatus(link = links[p.id]?.state, paired = true, pc = names[p.id] ?: p.name)
                                     RelayRow(
                                         onClick = { permsFor = p },
                                         title = names[p.id] ?: p.name,

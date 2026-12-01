@@ -19,6 +19,20 @@ class AudioConsentTest {
         assertEquals(EndCause.LINK_LOST, resolveEnd(EndCause.LINK_LOST, null))
     }
 
+    /** G6: phone audio offers the same three answers as every other question; the microphone asks every time. */
+    @Test fun playback_offers_always_the_microphone_does_not() {
+        assertTrue(audioOffersAlways(AudioSource.PLAYBACK, peerKnown = true))
+        assertFalse("an unknown PC cannot be remembered", audioOffersAlways(AudioSource.PLAYBACK, peerKnown = false))
+        assertFalse(audioOffersAlways(AudioSource.MICROPHONE, peerKnown = true))
+    }
+
+    /** e9: a failed write to the audio output ends PC audio through the normal end path, never silently. */
+    @Test fun a_failed_write_while_playing_ends_the_share() {
+        assertTrue(playerWriteEnds(written = -1, stillRunning = true))
+        assertFalse("a write that worked", playerWriteEnds(written = 1920, stillRunning = true))
+        assertFalse("the write that a Stop interrupted", playerWriteEnds(written = -1, stillRunning = false))
+    }
+
     private val relay = ConsentStep.RELAY_DIALOG
     private val record = ConsentStep.RECORD_AUDIO
     private val projection = ConsentStep.PROJECTION

@@ -59,12 +59,48 @@ class PcStoreTest {
 
     @Test
     fun the_devices_list_never_shows_a_last_seen_time() {
-        // Last seen lives on Home only (owner, 2026-11-09): here a PC is connected or it is not.
-        assertEquals("Connected", pcStatus(link = dev.phonebridge.app.LinkState.Connected, paired = true))
-        assertEquals("Not connected", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true))
-        assertEquals("Not paired", pcStatus(link = null, paired = false))
-        assertEquals("Away", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true))
-        assertEquals("Can't reach", pcStatus(link = dev.phonebridge.app.LinkState.CantReach, paired = true))
+        // Last seen lives on Home only (owner, 2026-11-09). d9: the row reads the notification's own words (LinkText.kt).
+        assertEquals("Connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Connected, paired = true, pc = "Desk"))
+        assertEquals("Paired with Desk", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true, pc = "Desk"))
+        assertEquals("Not paired", pcStatus(link = null, paired = false, pc = "Desk"))
+        assertEquals("Desk is away", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true, pc = "Desk"))
+        assertEquals("Can't reach Desk", pcStatus(link = dev.phonebridge.app.LinkState.CantReach, paired = true, pc = "Desk"))
+        for (s in dev.phonebridge.app.LinkState.entries) {
+            assertEquals("$s", dev.phonebridge.app.linkTitle(s, "Desk"), pcStatus(link = s, paired = true, pc = "Desk"))
+        }
+    }
+
+    @Test
+    fun answers_of_an_unpaired_pc_are_pruned() {
+        val all = mapOf<String, Any?>(
+            "allow_control_pcs" to setOf(idA, idB),
+            "allow_screen_pcs" to setOf(idA),
+            "allow_camera_pcs" to setOf(idA, idB),
+            "allow_audio_pcs" to setOf(idA),
+            "$idA/never_camera" to true,
+            "$idA/asked_audio" to true,
+            "$idB/never_screen" to true,
+            "$idB/asked_control" to true,
+            "$idA/nickname" to "Old desk",
+            "theme" to 2,
+        )
+        val kept = prunedAnswers(all, listOf(idB))
+        assertEquals(setOf(idB), kept["allow_control_pcs"])
+        assertEquals(emptySet<String>(), kept["allow_screen_pcs"])
+        assertEquals("camera too", setOf(idB), kept["allow_camera_pcs"])
+        assertEquals("audio too", emptySet<String>(), kept["allow_audio_pcs"])
+        assertNull("a Never of a PC that is gone", kept["$idA/never_camera"])
+        assertNull("an explicit Ask of a PC that is gone", kept["$idA/asked_audio"])
+        assertEquals("a paired PC keeps its answers", true, kept["$idB/never_screen"])
+        assertEquals(true, kept["$idB/asked_control"])
+        assertEquals("other keys are not answers", 2, kept["theme"])
+        // The last PC is gone: every PC's answers go, nothing else.
+        val none = prunedAnswers(all, emptyList())
+        assertEquals(emptySet<String>(), none["allow_control_pcs"])
+        assertEquals(emptySet<String>(), none["allow_camera_pcs"])
+        assertNull(none["$idB/never_screen"])
+        assertNull(none["$idB/asked_control"])
+        assertEquals(2, none["theme"])
     }
 
     @Test
@@ -171,18 +207,6 @@ class PcStoreTest {
         assertEquals(false, allPcsSwitch(listOf(true, false), stored = false))
         assertEquals(false, anyPcSwitch(listOf(false, false), stored = true))
         assertEquals(true, anyPcSwitch(emptyList(), stored = true))
-    }
-
-    @Test
-    fun audio_without_asking_is_healed_for_paired_pcs_when_the_list_drifted_empty() {
-        // The switch says on but no paired PC is in the list (switched on while Relay was off, or a PC paired later).
-        assertEquals(setOf("a", "b"), healedAudioAllow(switchOn = true, allowed = emptySet(), paired = listOf("a", "b")))
-        // A deliberate per-PC list is left alone (one PC allowed is not drift).
-        assertEquals(setOf("a"), healedAudioAllow(switchOn = true, allowed = setOf("a"), paired = listOf("a", "b")))
-        // Switch off: nothing is granted.
-        assertEquals(emptySet<String>(), healedAudioAllow(switchOn = false, allowed = emptySet(), paired = listOf("a")))
-        // Ids of PCs that are gone do not count as allowing a paired one.
-        assertEquals(setOf("gone", "a"), healedAudioAllow(switchOn = true, allowed = setOf("gone"), paired = listOf("a")))
     }
 
     @Test

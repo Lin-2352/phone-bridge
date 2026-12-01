@@ -492,6 +492,8 @@ object CameraShare : CameraListener {
         node.setCameraListener(this)
         main.removeCallbacks(graceEnd)
         capture?.stop()
+        // The replaced camera's wait is over too (M7): this share is in contact.
+        waiting.value = false
         capture = c
         sender = s
         ask = a

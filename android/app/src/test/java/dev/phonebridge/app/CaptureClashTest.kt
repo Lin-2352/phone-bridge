@@ -21,6 +21,13 @@ class CaptureClashTest {
         assertNull(captureClash(Capture.Screen, screenLive = false, audioCapturing = false))
     }
 
+    /** M15: an idle kept screen capture (Instant screen) is not a share: phone audio releases it knowingly first. */
+    @Test fun phone_audio_releases_an_idle_kept_screen_capture() {
+        assertEquals(true, releasesArmedScreen(Capture.PhoneAudio, screenArmed = true))
+        assertEquals(false, releasesArmedScreen(Capture.PhoneAudio, screenArmed = false))
+        assertEquals("a screen share uses the kept capture itself", false, releasesArmedScreen(Capture.Screen, screenArmed = true))
+    }
+
     @Test fun the_reason_says_what_to_stop() {
         assertEquals(true, captureClash(Capture.PhoneAudio, true, false)!!.contains("Stop the screen share"))
         assertEquals(true, captureClash(Capture.Screen, false, true)!!.contains("Stop phone audio"))

@@ -114,13 +114,145 @@ fun allPcsSwitch(flags: List<Boolean>, stored: Boolean): Boolean = if (flags.isE
  */
 fun anyPcSwitch(flags: List<Boolean>, stored: Boolean): Boolean = if (flags.isEmpty()) stored else flags.any { it }
 
+/** The preference key of each kind's "Always allow" list (PC ids). */
+fun allowListKey(kind: ConsentKind): String = "allow_${kind.key}_pcs"
+
+/** Marks an explicit "Ask each time" (or Never) chosen for one PC, so nothing turns it back into Always by itself. */
+fun askedKey(id: String, kind: ConsentKind): String = "$id/asked_${kind.key}"
+
 /**
- * The audio "Always" list after the Settings switch "without asking" drifted from it: when the switch is on but none
- * of the paired PCs is in the list (switched on while Relay was off, a PC paired later), every paired PC is added.
- * A list that already holds a paired PC is a deliberate choice and stays.
+ * The flag behind each all-PCs switch for the time no PC is paired: turned on then, the first PC paired follows it.
+ * Camera has no all-PCs switch. The control and screen keys are the ones older versions wrote as a pending answer.
  */
-fun healedAudioAllow(switchOn: Boolean, allowed: Set<String>, paired: List<String>): Set<String> =
-    if (switchOn && paired.isNotEmpty() && allowed.none { it in paired }) allowed + paired else allowed
+fun pendingKey(kind: ConsentKind): String? = when (kind) {
+    ConsentKind.Control -> "allow_control"
+    ConsentKind.Screen -> "allow_screen"
+    ConsentKind.Audio -> "audio_skip_confirm_phone_to_pc"
+    ConsentKind.Camera -> null
+}
+
+/** The kinds that have an all-PCs "without asking" switch in Settings. */
+val ALL_PCS_KINDS = listOf(ConsentKind.Control, ConsentKind.Screen, ConsentKind.Audio)
+
+private fun idsIn(v: Any?): Set<String> = (v as? Set<*>)?.filterIsInstance<String>()?.toSet().orEmpty()
+
+/** The PCs a switch speaks for: the node's list while Relay runs ([live]), else the list stored when it last ran. */
+fun pairedNowOrStored(live: List<String>?, stored: Collection<String>): List<String> = live ?: stored.toList()
+
+/**
+ * What an all-PCs switch reads (G2-G4): On only when every paired PC is Always for [kind]. With no PC paired it reads
+ * its [pendingKey], so a switch turned on before the first pairing stays on and that PC follows it.
+ */
+fun allPcsOn(all: Map<String, Any?>, kind: ConsentKind, paired: List<String>): Boolean {
+    // An empty list would make "every PC" true by itself: with no PC paired only the switch turned on then counts.
+    if (paired.isEmpty()) return pendingKey(kind)?.let { all[it] == true } == true
+    val allowed = idsIn(all[allowListKey(kind)])
+    return paired.all { it in allowed }
+}
+
+/**
+ * The preferences after an all-PCs switch was turned [on]: every paired PC becomes Always (an earlier Never or
+ * explicit Ask for this kind goes with it), or every paired PC leaves the Always list. With no PC paired only the
+ * pending flag records the choice.
+ */
+fun withAllPcs(all: Map<String, Any?>, kind: ConsentKind, paired: List<String>, on: Boolean): Map<String, Any?> {
+    val out = all.toMutableMap()
+    val allowed = idsIn(all[allowListKey(kind)])
+    out[allowListKey(kind)] = when {
+        on -> allowed + paired
+        // Off only removes access: with no known PC list (a just-updated phone while Relay is off) it clears them all.
+        paired.isEmpty() -> emptySet()
+        else -> allowed - paired.toSet()
+    }
+    // On speaks for every paired PC: what one of them said for this kind before (Never, an explicit Ask) gives way.
+    if (on) for (id in paired) {
+        out.remove("$id/never_${kind.key}")
+        out.remove(askedKey(id, kind))
+    }
+    pendingKey(kind)?.let { k ->
+        // Only a switch turned on while no PC is paired is pending (P12), audio included (C1): applied to the paired
+        // PCs above, or turned off, nothing is left that a later PC or start could take Always from.
+        if (on && paired.isEmpty()) out[k] = true else out.remove(k)
+    }
+    return out
+}
+
+/** What an all-PCs switch can say: every paired PC is Always, some are, or none is. */
+enum class AllPcsState { All, Some, None }
+
+/** The line under an all-PCs switch when only some PCs are Always: "Off" with "asks you first" would be false for them. */
+const val SOME_PCS_ALLOWED = "Some PCs are allowed without asking. See each PC's permissions"
+
+/** [allPcsOn], plus the middle case for the switch's line (minor 2 of fix round 1). */
+fun allPcsState(all: Map<String, Any?>, kind: ConsentKind, paired: List<String>): AllPcsState = when {
+    allPcsOn(all, kind, paired) -> AllPcsState.All
+    paired.any { it in idsIn(all[allowListKey(kind)]) } -> AllPcsState.Some
+    else -> AllPcsState.None
+}
+
+/**
+ * The preferences after PCs were removed ([remaining] is who is still paired): each kind's Always list and the
+ * Never and explicit-ask keys keep only the remaining PCs, and no pending flag survives (C1).
+ */
+fun afterRemoval(all: Map<String, Any?>, remaining: Collection<String>): Map<String, Any?> {
+    // A pending flag spoke for the PCs paired when it was set; after a removal it speaks for none of the rest.
+    return prunedAnswers(all, remaining) - ALL_PCS_KINDS.mapNotNull { pendingKey(it) }.toSet()
+}
+
+/**
+ * The preferences after the person chose [allow] for one PC ([id]) and [kind], in its own permissions or with
+ * "Always allow" in a question. Anything but Always is an explicit choice: it is recorded ([askedKey]) and the
+ * all-PCs switch no longer reads On for a PC paired later.
+ */
+fun withPcAnswer(all: Map<String, Any?>, id: String, kind: ConsentKind, allow: Allow): Map<String, Any?> {
+    if (id.isEmpty()) return all
+    val out = all.toMutableMap()
+    val allowed = idsIn(all[allowListKey(kind)])
+    out[allowListKey(kind)] = if (allow == Allow.Always) allowed + id else allowed - id
+    if (allow == Allow.Never) out["$id/never_${kind.key}"] = true else out.remove("$id/never_${kind.key}")
+    if (allow == Allow.Always) {
+        out.remove(askedKey(id, kind))
+    } else {
+        out[askedKey(id, kind)] = true
+        // The all-PCs switch no longer speaks for every PC: a PC paired later must not take Always from it.
+        pendingKey(kind)?.let { out.remove(it) }
+    }
+    return out
+}
+
+/**
+ * The preferences after pairing (G2-G4, ruling P12): a new PC starts at "Ask each time" for everything. Another PC's
+ * "Always" is that PC's own answer and is never inherited. The one exception: a switch turned on while no PC was
+ * paired (its pending flag) is the person's choice for the first PC. Every pending flag (audio too, C1) is used up
+ * here: the next start or pairing must not fold it into another PC.
+ */
+fun withNewPcs(all: Map<String, Any?>, pairedBefore: List<String>, pairedAfter: List<String>): Map<String, Any?> {
+    val fresh = pairedAfter.filter { it.isNotEmpty() && it !in pairedBefore }
+    if (fresh.isEmpty()) return all
+    val out = all.toMutableMap()
+    for (kind in ALL_PCS_KINDS) {
+        if (pairedBefore.isEmpty() && allPcsOn(all, kind, pairedBefore)) out[allowListKey(kind)] = idsIn(all[allowListKey(kind)]) + fresh
+        pendingKey(kind)?.let { out.remove(it) }
+    }
+    return out
+}
+
+/**
+ * The stored answers kept at service start (G9): each kind's Always list keeps only paired PCs, and the Never and
+ * explicit-ask keys of a PC that is no longer paired go, so pairing it again asks again. With no PC paired every
+ * PC's answers go. A pending flag means something only while no PC is paired (P12): with PCs paired it goes (an
+ * older version's audio switch, C1; control and screen were folded by migrateAllowances just before).
+ */
+fun prunedAnswers(all: Map<String, Any?>, paired: Collection<String>): Map<String, Any?> {
+    val answer = Regex("^[0-9a-fA-F]{64}/(never|asked)_")
+    val out = all.filterKeys { k -> !(answer.containsMatchIn(k) && k.substringBefore('/') !in paired) }.toMutableMap()
+    if (paired.isNotEmpty()) ALL_PCS_KINDS.mapNotNull { pendingKey(it) }.forEach { out.remove(it) }
+    for (kind in ConsentKind.entries) {
+        val k = allowListKey(kind)
+        if (all.containsKey(k)) out[k] = idsIn(all[k]).filter { it in paired }.toSet()
+    }
+    return out
+}
 
 /**
  * Screen "without asking" skips Relay's question, but Android's capture prompt still shows on every share unless
@@ -130,14 +262,9 @@ fun shouldEnableInstantScreen(alwaysAllowedPcs: Int, instantOn: Boolean, already
     alwaysAllowedPcs > 0 && !instantOn && !alreadyHealed
 
 /** The status of one PC in a list. The last-seen time lives on the Home card only. */
-fun pcStatus(link: dev.phonebridge.app.LinkState?, paired: Boolean): String = when {
-    !paired -> "Not paired"
-    link == dev.phonebridge.app.LinkState.Connected -> "Connected"
-    link == dev.phonebridge.app.LinkState.Connecting -> "Connecting\u2026"
-    link == dev.phonebridge.app.LinkState.Away -> "Away"
-    link == dev.phonebridge.app.LinkState.CantReach -> "Can't reach"
-    else -> "Not connected"
-}
+fun pcStatus(link: dev.phonebridge.app.LinkState?, paired: Boolean, pc: String): String =
+    // d9: the status notification's own words (LinkText.kt), so a Ready PC reads "Paired with" in both places.
+    if (!paired) "Not paired" else dev.phonebridge.app.linkTitle(link, pc)
 
 /**
  * Gives every paired PC today's global switches, once (marked `pcs_migrated`). Always stays in the allow sets, so

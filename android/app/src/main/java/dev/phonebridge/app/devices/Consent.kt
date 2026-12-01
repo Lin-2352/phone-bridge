@@ -28,6 +28,40 @@ fun consentStep(perm: Allow, keyguardLocked: Boolean): ConsentStep = when (perm)
     Allow.Ask -> ConsentStep.Ask
 }
 
+/** The three answers every Relay question offers (ruling P5). "Allow once" answers only this request and is never stored. */
+const val ANSWER_DENY = "Deny"
+const val ANSWER_ALLOW_ONCE = "Allow once"
+const val ANSWER_ALWAYS = "Always allow"
+
+/** The answers a question shows: "Always allow" only when the PC's id is known, so the answer can be stored for it. */
+fun consentAnswers(alwaysOffered: Boolean): List<String> =
+    listOf(ANSWER_DENY, ANSWER_ALLOW_ONCE) + if (alwaysOffered) listOf(ANSWER_ALWAYS) else emptyList()
+
+/**
+ * Whether "Always allow" is written now: only once the person said yes to every prompt in the way, Relay's and
+ * Android's own capture prompt. A cancelled Android prompt stores nothing.
+ */
+fun alwaysStoredNow(chosenAlways: Boolean, androidPromptOk: Boolean): Boolean = chosenAlways && androidPromptOk
+
+/** What a question window does with a request that arrives while it is open (fix round 1, I2). */
+enum class SecondAsk {
+    /** Nothing is open (or the open one was answered): show the new request. */
+    Show,
+
+    /** The request shown already (its notification tapped again): keep it as it is, timer included. */
+    Same,
+
+    /** Another request: it is refused as busy and never replaces the one the person is reading. */
+    Busy,
+}
+
+/** [openId]: the request the window shows and has not answered, or null. */
+fun secondAsk(openId: Long?, incomingId: Long): SecondAsk = when (openId) {
+    null -> SecondAsk.Show
+    incomingId -> SecondAsk.Same
+    else -> SecondAsk.Busy
+}
+
 /** Peer ids that have a switch turned on (clipboard sync, notifications or auto-accept), for the node's per-peer filter. */
 fun peersWith(all: Map<String, Any?>, peerIds: List<String>, key: String): List<String> =
     peerIds.filter { all["$it/$key"] == true }

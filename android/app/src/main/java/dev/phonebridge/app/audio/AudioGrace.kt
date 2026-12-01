@@ -56,4 +56,5 @@ fun audioLocksNeeded(sharing: Boolean, playing: Boolean, kept: Boolean): Boolean
  * A fresh (not resumed) request while a capture is held for a PC whose link died: only that PC replaces it. Another
  * PC is told the phone is busy, so the share the person agreed to is not ended by a request they never answered.
  */
-fun freshRequestTakesHold(heldFor: String?, requester: String): Boolean = heldFor == null || heldFor == requester
+fun freshRequestTakesHold(heldForId: String?, requesterId: String): Boolean =
+    heldForId == null || (requesterId.isNotEmpty() && heldForId == requesterId)

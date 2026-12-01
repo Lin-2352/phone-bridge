@@ -43,6 +43,8 @@ class AudioConsentActivity : FragmentActivity() {
     private val steps = ArrayDeque<ConsentStep>()
     private var finished = false
     private var useHelper = false
+    /** "Always allow" was chosen (phone audio only): stored once the share is really granted, never before (G6, G7). */
+    private var alwaysChosen = false
     private var asking by mutableStateOf(false)
     private val main = Handler(Looper.getMainLooper())
 
@@ -61,10 +63,11 @@ class AudioConsentActivity : FragmentActivity() {
             source = source,
             sampleRate = i.getIntExtra("rate", 48000),
             channels = i.getIntExtra("channels", 2),
+            peerId = i.getStringExtra("peerId").orEmpty(),
         )
         ask = a
         live = this
-        getSystemService(NotificationManager::class.java).cancel(AUDIO_ASK_ID)
+        getSystemService(NotificationManager::class.java).cancel(askNoteId(dev.phonebridge.app.devices.ConsentKind.Audio, a.id))
         val at = i.getLongExtra("at", SystemClock.elapsedRealtime())
         val left = ASK_MS - (SystemClock.elapsedRealtime() - at)
         if (left <= 0) {
@@ -76,7 +79,7 @@ class AudioConsentActivity : FragmentActivity() {
         val prefs = Prefs(this)
         useHelper = chooseCapture(source, prefs.audioSilencePhone, HelperAudio.alive(this)) == CaptureKind.HELPER
         // The helper needs neither Android's prompt nor the recording permission: only Relay's own question remains.
-        val all = consentSteps(source, dev.phonebridge.app.devices.consentStep(prefs.pcAllow(intent.getStringExtra("peerId").orEmpty(), dev.phonebridge.app.devices.ConsentKind.Audio), keyguardLocked()) == dev.phonebridge.app.devices.ConsentStep.AutoAllow, has || useHelper)
+        val all = consentSteps(source, dev.phonebridge.app.devices.consentStep(prefs.pcAllow(a.peerId, dev.phonebridge.app.devices.ConsentKind.Audio), keyguardLocked()) == dev.phonebridge.app.devices.ConsentStep.AutoAllow, has || useHelper)
         steps.addAll(if (useHelper) all.filter { it != ConsentStep.PROJECTION } else all)
         next()
         main.postDelayed({ if (!finished && asking) refuse(AudioReason.DECLINED) }, left)
@@ -120,18 +123,35 @@ class AudioConsentActivity : FragmentActivity() {
                                 "Whatever this phone plays is sent to the PC and plays there. Android asks once more before it starts. Stop any time from the notification."
                             }
                         },
-                        onAllow = { gated(Guarded.AllowDecision, "Allow audio sharing") { allow() } },
+                        onAllow = { gated(Guarded.AllowDecision, "Allow audio sharing") { allow(always = false) } },
                         onDeny = { if (!finished) refuse(AudioReason.DECLINED) },
+                        // Phone audio: the same three answers as every question (G6). The microphone asks every time.
+                        onAlways = if (dev.phonebridge.app.audio.audioOffersAlways(a.source, a.peerId.isNotEmpty())) {
+                            { gated(Guarded.AlwaysAllow, "Always allow audio sharing") { allow(always = true) } }
+                        } else {
+                            null
+                        },
                     )
                 }
             }
         }
     }
 
-    private fun allow() {
+    private fun allow(always: Boolean) {
         if (finished) return
         asking = false
+        // Not stored yet: Android's capture prompt may still be cancelled (the same rule as the screen, G7).
+        alwaysChosen = always
         next()
+    }
+
+    /** The share is granted now (Android's prompt said yes, or the helper needs none): store "Always allow" if chosen. */
+    private fun storeAlways(granted: Boolean) {
+        val a = ask ?: return
+        if (dev.phonebridge.app.devices.alwaysStoredNow(alwaysChosen, granted)) {
+            Prefs(this).setPcAllow(a.peerId, dev.phonebridge.app.devices.ConsentKind.Audio, dev.phonebridge.app.devices.Allow.Always)
+        }
+        alwaysChosen = false
     }
 
     @Deprecated("Activity result API is not used in this app")
@@ -140,9 +160,11 @@ class AudioConsentActivity : FragmentActivity() {
         if (requestCode != REQ_CAPTURE) return
         val a = ask ?: return finish()
         if (resultCode != RESULT_OK || data == null) {
+            storeAlways(granted = false)
             refuse(AudioReason.DECLINED)
             return
         }
+        storeAlways(granted = true)
         // The screen started being shared while this window was open: taking the grant now would end it (audit e1).
         if (captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false) != null) {
             refuse(AudioReason.BUSY)
@@ -154,6 +176,9 @@ class AudioConsentActivity : FragmentActivity() {
             refuse(reason)
             return
         }
+        // Instant screen's idle kept capture ends the moment this grant is used: let it go knowingly (M15), only now
+        // that audio is really about to take it, so a failed prepare leaves Instant screen ready.
+        ScreenShare.releaseArmedFor("phone audio")
         val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
         if (projection == null) {
             refuse(AudioReason.UNAVAILABLE, teardown = true)
@@ -191,6 +216,8 @@ class AudioConsentActivity : FragmentActivity() {
             refuse(reason)
             return
         }
+        // The helper needs no Android prompt: Relay's own yes was the last one.
+        storeAlways(granted = true)
         finished = true
         main.removeCallbacksAndMessages(null)
         AudioShare.launch(this, a, null, helper = true)
