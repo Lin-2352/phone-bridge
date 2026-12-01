@@ -228,6 +228,7 @@ pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
     STREAMING.store(false, Ordering::Relaxed);
     let (remote, mut records, mut state) = view.into_parts();
     let remote = Arc::new(remote);
+    let opts = Arc::new(opts);
     let (tx, rx) = mpsc::channel::<Msg>();
     let fwd = tx.clone();
     if let Ok(mut n) = LAST_NOTICE.lock() {
@@ -245,10 +246,16 @@ pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
         let _ = tokio::time::timeout(std::time::Duration::from_secs(1), state_done_rx).await;
         let _ = fwd.send(Msg::Ended);
     });
+    let report_opts = opts.clone();
     rt.spawn(async move {
         while let Some(st) = state.recv().await {
             if st.control != pb_protocol::control::SCREEN_CONTROL_UNKNOWN {
                 // A report about touch, not a notice: keep the notice as it is.
+                (report_opts.log)(&format!(
+                    "SCREEN touch report from \"{}\": {}",
+                    report_opts.name,
+                    control_reason(st.control).unwrap_or("touch works")
+                ));
                 set_control(st.control);
                 continue;
             }
@@ -260,7 +267,7 @@ pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
         }
         let _ = state_done.send(());
     });
-    std::thread::spawn(move || ui_thread(remote, tx, rx, Arc::new(opts)));
+    std::thread::spawn(move || ui_thread(remote, tx, rx, opts));
 }
 
 fn ui_thread(
