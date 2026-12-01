@@ -31,6 +31,13 @@ const RETRY: [Duration; 2] = [Duration::from_secs(5), Duration::from_secs(30)];
 #[cfg(test)]
 const RETRY: [Duration; 2] = [Duration::from_millis(60), Duration::from_millis(120)];
 
+/// The probe a failed link dial sends is sent at most this often per peer: the peer's answer wakes the link at once,
+/// so without a limit a link that cannot connect would dial every second or two (review I1).
+#[cfg(not(test))]
+const LINK_PROBE_EVERY: Duration = Duration::from_secs(30);
+#[cfg(test)]
+const LINK_PROBE_EVERY: Duration = Duration::from_secs(5);
+
 /// The slow timer of a wanted link that is down (ruling P13): a missed event (a network change, the PC's answer to
 /// a probe) leaves it down for at most this long while someone can look. Nothing runs with the screen off.
 #[cfg(not(test))]
@@ -125,6 +132,8 @@ pub(crate) struct Links {
     stopped: std::sync::atomic::AtomicBool,
     /// Probes asked for after a failed link dial (tests count them).
     rediscovers: std::sync::atomic::AtomicU32,
+    /// When a failed link dial last probed for each peer.
+    probed_at: Mutex<HashMap<PeerId, Instant>>,
 }
 
 impl Links {
@@ -139,6 +148,7 @@ impl Links {
             dials: 0.into(),
             stopped: false.into(),
             rediscovers: 0.into(),
+            probed_at: Mutex::default(),
         }
     }
 }
@@ -392,14 +402,26 @@ async fn keep_link(node: &Node, peer: PeerId) {
                 let o = outcome_of_error(&e, end);
                 if o == Outcome::DialFailed {
                     lock(&node.inner.links.failed_at).insert(peer, Instant::now());
-                    // The saved address may be old (a new lease, another access point): look for the peer again.
-                    // `rediscover` sends at most one probe every 30 s; its answer is a contact that wakes this task.
-                    node.inner
-                        .links
-                        .rediscovers
-                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                    let n = node.clone();
-                    tokio::spawn(async move { n.rediscover().await });
+                    // The saved address may be old (a new lease, another access point): look for the peer again,
+                    // at most once per LINK_PROBE_EVERY (its answer is a contact that wakes this task at once).
+                    let due = {
+                        let mut at = lock(&node.inner.links.probed_at);
+                        let due = at
+                            .get(&peer)
+                            .is_none_or(|t| t.elapsed() >= LINK_PROBE_EVERY);
+                        if due {
+                            at.insert(peer, Instant::now());
+                        }
+                        due
+                    };
+                    if due {
+                        node.inner
+                            .links
+                            .rediscovers
+                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        let n = node.clone();
+                        tokio::spawn(async move { n.rediscover().await });
+                    }
                 }
                 o
             }
@@ -432,7 +454,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_failure_is_tried_twice_more_then_waits_for_an_event() {
+    fn a_failure_is_tried_twice_more_then_on_the_slow_timer() {
         assert_eq!(next_step(Outcome::DialFailed, 1), Step::Wait(RETRY[0]));
         assert_eq!(next_step(Outcome::Lost, 1), Step::Wait(RETRY[0]));
         assert_eq!(next_step(Outcome::DialFailed, 2), Step::Wait(RETRY[1]));
@@ -441,7 +463,7 @@ mod tests {
     }
 
     #[test]
-    fn a_peer_that_said_no_or_went_away_is_not_tried_again_by_itself() {
+    fn a_peer_that_said_no_or_went_away_is_tried_again_on_the_slow_timer() {
         for o in [Outcome::Away, Outcome::Refused, Outcome::Ended] {
             assert_eq!(next_step(o, 0), Step::Wait(STEADY), "{o:?}");
         }

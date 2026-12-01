@@ -5106,6 +5106,21 @@ mod link {
         );
     }
 
+    /// Review I1 (Part 8): the PC's answer to a probe woke the failed link at once, so a link that cannot connect
+    /// dialled every second or two. The probe after a failed dial is sent at most once per `LINK_PROBE_EVERY`.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failing_link_probes_at_most_once_per_period() {
+        let (pc, phone, _served) = paired(96, 97).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("four failed dials", || phone.link_dials() >= 4).await;
+        assert!(
+            phone.link_rediscovers() <= 1,
+            "probed {} times in one period",
+            phone.link_rediscovers()
+        );
+    }
+
     /// Audit (Part 8): the PC showed "Last seen 2 h ago" for a phone heard a minute ago, because a newer last contact
     /// that leaves the state as it is told nobody.
     #[tokio::test(flavor = "multi_thread")]
