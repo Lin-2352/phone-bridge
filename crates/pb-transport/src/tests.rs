@@ -5024,6 +5024,30 @@ mod link {
         assert_eq!(link_of(&pc, &phone.peer_id()), Link::CantReach);
     }
 
+    /// Review a8: a session the peer ended on purpose says how (the PC's log read "connection lost" for an idle link).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_knows_how_the_peer_ended_it() {
+        let (pc, mut pc_ev, _) = node(86, "PC").await;
+        let (phone, _phone_ev, _) = node(87, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        phone.set_link_wanted(true);
+        let mut s = tokio::time::timeout(Duration::from_secs(5), pc_ev.sessions.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        // Held on the phone's side too (not a dial still finishing, which switching off would simply drop).
+        until("Connected on the phone", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        phone.set_link_wanted(false);
+        while let Ok(Some(_)) = s.recv().await {}
+        s.closed().await;
+        assert_eq!(s.end_word(), Some("went idle"), "{:?}", s.conn.close_reason());
+    }
+
     /// Review a7: a node that was shut down starts no link task.
     #[tokio::test(flavor = "multi_thread")]
     async fn no_link_task_after_shutdown() {
