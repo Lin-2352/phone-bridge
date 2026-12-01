@@ -258,3 +258,14 @@ Round 3 (2026-12-01 07:42-08:10, phone APK `F0401B062BFA`, PC spike exe with tes
 - **Consent, phone audio:** set to Ask; "Allow once" twice, both asked; "Always allow", then only Android's capture prompt (PASS). Set back to Always.
 - **Consent, control:** not reachable: with Relay control (Accessibility) off the phone opens Android's Accessibility settings first. Owed to the owner.
 - **PC audio on the phone:** PC question answered "Once" (`AUDIO question for "RMX3561" answered Once`), phone `AUDIO playing packets=1503 lost=0` every 10 s, PC read `muted=True` during the share; Stop, Pause and Quit each read `muted=False` after (PASS); a kill left `pc-mute.txt` and the PC muted, the next start unmuted it and removed the note (PASS). "Always play" stored `perm_audio_skip=true` and the next request started with no question (PASS); restored from the saved copy afterwards.
+
+Round 4 (2026-12-01 12:22-12:30, phone APK `51ba9d555aa1`, PC release exe `1f37567b253d`):
+- **Link with no tap after install: PASS.** `LINK 66ac5ddd Connected` 0.1 s after start; notification "Connected to ASUS-ROG-STRIX-".
+- **PC stopped 3 min, then started: PASS.** Phone "Not connected to ASUS-ROG-STRIX-" 11 s after the stop; Connected 1 s after the PC came back (12:26:57), both logs agree. The 60 s retry itself is shown by the unit tests (`a_wanted_link_that_is_down_keeps_trying_without_any_event`): the phone logs a LINK line only when the state changes.
+- **Webcam on the release exe: not shown.** The test install lives inside the project folder; the release build refuses to register the camera there ("other accounts can change Relay's folder"), as designed. Owed on the owner's real install.
+- The owner's PC permissions were restored from the saved copy (`perm_audio_skip=false`); the phone's permissions match in effect (screen and audio Always, control and camera Ask). The phone's media volume read 3 at 12:22 (not set by Claude; left as the owner set it).
+
+Round 5, final builds (2026-12-01 18:41-18:44, phone APK `6db8626fd821`, PC release exe `6fbb1a143a42` from the zip `ac780a86fcbc`):
+- **Link with no tap: PASS.** `LINK 66ac5ddd Connecting` 18:42:04.767, `Connected` 18:42:04.813; notification "Connected to ASUS-ROG-STRIX-".
+- **PC stopped, then started: PASS.** Killed 18:42:36, phone `CantReach` 18:42:49 (13 s); started 18:43:37, phone `Connected` 18:43:37.7, PC `LINK "RMX3561" Connected` at 0.245 s.
+- The phone's media volume read 11 at 18:44 (raised on the phone since 12:22; not set by Claude, left).
