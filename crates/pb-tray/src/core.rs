@@ -189,6 +189,26 @@ static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
+mod check_tests {
+    use pb_transport::presence::Link;
+
+    /// The PC checks a phone when someone looks; one already Connected needs no dial (and costs the phone nothing).
+    #[test]
+    fn a_connected_phone_is_not_dialled_to_check_it() {
+        assert!(!super::needs_check(Link::Connected));
+        for l in [
+            Link::Ready,
+            Link::Unknown,
+            Link::CantReach,
+            Link::Away,
+            Link::Connecting,
+        ] {
+            assert!(super::needs_check(l), "{l:?}");
+        }
+    }
+}
+
+#[cfg(test)]
 mod link_line_tests {
     use super::*;
     use pb_transport::presence::{Link, LinkInfo};
@@ -240,7 +260,8 @@ mod retry_slot_tests {
             a.await.unwrap_err().is_cancelled(),
             "the older retry is ended"
         );
-        cancel_retry(&SLOT);
+        assert!(cancel_retry(&SLOT), "a pending retry was cancelled");
+        assert!(!cancel_retry(&SLOT), "nothing left to cancel");
         assert!(b.await.unwrap_err().is_cancelled());
         assert!(SLOT.lock().unwrap().is_none());
     }
@@ -376,10 +397,38 @@ fn keep_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>, h: tokio::task::Ab
     }
 }
 
-fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) {
-    if let Some(h) = slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        h.abort();
+/// `true` when a reconnect was pending (its window or camera is then the caller's to close).
+fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) -> bool {
+    match slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        Some(h) => {
+            let pending = !h.is_finished();
+            h.abort();
+            pending
+        }
+        None => false,
     }
+}
+
+/// Some paired phone can be reached now (its link reads Connected or Ready).
+pub fn any_phone_reachable() -> bool {
+    use pb_transport::presence::Link;
+    LINKS
+        .lock()
+        .map(|g| {
+            g.iter()
+                .any(|l| matches!(l.link, Link::Connected | Link::Ready))
+        })
+        .unwrap_or(false)
+}
+
+/// The phone drives this PC's mouse and keyboard right now.
+pub fn phone_controlling() -> bool {
+    PHONE_CONTROL.lock().map(|g| g.is_some()).unwrap_or(false)
+}
+
+/// Whether a check dials this phone: one already Connected is known to be there.
+fn needs_check(l: pb_transport::presence::Link) -> bool {
+    l != pb_transport::presence::Link::Connected
 }
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
@@ -1210,8 +1259,15 @@ pub async fn run(
                 Some(Cmd::Away(reason)) => {
                     node.set_away(reason);
                     if reason.is_none() {
+                        // Back (unpaused, resumed): tell the phones. Repeated, because at resume the network may not
+                        // be up for the first probe and a lost probe would leave a phone reading Away (audit, Part 8).
                         let node = node.clone();
-                        tokio::spawn(async move { node.rediscover().await });
+                        tokio::spawn(async move {
+                            for wait in [0u64, 5, 20] {
+                                tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                                node.rediscover().await;
+                            }
+                        });
                     }
                 }
                 Some(Cmd::CheckPeers) => {
@@ -1219,6 +1275,9 @@ pub async fn run(
                     let (node, ui) = (node.clone(), ui.clone());
                     tokio::spawn(async move {
                         for id in targets {
+                            if !needs_check(link_of(&id).map_or(pb_transport::presence::Link::Unknown, |l| l.link)) {
+                                continue;
+                            }
                             // Only the outcome matters: the node records it.
                             // One capped dial: a phone that does not answer reads Not connected (finding b8), where
                             // a dropped dial would have left the Ready from before.
@@ -1233,9 +1292,14 @@ pub async fn run(
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link.
                     crate::audio::stop_all();
-                    // Nor may a screen or camera reconnect keep dialling a phone that is gone (review M11).
-                    cancel_retry(&SCREEN_RETRY);
-                    cancel_retry(&CAMERA_RETRY);
+                    // Nor may a screen or camera reconnect keep dialling a phone that is gone (review M11), and its
+                    // window or camera must not stay up saying "Reconnecting…" (audit, Part 8).
+                    if cancel_retry(&SCREEN_RETRY) {
+                        crate::screen_window::close();
+                    }
+                    if cancel_retry(&CAMERA_RETRY) {
+                        tokio::task::spawn_blocking(crate::camera::stop);
+                    }
                     match node.try_unpair(&id) {
                         Ok(_) => {
                             refresh_changed(&node);
@@ -1657,6 +1721,8 @@ pub async fn run(
                         if !h.is_finished() {
                             h.abort();
                             log.line("CAMERA request cancelled by the user");
+                            // The "Asking…" pill goes with the request it described (audit, Part 8).
+                            ui(UiEvent::AudioAskEnded);
                         }
                     }
                     log.line("CAMERA stopped by the user");

@@ -685,6 +685,7 @@ fn collect(
             );
         let inputs = Inputs {
             phone: phone(),
+            phone_connected: crate::core::any_phone_reachable(),
             installed,
             update_ready,
             access: crate::camera_register::camera_access(),
@@ -750,6 +751,7 @@ mod tests {
         let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
         let rows = rows(&Inputs {
             phone: Some("RMX3561".into()),
+            phone_connected: true,
             installed: true,
             update_ready: false,
             access: crate::camera_status::Access::Allow,

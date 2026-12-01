@@ -155,6 +155,15 @@ pub fn needs_pc_confirm(d: Dir, skip_pc_to_phone: bool) -> bool {
     }
 }
 
+/// What Home shows for a direction: a share whose audio stopped arriving reads as reconnecting, as the flyout says.
+pub fn shown_phase(p: Phase, stalled: bool) -> Phase {
+    if p == Phase::Running && stalled {
+        Phase::Retrying
+    } else {
+        p
+    }
+}
+
 /// Whether the PC's own question for PC audio on the phone is skipped: the switch (every phone) or that phone's
 /// own "Always play" (ruling P5).
 pub fn pc_question_skipped(switch_on: bool, phone_always: bool) -> bool {
@@ -589,6 +598,14 @@ mod tests {
         assert_eq!(Dir::PcToPhone.wire(), 1);
         assert_eq!(Dir::PhoneToPc.index(), 0);
         assert_eq!(Dir::PcToPhone.index(), 1);
+    }
+
+    /// Audit (Part 8): Home called a share whose audio stopped arriving live, while the flyout said Reconnecting.
+    #[test]
+    fn a_stalled_share_is_shown_as_reconnecting() {
+        assert_eq!(shown_phase(Phase::Running, true), Phase::Retrying);
+        assert_eq!(shown_phase(Phase::Running, false), Phase::Running);
+        assert_eq!(shown_phase(Phase::Idle, true), Phase::Idle);
     }
 
     #[test]

@@ -14,6 +14,8 @@ pub enum Access {
 #[derive(Clone, Debug)]
 pub struct Inputs {
     pub phone: Option<String>,
+    /// That phone can be reached right now (its link reads Connected or Ready).
+    pub phone_connected: bool,
     pub installed: bool,
     pub update_ready: bool,
     pub access: Access,
@@ -73,7 +75,12 @@ pub fn streaming_detail(fps: u32, lens: Option<u8>) -> String {
 pub fn rows(i: &Inputs) -> Vec<Row> {
     let mut out = Vec::new();
     out.push(match &i.phone {
-        Some(n) => row("Phone", Mark::Ok, format!("{n} is connected")),
+        Some(n) if i.phone_connected => row("Phone", Mark::Ok, format!("{n} is connected")),
+        Some(n) => row(
+            "Phone",
+            Mark::Wait,
+            format!("{n} isn't connected now: the camera starts once it is"),
+        ),
         None => row("Phone", Mark::Bad, "Pair a phone first"),
     });
     out.push(if !i.installed {
@@ -277,6 +284,7 @@ mod tests {
     fn base() -> Inputs {
         Inputs {
             phone: Some("RMX3561".into()),
+            phone_connected: true,
             installed: true,
             update_ready: false,
             access: Access::Allow,
@@ -289,6 +297,26 @@ mod tests {
             start_error: None,
             lens: None,
         }
+    }
+
+    /// Audit (Part 8): the row said "is connected" whatever the phone's state was.
+    #[test]
+    fn the_phone_row_says_when_it_is_not_connected() {
+        let r = rows(&Inputs {
+            phone_connected: false,
+            ..base()
+        });
+        let phone = r.iter().find(|r| r.label == "Phone").unwrap();
+        assert_ne!(phone.mark, Mark::Ok);
+        assert!(phone.detail.contains("isn't connected"), "{}", phone.detail);
+        assert_eq!(
+            rows(&base())
+                .iter()
+                .find(|r| r.label == "Phone")
+                .unwrap()
+                .mark,
+            Mark::Ok
+        );
     }
 
     fn detail(rows: &[Row], label: &str) -> String {
