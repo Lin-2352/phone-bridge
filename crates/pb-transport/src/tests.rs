@@ -2196,6 +2196,28 @@ mod discovery2_wire {
         assert!(r.a.candidates(&r.b.peer_id()).is_empty());
     }
 
+    /// Review a1: a packet carrying one of this node's own nonces is its own packet come back (a reflector, a
+    /// looped-back interface): the pair's mac verifies, but it says nothing about the peer.
+    #[tokio::test]
+    async fn a_probe_carrying_one_of_this_nodes_own_nonces_is_ignored() {
+        let r = rig(47, 48).await;
+        let nonce = [5u8; 16];
+        r.a.test_note_sent_nonce(nonce);
+        let mut contact = r.a.subscribe_contact();
+        let probe = d2::build_probe(&r.key, 40555, nonce, crate::discovery::test_window());
+        r.send(&probe).await;
+        assert!(
+            r.answer(Duration::from_millis(800)).await.is_none(),
+            "its own probe was answered"
+        );
+        assert!(
+            tokio::time::timeout(Duration::from_millis(100), contact.recv())
+                .await
+                .is_err(),
+            "its own probe was heard as the peer"
+        );
+    }
+
     #[tokio::test]
     async fn a_replayed_pbd2_probe_gets_no_second_answer() {
         let r = rig(43, 44).await;
@@ -4883,5 +4905,87 @@ mod link {
         })
         .await;
         assert!(t.elapsed() < crate::link::LINK_DIAL, "PC A waited for PC B");
+    }
+
+    /// Review M2: network changes while the link was up are old news once the PC says it is going away.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn kicks_taken_while_linked_do_not_redial_a_pc_that_went_away() {
+        let (pc, phone, _served) = paired(72, 73).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        for _ in 0..3 {
+            phone.kick_links();
+        }
+        let dials = phone.link_dials();
+        pc.set_away(Some(b"paused"));
+        until("Away", || link_of(&phone, &pc.peer_id()) == Link::Away).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            phone.link_dials(),
+            dials,
+            "old kicks redialed a PC that is away"
+        );
+    }
+
+    /// Review M3: the screen going off ends a link dial at once (no dial runs on with the screen off).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn switching_the_link_off_ends_a_dial_in_flight() {
+        let (pc, phone, _served) = paired(74, 75).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("a dial started", || phone.link_dials() >= 1).await;
+        phone.set_link_wanted(false);
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert_eq!(
+            phone.link_tasks(),
+            0,
+            "the dial ran on after the link was switched off"
+        );
+    }
+
+    /// Review M4: however fast the screen flickers, a wanted link always has its task.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_flicker_never_leaves_a_wanted_link_without_a_task() {
+        let (pc, phone, _served) = paired(76, 77).await;
+        for _ in 0..300 {
+            phone.set_link_wanted(true);
+            phone.set_link_wanted(false);
+            tokio::task::yield_now().await;
+        }
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&pc, &phone.peer_id()) == Link::Connected
+        })
+        .await;
+        assert_eq!(phone.link_tasks(), 1);
+    }
+
+    /// Review M5/a5: switching Relay off with a link held tells the PC it is going away (not an ordinary close).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn switching_relay_off_reads_away_with_a_link_held() {
+        let (pc, phone, _served) = paired(78, 79).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&pc, &phone.peer_id()) == Link::Connected
+        })
+        .await;
+        phone.shutdown().await;
+        until("Away on the PC", || {
+            link_of(&pc, &phone.peer_id()) == Link::Away
+        })
+        .await;
+    }
+
+    /// Review a7: a node that was shut down starts no link task.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_link_task_after_shutdown() {
+        let (_pc, phone, _served) = paired(80, 81).await;
+        phone.shutdown().await;
+        phone.set_link_wanted(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert_eq!(phone.link_tasks(), 0);
     }
 }

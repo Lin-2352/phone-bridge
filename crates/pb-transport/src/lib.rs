@@ -299,6 +299,9 @@ struct Inner {
     dkeys: Mutex<HashMap<PeerId, Arc<pb_identity::DiscoveryKey>>>,
     /// `(peer, nonce)` pairs of authenticated PBD2 packets, to refuse replays.
     replay: Mutex<discovery2::ReplayCache>,
+    /// Nonces of the PBD2 packets this node sent lately: one that comes back is its own packet (a reflector or a
+    /// looped-back interface), not the peer.
+    sent_nonces: Mutex<std::collections::VecDeque<[u8; 16]>>,
     pairings: mpsc::Sender<PendingPairing>,
     sessions: mpsc::Sender<Session>,
     discovery: Mutex<Option<discovery::Discovery>>,
@@ -431,6 +434,7 @@ impl Node {
                 marks: Mutex::default(),
                 dkeys: Mutex::default(),
                 replay: Mutex::default(),
+                sent_nonces: Mutex::default(),
                 pairings: pair_tx,
                 sessions: sess_tx,
                 discovery: Mutex::new(None),
@@ -591,8 +595,7 @@ impl Node {
         lock(&self.inner.marks).unmark(peer);
         lock(&self.inner.dkeys).remove(peer);
         self.note_presence(|p, _| p.forget(peer));
-        self.stop_link(peer);
-        self.forget_link_failure(peer);
+        // The typed close first, the link's own connection included; then its task.
         lock(&self.inner.live).retain(|(p, w)| {
             if p != peer {
                 return true;
@@ -602,6 +605,8 @@ impl Node {
             }
             false
         });
+        self.stop_link(peer);
+        self.forget_link_failure(peer);
         Ok(removed)
     }
 
@@ -897,9 +902,8 @@ impl Node {
     }
 
     pub async fn shutdown(&self) {
-        self.stop_links();
-        self.stop_discovery();
-        // Say why first: closing the endpoint alone reads as an ordinary close on the other side.
+        // Say why first, links included: a link task stopped first would drop its connection with an ordinary
+        // close, and closing the endpoint alone reads as one too.
         let conns: Vec<_> = lock(&self.inner.live)
             .drain(..)
             .filter_map(|(_, w)| w.upgrade())
@@ -907,6 +911,8 @@ impl Node {
         for c in &conns {
             c.close(CLOSE_GOING_AWAY.into(), b"going away");
         }
+        self.stop_links();
+        self.stop_discovery();
         self.inner.endpoint.close().await;
     }
 

@@ -295,6 +295,7 @@ impl Node {
         let mut packets: Vec<Vec<u8>> = Vec::new();
         for i in 0..plan.v2 {
             let nonce = random16();
+            self.note_sent_nonce(nonce);
             match keys.get(i) {
                 Some((_, k)) => packets.push(discovery2::build_probe(k, my_port, nonce, window(0))),
                 None => packets.push(discovery2::build_dummy_probe(my_port, nonce, random16())),
@@ -368,6 +369,10 @@ impl Node {
         let Some(p) = discovery2::parse2(pkt) else {
             return;
         };
+        // Our own packet come back: the pair's mac verifies, but it says nothing about the peer.
+        if lock(&self.inner.sent_nonces).contains(&p.nonce) {
+            return;
+        }
         let keys = self.marked_keys();
         let ring: Vec<(PeerId, &pb_identity::DiscoveryKey)> =
             keys.iter().map(|(id, k)| (*id, &**k)).collect();
@@ -400,13 +405,14 @@ impl Node {
                     return;
                 }
                 answered.push((peer, Instant::now()));
+                let own = random16();
+                self.note_sent_nonce(own);
                 let addrs: Vec<SocketAddr> = self
                     .addrs()
                     .iter()
                     .filter_map(|a| a.parse::<SocketAddr>().ok())
                     .collect();
-                let reply =
-                    discovery2::build_answer(key, my_port, p.nonce, random16(), &addrs, window(0));
+                let reply = discovery2::build_answer(key, my_port, p.nonce, own, &addrs, window(0));
                 let _ = sock.send_to(&reply, from).await;
             }
             ANSWER2 => {
@@ -518,6 +524,20 @@ impl Node {
     #[cfg(test)]
     pub(crate) fn test_mark_discovery2(&self, peer: PeerId) {
         lock(&self.inner.marks).mark(peer);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_note_sent_nonce(&self, nonce: [u8; 16]) {
+        self.note_sent_nonce(nonce);
+    }
+
+    /// Remembers the last 64 nonces this node put on the wire.
+    fn note_sent_nonce(&self, nonce: [u8; 16]) {
+        let mut q = lock(&self.inner.sent_nonces);
+        if q.len() >= 64 {
+            q.pop_front();
+        }
+        q.push_back(nonce);
     }
 }
 
