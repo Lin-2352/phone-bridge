@@ -289,16 +289,22 @@ async fn run(
     );
     let _guard = Guard { d, ui: ui.clone() };
     let word = d.log_word();
-    let skip = settings
+    let switch_on = settings
         .lock()
         .map(|s| s.audio_skip_confirm_pc_to_phone)
         .unwrap_or(false);
+    let peer_hex = peer.to_string();
+    let skip = st::pc_question_skipped(
+        switch_on,
+        crate::core::perms_of(&settings, &peer_hex).audio_skip_confirm,
+    );
 
     // 1. The PC's own question (PC audio on the phone only).
     if st::needs_pc_confirm(d, skip) && !synth() && !retry {
         let (tx, rx) = oneshot::channel();
         ui(UiEvent::AskAudioShare {
             from: name.clone(),
+            peer_id: peer_hex.clone(),
             reply: OfferReply::new(tx),
         });
         let answer = tokio::select! {

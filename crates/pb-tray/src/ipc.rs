@@ -54,6 +54,16 @@ pub enum Request {
     AudioPc,
     /// Open the phone-camera window.
     CameraWindow,
+    /// Quit Relay the way the tray menu does (the phones read "going away").
+    Quit,
+    /// Pause or resume Relay (the tray menu's Pause).
+    Pause,
+    Resume,
+    /// Start or end driving the phone with this PC's mouse and keyboard (Ctrl+Alt+P).
+    ControlPhone,
+    /// `test-hooks` builds only: how the next consent questions answer themselves (0 ask, 1 once, 2 always, 3 no).
+    #[cfg(feature = "test-hooks")]
+    TestAnswer(u8),
     /// Text or a link from the share sheet.
     Text {
         link: bool,
@@ -77,6 +87,12 @@ fn encode(r: &Request) -> String {
         Request::AudioPhone => "audio-phone\n".into(),
         Request::AudioPc => "audio-pc\n".into(),
         Request::CameraWindow => "camera-window\n".into(),
+        Request::Quit => "quit\n".into(),
+        Request::Pause => "pause\n".into(),
+        Request::Resume => "resume\n".into(),
+        Request::ControlPhone => "control-phone\n".into(),
+        #[cfg(feature = "test-hooks")]
+        Request::TestAnswer(a) => format!("test-answer\n{a}\n"),
         Request::Text { link, text } => format!("text\n{}\n{text}", u8::from(*link)),
         Request::Send(files) => {
             let mut s = "send\n".to_owned();
@@ -106,6 +122,16 @@ pub fn decode(text: &str) -> Option<Request> {
         "audio-phone" => Some(Request::AudioPhone),
         "audio-pc" => Some(Request::AudioPc),
         "camera-window" => Some(Request::CameraWindow),
+        "quit" => Some(Request::Quit),
+        "pause" => Some(Request::Pause),
+        "resume" => Some(Request::Resume),
+        "control-phone" => Some(Request::ControlPhone),
+        #[cfg(feature = "test-hooks")]
+        "test-answer" => lines
+            .next()
+            .and_then(|a| a.trim().parse::<u8>().ok())
+            .filter(|a| *a <= 3)
+            .map(Request::TestAnswer),
         "text" => {
             let link = lines.next()? == "1";
             let text: Vec<&str> = lines.collect();
@@ -275,8 +301,16 @@ pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send +
                     | Request::StopCamera
                     | Request::AudioPhone
                     | Request::AudioPc
-                    | Request::CameraWindow),
+                    | Request::CameraWindow
+                    | Request::Quit
+                    | Request::Pause
+                    | Request::Resume
+                    | Request::ControlPhone),
                 ) => on_ui(&r),
+                #[cfg(feature = "test-hooks")]
+                Some(Request::TestAnswer(a)) => {
+                    crate::dialog_window::TEST_ANSWER.store(a, std::sync::atomic::Ordering::SeqCst);
+                }
                 None => {}
             }
         });
@@ -306,6 +340,48 @@ mod tests {
             Some(Request::PullClipboard)
         ));
         assert_eq!(encode(&Request::PullClipboard), "pull-clipboard\n");
+    }
+
+    /// Ruling P6: quit, pause, resume and phone control can be asked for without a click (device tests).
+    #[test]
+    fn the_new_requests_round_trip() {
+        for (r, verb) in [
+            (
+                Request::Quit,
+                "quit
+",
+            ),
+            (
+                Request::Pause,
+                "pause
+",
+            ),
+            (
+                Request::Resume,
+                "resume
+",
+            ),
+            (
+                Request::ControlPhone,
+                "control-phone
+",
+            ),
+        ] {
+            assert_eq!(encode(&r), verb);
+            assert_eq!(encode(&decode(verb).expect(verb)), verb);
+        }
+    }
+
+    /// A release build has no way to answer a question from outside.
+    #[cfg(not(feature = "test-hooks"))]
+    #[test]
+    fn a_test_answer_is_refused_without_test_hooks() {
+        assert!(decode(
+            "test-answer
+always
+"
+        )
+        .is_none());
     }
 
     #[test]

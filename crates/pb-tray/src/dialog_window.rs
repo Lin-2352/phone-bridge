@@ -71,6 +71,25 @@ pub struct Dialog {
     pub primary: String,
     /// `None` makes it a notice with a single button.
     pub secondary: Option<String>,
+    /// A consent question's "Always allow", between the two (ruling P5).
+    pub tertiary: Option<String>,
+}
+
+/// How a question was answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Answer {
+    /// The primary button: this time only.
+    Once,
+    /// The third button: remember it for this device.
+    Always,
+    /// The secondary button, Esc, the close button, or the question died.
+    No,
+}
+
+impl Answer {
+    pub fn is_yes(self) -> bool {
+        self != Answer::No
+    }
 }
 
 impl Dialog {
@@ -83,7 +102,21 @@ impl Dialog {
             code: None,
             primary: primary.into(),
             secondary: Some(secondary.into()),
+            tertiary: None,
         }
+    }
+
+    /// A consent question: `once` (primary), `always` (remembered for this device), `no`.
+    pub fn consent(heading: String, body: String, once: &str, always: &str, no: &str) -> Self {
+        Self {
+            tertiary: Some(always.into()),
+            ..Self::question(heading, body, once, no)
+        }
+    }
+
+    /// How many buttons it shows.
+    fn buttons(&self) -> u8 {
+        1 + u8::from(self.secondary.is_some()) + u8::from(self.tertiary.is_some())
     }
 
     /// A notice with one button.
@@ -95,6 +128,7 @@ impl Dialog {
             code: None,
             primary: "OK".into(),
             secondary: None,
+            tertiary: None,
         }
     }
 
@@ -133,23 +167,24 @@ pub fn group_code(code: &str) -> String {
 enum Button {
     Primary,
     Secondary,
+    Tertiary,
 }
 
 /// Calls the answer callback at most once, whatever closes the dialog.
-struct Outcome<F: FnOnce(bool)> {
+struct Outcome<F: FnOnce(Answer)> {
     done: Option<F>,
 }
 
-impl<F: FnOnce(bool)> Outcome<F> {
+impl<F: FnOnce(Answer)> Outcome<F> {
     fn new(done: F) -> Self {
         Self { done: Some(done) }
     }
 
     /// True if this call delivered the answer.
-    fn finish(&mut self, yes: bool) -> bool {
+    fn finish(&mut self, a: Answer) -> bool {
         match self.done.take() {
             Some(f) => {
-                f(yes);
+                f(a);
                 true
             }
             None => false,
@@ -166,15 +201,22 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
     ch(0) | ch(8) | ch(16)
 }
 
-/// Which button Tab / Shift+Tab moves to.
-fn next_focus(cur: Option<Button>, two: bool, back: bool) -> Option<Button> {
-    match (cur, two, back) {
-        (_, false, _) => Some(Button::Primary),
-        (None, true, false) | (Some(Button::Secondary), true, false) => Some(Button::Primary),
-        (Some(Button::Primary), true, false) => Some(Button::Secondary),
-        (None, true, true) | (Some(Button::Primary), true, true) => Some(Button::Secondary),
-        (Some(Button::Secondary), true, true) => Some(Button::Primary),
-    }
+/// Which button Tab / Shift+Tab moves to, among `n` buttons in their order on screen.
+fn next_focus(cur: Option<Button>, n: u8, back: bool) -> Option<Button> {
+    let order: &[Button] = match n {
+        0 | 1 => &[Button::Primary],
+        2 => &[Button::Primary, Button::Secondary],
+        _ => &[Button::Primary, Button::Tertiary, Button::Secondary],
+    };
+    let len = order.len();
+    let at = cur.and_then(|c| order.iter().position(|b| *b == c));
+    let next = match (at, back) {
+        (None, false) => 0,
+        (None, true) => len - 1,
+        (Some(i), false) => (i + 1) % len,
+        (Some(i), true) => (i + len - 1) % len,
+    };
+    Some(order[next])
 }
 
 /// The button focused when the dialog opens: a notice starts on its only
@@ -206,6 +248,7 @@ struct Layout {
     code: Option<RECT>,
     primary: RECT,
     secondary: Option<RECT>,
+    tertiary: Option<RECT>,
     /// Client height.
     height: i32,
 }
@@ -222,7 +265,7 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
 /// Stack heading, body, code card and buttons. `heading_h` and `body_h` are
 /// the measured heights of the wrapped text; they are capped so a long text
 /// is ellipsized instead of pushing into what is below it.
-fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, two: bool) -> Layout {
+fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, buttons: u8) -> Layout {
     let (m, left, right) = (px(s, MARGIN), px(s, MARGIN), px(s, WIDTH - MARGIN));
     let heading_h = heading_h.min(px(s, HEADING_MAX));
     let body_h = body_h.min(px(s, BODY_MAX));
@@ -245,15 +288,30 @@ fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, two: bool) -> Lay
     });
     y += px(s, 24);
     let bh = px(s, BUTTON_H);
-    let (primary, secondary) = if two {
-        let gap = px(s, BUTTON_GAP);
-        let w = (right - left - gap) / 2;
-        (
-            rect(left, y, left + w, y + bh),
-            Some(rect(right - w, y, right, y + bh)),
-        )
-    } else {
-        (rect(right - px(s, SOLO_BUTTON_W), y, right, y + bh), None)
+    let gap = px(s, BUTTON_GAP);
+    let (primary, secondary, tertiary) = match buttons {
+        0 | 1 => (
+            rect(right - px(s, SOLO_BUTTON_W), y, right, y + bh),
+            None,
+            None,
+        ),
+        2 => {
+            let w = (right - left - gap) / 2;
+            (
+                rect(left, y, left + w, y + bh),
+                Some(rect(right - w, y, right, y + bh)),
+                None,
+            )
+        }
+        // Allow once, Always allow, Don't allow.
+        _ => {
+            let w = (right - left - 2 * gap) / 3;
+            (
+                rect(left, y, left + w, y + bh),
+                Some(rect(right - w, y, right, y + bh)),
+                Some(rect(left + w + gap, y, left + 2 * w + gap, y + bh)),
+            )
+        }
     };
     Layout {
         heading,
@@ -261,6 +319,7 @@ fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, two: bool) -> Lay
         code,
         primary,
         secondary,
+        tertiary,
         height: y + bh + m,
     }
 }
@@ -270,6 +329,8 @@ fn hit(l: &Layout, x: i32, y: i32) -> Option<Button> {
         Some(Button::Primary)
     } else if l.secondary.is_some_and(|r| fluent::inside(&r, x, y)) {
         Some(Button::Secondary)
+    } else if l.tertiary.is_some_and(|r| fluent::inside(&r, x, y)) {
+        Some(Button::Tertiary)
     } else {
         None
     }
@@ -289,11 +350,11 @@ struct State {
     dialog: Dialog,
     layout: Layout,
     /// Hover amount 0..=1 per button (animated).
-    hover: [f32; 2],
+    hover: [f32; 3],
     pressed: Option<Button>,
     focus: Option<Button>,
     last_tick: Instant,
-    outcome: Outcome<Box<dyn FnOnce(bool)>>,
+    outcome: Outcome<Box<dyn FnOnce(Answer)>>,
     /// Asked on every tick and before a button acts: false means the
     /// question is dead (timed out) and the dialog closes without acting.
     alive: Option<Box<dyn Fn() -> bool + Send>>,
@@ -309,6 +370,7 @@ fn idx(b: Button) -> usize {
     match b {
         Button::Primary => 0,
         Button::Secondary => 1,
+        Button::Tertiary => 2,
     }
 }
 
@@ -337,7 +399,7 @@ fn measure(s: f32, d: &Dialog) -> Layout {
         text_height(Font::Subtitle, s, &d.heading, width, px(s, HEADING_MAX)),
         text_height(Font::Body, s, &d.body, width, px(s, BODY_MAX)),
         d.code.is_some(),
-        d.secondary.is_some(),
+        d.buttons(),
     )
 }
 
@@ -345,7 +407,7 @@ fn measure(s: f32, d: &Dialog) -> Layout {
 struct View<'a> {
     dialog: &'a Dialog,
     layout: Layout,
-    hover: [f32; 2],
+    hover: [f32; 3],
     focus: Option<Button>,
     pressed: Option<Button>,
 }
@@ -387,6 +449,9 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
     button(c, Button::Primary, l.primary, &d.primary, true);
     if let (Some(r), Some(label)) = (l.secondary, &d.secondary) {
         button(c, Button::Secondary, r, label, false);
+    }
+    if let (Some(r), Some(label)) = (l.tertiary, &d.tertiary) {
+        button(c, Button::Tertiary, r, label, false);
     }
 }
 
@@ -441,7 +506,7 @@ fn frame_size(s: f32, client_h: i32) -> (i32, i32) {
 }
 
 /// Deliver the answer (once) and close.
-fn answer(hwnd: HWND, yes: bool) {
+fn answer(hwnd: HWND, a: Answer) {
     // Taken out of the cell first: the callback must not run while it is borrowed.
     let mut outcome = STATE.with(|st| {
         st.borrow_mut()
@@ -449,7 +514,7 @@ fn answer(hwnd: HWND, yes: bool) {
             .map(|st| std::mem::replace(&mut st.outcome, Outcome { done: None }))
     });
     if let Some(o) = outcome.as_mut() {
-        o.finish(yes);
+        o.finish(a);
     }
     // SAFETY: our own window, on its own thread.
     let _ = unsafe { DestroyWindow(hwnd) };
@@ -458,10 +523,17 @@ fn answer(hwnd: HWND, yes: bool) {
 fn press(hwnd: HWND, b: Button) {
     // A button never acts on a dead question.
     if !is_alive() {
-        answer(hwnd, false);
+        answer(hwnd, Answer::No);
         return;
     }
-    answer(hwnd, b == Button::Primary);
+    answer(
+        hwnd,
+        match b {
+            Button::Primary => Answer::Once,
+            Button::Tertiary => Answer::Always,
+            Button::Secondary => Answer::No,
+        },
+    );
 }
 
 fn is_alive() -> bool {
@@ -483,8 +555,8 @@ fn cursor_client(hwnd: HWND) -> Option<POINT> {
 }
 
 /// Every button's hover value has reached what the pointer asks for: nothing to animate.
-fn hover_settled(hover: &[f32; 2], over: Option<Button>) -> bool {
-    [Button::Primary, Button::Secondary]
+fn hover_settled(hover: &[f32; 3], over: Option<Button>) -> bool {
+    [Button::Primary, Button::Secondary, Button::Tertiary]
         .iter()
         .all(|b| ease::settled(hover[idx(*b)], f32::from(over == Some(*b))))
 }
@@ -493,7 +565,7 @@ fn hover_settled(hover: &[f32; 2], over: Option<Button>) -> bool {
 /// asker, which has stopped listening).
 fn check_alive(hwnd: HWND) {
     if !is_alive() {
-        answer(hwnd, false);
+        answer(hwnd, Answer::No);
     }
 }
 
@@ -541,7 +613,7 @@ fn tick(hwnd: HWND) {
         st.last_tick = now;
         let over = pt.and_then(|p| hit(&st.layout, p.x, p.y));
         let mut changed = false;
-        for b in [Button::Primary, Button::Secondary] {
+        for b in [Button::Primary, Button::Secondary, Button::Tertiary] {
             let target = f32::from(over == Some(b));
             let cur = st.hover[idx(b)];
             let next = ease::approach(cur, target, dt);
@@ -670,7 +742,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
             if key == VK_ESCAPE.0 {
-                answer(hwnd, false);
+                answer(hwnd, Answer::No);
             } else if key == VK_RETURN.0 {
                 let b =
                     STATE.with(|st| st.borrow().as_ref().and_then(|s| enter_presses(&s.dialog)));
@@ -682,7 +754,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
                 STATE.with(|st| {
                     if let Some(st) = st.borrow_mut().as_mut() {
-                        st.focus = next_focus(st.focus, st.dialog.is_question(), back);
+                        st.focus = next_focus(st.focus, st.dialog.buttons(), back);
                     }
                 });
                 // SAFETY: repaint our own window.
@@ -697,7 +769,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         // The close button and Alt+F4 mean "no".
         WM_CLOSE => {
-            answer(hwnd, false);
+            answer(hwnd, Answer::No);
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -708,7 +780,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     .map(|st| std::mem::replace(&mut st.outcome, Outcome { done: None }))
             });
             if let Some(o) = outcome.as_mut() {
-                o.finish(false);
+                o.finish(Answer::No);
             }
             fluent::unregister_window(hwnd);
             drop(SURFACE.with(|cell| cell.borrow_mut().take()));
@@ -729,7 +801,42 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 /// way out (No, Esc, the close button) calls `done(false)`. Runs on its own
 /// thread; `done` runs there, exactly once.
 pub fn ask(d: Dialog, done: impl FnOnce(bool) + Send + 'static) {
+    spawn(d, Box::new(move |a: Answer| done(a.is_yes())), None);
+}
+
+/// A consent question ([`Dialog::consent`]): `done` hears which of the three answers was given.
+pub fn ask_consent(d: Dialog, done: impl FnOnce(Answer) + Send + 'static) {
     spawn(d, Box::new(done), None);
+}
+
+/// [`ask_consent`] for a question that can die while it is open (see [`ask_while`]).
+pub fn ask_consent_while(
+    d: Dialog,
+    alive: impl Fn() -> bool + Send + 'static,
+    done: impl FnOnce(Answer) + Send + 'static,
+) {
+    spawn(d, Box::new(done), Some(Box::new(alive)));
+}
+
+/// `test-hooks` builds only: the next consent questions are answered by themselves (0 = ask, 1 once, 2 always,
+/// 3 no), so a device test needs nobody at the PC. A release build has no way to set it.
+#[cfg(feature = "test-hooks")]
+pub static TEST_ANSWER: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+#[cfg(feature = "test-hooks")]
+fn test_answer(d: &Dialog) -> Option<Answer> {
+    d.tertiary.as_ref()?;
+    match TEST_ANSWER.load(std::sync::atomic::Ordering::SeqCst) {
+        1 => Some(Answer::Once),
+        2 => Some(Answer::Always),
+        3 => Some(Answer::No),
+        _ => None,
+    }
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn test_answer(_: &Dialog) -> Option<Answer> {
+    None
 }
 
 /// Like [`ask`], for a question that can die while it is open (an offer
@@ -740,7 +847,11 @@ pub fn ask_while(
     alive: impl Fn() -> bool + Send + 'static,
     done: impl FnOnce(bool) + Send + 'static,
 ) {
-    spawn(d, Box::new(done), Some(Box::new(alive)));
+    spawn(
+        d,
+        Box::new(move |a: Answer| done(a.is_yes())),
+        Some(Box::new(alive)),
+    );
 }
 
 /// Show a notice with one button.
@@ -750,7 +861,12 @@ pub fn info(d: Dialog) {
 
 type Alive = Box<dyn Fn() -> bool + Send>;
 
-fn spawn(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
+fn spawn(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
+    // The caller logs the answer it got.
+    if let Some(a) = test_answer(&d) {
+        done(a);
+        return;
+    }
     std::thread::spawn(move || run(d, done, alive));
 }
 
@@ -772,7 +888,7 @@ impl Drop for OpenGuard {
     }
 }
 
-fn run(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
+fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
     let open = OpenGuard::new();
     // SAFETY: window creation and a message loop on this dedicated thread.
     unsafe {
@@ -782,7 +898,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
                 "dialog",
                 "no module handle: the question was answered no",
             ));
-            done(false);
+            done(Answer::No);
             return;
         };
         let wc = WNDCLASSW {
@@ -821,7 +937,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
                 "dialog",
                 "the window could not be created: the question was answered no",
             ));
-            done(false);
+            done(Answer::No);
             return;
         };
         match Surface::new(hwnd, Backdrop::Opaque) {
@@ -833,7 +949,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
                     &format!("nothing could draw it ({e:?}): the question was answered no"),
                 ));
                 let _ = DestroyWindow(hwnd);
-                done(false);
+                done(Answer::No);
                 return;
             }
         }
@@ -843,7 +959,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(bool) + Send>, alive: Option<Alive>) {
             *st.borrow_mut() = Some(State {
                 dialog: d.clone(),
                 layout: lay,
-                hover: [0.0; 2],
+                hover: [0.0; 3],
                 pressed: None,
                 focus: start_focus(&d),
                 last_tick: Instant::now(),
@@ -925,14 +1041,17 @@ mod tests {
     #[test]
     fn the_dialog_timer_stops_when_settled() {
         // At rest: no hover value is moving, so no frame timer is needed.
-        assert!(hover_settled(&[0.0, 0.0], None));
-        assert!(!ease::needs_frame_timer(!hover_settled(&[0.0, 0.0], None)));
-        assert!(hover_settled(&[1.0, 0.0], Some(Button::Primary)));
+        assert!(hover_settled(&[0.0, 0.0, 0.0], None));
+        assert!(!ease::needs_frame_timer(!hover_settled(
+            &[0.0, 0.0, 0.0],
+            None
+        )));
+        assert!(hover_settled(&[1.0, 0.0, 0.0], Some(Button::Primary)));
         // Moving toward a hovered button, or fading away from one that is not hovered: keep ticking.
-        assert!(!hover_settled(&[0.4, 0.0], Some(Button::Primary)));
-        assert!(!hover_settled(&[0.0, 0.7], None));
+        assert!(!hover_settled(&[0.4, 0.0, 0.0], Some(Button::Primary)));
+        assert!(!hover_settled(&[0.0, 0.7, 0.0], None));
         assert!(ease::needs_frame_timer(!hover_settled(
-            &[0.4, 0.0],
+            &[0.4, 0.0, 0.0],
             Some(Button::Primary)
         )));
     }
@@ -988,11 +1107,11 @@ mod tests {
             calls.set(calls.get() + 1);
             last.set(Some(yes));
         });
-        assert!(o.finish(false));
-        assert!(!o.finish(true));
-        assert!(!o.finish(false));
+        assert!(o.finish(Answer::No));
+        assert!(!o.finish(Answer::Once));
+        assert!(!o.finish(Answer::No));
         assert_eq!(calls.get(), 1);
-        assert_eq!(last.get(), Some(false));
+        assert_eq!(last.get(), Some(Answer::No));
     }
 
     #[test]
@@ -1005,21 +1124,73 @@ mod tests {
 
     #[test]
     fn tab_cycles_between_the_buttons() {
-        assert_eq!(next_focus(None, true, false), Some(Button::Primary));
+        assert_eq!(next_focus(None, 2, false), Some(Button::Primary));
         assert_eq!(
-            next_focus(Some(Button::Primary), true, false),
+            next_focus(Some(Button::Primary), 2, false),
             Some(Button::Secondary)
         );
         assert_eq!(
-            next_focus(Some(Button::Secondary), true, false),
+            next_focus(Some(Button::Secondary), 2, false),
             Some(Button::Primary)
         );
-        assert_eq!(next_focus(None, true, true), Some(Button::Secondary));
+        assert_eq!(next_focus(None, 2, true), Some(Button::Secondary));
         assert_eq!(
-            next_focus(Some(Button::Primary), true, true),
+            next_focus(Some(Button::Primary), 2, true),
             Some(Button::Secondary)
         );
-        assert_eq!(next_focus(None, false, false), Some(Button::Primary));
+        assert_eq!(next_focus(None, 1, false), Some(Button::Primary));
+    }
+
+    /// Ruling P5: a consent question offers Allow once, Always allow and Don't allow, in one row, nothing overlapping.
+    #[test]
+    fn three_buttons_share_one_row_in_order() {
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            let l = layout(s, px(s, 20), px(s, 36), false, 3);
+            let (p, t, n) = (l.primary, l.tertiary.unwrap(), l.secondary.unwrap());
+            assert!(p.right < t.left && t.right < n.left, "{p:?} {t:?} {n:?}");
+            assert_eq!(p.top, t.top);
+            assert_eq!(t.top, n.top);
+            assert!(p.left >= 0 && n.right <= px(s, WIDTH));
+            assert_eq!(hit(&l, t.left + 1, t.top + 1), Some(Button::Tertiary));
+        }
+    }
+
+    #[test]
+    fn tab_visits_all_three_buttons() {
+        let mut f = None;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            f = next_focus(f, 3, false);
+            seen.push(f.unwrap());
+        }
+        assert_eq!(
+            seen,
+            vec![Button::Primary, Button::Tertiary, Button::Secondary]
+        );
+        assert_eq!(
+            next_focus(Some(Button::Secondary), 3, false),
+            Some(Button::Primary)
+        );
+        assert_eq!(
+            next_focus(Some(Button::Primary), 3, true),
+            Some(Button::Secondary)
+        );
+    }
+
+    /// A two-answer caller hears yes for "Always" too; only a three-answer caller can tell them apart.
+    #[test]
+    fn always_is_a_yes_for_a_two_answer_caller() {
+        assert!(Answer::Once.is_yes() && Answer::Always.is_yes() && !Answer::No.is_yes());
+        let d = Dialog::consent(
+            "Allow X?".into(),
+            String::new(),
+            "Allow once",
+            "Always allow",
+            "Don't allow",
+        );
+        assert_eq!(d.tertiary.as_deref(), Some("Always allow"));
+        assert_eq!(enter_presses(&d), None, "Enter never answers a question");
+        assert_eq!(start_focus(&d), None);
     }
 
     #[test]
@@ -1042,7 +1213,7 @@ mod tests {
                 for code in [false, true] {
                     for two in [false, true] {
                         let (hh, bh) = (px(s, hh), px(s, bh));
-                        let l = layout(s, hh, bh, code, two);
+                        let l = layout(s, hh, bh, code, if two { 2 } else { 1 });
                         let mut parts = vec![l.heading, l.primary];
                         if l.body.bottom > l.body.top {
                             parts.push(l.body);
@@ -1065,7 +1236,7 @@ mod tests {
     #[test]
     fn long_text_is_capped_not_pushed() {
         let s = 1.0;
-        let l = layout(s, 10_000, 10_000, true, true);
+        let l = layout(s, 10_000, 10_000, true, 2);
         assert_eq!(l.heading.bottom - l.heading.top, px(s, HEADING_MAX));
         assert_eq!(l.body.bottom - l.body.top, px(s, BODY_MAX));
         assert!(l.height < px(s, 500));
@@ -1073,19 +1244,19 @@ mod tests {
 
     #[test]
     fn two_buttons_split_the_width_and_one_sits_right() {
-        let l = layout(1.0, 20, 36, false, true);
+        let l = layout(1.0, 20, 36, false, 2);
         let sec = l.secondary.unwrap();
         assert_eq!(l.primary.right - l.primary.left, sec.right - sec.left);
         assert!(l.primary.right < sec.left);
         assert_eq!(sec.right, WIDTH - MARGIN);
-        let solo = layout(1.0, 20, 36, false, false);
+        let solo = layout(1.0, 20, 36, false, 1);
         assert!(solo.secondary.is_none());
         assert_eq!(solo.primary.right, WIDTH - MARGIN);
     }
 
     #[test]
     fn hit_testing_finds_the_button_under_the_pointer() {
-        let l = layout(1.0, 20, 36, true, true);
+        let l = layout(1.0, 20, 36, true, 2);
         let (p, s) = (l.primary, l.secondary.unwrap());
         assert_eq!(hit(&l, p.left + 1, p.top + 1), Some(Button::Primary));
         assert_eq!(hit(&l, s.right - 1, s.bottom - 1), Some(Button::Secondary));
@@ -1103,7 +1274,7 @@ mod tests {
         // Primary (the answer that acts) on the left, the safe answer on the
         // right; a notice starts focused on its only button, a question on
         // neither.
-        let l = layout(1.5, 30, 50, true, true);
+        let l = layout(1.5, 30, 50, true, 2);
         assert!(l.primary.right < l.secondary.unwrap().left);
         assert_eq!(start_focus(&Dialog::pairing("X", "123456")), None);
         assert_eq!(
@@ -1140,7 +1311,7 @@ mod tests {
                 let v = View {
                     dialog: &d,
                     layout: l,
-                    hover: [0.5, 0.0],
+                    hover: [0.5, 0.0, 0.0],
                     focus: Some(Button::Secondary),
                     pressed: None,
                 };

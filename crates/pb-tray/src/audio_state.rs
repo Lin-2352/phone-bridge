@@ -155,14 +155,21 @@ pub fn needs_pc_confirm(d: Dir, skip_pc_to_phone: bool) -> bool {
     }
 }
 
-/// The PC's confirmation dialog: (title, body, yes, no).
-pub fn confirm_text(phone: &str) -> (String, String, &'static str, &'static str) {
+/// Whether the PC's own question for PC audio on the phone is skipped: the switch (every phone) or that phone's
+/// own "Always play" (ruling P5).
+pub fn pc_question_skipped(switch_on: bool, phone_always: bool) -> bool {
+    switch_on || phone_always
+}
+
+/// The PC's confirmation dialog: (title, body, once, always, no).
+pub fn confirm_text(phone: &str) -> (String, String, &'static str, &'static str, &'static str) {
     (
         format!("Play this PC's audio on {phone}?"),
         "Everything this PC plays will play on the phone, and this PC's own speakers go quiet until you stop it. \
-         You can turn this question off in Relay settings."
+         \"Always play\" stops asking for this phone; Relay settings can ask again."
             .into(),
-        "Play",
+        "Play once",
+        "Always play",
         "Cancel",
     )
 }
@@ -585,6 +592,20 @@ mod tests {
     }
 
     #[test]
+    /// Ruling P5: "Always play" is that phone's own answer; the switch means every phone.
+    fn always_play_skips_the_question_for_that_phone_only() {
+        assert!(!pc_question_skipped(false, false));
+        assert!(
+            pc_question_skipped(false, true),
+            "this phone said Always play"
+        );
+        assert!(
+            pc_question_skipped(true, false),
+            "the switch covers every phone"
+        );
+    }
+
+    #[test]
     fn only_pc_audio_on_the_phone_asks_on_the_pc_and_the_toggle_skips_it() {
         assert!(needs_pc_confirm(Dir::PcToPhone, false));
         assert!(!needs_pc_confirm(Dir::PcToPhone, true));
@@ -776,7 +797,8 @@ mod tests {
 
     #[test]
     fn the_confirmation_names_the_phone_and_the_off_switch() {
-        let (title, body, yes, no) = confirm_text("Pixel");
+        let (title, body, yes, always, no) = confirm_text("Pixel");
+        assert_eq!((yes, always, no), ("Play once", "Always play", "Cancel"));
         assert!(title.contains("Pixel"));
         assert!(body.contains("settings"));
         assert!(
