@@ -41,6 +41,15 @@ pub const CAP_DISCOVERY2: &str = "discovery2";
 /// (pause, resume, cancel) is local and needs no capability.
 pub const CAP_RESUME: &str = "resume";
 
+/// `Hello.capabilities` entry: this build resumes an audio share after a dead link (`AudioStart.resume`, the close
+/// code 408 "audio link down"). The PC retries only a phone that lists it; the phone keeps its capture only for a PC
+/// that lists it. Without it on both ends a dead link ends the share as before.
+pub const CAP_AUDIO_RESUME: &str = "audio-resume";
+
+/// `Hello.capabilities` entry: this build reports, in `ScreenState.control`, whether the phone can act on a screen
+/// window's touch and keys. A PC that does not see it on the phone keeps the old behaviour (a free-text notice).
+pub const CAP_SCREEN_CONTROL: &str = "screen-control";
+
 /// Names kept for features not built yet. A build advertises one only once it implements it.
 /// The other planned features (unlock gate, Disconnect everything, pairing limits, quotas,
 /// several devices, history, drag-and-drop) change nothing on the wire.
@@ -53,6 +62,8 @@ pub fn local_capabilities() -> Vec<String> {
         CAP_AUDIO.into(),
         CAP_DISCOVERY2.into(),
         CAP_RESUME.into(),
+        CAP_AUDIO_RESUME.into(),
+        CAP_SCREEN_CONTROL.into(),
     ]
 }
 
@@ -321,6 +332,48 @@ impl InputDatagram {
 mod tests {
     use super::*;
 
+    /// Adversarial pass C1: a retry is only sent to a phone that knows it is one, and a phone holds its capture only
+    /// for a PC that will retry.
+    #[test]
+    fn this_build_advertises_audio_resume() {
+        assert!(local_capabilities().contains(&CAP_AUDIO_RESUME.to_string()));
+        assert_eq!(CAP_AUDIO_RESUME, "audio-resume");
+    }
+
+    #[test]
+    fn this_build_advertises_screen_control() {
+        assert!(local_capabilities().contains(&CAP_SCREEN_CONTROL.to_string()));
+        assert_eq!(CAP_SCREEN_CONTROL, "screen-control");
+    }
+
+    /// A phone that reports nothing sends 0, which decodes on an older build that never knew the field.
+    #[test]
+    fn screen_state_control_round_trips_and_an_old_decoder_ignores_it() {
+        use crate::control::{ScreenState, SCREEN_CONTROL_SERVICE_OFF, SCREEN_CONTROL_UNKNOWN};
+        use prost::Message;
+        let st = ScreenState {
+            active: true,
+            control: SCREEN_CONTROL_SERVICE_OFF,
+            ..Default::default()
+        };
+        let back = ScreenState::decode(st.encode_to_vec().as_slice()).unwrap();
+        assert_eq!(back.control, SCREEN_CONTROL_SERVICE_OFF);
+        assert_eq!(ScreenState::default().control, SCREEN_CONTROL_UNKNOWN);
+        #[derive(Clone, PartialEq, prost::Message)]
+        struct Old {
+            #[prost(bool, tag = "1")]
+            active: bool,
+            #[prost(bool, tag = "2")]
+            dim: bool,
+            #[prost(string, tag = "3")]
+            notice: String,
+            #[prost(bool, tag = "4")]
+            codec_failed: bool,
+        }
+        let old = Old::decode(st.encode_to_vec().as_slice()).unwrap();
+        assert!(old.active);
+    }
+
     /// `Hello` exactly as Relay 0.2.0 shipped it (M3.8): fields 1-3 only.
     #[derive(Clone, PartialEq, prost::Message)]
     struct HelloV020 {
@@ -473,7 +526,9 @@ mod tests {
                 "clipboard".to_string(),
                 "audio".to_string(),
                 "discovery2".to_string(),
-                "resume".to_string()
+                "resume".to_string(),
+                "audio-resume".to_string(),
+                "screen-control".to_string()
             ]
         );
         for r in RESERVED_CAPS {

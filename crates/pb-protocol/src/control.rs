@@ -364,6 +364,10 @@ pub struct AudioStart {
     /// [`AUDIO_SOURCE_PLAYBACK`] or [`AUDIO_SOURCE_MIC`] (phone to PC only).
     #[prost(uint32, tag = "6")]
     pub source: u32,
+    /// A retry after the link died (the share was not stopped by anyone): the phone resumes the share it kept,
+    /// or declines quietly when it kept none. Never set on a request the user started.
+    #[prost(bool, tag = "7")]
+    pub resume: bool,
 }
 
 impl AudioStart {
@@ -489,7 +493,23 @@ pub struct ScreenState {
     /// PC -> phone: decoding failed; switch to the PC's next codec.
     #[prost(bool, tag = "4")]
     pub codec_failed: bool,
+    /// Phone -> PC: can this phone act on the window's touch and keys right now? One of the `SCREEN_CONTROL_*`
+    /// values; 0 (unknown) from a phone that does not report it. Only a non-zero value is a control report: a
+    /// message with 0 leaves the PC's last report as it was.
+    #[prost(uint32, tag = "5")]
+    pub control: u32,
 }
+
+/// `ScreenState.control`: the phone does not say (an older phone, or nothing reported yet).
+pub const SCREEN_CONTROL_UNKNOWN: u32 = 0;
+/// Touch and keys from the window are acted on.
+pub const SCREEN_CONTROL_AVAILABLE: u32 = 1;
+/// Relay control (the accessibility service) is off on the phone: input reaches nothing.
+pub const SCREEN_CONTROL_SERVICE_OFF: u32 = 2;
+/// This PC is not allowed to control the phone (its Control permission is Never): view only.
+pub const SCREEN_CONTROL_NOT_ALLOWED: u32 = 3;
+/// Input is paused for now (the phone is locked, or one of Relay's own prompts is showing).
+pub const SCREEN_CONTROL_PAUSED: u32 = 4;
 
 /// Limits for notification messages; the sender trims to them so a whole
 /// notification always fits one control frame.
@@ -1035,6 +1055,7 @@ mod tests {
                 dim: true,
                 notice: "Lower quality to save memory".into(),
                 codec_failed: true,
+                control: 2,
             }),
             ControlMsg::CameraStart(CameraStart {
                 id: 6,
@@ -1060,6 +1081,7 @@ mod tests {
                 channels: 2,
                 direction: AUDIO_PC_TO_PHONE,
                 source: AUDIO_SOURCE_PLAYBACK,
+                resume: false,
             }),
             ControlMsg::AudioAccept(AudioAccept {
                 id: 7,
@@ -1325,7 +1347,25 @@ mod tests {
             channels: ch,
             direction: dir,
             source: src,
+            resume: false,
         }
+    }
+
+    /// A retry after a dead link says so, so a phone with nothing kept declines quietly instead of asking an
+    /// unattended user to share again. Older peers do not know the field: they send and read `false`.
+    #[test]
+    fn a_resume_request_round_trips_and_an_older_peer_reads_a_new_request() {
+        let r = AudioStart {
+            resume: true,
+            ..start(48_000, 2, AUDIO_PHONE_TO_PC, AUDIO_SOURCE_PLAYBACK)
+        };
+        assert_eq!(AudioStart::decode(r.encode_to_vec().as_slice()).unwrap(), r);
+        assert!(!start(48_000, 2, AUDIO_PHONE_TO_PC, AUDIO_SOURCE_PLAYBACK).resume);
+        let old = start(48_000, 2, AUDIO_PHONE_TO_PC, AUDIO_SOURCE_PLAYBACK).encode_to_vec();
+        assert!(
+            !AudioStart::decode(old.as_slice()).unwrap().resume,
+            "an old PC's request is not a resume"
+        );
     }
 
     #[test]
