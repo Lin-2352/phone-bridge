@@ -120,6 +120,9 @@ pub struct Entry {
 /// notification centre).
 const MAX_MISSES: u8 = 3;
 
+/// Absence this close to a toast's expiry is the expiry: Windows read its clock for the deadline before we did.
+const EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_secs(10);
+
 struct Shown {
     entry: Entry,
     /// Seen in Windows' history: only then does its absence mean the user
@@ -155,13 +158,14 @@ impl Mirror {
     }
 
     pub fn insert(&mut self, tag: String, e: Entry) {
-        let seen = self.by_tag.get(&tag).is_some_and(|s| s.seen);
         let seq = self.bump();
         self.by_tag.insert(
             tag,
             Shown {
                 entry: e,
-                seen,
+                // A toast shown again must be listed by Windows again before its absence means a clear (seen on
+                // the device: one shown again was dismissed on the phone 30 ms later).
+                seen: false,
                 misses: 0,
                 seq,
                 note: None,
@@ -178,7 +182,8 @@ impl Mirror {
     }
 
     /// An entry rebuilt from the notification centre at start.
-    pub fn restore(&mut self, tag: String, e: Entry) {
+    /// `expires_at`: when Windows removes it by itself; unknown means its absence is never reported as a clear.
+    pub fn restore(&mut self, tag: String, e: Entry, expires_at: Option<std::time::Instant>) {
         let seq = self.bump();
         self.by_tag.insert(
             tag,
@@ -188,7 +193,7 @@ impl Mirror {
                 misses: 0,
                 seq,
                 note: None,
-                expires_at: None,
+                expires_at: Some(expires_at.unwrap_or_else(std::time::Instant::now)),
             },
         );
     }
@@ -234,7 +239,7 @@ impl Mirror {
         for (t, s) in &mut self.by_tag {
             if history.contains(t) {
                 s.seen = true;
-            } else if s.expires_at.is_some_and(|at| now >= at) {
+            } else if s.expires_at.is_some_and(|at| now + EXPIRY_MARGIN >= at) {
                 // Windows removed it when it expired: nobody cleared it.
                 drop.push(t.clone());
             } else if s.seen {
@@ -580,7 +585,7 @@ mod tests {
         assert!(!is_new_event(&m, &a, false));
         // Restored from the notification centre at start: not new.
         let b = tag(&peer(1), "b");
-        m.restore(b.clone(), entry(peer(1), "b", "p"));
+        m.restore(b.clone(), entry(peer(1), "b", "p"), None);
         assert!(!is_new_event(&m, &b, false));
         // Removed, then posted again: new.
         m.remove_key(&peer(1), "a");
@@ -738,8 +743,51 @@ mod tests {
         // Rebuilt from the notification centre at start: already there.
         let mut m = Mirror::default();
         let a = tag(&peer(1), "a");
-        m.restore(a.clone(), entry(peer(1), "a", "p"));
+        let later = std::time::Instant::now() + std::time::Duration::from_secs(300);
+        m.restore(a.clone(), entry(peer(1), "a", "p"), Some(later));
         assert_eq!(m.vanished(&HashSet::new()), vec![entry(peer(1), "a", "p")]);
+    }
+
+    /// Seen on the device 2026-12-01 (tray.log t=1396.46): a notification shown again 600 s later was dismissed on
+    /// the phone 30 ms after, because the new toast inherited "seen" before Windows listed it.
+    #[test]
+    fn a_toast_shown_again_must_be_seen_again_before_absence_is_a_clear() {
+        let mut m = Mirror::default();
+        let a = tag(&peer(1), "a");
+        m.insert(a.clone(), entry(peer(1), "a", "p"));
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        m.insert(a.clone(), entry(peer(1), "a", "p"));
+        assert!(
+            m.vanished(&HashSet::new()).is_empty(),
+            "a fresh toast not listed yet is not a clear"
+        );
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        assert_eq!(m.vanished(&HashSet::new()), vec![entry(peer(1), "a", "p")]);
+    }
+
+    /// Windows' own clock for the expiry was read before ours: absence just before our deadline is the expiry too.
+    #[test]
+    fn absence_just_before_the_expiry_is_not_a_clear() {
+        let mut m = Mirror::default();
+        let a = tag(&peer(1), "a");
+        m.insert(a.clone(), entry(peer(1), "a", "p"));
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        m.set_expiry(
+            &a,
+            std::time::Instant::now() + std::time::Duration::from_secs(3),
+        );
+        assert!(m.vanished(&HashSet::new()).is_empty());
+        assert!(m.get(&a).is_none());
+    }
+
+    /// A toast restored at start whose expiry cannot be read is never reported as cleared.
+    #[test]
+    fn an_entry_restored_with_an_unknown_expiry_is_never_reported() {
+        let mut m = Mirror::default();
+        let a = tag(&peer(1), "a");
+        m.restore(a.clone(), entry(peer(1), "a", "p"), None);
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        assert!(m.vanished(&HashSet::new()).is_empty());
     }
 
     #[test]
