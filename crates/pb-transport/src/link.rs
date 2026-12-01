@@ -123,6 +123,8 @@ pub(crate) struct Links {
     dials: std::sync::atomic::AtomicU32,
     /// Set by shutdown: no link task starts after it.
     stopped: std::sync::atomic::AtomicBool,
+    /// Probes asked for after a failed link dial (tests count them).
+    rediscovers: std::sync::atomic::AtomicU32,
 }
 
 impl Links {
@@ -136,6 +138,7 @@ impl Links {
             rt: tokio::runtime::Handle::current(),
             dials: 0.into(),
             stopped: false.into(),
+            rediscovers: 0.into(),
         }
     }
 }
@@ -206,6 +209,14 @@ impl Node {
         let mut tasks = lock(&self.inner.links.tasks);
         tasks.retain(|_, h| !h.is_finished());
         tasks.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn link_rediscovers(&self) -> u32 {
+        self.inner
+            .links
+            .rediscovers
+            .load(std::sync::atomic::Ordering::SeqCst)
     }
 
     #[cfg(test)]
@@ -381,6 +392,14 @@ async fn keep_link(node: &Node, peer: PeerId) {
                 let o = outcome_of_error(&e, end);
                 if o == Outcome::DialFailed {
                     lock(&node.inner.links.failed_at).insert(peer, Instant::now());
+                    // The saved address may be old (a new lease, another access point): look for the peer again.
+                    // `rediscover` sends at most one probe every 30 s; its answer is a contact that wakes this task.
+                    node.inner
+                        .links
+                        .rediscovers
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    let n = node.clone();
+                    tokio::spawn(async move { n.rediscover().await });
                 }
                 o
             }

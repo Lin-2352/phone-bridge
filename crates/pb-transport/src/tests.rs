@@ -5092,6 +5092,37 @@ mod link {
         );
     }
 
+    /// Audit (Part 8): the PC's address changed and the link redialled the old one for ever. A failed link dial
+    /// looks for the peer again (the probe is rate-limited inside `rediscover`).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_link_dial_looks_for_the_peer_again() {
+        let (pc, phone, _served) = paired(92, 93).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("a failed dial", || phone.link_dials() >= 2).await;
+        assert!(
+            phone.link_rediscovers() >= 1,
+            "a failed link dial never looked for the PC again"
+        );
+    }
+
+    /// Audit (Part 8): the PC showed "Last seen 2 h ago" for a phone heard a minute ago, because a newer last contact
+    /// that leaves the state as it is told nobody.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_newer_last_contact_alone_reaches_the_link_watchers() {
+        let (pc, phone, _served) = paired(94, 95).await;
+        let id = phone.peer_id();
+        pc.note_presence(|p, now| p.heard(id, now));
+        let mut w = pc.subscribe_links();
+        w.borrow_and_update();
+        tokio::time::sleep(Duration::from_millis(5)).await;
+        pc.note_presence(|p, now| p.heard(id, now));
+        assert!(
+            w.has_changed().unwrap_or(false),
+            "a newer last contact was not announced"
+        );
+    }
+
     /// Review a7: a node that was shut down starts no link task.
     #[tokio::test(flavor = "multi_thread")]
     async fn no_link_task_after_shutdown() {
