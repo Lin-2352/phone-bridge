@@ -518,6 +518,8 @@ fn open_flyout(hwnd: HWND, st: &State) {
     crate::flyout::toggle(model, Box::new(move |a| flyout_action(raw, &cmds, a)));
     // Opened from the tray icon or a command alike: refresh it every second.
     if crate::flyout::is_open() {
+        // Someone looks at the phone's state: check it (at most every 30 s; ruling P3).
+        check_peers(&st.cmds);
         arm_timeline(hwnd);
     }
 }
@@ -1554,7 +1556,11 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             );
         }
         // Nothing to do here: the settings window is rebuilt after every event batch.
-        UiEvent::PeersChecked => {}
+        // A phone's link or contact changed: what is drawn from it follows.
+        UiEvent::PeersChecked => {
+            set_tip(hwnd, &current_tip(st));
+            refresh_flyout(st);
+        }
         UiEvent::Pill(text, secs) => crate::status::show(&text, secs),
         // The menu, Home and the flyout read the state when they draw.
         UiEvent::AudioChanged => {

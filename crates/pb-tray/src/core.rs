@@ -189,6 +189,42 @@ static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
 
 #[cfg(test)]
+mod link_line_tests {
+    use super::*;
+    use pb_transport::presence::{Link, LinkInfo};
+
+    fn info(n: u8, link: Link, at: Option<u64>) -> LinkInfo {
+        LinkInfo {
+            peer: pb_identity::Identity::from_seed([n; 32]).peer_id(),
+            link,
+            last_contact_ms: at,
+        }
+    }
+
+    /// The PC's log says when a phone's link state changes (and only then: a new last contact is no new line).
+    #[test]
+    fn a_link_line_is_written_only_when_the_state_changes() {
+        let old = vec![
+            info(1, Link::Ready, Some(1)),
+            info(2, Link::Connected, Some(1)),
+        ];
+        let new = vec![
+            info(1, Link::Connected, Some(5)),
+            info(2, Link::Connected, Some(9)),
+        ];
+        let ch = link_changes(&old, &new);
+        assert_eq!(ch.len(), 1);
+        assert_eq!(ch[0].1, Link::Connected);
+        assert!(link_changes(&new, &new).is_empty());
+        assert_eq!(
+            link_changes(&[], &new).len(),
+            2,
+            "the first look is a change"
+        );
+    }
+}
+
+#[cfg(test)]
 mod retry_slot_tests {
     use super::*;
 
@@ -218,14 +254,38 @@ pub fn link_of(id: &PeerId) -> Option<pb_transport::presence::LinkInfo> {
 }
 
 /// Keeps [`LINKS`] current; the views that show it repaint on their own timer while open.
-fn watch_links(node: &Node) {
+/// The phones whose link state differs between two looks (a newer last contact alone is no change).
+fn link_changes(
+    old: &[pb_transport::presence::LinkInfo],
+    new: &[pb_transport::presence::LinkInfo],
+) -> Vec<(PeerId, pb_transport::presence::Link)> {
+    new.iter()
+        .filter(|n| !old.iter().any(|o| o.peer == n.peer && o.link == n.link))
+        .map(|n| (n.peer, n.link))
+        .collect()
+}
+
+fn watch_links(node: &Node, log: Log, peers: Peers, ui: Arc<dyn Fn(UiEvent) + Send + Sync>) {
     let node = node.clone();
     let mut changes = node.subscribe_links();
     tokio::spawn(async move {
         loop {
-            if let Ok(mut g) = LINKS.lock() {
-                *g = node.link_states();
+            let now = node.link_states();
+            let old = LINKS
+                .lock()
+                .map(|mut g| std::mem::replace(&mut *g, now.clone()))
+                .unwrap_or_default();
+            let changed = link_changes(&old, &now);
+            for (peer, link) in &changed {
+                let name = peers
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.iter().find(|(p, _)| p == peer).map(|(_, n)| n.clone()))
+                    .unwrap_or_else(|| "phone".into());
+                log.line(&format!("LINK \"{name}\" {link:?}"));
             }
+            // Home, the flyout and the tooltip read the state when they draw: repaint them now.
+            ui(UiEvent::PeersChecked);
             if changes.changed().await.is_err() {
                 break;
             }
@@ -968,7 +1028,7 @@ pub async fn run(
         let node = node.clone();
         async move { node.rediscover().await }
     });
-    watch_links(&node);
+    watch_links(&node, log.clone(), peers.clone(), ui.clone());
     // Started paused: peers read this PC as away until it is resumed.
     if settings.lock().map(|s| s.paused).unwrap_or(false) {
         node.set_away(Some(b"paused"));
@@ -1154,7 +1214,9 @@ pub async fn run(
                     tokio::spawn(async move {
                         for id in targets {
                             // Only the outcome matters: the node records it.
-                            if let Ok(Ok(_)) = tokio::time::timeout(std::time::Duration::from_secs(5), dial(&node, &id, node.connect(&id))).await {
+                            // One capped dial: a phone that does not answer reads Not connected (finding b8), where
+                            // a dropped dial would have left the Ready from before.
+                            if let Ok(Ok(_)) = tokio::time::timeout(std::time::Duration::from_secs(6), dial(&node, &id, node.check_peer(&id, std::time::Duration::from_secs(4)))).await {
                                 seen(&node, &id);
                             }
                         }

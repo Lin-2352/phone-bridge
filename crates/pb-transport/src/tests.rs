@@ -4979,6 +4979,18 @@ mod link {
         .await;
     }
 
+    /// Review b8: a quick check of a peer that is off reads Can't reach (not the Ready from before).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quick_check_of_a_peer_that_is_off_reads_cant_reach() {
+        let (pc, phone, _served) = paired(82, 83).await;
+        phone.inner.endpoint.close().await;
+        assert!(pc
+            .check_peer(&phone.peer_id(), Duration::from_millis(600))
+            .await
+            .is_err());
+        assert_eq!(link_of(&pc, &phone.peer_id()), Link::CantReach);
+    }
+
     /// Review a7: a node that was shut down starts no link task.
     #[tokio::test(flavor = "multi_thread")]
     async fn no_link_task_after_shutdown() {
