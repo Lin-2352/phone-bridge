@@ -42,15 +42,24 @@ pub type OpenById<'a> = &'a dyn Fn(&str) -> Option<Box<dyn Speaker>>;
 pub struct Keeper {
     path: PathBuf,
     holders: u32,
+    /// Quit restored the speakers: nothing mutes them again before the process ends (review M13).
+    closed: bool,
 }
 
 impl Keeper {
     pub fn new(path: PathBuf) -> Self {
-        Self { path, holders: 0 }
+        Self {
+            path,
+            holders: 0,
+            closed: false,
+        }
     }
 
     /// A share that needs the PC quiet begins. Returns whether the PC is muted by Relay now.
     pub fn engage(&mut self, open_default: OpenDefault) -> bool {
+        if self.closed {
+            return false;
+        }
         self.holders += 1;
         if self.holders > 1 {
             return self.path.exists();
@@ -84,6 +93,7 @@ impl Keeper {
     /// Put the speakers back now whatever is still running (quit): the process is about to end.
     pub fn restore_now(&mut self, open_by_id: OpenById) {
         self.holders = 0;
+        self.closed = true;
         restore(&self.path, open_by_id, false);
     }
 
@@ -113,10 +123,16 @@ fn restore(path: &Path, open_by_id: OpenById, final_try: bool) {
     };
     match open_by_id(&id) {
         Some(sp) => {
-            if sp.muted() == Some(true) {
-                let _ = sp.set_muted(false);
+            // Back on, or not muted any more: done. A read or an unmute that failed keeps the note, so the next
+            // start tries again (review M14), unless this is that last try.
+            let done = match sp.muted() {
+                Some(true) => sp.set_muted(false),
+                Some(false) => true,
+                None => false,
+            };
+            if done || final_try {
+                let _ = std::fs::remove_file(path);
             }
-            let _ = std::fs::remove_file(path);
         }
         None if final_try => {
             let _ = std::fs::remove_file(path);
@@ -170,7 +186,14 @@ mod real {
     /// At start: remember where the note lives and act on one a crashed Relay left.
     pub fn init(dir: &Path) {
         let mut k = Keeper::new(dir.join("pc-mute.txt"));
-        k.restore_leftover(&by_id);
+        // On a short-lived thread: Core Audio joins its own COM apartment there, never the UI thread's, which the
+        // toasts need as a single-threaded one (review M12).
+        let k = std::thread::spawn(move || {
+            k.restore_leftover(&by_id);
+            k
+        })
+        .join()
+        .unwrap_or_else(|_| Keeper::new(dir.join("pc-mute.txt")));
         *KEEPER.lock().unwrap_or_else(|p| p.into_inner()) = Some(k);
     }
 
@@ -247,6 +270,42 @@ mod tests {
             muted: muted.clone(),
             note: note.map(Path::to_path_buf),
         })
+    }
+
+    /// Review M13: a share still starting when Relay quits must not mute the PC after the last restore.
+    #[test]
+    fn nothing_is_muted_after_the_final_restore() {
+        let path = tmp("final");
+        let m = Rc::new(Cell::new(false));
+        let mut k = Keeper::new(path.clone());
+        k.restore_now(&|_| Some(fake(&m, None)));
+        assert!(!k.engage(&|| Some(fake(&m, Some(&path)))));
+        assert!(!m.get(), "muted after quit restored the speakers");
+    }
+
+    /// Review M14: an unmute that did not take keeps its note, so the next start tries again.
+    #[test]
+    fn a_failed_restore_keeps_its_note() {
+        struct Stuck;
+        impl Speaker for Stuck {
+            fn id(&self) -> String {
+                "ep-1".into()
+            }
+            fn muted(&self) -> Option<bool> {
+                Some(true)
+            }
+            fn set_muted(&self, _: bool) -> bool {
+                false
+            }
+        }
+        let path = tmp("stuck");
+        std::fs::write(&path, encode("ep-1")).unwrap();
+        let mut k = Keeper::new(path.clone());
+        k.disengage(&|_| Some(Box::new(Stuck) as Box<dyn Speaker>));
+        assert!(
+            path.exists(),
+            "the note was dropped although the PC stays muted"
+        );
     }
 
     #[test]
