@@ -134,7 +134,7 @@ impl Links {
 }
 
 impl Node {
-    /// `true` while this device's screen is on (and the person did not turn the link off): hold one quiet session
+    /// `true` while this device's screen is on and its app is up: hold one quiet session
     /// to each paired peer. `false` closes them as idle and leaves no task and no timer behind. Safe to call often.
     pub fn set_link_wanted(&self, on: bool) {
         let links = &self.inner.links;
@@ -287,7 +287,9 @@ async fn run_link(node: Node, peer: PeerId) {
     loop {
         keep_link(&node, peer).await;
         // Leave only under the tasks lock, after looking at `wanted` once more: a quick off-on that saw this task
-        // still running did not start another one, so this one must carry on.
+        // still running did not start another one, so this one must carry on. The peer store is read first and
+        // never under the tasks lock: the store is shared with the app, so the two are never held together.
+        let paired = lock(&node.inner.store).get(&peer).is_some();
         let mut tasks = lock(&node.inner.links.tasks);
         let again = *node.inner.links.wanted.borrow()
             && !node
@@ -295,7 +297,7 @@ async fn run_link(node: Node, peer: PeerId) {
                 .links
                 .stopped
                 .load(std::sync::atomic::Ordering::SeqCst)
-            && lock(&node.inner.store).get(&peer).is_some();
+            && paired;
         if !again {
             tasks.remove(&peer);
             return;
