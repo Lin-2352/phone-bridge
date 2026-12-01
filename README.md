@@ -3,7 +3,7 @@
 [![ci](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
-Relay connects an Android phone and a Windows PC directly over your local network. It does the things you'd otherwise reach for a cable, a chat app or several separate tools for, with no account and no cloud service in the middle.
+Relay is a free, open-source app that connects an Android phone and a Windows PC directly over your local network: a shared clipboard, file and link sending, phone notifications on the PC, phone screen mirroring with mouse and keyboard control, the phone as a webcam, and audio both ways. It does the things you'd otherwise reach for a cable, a chat app or several separate tools for, with no account and no cloud service in the middle.
 
 **Status: beta.** It is used daily on one Windows 11 PC and one Android 13 phone (realme RMX3561). Other phones and PCs are untested, and it has had no external security audit. See [Known issues](#known-issues).
 
@@ -17,7 +17,7 @@ Relay connects an Android phone and a Windows PC directly over your local networ
 | **Phone screen** | View the phone in a window on the PC and control it with your mouse and keyboard. |
 | **Control** | Use the phone from the PC, after the phone asks you. It can also work as a touchpad for the PC. |
 | **Camera** | Use the phone as a Windows 11 webcam, seen by any app as a normal camera. |
-| **Audio** | Hear the phone on the PC, or the PC on the phone. While sharing, the phone stays silent and its volume keys set the level on the PC. |
+| **Audio** | Hear the phone on the PC, or the PC on the phone. Sharing the phone's audio keeps the phone silent and its volume keys set the level on the PC; playing the PC's audio on the phone keeps the PC's speakers quiet until it stops. |
 
 ## Install
 
@@ -54,7 +54,7 @@ Each release is also on the [Packages page](https://github.com/Lin-2352/phone-br
 
 - **No account, no server.** Devices talk directly, so they must be able to reach each other, such as on the same Wi-Fi or over USB tethering. Traffic is encrypted over QUIC and TLS 1.3, with each device's key pinned at pairing.
 - **Pairing needs both screens.** A QR code carries the key, and you compare a six-digit code to catch anyone in the middle.
-- **Sensitive features ask first.** Screen, control, camera and microphone each need a yes on the phone, unless you choose *always allow* for that PC. The microphone always asks.
+- **Sensitive features ask first.** Screen, control, camera and phone audio each ask on the phone: *Allow once*, *Always allow* (for that PC only) or *Deny*. The microphone always asks. Every *Always allow* can be set back to asking in Settings, per PC.
 - **You can see what's running.** Every live share shows on the phone's notification and Home screen, with a Stop button.
 
 Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
@@ -62,6 +62,26 @@ Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerabili
 ### Banking apps
 
 Some banking apps refuse to open while Android's accessibility service or USB debugging is on. Relay doesn't ask for developer settings, though this hasn't yet been tried with them switched off and a banking app open. Its *Control* feature does use an accessibility service, which it switches on only during a control session. Relay does not try to hide any of this from those apps.
+
+## Questions
+
+### Does Relay need an account or the internet?
+No. The phone and the PC talk to each other directly, so they need to reach each other on the same network (Wi-Fi, USB tethering or a hotspot). Nothing goes through a server, and Relay sends nothing to anyone else.
+
+### What does "Connected" mean?
+Both devices can reach each other through Relay right now. While the phone's screen is on, Relay keeps one quiet connection to each paired PC, so both sides show *Connected* and notice within about 15 seconds when the other goes away. With the screen off that connection closes, and both sides show when they last heard from each other.
+
+### Is it safe to use?
+Traffic is encrypted (QUIC with TLS 1.3), each device's key is pinned at pairing, and you confirm a six-digit code on both screens when pairing. Screen, control, camera and audio each need your answer on the phone. Relay is beta and has had no external security audit; the [threat model](docs/THREAT_MODEL.md) lists what it protects against and what it does not.
+
+### Which phones and PCs does it work with?
+Android 10 or later and Windows 10 2004 or later; the webcam needs Windows 11. It is tested on one Windows 11 PC and one Android 13 phone, so other models may have problems no one has seen yet.
+
+### Why can't the phone and the PC find each other?
+Usually the Windows firewall (the network is set to *Public*), a VPN without local network access, or a Wi-Fi network that keeps devices apart. See [If it doesn't connect](#if-it-doesnt-connect).
+
+### Does it cost anything?
+No. Relay is free and open source under the MIT or Apache 2.0 licence.
 
 ## How it works
 
