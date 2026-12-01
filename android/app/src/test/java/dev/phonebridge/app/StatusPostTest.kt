@@ -24,9 +24,9 @@ class StatusPostTest {
     }
 
     @Test fun the_link_is_held_only_while_someone_can_see_the_phone() {
-        assertTrue(linkWanted(screenOn = true, stayConnected = true, nodeUp = true))
-        assertFalse(linkWanted(screenOn = false, stayConnected = true, nodeUp = true))
-        assertFalse(linkWanted(screenOn = true, stayConnected = false, nodeUp = true))
-        assertFalse(linkWanted(screenOn = true, stayConnected = true, nodeUp = false))
+        // Ruling P1: no switch; connected means the two can reach each other while someone can look.
+        assertTrue(linkWanted(screenOn = true, nodeUp = true))
+        assertFalse(linkWanted(screenOn = false, nodeUp = true))
+        assertFalse(linkWanted(screenOn = true, nodeUp = false))
     }
 }

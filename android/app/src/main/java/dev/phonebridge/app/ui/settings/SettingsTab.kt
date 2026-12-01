@@ -818,21 +818,9 @@ fun SettingsTab(onDone: () -> Unit) {
                                 )
                             }
                         }
-                        item { SectionHeader("Staying connected") }
+                        item { SectionHeader("Notification") }
                         item {
                             RelayCard {
-                                var stay by remember { mutableStateOf(prefs.stayConnected) }
-                                RelayRow(
-                                    title = "Stay connected while the screen is on",
-                                    supporting = "Both devices show Connected while you use this phone. Off: they connect only to send something. Your PC can tell when this phone's screen is on",
-                                    checked = stay,
-                                    onChecked = { on ->
-                                        stay = on
-                                        prefs.stayConnected = on
-                                        dev.phonebridge.app.syncLink(ctx)
-                                    },
-                                )
-                                RowDivider()
                                 RelayRow(
                                     title = "Status notification",
                                     supporting = "Android keeps it while $APP_NAME runs. Hide it in Android's settings for this category",

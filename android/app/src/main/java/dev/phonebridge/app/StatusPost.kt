@@ -10,6 +10,8 @@ package dev.phonebridge.app
 fun statusPostNeeded(lastText: String?, newText: String, dismissed: Boolean, forced: Boolean, important: Boolean = false): Boolean =
     forced || (newText != lastText && (!dismissed || important))
 
-/** The link is held while the screen is on and the person did not turn "Stay connected" off. */
-fun linkWanted(screenOn: Boolean, stayConnected: Boolean, nodeUp: Boolean): Boolean =
-    screenOn && stayConnected && nodeUp
+/**
+ * The link is held while the screen is on (ruling P1: no switch; it costs about 0.09% of one core per side, measured
+ * 2026-12-01, and nothing with the screen off).
+ */
+fun linkWanted(screenOn: Boolean, nodeUp: Boolean): Boolean = screenOn && nodeUp

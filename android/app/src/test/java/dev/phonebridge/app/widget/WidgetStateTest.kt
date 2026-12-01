@@ -14,8 +14,8 @@ class WidgetStateTest {
         assertEquals("$APP_NAME is off", widgetLabel(running = false, pcName = null, link = null))
         assertEquals("Not paired yet", widgetLabel(running = true, pcName = null, link = null))
         assertEquals("Connected to DESK", widgetLabel(running = true, pcName = "DESK", link = LinkState.Connected))
-        assertEquals("Paired with DESK", widgetLabel(running = true, pcName = "DESK", link = LinkState.Ready))
-        assertEquals("Can't reach DESK", widgetLabel(true, "DESK", LinkState.CantReach))
+        assertEquals("Not connected to DESK", widgetLabel(running = true, pcName = "DESK", link = LinkState.Ready))
+        assertEquals("Not connected to DESK · the PC is off or on another network", widgetLabel(true, "DESK", LinkState.CantReach))
         assertEquals("Starting\u2026", widgetLabel(running = false, pcName = null, link = null, starting = true))
     }
 

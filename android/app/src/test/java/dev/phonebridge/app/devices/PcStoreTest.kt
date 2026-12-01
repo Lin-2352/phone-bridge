@@ -61,10 +61,9 @@ class PcStoreTest {
     fun the_devices_list_never_shows_a_last_seen_time() {
         // Last seen lives on Home only (owner, 2026-11-09). d9: the row reads the notification's own words (LinkText.kt).
         assertEquals("Connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Connected, paired = true, pc = "Desk"))
-        assertEquals("Paired with Desk", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true, pc = "Desk"))
+        assertEquals("Not connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true, pc = "Desk"))
         assertEquals("Not paired", pcStatus(link = null, paired = false, pc = "Desk"))
-        assertEquals("Desk is away", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true, pc = "Desk"))
-        assertEquals("Can't reach Desk", pcStatus(link = dev.phonebridge.app.LinkState.CantReach, paired = true, pc = "Desk"))
+        assertEquals("Not connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true, pc = "Desk"))
         for (s in dev.phonebridge.app.LinkState.entries) {
             assertEquals("$s", dev.phonebridge.app.linkTitle(s, "Desk"), pcStatus(link = s, paired = true, pc = "Desk"))
         }

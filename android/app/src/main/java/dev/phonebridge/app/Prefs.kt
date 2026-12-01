@@ -463,10 +463,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("instant_screen", false)
         set(v) = sp.edit().putBoolean("instant_screen", v).apply()
 
-    /** Hold a quiet link to each PC while the screen is on, so both sides know they are connected (default on). */
-    var stayConnected: Boolean
-        get() = sp.getBoolean("stay_connected", true)
-        set(v) = sp.edit().putBoolean("stay_connected", v).apply()
 
     /**
      * Run at every service start: "Show my screen on my PC without asking" must do what it says, so Instant screen

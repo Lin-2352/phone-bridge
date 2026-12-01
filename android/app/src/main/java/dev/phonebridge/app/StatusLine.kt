@@ -13,7 +13,7 @@ data class RelayStatus(val title: String, val detail: String?) {
 
 /**
  * [running] the service runs; [ready] its node is up (until then the PC is unknown); [link] is what Rust knows
- * about that PC (see [effectiveLink]: a live share reads Connected). The words for the link are [linkTitle]'s.
+ * about that PC (every share is a connection of its own PC). The words for the link are [linkTitle]'s and [linkReason]'s.
  */
 fun relayStatus(
     running: Boolean, ready: Boolean, pc: String?, link: LinkState?,
@@ -30,7 +30,7 @@ fun relayStatus(
     // The phone's audio capture waits for the PC's retry (muted, capturing, nothing sent): say so on every surface.
     audioHeld != null -> RelayStatus("Waiting for $audioHeld", "Phone audio goes on when it is back")
     link == LinkState.CantReach && discoveryOff -> RelayStatus(linkTitle(link, pc), DISCOVERY_OFF_TEXT)
-    else -> RelayStatus(linkTitle(link, pc), null)
+    else -> RelayStatus(linkTitle(link, pc), linkReason(link))
 }
 
 /** Said while the PC is away and another app holds the discovery port. */
