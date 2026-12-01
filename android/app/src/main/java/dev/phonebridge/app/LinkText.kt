@@ -21,6 +21,16 @@ fun lastSeenFor(link: PcLink?, savedMs: Long, anyPcMs: Long): Long {
 }
 
 /**
+ * What to save as one PC's "last seen" after a links change (P8 item 4): its newest reported contact [contactMs], and
+ * [nowMs] when the link was Connected and is not any more (it was up until now; Rust's last contact can be hours old
+ * then). Never older than [savedMs].
+ */
+fun lastSeenAfter(before: LinkState?, after: LinkState?, contactMs: Long, nowMs: Long, savedMs: Long): Long {
+    val closedNow = before == LinkState.Connected && after != LinkState.Connected
+    return maxOf(savedMs, contactMs, if (closedNow) nowMs else 0L)
+}
+
+/**
  * The status line for one PC (notification, Quick panel, widget, Settings). Ruling P2 (owner, 2026-12-01): connected
  * means the two can reach each other through Relay right now; anything else is "not connected", and [linkReason]
  * says why when it is known.

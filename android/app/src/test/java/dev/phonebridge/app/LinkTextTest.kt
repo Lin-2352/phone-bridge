@@ -28,6 +28,19 @@ class LinkTextTest {
         assertEquals(2_000L, lastSeenFor(null, savedMs = 0L, anyPcMs = 2_000L))
     }
 
+    /** P8 item 4: the link was up until it closed, so "last seen" is the moment it closed, not its last report. */
+    @Test fun a_link_that_closes_was_seen_until_now() {
+        assertEquals(5_000L, lastSeenAfter(LinkState.Connected, LinkState.CantReach, contactMs = 1_000L, nowMs = 5_000L, savedMs = 900L))
+        assertEquals(5_000L, lastSeenAfter(LinkState.Connected, LinkState.Ready, contactMs = 0L, nowMs = 5_000L, savedMs = 0L))
+        // The service stops (links cleared) while Connected.
+        assertEquals(5_000L, lastSeenAfter(LinkState.Connected, null, contactMs = 0L, nowMs = 5_000L, savedMs = 900L))
+        // No close: the newest reported contact, never going back.
+        assertEquals(1_000L, lastSeenAfter(LinkState.Connected, LinkState.Connected, contactMs = 1_000L, nowMs = 5_000L, savedMs = 900L))
+        assertEquals(1_000L, lastSeenAfter(LinkState.Away, LinkState.CantReach, contactMs = 1_000L, nowMs = 5_000L, savedMs = 900L))
+        assertEquals(900L, lastSeenAfter(null, LinkState.Connecting, contactMs = 0L, nowMs = 5_000L, savedMs = 900L))
+        assertEquals(900L, lastSeenAfter(LinkState.Ready, LinkState.Away, contactMs = 800L, nowMs = 5_000L, savedMs = 900L))
+    }
+
     /** Two PCs: each is described by its own state, never by the other's. */
     @Test fun each_pc_reads_its_own_state() {
         val links = mapOf("a" to PcLink(LinkState.Connected), "b" to PcLink(LinkState.CantReach))

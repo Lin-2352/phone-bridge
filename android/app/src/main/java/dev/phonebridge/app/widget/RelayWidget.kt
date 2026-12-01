@@ -60,7 +60,8 @@ class RelayWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(COMPACT, ROOMY))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        scheduleStale(context, Bridge.defaultLink(context) == dev.phonebridge.app.LinkState.Connected)
+        // The same rule as update(): this one runs only when a session starts, so it must not undo what update() armed.
+        scheduleStale(context, widgetStaleAlarm(Bridge.running.value))
         provideContent { GlanceTheme(colors = widgetColors) { Content(context) } }
     }
 
@@ -149,16 +150,21 @@ class RelayWidget : GlanceAppWidget() {
         private const val STALE_MS = 3 * 60_000L
 
         /**
-         * While the widget claims "Connected", an inexact alarm redraws it every few minutes: a live
-         * process repaints the same thing, a killed one comes back as "Relay is off". Cancelled otherwise.
+         * While the widget shows a running Relay ([widgetStaleAlarm]), an inexact alarm redraws it every few
+         * minutes: a live process repaints the same thing, a killed one comes back as "Relay is off". Cancelled
+         * otherwise, and when no widget is placed (a dead process is not started for nothing).
          */
-        private fun scheduleStale(ctx: Context, connected: Boolean) = runCatching {
+        private fun scheduleStale(ctx: Context, wanted: Boolean) = runCatching {
             val am = ctx.getSystemService(android.app.AlarmManager::class.java)
             val pi = android.app.PendingIntent.getBroadcast(
                 ctx, 0, Intent(ctx, RelayWidgetReceiver::class.java).setAction(ACTION_STALE),
                 android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
             )
-            if (connected) am.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + STALE_MS, pi) else am.cancel(pi)
+            val placed = runCatching {
+                android.appwidget.AppWidgetManager.getInstance(ctx)
+                    .getAppWidgetIds(android.content.ComponentName(ctx, RelayWidgetReceiver::class.java)).isNotEmpty()
+            }.getOrDefault(true)
+            if (wanted && placed) am.set(android.app.AlarmManager.RTC, System.currentTimeMillis() + STALE_MS, pi) else am.cancel(pi)
         }.onFailure { Log.e(TAG, "WIDGET stale alarm failed: $it") }
 
         /**
@@ -173,6 +179,9 @@ class RelayWidget : GlanceAppWidget() {
                 delay(300)
                 // Cleared before the redraw reads the state: a change from now on schedules another one.
                 pending.set(false)
+                // Here, not only in provideGlance: updateAll on a live Glance session recomposes without calling it,
+                // so what is drawn now could otherwise outlive a killed process with no alarm to correct it.
+                scheduleStale(app, widgetStaleAlarm(Bridge.running.value))
                 runCatching { RelayWidget().updateAll(app) }.onFailure { Log.e(TAG, "WIDGET update failed: $it") }
             }
         }

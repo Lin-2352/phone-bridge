@@ -58,6 +58,8 @@ private const val CH_CONTROL = "control"
 const val CONTROL_ASK_ID = 4
 const val SCREEN_SHARE_ID = 7
 const val CAMERA_SHARE_ID = 9
+/** How long a requested start reads as "Starting" before the service is up ([Bridge.shownOn]). */
+const val STARTING_SHOWN_MS = 10_000L
 
 /** Process-wide handle to the running node, shared by the service and the UI. */
 object Bridge {
@@ -73,7 +75,7 @@ object Bridge {
 
     /** What the UI should show: running, or a start requested in the last 10 s. */
     fun shownOn(): Boolean =
-        running.value || (startingSince != 0L && android.os.SystemClock.uptimeMillis() - startingSince < 10_000)
+        running.value || (startingSince != 0L && android.os.SystemClock.uptimeMillis() - startingSince < STARTING_SHOWN_MS)
     /** Long-lived scope for sends started from share/tile entry points. */
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Clips waiting for "Copy", oldest first (notification ids wrap, so order is by insertion). */
@@ -109,21 +111,55 @@ object Bridge {
     /** The default PC's link (what the notification, tile and widget describe). */
     fun defaultLink(ctx: Context): LinkState? = links.value.stateOf(defaultPeer(ctx)?.id)
 
-    /** A `Links` event: keep it, save each PC's last contact, redraw every surface. */
-    fun linksChanged(ctx: Context, all: List<uniffi.pb_ffi.PbLink>) {
-        val before = links.value
-        links.value = all.associate { it.peerId to PcLink(linkStateOf(it.state), it.lastContactMs.toLong()) }
-        // One line per change (no names): the gap from Connecting to Connected is the real dial time.
-        for ((id, l) in links.value) {
-            if (before[id]?.state != l.state) Log.i(TAG, "LINK ${id.take(8)} ${l.state}")
+    /** Which node's `Links` events count: the one started last, until it stops (see [NodeGeneration]). */
+    val nodeGen = NodeGeneration()
+    /** The generation check, the map and the saved last-seen times change together. */
+    private val linksLock = Any()
+
+    /** A `Links` event of the node started as generation [gen]: keep it, save each PC's last contact, redraw every surface. */
+    fun linksChanged(ctx: Context, all: List<uniffi.pb_ffi.PbLink>, gen: Long) {
+        val (before, after) = synchronized(linksLock) {
+            // A node that stopped or was replaced may still have events queued: its "Connected" must not come back.
+            if (!nodeGen.isCurrent(gen)) {
+                Log.i(TAG, "LINK event from a stopped node dropped")
+                return
+            }
+            val before = links.value
+            val after = all.associate { it.peerId to PcLink(linkStateOf(it.state), it.lastContactMs.toLong()) }
+            // Saved before the map is published: Home reads both when it redraws.
+            saveLastSeen(ctx, before, after, after.keys)
+            links.value = after
+            before to after
         }
-        val prefs = Prefs(ctx)
-        for (l in all) {
-            val ms = l.lastContactMs.toLong()
-            if (ms > 0 && ms > prefs.pcLastSeenMs(l.peerId)) prefs.setPcLastSeenMs(l.peerId, ms)
+        // One line per change (no names): the gap from Connecting to Connected is the real dial time.
+        for ((id, l) in after) {
+            if (before[id]?.state != l.state) Log.i(TAG, "LINK ${id.take(8)} ${l.state}")
         }
         val svc = PbService.instance
         if (svc != null) svc.updateStatus() else { refreshTile(ctx); RelayWidget.update(ctx) }
+    }
+
+    /**
+     * A node starts ([begin]: returns the generation its events carry) or stops: the links of any earlier node go, and
+     * so do its late events. A PC that was Connected was seen until now.
+     */
+    fun resetLinks(ctx: Context, begin: Boolean): Long = synchronized(linksLock) {
+        val before = links.value
+        saveLastSeen(ctx, before, emptyMap(), before.keys)
+        links.value = emptyMap()
+        if (begin) nodeGen.begin() else { nodeGen.end(); 0L }
+    }
+
+    /** Each PC's "last seen" after a links change (see [lastSeenAfter]). */
+    private fun saveLastSeen(ctx: Context, before: Map<String, PcLink>, after: Map<String, PcLink>, ids: Set<String>) {
+        if (ids.isEmpty()) return
+        val prefs = Prefs(ctx)
+        val now = System.currentTimeMillis()
+        for (id in ids) {
+            val saved = prefs.pcLastSeenMs(id)
+            val seen = lastSeenAfter(before[id]?.state, after[id]?.state, after[id]?.lastContactMs ?: 0L, now, saved)
+            if (seen > saved) prefs.setPcLastSeenMs(id, seen)
+        }
     }
 
     /** When the PC was last in contact (wall-clock ms), 0 if never; persisted as [Prefs.lastSeenMs]. */
@@ -326,6 +362,8 @@ class PbService : Service() {
             AppLog.init(this)
             Log.e(TAG, "SERVICE could not go foreground: $t")
             AppLog.event("events", "service_refused", "type" to t.javaClass.simpleName)
+            // The dead process's share notices and questions must not stay because this start was refused.
+            clearStaleSharing(this)
             Bridge.startingSince = 0L
             destroyed = true
             stopSelf()
@@ -342,7 +380,7 @@ class PbService : Service() {
         HelperCleanup.runOnce(this) // builds without the helper: remove an old install's leftovers
         HelperStarter.maintain(this) // after a reboot or an update: nothing for the user to do
         // A new process shares nothing yet: drop the old process's ongoing notifications.
-        clearStaleSharing()
+        clearStaleSharing(this)
         // Bars from a process that was killed mid-transfer never end by themselves.
         nm.cancel(PROGRESS_IN_ID)
         nm.cancel(PROGRESS_OUT_ID)
@@ -380,7 +418,12 @@ class PbService : Service() {
                 AppLog.sampleNetwork(this@PbService)
                 rediscoverSoon()
             }
-            override fun onLost(network: android.net.Network) = AppLog.sampleNetwork(this@PbService)
+            override fun onLost(network: android.net.Network) {
+                AppLog.sampleNetwork(this@PbService)
+                // No other network may follow (airplane mode, Wi-Fi off without mobile data): the node must hear of
+                // the loss now, not at the 60 s idle timeout, or "Connected" stays for that long.
+                rediscoverSoon()
+            }
         }
         runCatching { getSystemService(android.net.ConnectivityManager::class.java).registerDefaultNetworkCallback(cb) }
             .onSuccess { netCallback = cb }
@@ -447,12 +490,9 @@ class PbService : Service() {
         if (volumeRestoreAction(Build.VERSION.SDK_INT, inForegroundService = false, pending = true) == VolumeAction.Defer) {
             Prefs(this).pendingVolumeRestore = true
         }
-        // Those paths skip their notices for the same reason: none may claim a share with Relay off.
-        getSystemService(NotificationManager::class.java).run {
-            cancel(AUDIO_SHARE_ID)
-            cancel(AUDIO_PLAY_ID)
-        }
-        notifySharing(this, null)
+        // Those paths skip their notices for the same reason: none may claim a share with Relay off. Every share
+        // notice goes, whatever is in memory (a camera notice used to stay when no camera share was known here).
+        clearStaleSharing(this)
         ControlService.instance?.endForServiceStop()
         val n = synchronized(Bridge) {
             destroyed = true
@@ -480,7 +520,8 @@ class PbService : Service() {
             }
         }
         Bridge.nodeReady.value = false
-        Bridge.links.value = emptyMap()
+        // Late Links events of the stopped node are dropped from here on; a PC Connected until now was seen now.
+        Bridge.resetLinks(this, begin = false)
         Bridge.liveSessions.intValue = 0
         Bridge.refreshActivity()
         cancelProgress(true)
@@ -507,10 +548,17 @@ class PbService : Service() {
         // A new node has no sessions yet (the old node's last events are handled by now).
         Bridge.liveSessions.intValue = 0
         Bridge.refreshActivity()
+        // Nor links: the old node's must not show until the new node's first event, and its late events are dropped.
+        // Under the lock onDestroy sets `destroyed` with: a start that resumes after its own service stopped must not
+        // begin a generation, or the next service's would no longer be current and its links would never show.
+        val gen = synchronized(Bridge) {
+            if (destroyed) return
+            Bridge.resetLinks(this, begin = true)
+        }
         var attempt = 1
         while (true) {
             try {
-                startNodeOnce()
+                startNodeOnce(gen)
                 return
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -547,7 +595,8 @@ class PbService : Service() {
         }
     }
 
-    private suspend fun startNodeOnce() {
+    /** [gen]: this start's generation; the node's Links events carry it (see [Bridge.linksChanged]). */
+    private suspend fun startNodeOnce(gen: Long) {
         NativeInit.initContext(applicationContext)
         val n = startNode(
             filesDir.absolutePath,
@@ -562,7 +611,7 @@ class PbService : Service() {
                         if (event is PbEvent.FileReceived) events.execute { cancelProgress(true) }
                         router.route(event) { e ->
                             try {
-                                handle(e)
+                                handle(e, gen)
                             } catch (t: Throwable) {
                                 Log.e(TAG, "EVENT handling failed: $t")
                             }
@@ -665,7 +714,7 @@ class PbService : Service() {
         Log.i(TAG, "ASK $id ended without an answer")
     }
 
-    private fun handle(e: PbEvent) {
+    private fun handle(e: PbEvent, gen: Long) {
         // Late events from a node that is shutting down: no progress bar or
         // offer that nothing can update or answer any more. A file that
         // already arrived is still saved.
@@ -729,7 +778,8 @@ class PbService : Service() {
                 Bridge.pcContact(this, opened = false)
             }
             is PbEvent.Reached -> Bridge.attemptDone(this, reached = true)
-            is PbEvent.Links -> Bridge.linksChanged(this, e.links)
+            // A stopping service's node is not the current one either (onDestroy clears the links after this flag).
+            is PbEvent.Links -> if (!destroyed) Bridge.linksChanged(this, e.links, gen)
             is PbEvent.OfferRefused -> {
                 AppLog.event("events", "offer_refused", "reason" to e.reason)
                 // At most one note a minute per PC, so a PC that keeps offering cannot fill the shade.
@@ -1090,17 +1140,6 @@ class PbService : Service() {
     private var audioProjecting = false
     private var micOn = false
 
-    /** Ongoing "sharing" notifications of a process that was killed are stale: nothing is shared now. */
-    private fun clearStaleSharing() {
-        val nm = getSystemService(NotificationManager::class.java)
-        nm.cancel(SCREEN_SHARE_ID)
-        nm.cancel(CAMERA_SHARE_ID)
-        nm.cancel(AUDIO_SHARE_ID)
-        nm.cancel(AUDIO_PLAY_ID)
-        // Questions of the old process can no longer be answered (each has its own id now, e7).
-        runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) }.forEach { nm.cancel(it.id) } }
-    }
-
     // Same monitor as updateStatus: an older title must not be posted after a newer one (review I3).
     @Synchronized
     private fun applyTypes(): Boolean = try {
@@ -1341,6 +1380,8 @@ class PbService : Service() {
             if (destroyed) return
             statusText = text
             getSystemService(NotificationManager::class.java).notify(ONGOING_ID, statusNotification(st))
+            // On screen again: the swipe is over, so the title that follows (control ended) is posted too.
+            statusSwiped = statusSwipedAfter(posted = true, swiped = statusSwiped)
         }
         refreshTile(this)
         // Node up, PC paired or removed, control started or ended (all come through here).
@@ -1418,6 +1459,17 @@ class CameraReceiver : BroadcastReceiver() {
             "lens" -> CameraShare.switchLens()
         }
     }
+}
+
+/**
+ * Share notices and questions with no service behind them are stale: nothing is shared and nothing can answer. Run by a
+ * new service, a service that stops or was refused the foreground, and recovery when no service is coming.
+ */
+fun clearStaleSharing(ctx: Context) {
+    val nm = ctx.getSystemService(NotificationManager::class.java)
+    SHARE_NOTICE_IDS.forEach { nm.cancel(it) }
+    // Questions of the old process can no longer be answered (each has its own id now, e7).
+    runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) }.forEach { nm.cancel(it.id) } }
 }
 
 /** Shown while a PC uses this camera. */

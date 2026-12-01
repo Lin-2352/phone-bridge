@@ -63,4 +63,16 @@ class TileLogicTest {
     @Test fun a_running_service_whose_node_is_not_up_says_starting() {
         assertEquals("Starting\u2026", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", link = null, nodeReady = false))
     }
+
+    /** P8 item 5: a start that never comes up sends no event; the open tile repaints just after "Starting" lapses. */
+    @Test fun a_starting_tile_repaints_when_the_start_lapses() {
+        val since = 1_000L
+        val repaint = startingRepaintMs(since, nowMs = 3_000L)
+        org.junit.Assert.assertNotNull(repaint)
+        // Painted again after the window ends (so the paint sees it ended), and not long after.
+        org.junit.Assert.assertTrue(3_000L + repaint!! > since + STARTING_SHOWN_MS)
+        org.junit.Assert.assertTrue(3_000L + repaint <= since + STARTING_SHOWN_MS + 1_000L)
+        assertEquals(null, startingRepaintMs(0L, nowMs = 3_000L))
+        assertEquals("already lapsed", null, startingRepaintMs(since, nowMs = since + STARTING_SHOWN_MS + 1))
+    }
 }
