@@ -1,6 +1,6 @@
 # Relay
 
-[![ci](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml)
+[![CI status](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Lin-2352/phone-bridge/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue)](#license)
 
 Relay is a free, open-source app that connects an Android phone and a Windows PC directly over your local network: a shared clipboard, file and link sending, phone notifications on the PC, phone screen mirroring with mouse and keyboard control, the phone as a webcam, and audio both ways. It does the things you'd otherwise reach for a cable, a chat app or several separate tools for, with no account and no cloud service in the middle.
