@@ -110,6 +110,9 @@ impl Tuning {
         let mut b = QuicTransportConfig::builder()
             .enable_segmentation_offload(self.gso)
             .keep_alive_interval(HEARTBEAT)
+            // The library's default (333 ms) is for the internet; on a LAN a lost first handshake packet is sent
+            // again after 3 x 100 ms instead of about 1 s (latency audit 2026-11-30, proposal 8).
+            .initial_rtt(Duration::from_millis(100))
             .max_concurrent_bidi_streams(4u32.into())
             .max_concurrent_uni_streams(4u32.into())
             .datagram_send_buffer_size(self.datagram_send_buffer)

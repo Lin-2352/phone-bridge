@@ -262,6 +262,9 @@ pub enum AudioEvent {
     /// The session ended: `AudioStop` from the peer (`by_peer`), the link or
     /// the peer's stream ended, or this end stopped or dropped it.
     Stopped { by_peer: bool },
+    /// The control channel went silent past the watchdog: the link died (the peer neither stopped nor closed).
+    /// The only end an automatic resume may follow.
+    LinkDown,
     /// Writing to the data stream failed (the peer stopped reading it).
     WriteFailed(String),
     /// The peer sent something the limits forbid (bad length, truncated
@@ -525,6 +528,8 @@ pub struct AudioSession {
     shared: Arc<Shared>,
     cmd: mpsc::UnboundedSender<Cmd>,
     conn: Connection,
+    /// The peer's Hello lists [`pb_protocol::CAP_AUDIO_RESUME`].
+    peer_resumes: bool,
     began: Instant,
     next_seq: AtomicU32,
     /// The most free space QUIC's send buffer has shown: its size.
@@ -532,6 +537,11 @@ pub struct AudioSession {
 }
 
 impl AudioSession {
+    /// Whether the peer resumes a share after a dead link (its Hello lists `audio-resume`).
+    pub fn peer_resumes(&self) -> bool {
+        self.peer_resumes
+    }
+
     /// Whether this end sends the PCM (else it receives it).
     /// Why the session ended, in words for the log (empty while it runs).
     pub fn end_detail(&self) -> String {
@@ -626,7 +636,7 @@ impl AudioSession {
                 Err(e) => {
                     self.shared.why(format!("audio send error: {e}"));
                     self.shared.end_and_close(
-                        AudioEvent::WriteFailed(e.to_string()),
+                        unless_link_down(&self.conn, AudioEvent::WriteFailed(e.to_string())),
                         b"audio write failed",
                     );
                     return Err(Error::Closed);
@@ -654,6 +664,22 @@ impl AudioSession {
     pub fn stop(&self) {
         self.shared.stopping.store(true, Ordering::SeqCst);
         let _ = self.cmd.send(Cmd::Stop);
+    }
+
+    /// Test builds only: end as this end's watchdog does after a dead link (the session reports `LinkDown`, the
+    /// peer reads close code 408).
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn simulate_link_down(&self) {
+        self.shared.why("test hook: link down");
+        self.shared.end(AudioEvent::LinkDown);
+        self.close_as_link_down();
+    }
+
+    /// Tests only: close as this end's watchdog does after a dead link.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(crate) fn close_as_link_down(&self) {
+        self.conn
+            .close(CLOSE_AUDIO_LINK_DOWN.into(), b"audio link down");
     }
 
     /// Close the connection at once, without telling the peer why.
@@ -849,6 +875,7 @@ fn start_session(
     sender: bool,
     slot: AudioSlot,
 ) -> AudioSession {
+    let peer_resumes = session.remote_hello.supports(pb_protocol::CAP_AUDIO_RESUME);
     let (ev_tx, events) = mpsc::unbounded_channel();
     let (cmd, mut cmd_rx) = mpsc::unbounded_channel::<Cmd>();
     let shared = Arc::new(Shared {
@@ -883,6 +910,7 @@ fn start_session(
     let mut session = session;
     session.set_watchdog(crate::AUDIO_WATCHDOG);
     tokio::spawn(async move {
+        let mut link_down = false;
         loop {
             tokio::select! {
                 c = cmd_rx.recv() => match c {
@@ -904,6 +932,8 @@ fn start_session(
                     }
                     Ok(Some(_)) => {}
                     other => {
+                        let end = control_end(other.as_ref().err(), peer_close_code(&session.conn));
+                        link_down = matches!(end, AudioEvent::LinkDown);
                         ctl_shared.why(match other {
                             Err(Error::Timeout) => format!(
                                 "control channel silent for {} s (heartbeat timeout)",
@@ -912,13 +942,21 @@ fn start_session(
                             Err(e) => format!("control channel error: {e}"),
                             _ => "control channel closed by the peer".to_owned(),
                         });
-                        ctl_shared.end(AudioEvent::Stopped { by_peer: false });
+                        ctl_shared.end(end);
                         break;
                     }
                 },
             }
         }
-        session.conn.close(0u32.into(), b"audio done");
+        // A dead link closes with its own code: if the link is back before the peer's watchdog fires, the peer
+        // reads this close and still treats it as a dead link (it may resume), not as a stop.
+        if link_down {
+            session
+                .conn
+                .close(CLOSE_AUDIO_LINK_DOWN.into(), b"audio link down");
+        } else {
+            session.conn.close(0u32.into(), b"audio done");
+        }
     });
 
     AudioSession {
@@ -929,6 +967,7 @@ fn start_session(
         shared,
         cmd,
         conn,
+        peer_resumes,
         began: Instant::now(),
         next_seq: AtomicU32::new(0),
         send_capacity: AtomicUsize::new(0),
@@ -954,6 +993,8 @@ async fn read_loop(
     let mut waiting_since: Option<Instant> = None;
     let mut packet_len = 0usize;
     let mut ages = AgeTracker::default();
+    #[cfg(feature = "test-hooks")]
+    let mut hooks = TestHooks::start();
     loop {
         let read = match waiting_since {
             Some(t) => {
@@ -979,7 +1020,10 @@ async fn read_loop(
             Ok(p) => p,
             Err(e) => {
                 shared.why(format!("audio packets ended: {e}"));
-                shared.end(AudioEvent::Stopped { by_peer: false });
+                shared.end(unless_link_down(
+                    &conn,
+                    AudioEvent::Stopped { by_peer: false },
+                ));
                 return;
             }
         };
@@ -990,20 +1034,91 @@ async fn read_loop(
             );
             return;
         };
-        let c = &shared.counters;
-        c.packets.fetch_add(1, Ordering::Relaxed);
         let now_ms = began.elapsed().as_millis() as u64;
-        let age = ages.observe(now_ms, now_ms as i64 - i64::from(sent_ms));
-        c.note_age(age);
-        c.note_sent(sent_ms);
-        packet_len = pcm.len();
-        let outs = order.push(seq, pcm.to_vec());
-        waiting_since = match (order.waiting(), waiting_since) {
-            (true, Some(t)) => Some(t),
-            (true, None) => Some(Instant::now()),
-            (false, _) => None,
+        #[cfg(feature = "test-hooks")]
+        let arrived = match hooks.admit(seq, sent_ms, now_ms, pcm) {
+            Some(list) => list,
+            None => continue,
         };
-        play(&shared, outs, packet_len, &format, &order);
+        #[cfg(not(feature = "test-hooks"))]
+        let arrived = [(seq, sent_ms, pcm.to_vec())];
+        for (seq, sent_ms, pcm) in arrived {
+            let c = &shared.counters;
+            c.packets.fetch_add(1, Ordering::Relaxed);
+            let age = ages.observe(now_ms, now_ms as i64 - i64::from(sent_ms));
+            c.note_age(age);
+            c.note_sent(sent_ms);
+            packet_len = pcm.len();
+            let outs = order.push(seq, pcm);
+            waiting_since = match (order.waiting(), waiting_since) {
+                (true, Some(t)) => Some(t),
+                (true, None) => Some(Instant::now()),
+                (false, _) => None,
+            };
+            play(&shared, outs, packet_len, &format, &order);
+        }
+    }
+}
+
+/// The receiving end's test-only impairment and arrival trace (see [`crate::impair`]).
+#[cfg(feature = "test-hooks")]
+struct TestHooks {
+    impair: Option<crate::impair::Impair>,
+    held: Vec<(u32, u32, Vec<u8>)>,
+    trace: Option<std::io::BufWriter<std::fs::File>>,
+}
+
+#[cfg(feature = "test-hooks")]
+impl TestHooks {
+    fn start() -> Self {
+        let impair = match crate::impair::from_exe_dir() {
+            Some(Ok((i, _))) => Some(i),
+            _ => None,
+        };
+        let trace = impair.as_ref().filter(|i| i.record).and_then(|_| {
+            let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
+            let ms = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .ok()?
+                .as_millis();
+            let f = std::fs::File::create(dir.join(format!("audio-trace-{ms}.txt"))).ok()?;
+            Some(std::io::BufWriter::new(f))
+        });
+        Self {
+            impair,
+            held: Vec::new(),
+            trace,
+        }
+    }
+
+    /// Records the arrival, then returns the packets to hand on now, oldest first; `None` hands on nothing.
+    fn admit(
+        &mut self,
+        seq: u32,
+        sent_ms: u32,
+        now_ms: u64,
+        pcm: &[u8],
+    ) -> Option<Vec<(u32, u32, Vec<u8>)>> {
+        use std::io::Write;
+        if let Some(t) = self.trace.as_mut() {
+            let _ = writeln!(t, "{seq} {sent_ms} {now_ms}");
+            let _ = t.flush();
+        }
+        let Some(imp) = self.impair.as_mut() else {
+            return Some(vec![(seq, sent_ms, pcm.to_vec())]);
+        };
+        match imp.admit(seq, now_ms) {
+            crate::impair::Admit::Drop => None,
+            crate::impair::Admit::Hold => {
+                self.held.push((seq, sent_ms, pcm.to_vec()));
+                None
+            }
+            crate::impair::Admit::Pass => {
+                let mut out = std::mem::take(&mut self.held);
+                out.push((seq, sent_ms, pcm.to_vec()));
+                Some(out)
+            }
+        }
     }
 }
 
@@ -1046,10 +1161,79 @@ fn play(
     shared.counters.late.store(order.late, Ordering::Relaxed);
 }
 
+/// The application close code the peer sent, if it closed the connection.
+fn peer_close_code(conn: &Connection) -> Option<u64> {
+    match conn.close_reason() {
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(c)) => {
+            Some(u64::from(c.error_code))
+        }
+        _ => None,
+    }
+}
+
+/// `ev`, unless the peer closed as a dead link: every task that notices the end first (control, packets,
+/// sending) must report the same thing.
+fn unless_link_down(conn: &Connection, ev: AudioEvent) -> AudioEvent {
+    match control_end(None, peer_close_code(conn)) {
+        AudioEvent::LinkDown => AudioEvent::LinkDown,
+        _ => ev,
+    }
+}
+
+/// Close code of a session that ended because its control channel went silent past the watchdog.
+const CLOSE_AUDIO_LINK_DOWN: u32 = 408;
+
+/// How a session ends when its control channel stops: `err` is the receive error (`None` when the stream ended),
+/// `peer_code` the application close code the peer sent, if any.
+fn control_end(err: Option<&Error>, peer_code: Option<u64>) -> AudioEvent {
+    match (err, peer_code) {
+        (Some(Error::Timeout), _) => AudioEvent::LinkDown,
+        (_, Some(c)) if c == u64::from(CLOSE_AUDIO_LINK_DOWN) => AudioEvent::LinkDown,
+        _ => AudioEvent::Stopped { by_peer: false },
+    }
+}
+
 #[cfg(test)]
 mod queue_tests {
     use super::*;
     use std::time::Duration;
+
+    /// D5 (2026-11-15): the link died and the share ended after 45 s of heartbeat silence. Only that silence may
+    /// start an automatic resume; a peer that closed its end quit on purpose (or crashed), and resuming it would ask
+    /// an unattended phone to share again.
+    #[test]
+    fn only_a_silent_control_channel_reads_as_the_link_going_down() {
+        assert!(matches!(
+            control_end(Some(&Error::Timeout), None),
+            AudioEvent::LinkDown
+        ));
+        assert!(matches!(
+            control_end(Some(&Error::Transport("connection reset".into())), None),
+            AudioEvent::Stopped { by_peer: false }
+        ));
+        assert!(
+            matches!(
+                control_end(None, Some(0)),
+                AudioEvent::Stopped { by_peer: false }
+            ),
+            "closed by the peer"
+        );
+    }
+
+    /// Fable review I1: the link comes back between the two 45 s watchdogs. The side that timed out first closes with
+    /// its own code; the other side, which now reads a close, not silence, must still see a dead link.
+    #[test]
+    fn a_peer_that_closed_after_its_own_watchdog_reads_as_link_down() {
+        let code = u64::from(CLOSE_AUDIO_LINK_DOWN);
+        assert!(matches!(
+            control_end(None, Some(code)),
+            AudioEvent::LinkDown
+        ));
+        assert!(matches!(
+            control_end(Some(&Error::Transport("closed".into())), Some(code)),
+            AudioEvent::LinkDown
+        ));
+    }
 
     #[test]
     fn the_cap_is_100_ms_of_pcm() {

@@ -247,6 +247,181 @@ async fn revoked_peer_can_no_longer_connect() {
     assert!(matches!(err, Some(Error::NotPaired)), "{err:?}");
 }
 
+fn link_of(n: &Node, peer: &pb_identity::PeerId) -> crate::presence::Link {
+    n.link_states()
+        .into_iter()
+        .find(|i| i.peer == *peer)
+        .map_or(crate::presence::Link::Unknown, |i| i.link)
+}
+
+async fn wait_link(n: &Node, peer: &pb_identity::PeerId, want: crate::presence::Link) {
+    let ok = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while link_of(n, peer) != want {
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .is_ok();
+    assert!(ok, "link stayed {:?}, wanted {want:?}", link_of(n, peer));
+}
+
+#[test]
+fn close_reasons_map_to_how_the_connection_ended() {
+    use crate::presence::End;
+    let app = |code: u32| {
+        ConnectionError::ApplicationClosed(iroh::endpoint::ApplicationClose {
+            error_code: code.into(),
+            reason: Default::default(),
+        })
+    };
+    assert_eq!(end_of(&app(CLOSE_IDLE)), End::PeerIdle);
+    assert_eq!(end_of(&app(CLOSE_GOING_AWAY)), End::PeerAway);
+    assert_eq!(end_of(&app(CLOSE_DISCONNECTED)), End::PeerAway);
+    assert_eq!(end_of(&app(CLOSE_NOT_PAIRED)), End::PeerRefused);
+    assert_eq!(end_of(&app(CLOSE_BUSY)), End::PeerRefused);
+    assert_eq!(end_of(&app(CLOSE_INCOMPATIBLE)), End::PeerRefused);
+    assert_eq!(end_of(&app(0)), End::PeerDone);
+    assert_eq!(
+        end_of(&app(408)),
+        End::PeerDone,
+        "the peer's own watchdog closing is still the peer speaking"
+    );
+    assert_eq!(end_of(&ConnectionError::LocallyClosed), End::Local);
+    assert_eq!(end_of(&ConnectionError::TimedOut), End::Lost);
+    assert_eq!(end_of(&ConnectionError::Reset), End::Lost);
+}
+
+/// Presence from real connections: a session either way reads Connected on both ends once its Hello is done, and
+/// one that finishes in the ordinary way leaves both ends Ready, with subscribers told on each change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_either_way_reads_connected_on_both_and_finishing_it_reads_ready() {
+    use crate::presence::Link;
+    let (pc, mut pc_ev, _) = node(41, "PC").await;
+    let (phone, _phone_ev, _) = node(42, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    // Let the pairing connection finish before looking.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let mut changes = phone.subscribe_links();
+    let mut contact = pc.subscribe_contact();
+    let s = phone.connect(&pc.peer_id()).await.unwrap();
+    let mut incoming = pc_ev.sessions.recv().await.unwrap();
+    assert_eq!(link_of(&phone, &pc.peer_id()), Link::Connected);
+    assert_eq!(link_of(&pc, &phone.peer_id()), Link::Connected);
+    assert!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), changes.changed())
+            .await
+            .is_ok(),
+        "subscribers are told"
+    );
+    assert_eq!(
+        tokio::time::timeout(std::time::Duration::from_secs(2), contact.recv())
+            .await
+            .expect("an inbound session is a contact")
+            .unwrap(),
+        phone.peer_id()
+    );
+    // The phone finishes; the PC reads the end of the stream and closes its side.
+    let pc_side = tokio::spawn(async move {
+        let _ = incoming.recv().await;
+        incoming.closer().close(b"done");
+    });
+    s.finish().await;
+    let _ = pc_side.await;
+    wait_link(&phone, &pc.peer_id(), Link::Ready).await;
+    wait_link(&pc, &phone.peer_id(), Link::Ready).await;
+    // Unpairing forgets what was known.
+    assert!(pc.unpair(&phone.peer_id()));
+    assert!(pc.link_states().is_empty());
+}
+
+/// A node that shuts down says so: the other side reads Away at once, not Ready and not a timeout a minute later.
+#[tokio::test(flavor = "multi_thread")]
+async fn shutdown_reads_away_on_the_other_side() {
+    use crate::presence::Link;
+    let (pc, mut pc_ev, _) = node(43, "PC").await;
+    let (phone, _phone_ev, _) = node(44, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let _s = phone.connect(&pc.peer_id()).await.unwrap();
+    let _incoming = pc_ev.sessions.recv().await.unwrap();
+    assert_eq!(link_of(&phone, &pc.peer_id()), Link::Connected);
+    pc.shutdown().await;
+    wait_link(&phone, &pc.peer_id(), Link::Away).await;
+}
+
+/// Pausing closes the sessions that are open from the app's side: the other end must read Away, not an ordinary
+/// end (audit b3, 2026-12-01).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_closed_as_going_away_reads_away() {
+    use crate::presence::Link;
+    let (pc, mut pc_ev, _) = node(49, "PC").await;
+    let (phone, _phone_ev, _) = node(50, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let _s = phone.connect(&pc.peer_id()).await.unwrap();
+    let incoming = pc_ev.sessions.recv().await.unwrap();
+    incoming.closer().close_going_away(b"paused");
+    wait_link(&phone, &pc.peer_id(), Link::Away).await;
+}
+
+/// A peer that is away (the PC is paused) refuses before Hello: the dialer reads Away and is never shown
+/// Connected. When it is back, the next connect works.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_that_is_away_refuses_before_hello_and_never_reads_connected() {
+    use crate::presence::Link;
+    let (pc, mut pc_ev, _) = node(45, "PC").await;
+    let (phone, _phone_ev, _) = node(46, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    pc.set_away(Some(b"paused"));
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let (watch_node, watch_seen, pc_id) = (phone.clone(), seen.clone(), pc.peer_id());
+    let mut changes = phone.subscribe_links();
+    let watcher = tokio::spawn(async move {
+        while changes.changed().await.is_ok() {
+            watch_seen
+                .lock()
+                .unwrap()
+                .push(link_of(&watch_node, &pc_id));
+        }
+    });
+    assert!(phone.connect(&pc.peer_id()).await.is_err());
+    wait_link(&phone, &pc.peer_id(), Link::Away).await;
+    assert!(
+        !seen.lock().unwrap().contains(&Link::Connected),
+        "a refused connection was shown as Connected: {:?}",
+        seen.lock().unwrap()
+    );
+    pc.set_away(None);
+    let _s = phone.connect(&pc.peer_id()).await.unwrap();
+    let _incoming = pc_ev.sessions.recv().await.unwrap();
+    assert_eq!(link_of(&phone, &pc.peer_id()), Link::Connected);
+    watcher.abort();
+}
+
+/// A session whose peer goes silent reads Can't reach when its watchdog gives up, although QUIC still holds the
+/// connection open (it would only time out a minute later).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_session_whose_peer_went_silent_reads_cant_reach_at_the_watchdog() {
+    use crate::presence::Link;
+    let (pc, mut pc_ev, _) = node(47, "PC").await;
+    let (phone, _phone_ev, _) = node(48, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+    let _incoming = pc_ev.sessions.recv().await.unwrap();
+    // Shorter than the first heartbeat (5 s): the PC is silent for the whole watchdog.
+    s.set_watchdog(std::time::Duration::from_millis(300));
+    assert!(matches!(s.recv().await, Err(Error::Timeout)));
+    assert_eq!(link_of(&phone, &pc.peer_id()), Link::CantReach);
+    assert!(
+        phone.connected_peers().contains(&pc.peer_id()),
+        "the connection itself is still open"
+    );
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn close_all_closes_every_live_connection() {
     let (pc, mut pc_ev, _) = node(1, "PC").await;
@@ -2752,6 +2927,73 @@ mod screen {
         }
     }
 
+    /// The phone's report on touch reaches a PC that knows the field.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_phones_control_report_reaches_the_pc() {
+        use pb_protocol::control::SCREEN_CONTROL_SERVICE_OFF;
+        let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+        let phone_task =
+            tokio::spawn(async move { phone_side(&mut phone_ev, Some(accept())).await });
+        let mut view = pc
+            .open_screen(&phone.peer_id(), start(), || {})
+            .await
+            .unwrap();
+        let server = phone_task.await.unwrap().unwrap();
+        server.control_state(SCREEN_CONTROL_SERVICE_OFF);
+        let s = tokio::time::timeout(Duration::from_secs(10), view.state.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(s.control, SCREEN_CONTROL_SERVICE_OFF);
+    }
+
+    /// An older PC reads every `ScreenState` from the phone as a notice, so a control report would wipe its
+    /// status line. It is never sent one: the notice sent after the report is the first state that PC reads.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_pc_never_gets_a_control_report() {
+        use pb_protocol::control::SCREEN_CONTROL_SERVICE_OFF;
+        let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+        let phone_task =
+            tokio::spawn(async move { phone_side(&mut phone_ev, Some(accept())).await });
+        // The PC by hand, with a Hello that does not list `screen-control`.
+        let conn = pc
+            .dial(phone.peer_id(), &loopback(&phone), SESSION_ALPN)
+            .await
+            .unwrap();
+        let (mut send, recv) = conn.open_bi().await.unwrap();
+        let old = Hello::new(
+            "PC",
+            vec!["clipboard".into(), pb_protocol::CAP_AUDIO.into()],
+        );
+        write_frame(&mut send, &Control::from(ControlMsg::Hello(old)))
+            .await
+            .unwrap();
+        write_frame(&mut send, &Control::from(ControlMsg::ScreenStart(start())))
+            .await
+            .unwrap();
+        // The input stream the phone waits for (empty).
+        let mut input = conn.open_uni().await.unwrap();
+        input.finish().unwrap();
+        let server = phone_task.await.unwrap().unwrap();
+        server.control_state(SCREEN_CONTROL_SERVICE_OFF);
+        server.notice("after the report");
+        let mut recv = FrameReader::new(recv);
+        let first = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if let Some(Control {
+                    msg: Some(ControlMsg::ScreenState(st)),
+                }) = recv.next::<Control>().await.unwrap()
+                {
+                    break st;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(first.control, 0, "an older PC was sent a control report");
+        assert_eq!(first.notice, "after the report");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn the_phone_notice_reaches_the_pc() {
         let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
@@ -3330,6 +3572,7 @@ mod identity_changed {
                 channels: 2,
                 direction,
                 source: 0,
+                resume: false,
             }
         }
 
@@ -3571,6 +3814,7 @@ mod identity_changed {
                     channels: ch,
                     direction: dir,
                     source: src,
+                    resume: false,
                 }))
                 .await
                 .unwrap();
@@ -3651,6 +3895,29 @@ mod identity_changed {
                             "dir {dir} stopper_is_sender {stopper_is_sender}"
                         );
                     }
+                }
+            }
+        }
+
+        /// Fable review I1 / adversarial I5: the link is back before this side's watchdog fires, so it reads the peer's
+        /// close, not silence. Whichever task notices first (control, packets, sending), the end must be a dead link.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_close_after_the_peers_watchdog_ends_the_other_side_as_link_down() {
+            for dir in [AUDIO_PHONE_TO_PC, AUDIO_PC_TO_PHONE] {
+                for closer_sends in [true, false] {
+                    let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+                    let (a, b) = establish(&pc, &phone, &mut phone_ev, dir).await;
+                    let (tx, rx) = by_role(a, b);
+                    let (closer, mut other) = if closer_sends { (tx, rx) } else { (rx, tx) };
+                    if !closer_sends {
+                        let _ = other.send_frame(frame(1));
+                    }
+                    closer.close_as_link_down();
+                    let ev = next_event(&mut other).await;
+                    assert!(
+                        matches!(ev, AudioEvent::LinkDown),
+                        "dir {dir}, closer sends {closer_sends}: {ev:?}"
+                    );
                 }
             }
         }
@@ -4158,6 +4425,29 @@ fn bind_attempts_fall_back_to_any_port() {
     assert_eq!(bind_attempts(None), vec![None]);
 }
 
+/// Part 5 C3: a dial that never connected used to read as `Timeout`, which the PC words "didn't answer" (as if the
+/// phone had been asked and stayed silent). It is its own error, so the message can say the phone was not reached.
+#[tokio::test]
+async fn a_dial_that_never_connects_is_unreachable_not_a_timeout() {
+    let (pc, _pc_ev, _s1) = node(71, "pc").await;
+    let (phone, _ph_ev, _s2) = node(72, "phone").await;
+    // The phone's identity, but an address where nothing listens (a port that was free a moment ago).
+    let dead = {
+        let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        s.local_addr().unwrap().port()
+    };
+    let err = pc
+        .dial_for(
+            phone.peer_id(),
+            &[format!("127.0.0.1:{dead}")],
+            SESSION_ALPN,
+            std::time::Duration::from_millis(600),
+        )
+        .await
+        .expect_err("nothing listens there");
+    assert!(matches!(err, Error::Unreachable), "{err:?}");
+}
+
 /// A Windows excluded port range (Hyper-V, WSL) or another app may hold Relay's fixed port.
 #[tokio::test]
 async fn node_starts_when_its_port_is_taken() {
@@ -4385,4 +4675,213 @@ async fn a_0_2_0_peer_still_talks() {
     .await
     .unwrap();
     assert_eq!(got, "to 0.2.0");
+}
+
+mod link {
+    use super::*;
+    use crate::presence::Link;
+
+    /// Serves every session the PC receives like the tray does: reads it until it ends.
+    fn serve(mut ev: NodeEvents) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            while let Some(mut s) = ev.sessions.recv().await {
+                tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} });
+            }
+        })
+    }
+
+    async fn paired(a: u8, b: u8) -> (Node, Node, tokio::task::JoinHandle<()>) {
+        let (pc, mut pc_ev, _) = node(a, "PC").await;
+        let (phone, _phone_ev, _) = node(b, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+        // Let the pairing connection finish before looking.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let served = serve(pc_ev);
+        (pc, phone, served)
+    }
+
+    async fn until(what: &str, f: impl Fn() -> bool) {
+        let ok = tokio::time::timeout(Duration::from_secs(5), async {
+            while !f() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .is_ok();
+        assert!(ok, "timed out waiting for {what}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_link_opens_while_wanted_and_closes_idle() {
+        let (pc, phone, _served) = paired(51, 52).await;
+        phone.set_link_wanted(true);
+        until("Connected on both", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+                && link_of(&pc, &phone.peer_id()) == Link::Connected
+        })
+        .await;
+        phone.set_link_wanted(false);
+        until("Ready on both after an idle close", || {
+            link_of(&phone, &pc.peer_id()) == Link::Ready
+                && link_of(&pc, &phone.peer_id()) == Link::Ready
+        })
+        .await;
+        until("no task left", || phone.link_tasks() == 0).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_link_and_no_task_while_unwanted() {
+        let (pc, phone, _served) = paired(53, 54).await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(phone.link_tasks(), 0);
+        assert_eq!(phone.link_dials(), 0);
+        assert_ne!(link_of(&pc, &phone.peer_id()), Link::Connected);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn going_away_reads_away_and_is_not_retried() {
+        let (pc, phone, _served) = paired(55, 56).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        pc.set_away(Some(b"paused"));
+        until("Away", || link_of(&phone, &pc.peer_id()) == Link::Away).await;
+        let dials = phone.link_dials();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(
+            phone.link_dials(),
+            dials,
+            "a peer that is away is not asked again by itself"
+        );
+        assert_eq!(link_of(&phone, &pc.peer_id()), Link::Away);
+    }
+
+    /// Back from a pause the PC makes contact (here a session to the phone; in the app a discovery probe): the
+    /// waiting link dials at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_contact_from_the_pc_brings_a_waiting_link_back() {
+        let (pc, phone, _served) = paired(57, 58).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        pc.set_away(Some(b"paused"));
+        until("Away", || link_of(&phone, &pc.peer_id()) == Link::Away).await;
+        pc.set_away(None);
+        let s = pc.connect(&phone.peer_id()).await.unwrap();
+        s.finish().await;
+        until("Connected again", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_lost_link_retries_twice_then_waits_for_a_kick() {
+        let (pc, phone, _served) = paired(59, 60).await;
+        // The PC is gone without a word (its endpoint closed, so nothing answers).
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("three dials", || phone.link_dials() >= 3).await;
+        // The third dial ends (it may take its whole cap), then nothing more happens by itself.
+        tokio::time::sleep(crate::link::LINK_DIAL + Duration::from_millis(400)).await;
+        assert_eq!(
+            phone.link_dials(),
+            3,
+            "after the third failure it waits for an event"
+        );
+        assert_eq!(link_of(&phone, &pc.peer_id()), Link::CantReach);
+        phone.kick_links();
+        until("a fourth dial after the kick", || phone.link_dials() >= 4).await;
+    }
+
+    /// Audit a4: contacts that arrived while the link was up must not count as new events afterwards.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn contacts_from_before_do_not_wake_a_waiting_link() {
+        let (pc, phone, _served) = paired(70, 71).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        // Three sessions from the PC while the link is up: three contacts queue on the phone.
+        for _ in 0..3 {
+            let s = pc.connect(&phone.peer_id()).await.unwrap();
+            s.finish().await;
+        }
+        let dials = phone.link_dials();
+        pc.set_away(Some(b"paused"));
+        until("Away", || link_of(&phone, &pc.peer_id()) == Link::Away).await;
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(phone.link_dials(), dials, "old contacts woke the link");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn unpair_ends_the_link() {
+        let (pc, phone, _served) = paired(61, 62).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        assert!(phone.unpair(&pc.peer_id()));
+        until("no task left", || phone.link_tasks() == 0).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_quick_off_on_leaves_one_link() {
+        let (pc, phone, _served) = paired(63, 64).await;
+        phone.set_link_wanted(true);
+        phone.set_link_wanted(false);
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&pc, &phone.peer_id()) == Link::Connected
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(phone.link_tasks(), 1);
+        assert_eq!(phone.connected_peers(), vec![pc.peer_id()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn shutdown_frees_the_port_with_a_link_wanted() {
+        let (pc, phone, _served) = paired(65, 66).await;
+        phone.set_link_wanted(true);
+        until("Connected", || {
+            link_of(&phone, &pc.peer_id()) == Link::Connected
+        })
+        .await;
+        let port = phone.port();
+        phone.shutdown().await;
+        drop(phone);
+        assert!(
+            port_comes_free(port).await,
+            "a link task still holds the port"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_unreachable_pc_does_not_delay_the_other() {
+        let (pc_a, mut a_ev, _) = node(67, "PC A").await;
+        let (pc_b, mut b_ev, _) = node(68, "PC B").await;
+        let (phone, _phone_ev, _) = node(69, "Phone").await;
+        let (h, j, _, _) = pair(&pc_a, &mut a_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        let (h, j, _, _) = pair(&pc_b, &mut b_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let _served = serve(a_ev);
+        pc_b.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        let t = std::time::Instant::now();
+        until("PC A Connected", || {
+            link_of(&phone, &pc_a.peer_id()) == Link::Connected
+        })
+        .await;
+        assert!(t.elapsed() < crate::link::LINK_DIAL, "PC A waited for PC B");
+    }
 }
