@@ -3154,14 +3154,19 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             let _ = st.cmds.send(Cmd::RemoveCamera);
         }
         ID_CAMERA_WINDOW => {
-            let peers = st.peers.clone();
+            let (peers, settings) = (st.peers.clone(), st.settings.clone());
             let cmds = st.cmds.clone();
             crate::camera_window::open(
+                // The phone the camera is asked from: the default (finding c8), not the first paired.
                 std::sync::Arc::new(move || {
+                    let saved = settings
+                        .lock()
+                        .map(|s| s.default_device.clone())
+                        .unwrap_or_default();
                     peers
                         .lock()
                         .ok()
-                        .and_then(|g| g.first().map(|(_, n)| n.clone()))
+                        .and_then(|g| crate::pages::home::shown_phone(&g, &saved).map(|(_, n)| n))
                 }),
                 Box::new(move |a| {
                     let _ = cmds.send(match a {

@@ -4979,6 +4979,39 @@ mod link {
         .await;
     }
 
+    /// Ruling P4 (measurement, not a check): two nodes on loopback, the phone's link held for `PB_LINK_COST_SECS`
+    /// (default 120) seconds. Run alone and compare the process CPU time with `link_cost_none`.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn link_cost_held() {
+        link_cost(true).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn link_cost_none() {
+        link_cost(false).await;
+    }
+
+    async fn link_cost(held: bool) {
+        let (pc, phone, _served) = paired(84, 85).await;
+        if held {
+            phone.set_link_wanted(true);
+            until("Connected", || {
+                link_of(&pc, &phone.peer_id()) == Link::Connected
+            })
+            .await;
+        }
+        let secs = std::env::var("PB_LINK_COST_SECS")
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(120);
+        tokio::time::sleep(Duration::from_secs(secs)).await;
+        if held {
+            assert_eq!(link_of(&pc, &phone.peer_id()), Link::Connected);
+        }
+    }
+
     /// Review b8: a quick check of a peer that is off reads Can't reach (not the Ready from before).
     #[tokio::test(flavor = "multi_thread")]
     async fn a_quick_check_of_a_peer_that_is_off_reads_cant_reach() {
