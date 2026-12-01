@@ -215,6 +215,10 @@ pub fn map_line(msg: &str) -> Option<Ev> {
         return Some(ready(port));
     }
     if let Some(r) = msg.strip_prefix("SESSION ") {
+        // Refused (paused): it never opened.
+        if r.starts_with("refused") {
+            return None;
+        }
         return Some(match r.find("\" ended: ") {
             Some(i) => session_close(&r[i + "\" ended: ".len()..]),
             None => session_open(),
@@ -519,6 +523,12 @@ mod tests {
         assert!(map_line("AUDIO phone refused: Declined").is_none());
         assert!(map_line("AUDIO pc ended after 4 s: LinkLost (write failed)").is_none());
         assert!(map_line("TIMELINE write failed: disk full").is_some());
+    }
+
+    /// A session refused while paused never opened: counting it would leave the open count too high for ever.
+    #[test]
+    fn a_refused_session_is_not_counted_as_open() {
+        assert!(map_line("SESSION refused: Relay is paused").is_none());
     }
 
     #[test]

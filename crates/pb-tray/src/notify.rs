@@ -128,6 +128,8 @@ struct Shown {
     misses: u8,
     /// Insertion order: higher is newer.
     seq: u64,
+    /// When Windows removes it by itself (the toast's expiry): missing after this is not a clear.
+    expires_at: Option<std::time::Instant>,
     /// The notification's content (in memory only), so Home can present it
     /// again under the current settings. Dropped with the entry.
     note: Option<Box<Notification>>,
@@ -163,8 +165,16 @@ impl Mirror {
                 misses: 0,
                 seq,
                 note: None,
+                expires_at: None,
             },
         );
+    }
+
+    /// When the toast for `tag` expires (Windows then removes it by itself).
+    pub fn set_expiry(&mut self, tag: &str, at: std::time::Instant) {
+        if let Some(s) = self.by_tag.get_mut(tag) {
+            s.expires_at = Some(at);
+        }
     }
 
     /// An entry rebuilt from the notification centre at start.
@@ -178,6 +188,7 @@ impl Mirror {
                 misses: 0,
                 seq,
                 note: None,
+                expires_at: None,
             },
         );
     }
@@ -219,9 +230,13 @@ impl Mirror {
     pub fn vanished(&mut self, history: &HashSet<String>) -> Vec<Entry> {
         let mut gone = Vec::new();
         let mut drop = Vec::new();
+        let now = std::time::Instant::now();
         for (t, s) in &mut self.by_tag {
             if history.contains(t) {
                 s.seen = true;
+            } else if s.expires_at.is_some_and(|at| now >= at) {
+                // Windows removed it when it expired: nobody cleared it.
+                drop.push(t.clone());
             } else if s.seen {
                 gone.push(t.clone());
             } else {
@@ -643,6 +658,23 @@ mod tests {
 
     fn hist(tags: &[String]) -> HashSet<String> {
         tags.iter().cloned().collect()
+    }
+
+    /// Audit b1 (2026-12-01): Windows removes a mirrored toast when it expires (10 min, a call after 1). That is
+    /// not the person clearing it, so the phone's notification must not be dismissed.
+    #[test]
+    fn an_expired_toast_is_not_a_clear() {
+        let mut m = Mirror::default();
+        let a = tag(&peer(1), "a");
+        m.insert(a.clone(), entry(peer(1), "a", "p"));
+        m.set_expiry(
+            &a,
+            std::time::Instant::now() - std::time::Duration::from_secs(1),
+        );
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        // Gone from the notification centre after its expiry: dropped quietly, never reported.
+        assert!(m.vanished(&HashSet::new()).is_empty());
+        assert!(m.get(&a).is_none());
     }
 
     #[test]

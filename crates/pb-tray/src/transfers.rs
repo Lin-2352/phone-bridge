@@ -307,6 +307,11 @@ pub fn describe(dir: Dir, e: &Error, c: &Ctx) -> Failure {
             format!("{peer} didn't answer"),
             "Open Relay on the phone, check both are on the same Wi-Fi, then retry.",
         ),
+        // Never connected: the phone was not asked, so it cannot have "not answered".
+        (Dir::Send, Error::Unreachable) => f(
+            format!("Couldn't reach {peer}"),
+            "Open Relay on the phone, check both are on the same Wi-Fi, then retry.",
+        ),
         (Dir::Send, Error::PeerChanged) => f(
             format!("Another device answers for {peer}"),
             "If the phone was reinstalled or reset, remove it in Devices and pair again.",

@@ -279,6 +279,21 @@ fn an_unreachable_phone_says_what_to_check() {
     assert!(t.title.contains("didn't answer"), "{t:?}");
 }
 
+/// Part 5 C3: a dial that never connected was worded "didn't answer" as if the phone had been asked.
+#[test]
+fn a_phone_that_was_never_reached_is_not_said_to_have_not_answered() {
+    let t = describe(Dir::Send, &Error::Unreachable, &ctx(None));
+    assert!(
+        t.title.contains("Pixel") && !t.title.contains("didn't answer"),
+        "{t:?}"
+    );
+    assert!(t.title.contains("reach"), "{t:?}");
+    assert!(
+        t.hint.contains("Wi-Fi") && t.hint.contains("Relay"),
+        "{t:?}"
+    );
+}
+
 #[test]
 fn a_declined_send_is_not_phrased_as_a_fault() {
     let f = describe(Dir::Send, &Error::Declined, &ctx(None));

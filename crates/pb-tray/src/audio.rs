@@ -14,6 +14,7 @@ use pb_identity::PeerId;
 use pb_platform_win::{
     audio_capture::AudioCapture,
     audio_out::{AudioOut, PlayoutTarget, TARGET_WINDOW_S},
+    conceal::{ClockConceal, Slot},
     opus::OpusDec,
 };
 use pb_protocol::control::{AudioStart, AUDIO_SOURCE_PLAYBACK};
@@ -47,7 +48,28 @@ fn track<T>(f: impl FnOnce(&mut Tracker) -> T) -> T {
 
 /// Milliseconds on `CLOCK` when the last phone-audio frame arrived; 0 while no share runs.
 static LAST_FRAME_MS: AtomicU64 = AtomicU64::new(0);
+/// Shares that keep the tray out of EcoQoS while they run (both directions).
+static ECO_LIFT: st::EcoLiftState = st::EcoLiftState::new();
 static CLOCK: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
+/// Test builds only (`link down at T` in the script next to Relay.exe): ms into the first share of this run.
+#[cfg(feature = "test-hooks")]
+fn link_down_after() -> Option<u64> {
+    match pb_transport::impair::from_exe_dir() {
+        Some(Ok((i, _))) if !LINK_DOWN_FIRED.swap(true, Ordering::SeqCst) => i.link_down_at,
+        _ => None,
+    }
+}
+
+#[cfg(not(feature = "test-hooks"))]
+fn link_down_after() -> Option<u64> {
+    None
+}
+
+/// Test builds only: the `link down at T` hook fires once per run.
+#[cfg(feature = "test-hooks")]
+static LINK_DOWN_FIRED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Pending retries after a dead link, per direction; anything the user does to a direction cancels its retries.
+static RETRY: st::RetryCancel = st::RetryCancel::new();
 
 fn clock_ms() -> u64 {
     // +1 so a frame in the first millisecond is not mistaken for "none yet".
@@ -77,6 +99,7 @@ pub fn phase(d: Dir) -> Phase {
 /// Ask a direction to end: a question not yet answered is cancelled, a
 /// running session is stopped (the phone is told). Nothing happens when idle.
 pub fn stop(d: Dir) {
+    RETRY.cancel(d);
     if let Some(n) = STOPS.lock().unwrap_or_else(|p| p.into_inner())[d.index()].as_ref() {
         n.notify_one();
     }
@@ -116,14 +139,123 @@ pub fn start(
     ui: Ui,
     settings: SharedSettings,
 ) -> bool {
-    if !track(|t| t.begin(d)) {
+    RETRY.cancel(d);
+    let Some(stop) = begin(d, &ui) else {
         return false;
+    };
+    tokio::spawn(share(node, peer, name, d, log, ui, settings, stop));
+    true
+}
+
+/// The other direction, while it is on (one audio share at a time, ruling R12).
+pub fn busy_other(d: Dir) -> Option<Dir> {
+    track(|t| t.busy_other(d))
+}
+
+/// Takes the direction for a new attempt: false when it is already asking or running.
+fn begin(d: Dir, ui: &Ui) -> Option<Arc<Notify>> {
+    if !track(|t| t.begin(d)) {
+        return None;
     }
     let stop = Arc::new(Notify::new());
     STOPS.lock().unwrap_or_else(|p| p.into_inner())[d.index()] = Some(stop.clone());
     ui(UiEvent::AudioChanged);
-    tokio::spawn(run(node, peer, name, d, log, ui, settings, stop));
-    true
+    Some(stop)
+}
+
+/// A share the user started, then, if its link died, the retries: every 5 s for 2 minutes, the same phone, until
+/// one resumes, the phone says no, or the user does anything to that direction (Stop ends the wait at once).
+/// A resumed share whose link dies again starts over.
+#[allow(clippy::too_many_arguments)]
+async fn share(
+    node: Node,
+    peer: PeerId,
+    name: String,
+    d: Dir,
+    log: Log,
+    ui: Ui,
+    settings: SharedSettings,
+    stop: Arc<Notify>,
+) {
+    let word = d.log_word();
+    let ticket = RETRY.ticket(d);
+    let first = run(&node, &peer, &name, d, &log, &ui, &settings, stop, false).await;
+    let mut plan = match &first {
+        st::Attempt::Ended(e) => st::RetryPlan::after(d, e, clock_ms()),
+        _ => None,
+    };
+    // Every way out of the loop leaves the direction idle (never stuck on "Reconnecting…").
+    let _idle = RetryingGuard { d, ui: ui.clone() };
+    while let Some(p) = plan {
+        let wait = match p.next(clock_ms()) {
+            st::Retry::GiveUp => {
+                log.line(&format!("AUDIO {word} retries ran out"));
+                ui(UiEvent::Info(st::gave_up_text(d, &name)));
+                return;
+            }
+            st::Retry::Wait(ms) => ms,
+        };
+        // Stopped, paused or unpaired during the last attempt (audit c3): end now, not after another 5 s of
+        // "Reconnecting…".
+        if !RETRY.valid(d, ticket) {
+            log.line(&format!("AUDIO {word} retries cancelled"));
+            return;
+        }
+        if !track(|t| t.retrying(d)) {
+            log.line(&format!(
+                "AUDIO {word} retries end: the direction is in use"
+            ));
+            return;
+        }
+        let wake = Arc::new(Notify::new());
+        STOPS.lock().unwrap_or_else(|p| p.into_inner())[d.index()] = Some(wake.clone());
+        ui(UiEvent::AudioChanged);
+        tokio::select! {
+            () = tokio::time::sleep(std::time::Duration::from_millis(wait)) => {}
+            () = wake.notified() => {}
+        }
+        if !RETRY.valid(d, ticket) || !track(|t| t.begin_retry(d)) {
+            log.line(&format!("AUDIO {word} retries cancelled"));
+            return;
+        }
+        let stop = Arc::new(Notify::new());
+        STOPS.lock().unwrap_or_else(|p| p.into_inner())[d.index()] = Some(stop.clone());
+        ui(UiEvent::AudioChanged);
+        log.line(&format!("AUDIO {word} retrying after a dead link"));
+        let attempt = run(&node, &peer, &name, d, &log, &ui, &settings, stop, true).await;
+        if !st::keep_retrying(&attempt) {
+            plan = match &attempt {
+                st::Attempt::Ended(e) => st::RetryPlan::after(d, e, clock_ms()),
+                _ => {
+                    log.line(&format!("AUDIO {word} retries end: the phone declined"));
+                    ui(UiEvent::Info(st::gave_up_text(d, &name)));
+                    None
+                }
+            };
+        }
+    }
+}
+
+/// Leaves a direction that is still waiting to retry idle, on every way out of [`share`].
+struct RetryingGuard {
+    d: Dir,
+    ui: Ui,
+}
+
+impl Drop for RetryingGuard {
+    fn drop(&mut self) {
+        let was = track(|t| {
+            if t.phase(self.d) == Phase::Retrying {
+                t.end(self.d)
+            } else {
+                t.phase(self.d)
+            }
+        });
+        if was == Phase::Retrying {
+            STOPS.lock().unwrap_or_else(|p| p.into_inner())[self.d.index()] = None;
+            (self.ui)(UiEvent::AudioChanged);
+        }
+    }
 }
 
 fn timeline_dir(d: Dir) -> crate::timeline::Dir {
@@ -134,16 +266,27 @@ fn timeline_dir(d: Dir) -> crate::timeline::Dir {
 }
 
 #[allow(clippy::too_many_arguments)]
+/// One attempt: ask, run, end. A `retry` asks
+/// quietly: no question on the PC (the user agreed to this share), no asking pill, no toast when it fails.
 async fn run(
-    node: Node,
-    peer: PeerId,
-    name: String,
+    node: &Node,
+    peer: &PeerId,
+    name: &str,
     d: Dir,
-    log: Log,
-    ui: Ui,
-    settings: SharedSettings,
+    log: &Log,
+    ui: &Ui,
+    settings: &SharedSettings,
     stop: Arc<Notify>,
-) {
+    retry: bool,
+) -> st::Attempt {
+    let (node, peer, name, log, ui, settings) = (
+        node.clone(),
+        *peer,
+        name.to_owned(),
+        log.clone(),
+        ui.clone(),
+        settings.clone(),
+    );
     let _guard = Guard { d, ui: ui.clone() };
     let word = d.log_word();
     let skip = settings
@@ -152,7 +295,7 @@ async fn run(
         .unwrap_or(false);
 
     // 1. The PC's own question (PC audio on the phone only).
-    if st::needs_pc_confirm(d, skip) && !synth() {
+    if st::needs_pc_confirm(d, skip) && !synth() && !retry {
         let (tx, rx) = oneshot::channel();
         ui(UiEvent::AskAudioShare {
             from: name.clone(),
@@ -162,13 +305,13 @@ async fn run(
             a = tokio::time::timeout(CONFIRM_TIMEOUT, rx) => a,
             () = stop.notified() => {
                 log.line(&format!("AUDIO {word} cancelled before asking"));
-                return;
+                return st::Attempt::NotStarted;
             }
         };
         if !matches!(answer, Ok(Ok(true))) {
             log.line(&format!("AUDIO {word} not confirmed on the PC"));
             crate::applog::emit(crate::applog::audio("declined_here", word, 0, ""));
-            return;
+            return st::Attempt::NotStarted;
         }
     }
 
@@ -179,13 +322,14 @@ async fn run(
         channels: 2,
         direction: d.wire(),
         source: AUDIO_SOURCE_PLAYBACK,
+        resume: retry,
     };
     let sent = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let asked = {
         let (ui, name, sent) = (ui.clone(), name.clone(), sent.clone());
         move || {
             sent.store(true, std::sync::atomic::Ordering::Relaxed);
-            if d == Dir::PhoneToPc {
+            if d == Dir::PhoneToPc && !retry {
                 ui(UiEvent::AudioAsking(st::asking_text(d, &name)));
             }
         }
@@ -198,7 +342,7 @@ async fn run(
             ui(UiEvent::AudioAskEnded);
             log.line(&format!("AUDIO {word} request cancelled by the user"));
             crate::applog::emit(crate::applog::audio("cancelled", word, 0, ""));
-            return;
+            return st::Attempt::NotStarted;
         }
     };
     let mut sess = match opened {
@@ -207,13 +351,20 @@ async fn run(
             let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
             log.line(&format!("AUDIO {word} refused: {e} (request sent: {sent})"));
             crate::applog::emit(crate::applog::audio("refused", word, 0, &e.to_string()));
-            ui(UiEvent::Info(st::request_failed_text(d, &name, &e, sent)));
-            return;
+            if !retry {
+                ui(UiEvent::Info(st::request_failed_text(d, &name, &e, sent)));
+            }
+            return match e {
+                pb_transport::Error::AudioRefused(pb_protocol::control::AudioReason::Declined) => {
+                    st::Attempt::Declined
+                }
+                _ => st::Attempt::NotStarted,
+            };
         }
     };
     if !track(|t| t.running(d)) {
         sess.stop();
-        return;
+        return st::Attempt::NotStarted;
     }
     crate::core::touch(&peer);
     ui(UiEvent::AudioAskEnded);
@@ -225,7 +376,13 @@ async fn run(
     ui(UiEvent::AudioChanged);
     let began = Instant::now();
 
-    // 3. Move audio until something ends it.
+    // 3. Move audio until something ends it, out of EcoQoS (Relay turns it on at start). Throttled, the PC capture
+    // delivered frames unevenly and the phone ran dry 5 to 7 times in two minutes against once; playing the phone's
+    // audio, one frame's decode took up to 45-48 ms against about 2 ms (both measured 2026-11-15, the second in
+    // alternating 5-minute arms). Restored when the share ends.
+    let _eco = st::EcoLift::new(&ECO_LIFT, |on| {
+        let _ = pb_platform_win::power::set_eco_qos(on);
+    });
     let (sess, end) = match d {
         // The output stream is not `Send`: it lives on one thread for the
         // whole session, which drives the async loop from there.
@@ -244,7 +401,7 @@ async fn run(
             .await;
             match joined {
                 Ok(r) => r,
-                Err(_) => return,
+                Err(_) => return st::Attempt::NotStarted,
             }
         }
         Dir::PcToPhone => {
@@ -273,11 +430,15 @@ async fn run(
     if let Some(text) = st::ended_text(d, &name, &end) {
         ui(UiEvent::Info(text));
     }
+    st::Attempt::Ended(end)
 }
 
-fn cause_of(ev: Option<AudioEvent>) -> End {
+/// `peer_resumes`: the phone lists `audio-resume`; a dead link to an older phone is an ordinary lost link (no retries).
+fn cause_of(ev: Option<AudioEvent>, peer_resumes: bool) -> End {
     match ev {
         Some(AudioEvent::Stopped { by_peer: true }) => End::PeerStopped,
+        Some(AudioEvent::LinkDown) if peer_resumes => End::LinkDown,
+        Some(AudioEvent::LinkDown) => End::LinkLost,
         Some(AudioEvent::Violation(_)) => End::Violation,
         Some(AudioEvent::Stopped { by_peer: false } | AudioEvent::WriteFailed(_)) | None => {
             End::LinkLost
@@ -292,6 +453,7 @@ async fn play_phone_audio(
     log: &Log,
     ui: &Ui,
 ) -> End {
+    let resumes = sess.peer_resumes();
     // The session just came up: the first frame has until STALL_MS to arrive.
     LAST_FRAME_MS.store(clock_ms(), Ordering::Relaxed);
     let _clock = StallClock;
@@ -324,6 +486,10 @@ async fn play_phone_audio(
     if let Some(o) = out.as_ref() {
         log.line(&format!("AUDIO output device {}", o.device()));
     }
+    #[cfg(feature = "test-hooks")]
+    if let Some(line) = pb_transport::impair::banner() {
+        log.line(&line);
+    }
     let (dropped, underruns) = {
         let o = out.as_ref();
         (
@@ -331,18 +497,48 @@ async fn play_phone_audio(
             move || o.map_or(0, AudioOut::underruns),
         )
     };
+    // Concealment on the clock (pb_platform_win::conceal): off. It failed its A/B on 2026-11-15 (no fewer dropouts;
+    // made-up sound in place of 30-50 real frames per 3 min). A test build can turn it on with `playout clock`.
+    #[cfg(feature = "test-hooks")]
+    let asked =
+        matches!(pb_transport::impair::from_exe_dir(), Some(Ok((ref i, _))) if i.playout_clock);
+    #[cfg(not(feature = "test-hooks"))]
+    let asked = false;
+    if asked {
+        log.line("AUDIO playout clock (test option): concealment on the clock is on");
+    }
+    let clock_on = opus.is_some() && out.is_some() && asked;
+    // Test builds only (`link down at T`): end the first share of this run as a dead link after T ms, so the resume
+    // can be checked on a real phone without cutting the link.
+    let link_down_ms = link_down_after();
+    let link_down = tokio::time::sleep(std::time::Duration::from_millis(link_down_ms.unwrap_or(0)));
+    tokio::pin!(link_down);
+    let mut link_down_pending = link_down_ms.is_some();
+    if let Some(ms) = link_down_ms {
+        log.line(&format!(
+            "AUDIO test hook: this share ends as a dead link after {ms} ms"
+        ));
+    }
+    let mut conceal = ClockConceal::default();
+    let mut conceal_tick = tokio::time::interval(Duration::from_millis(5));
+    conceal_tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let (mut last_tick, mut tick_max_ms) = (Instant::now(), 0u64);
     // `recv_frame` borrows the whole session: watch its events separately.
     let mut events = std::mem::replace(&mut sess.events, mpsc::unbounded_channel().1);
     let began = Instant::now();
     let mut arrivals = st::Arrivals::default();
     let mut window = Instant::now();
     let (mut decode_us_total, mut decode_us_max) = (0u64, 0u64);
+    // Decoded chunks the player queue had no room for (dropped here, before the ring): cumulative.
+    let mut chan_dropped = 0u64;
     let mut ages_before = [0u64; pb_transport::audio::AGE_BINS];
     let mut path_before = None;
     let mut playout = PlayoutTarget::default();
     let mut steered = Instant::now();
     let end = loop {
         tokio::select! {
+            // Frames first: the clock must not make up a frame while a real one is waiting.
+            biased;
             f = sess.recv_frame() => match f {
                 // A full player queue drops the newest chunk; the device
                 // side keeps its own latency bound.
@@ -351,6 +547,14 @@ async fn play_phone_audio(
                     LAST_FRAME_MS.store(clock_ms(), Ordering::Relaxed);
                     let t0 = Instant::now();
                     let pcm = match opus.as_mut() {
+                        // A slot a made-up frame already stood in for is skipped, never decoded.
+                        Some(_)
+                            if clock_on
+                                && conceal.on_slot(out.as_ref().is_some_and(AudioOut::playing))
+                                    == Slot::Skip =>
+                        {
+                            Vec::new()
+                        }
                         Some(d) => d.decode(&f.samples),
                         None => f.samples,
                     };
@@ -358,8 +562,8 @@ async fn play_phone_audio(
                     decode_us_total += spent;
                     decode_us_max = decode_us_max.max(spent);
                     arrivals.level(&pcm);
-                    if !pcm.is_empty() {
-                        let _ = tx.try_send(pcm);
+                    if !pcm.is_empty() && tx.try_send(pcm).is_err() {
+                        chan_dropped += 1;
                     }
                     if steered.elapsed() >= Duration::from_secs(TARGET_WINDOW_S) {
                         steered = Instant::now();
@@ -371,22 +575,24 @@ async fn play_phone_audio(
                     if window.elapsed() >= Duration::from_secs(10) {
                         let n = sess.stats();
                         log.line(&format!(
-                            "AUDIO arrivals {} packets={} lost={} late={} queue_dropped={} decode_avg_us={} decode_max_us={} target_ms={} max_age_ms={} quic_lost={} paths={} rtt_ms={}",
+                            "AUDIO arrivals {} packets={} lost={} late={} queue_dropped={} decode_avg_us={} decode_max_us={} target_ms={} max_age_ms={} quic_lost={} paths={} rtt_ms={} chan_dropped={}",
                             arrivals.line(dropped(), underruns()),
                             n.packets, n.lost, n.late, n.queue_dropped,
                             decode_us_total / arrivals.frames.max(1), decode_us_max,
                             out.as_ref().map_or(0, AudioOut::target_ms),
-                            n.max_age_ms, n.quic_lost, n.paths, n.rtt_ms
+                            n.max_age_ms, n.quic_lost, n.paths, n.rtt_ms, chan_dropped
                         ));
                         if let Some(o) = out.as_ref() {
                             let w = o.take_window();
+                            let cw = conceal.take_window();
                             let ages: [u64; pb_transport::audio::AGE_BINS] =
                                 std::array::from_fn(|i| n.age_bins[i] - ages_before[i]);
                             ages_before = n.age_bins;
                             log.line(&format!(
-                                "AUDIO playout window_ms={} consumed_ms={} starved={} max_callback_gap_ms={} queue_low_ms={} queue_peak_ms={} trim_ppm={} device_buffer_ms={} thread_priority={} max_sent_gap_ms={} ages_20_40_60_80_100_150_200_300_more={ages:?}",
+                                "AUDIO playout window_ms={} consumed_ms={} dry_ms={} starved={} max_callback_gap_ms={} queue_low_ms={} queue_peak_ms={} trim_ppm={} device_buffer_ms={} thread_priority={} max_sent_gap_ms={} conceal_frames={} repaid={} cleared={} tick_max_ms={} ages_20_40_60_80_100_150_200_300_more={ages:?}",
                                 window.elapsed().as_millis(),
                                 w.consumed_ms,
+                                w.dry_ms,
                                 w.starved,
                                 w.max_callback_gap_ms,
                                 w.queue_low_ms,
@@ -395,7 +601,12 @@ async fn play_phone_audio(
                                 w.device_buffer_ms,
                                 o.thread_priority(),
                                 n.max_sent_gap_ms,
+                                cw.concealed,
+                                cw.repaid,
+                                cw.cleared,
+                                tick_max_ms,
                             ));
+                            tick_max_ms = 0;
                         }
                         let path = sess.path_addr().map(|a| a.ip());
                         if path != path_before {
@@ -408,10 +619,28 @@ async fn play_phone_audio(
                         window = Instant::now();
                     }
                 }
-                None => break cause_of(events.recv().await),
+                None => break cause_of(events.recv().await, resumes),
             },
-            ev = events.recv() => break cause_of(ev),
+            ev = events.recv() => break cause_of(ev, resumes),
             () = stop.notified() => break End::LocalStop,
+            () = &mut link_down, if link_down_pending => {
+                link_down_pending = false;
+                #[cfg(feature = "test-hooks")]
+                sess.simulate_link_down();
+            }
+            _ = conceal_tick.tick(), if clock_on => {
+                let now = Instant::now();
+                tick_max_ms = tick_max_ms.max(now.duration_since(last_tick).as_millis() as u64);
+                last_tick = now;
+                if let (Some(o), Some(d)) = (out.as_ref(), opus.as_mut()) {
+                    if conceal.on_tick(o.playing(), o.queued_ms()) {
+                        let pcm = d.decode(&[]);
+                        if !pcm.is_empty() && tx.try_send(pcm).is_err() {
+                            chan_dropped += 1;
+                        }
+                    }
+                }
+            }
             // The flyout only repaints on an event: tell it when the stall starts or ends.
             _ = stall_tick.tick() => {
                 let now = stalled();
@@ -436,6 +665,7 @@ async fn capture_pc_audio(
     stop: &Notify,
     log: &Log,
 ) -> End {
+    let resumes = sess.peer_resumes();
     if synth() {
         return send_test_tone(sess, stop, log).await;
     }
@@ -460,12 +690,37 @@ async fn capture_pc_audio(
         }
         Err(_) => return End::DeviceFailed(st::device_text(Dir::PcToPhone, "capture failed")),
     };
+    // The PC stays quiet while the phone plays (the capture is taken before the mute, so the phone still gets the
+    // sound). Held until this function ends, however it ends; a crash is covered by the note `pc_mute` leaves.
+    let quiet = crate::pc_mute::Hold::new();
+    log.line(if quiet.muted() {
+        "AUDIO this PC's speakers are muted while the phone plays"
+    } else {
+        "AUDIO this PC's speakers were not muted (already muted, or Windows refused)"
+    });
+    // Every 10 s: how steadily the capture delivered (a gap here is the PC's, before the network).
+    let (mut frames, mut max_gap_ms, mut last_frame, mut window) =
+        (0u64, 0u64, None::<Instant>, Instant::now());
     let end = loop {
         tokio::select! {
             f = frx.recv() => match f {
                 Some(f) => {
+                    let now = Instant::now();
+                    if let Some(prev) = last_frame {
+                        max_gap_ms = max_gap_ms.max(now.duration_since(prev).as_millis() as u64);
+                    }
+                    last_frame = Some(now);
+                    frames += 1;
                     if sess.send_frame(f).is_err() {
-                        break cause_of(sess.events.recv().await);
+                        break cause_of(sess.events.recv().await, resumes);
+                    }
+                    if window.elapsed() >= Duration::from_secs(10) {
+                        let n = sess.stats();
+                        log.line(&format!(
+                            "AUDIO sending frames={frames} max_capture_gap_ms={max_gap_ms} packets={} quic_lost={} paths={} rtt_ms={}",
+                            n.packets, n.quic_lost, n.paths, n.rtt_ms
+                        ));
+                        (frames, max_gap_ms, window) = (0, 0, Instant::now());
                     }
                 }
                 None => {
@@ -478,12 +733,13 @@ async fn capture_pc_audio(
             e = erx.recv() => if let Some(e) = e {
                 break End::DeviceFailed(st::device_text(Dir::PcToPhone, &e));
             },
-            ev = sess.events.recv() => break cause_of(ev),
+            ev = sess.events.recv() => break cause_of(ev, resumes),
             () = stop.notified() => break End::LocalStop,
         }
     };
     // Joining the capture thread may wait on the device: not on the runtime.
     let _ = tokio::task::spawn_blocking(move || drop(cap)).await;
+    drop(quiet);
     end
 }
 
@@ -507,7 +763,7 @@ async fn send_test_tone(
                     n += 1;
                 }
                 if sess.send_frame(f).is_err() {
-                    return cause_of(sess.events.recv().await);
+                    return cause_of(sess.events.recv().await, sess.peer_resumes());
                 }
                 if last_log.elapsed() >= Duration::from_secs(10) {
                     let st = sess.stats();
@@ -515,7 +771,7 @@ async fn send_test_tone(
                     last_log = Instant::now();
                 }
             }
-            ev = sess.events.recv() => return cause_of(ev),
+            ev = sess.events.recv() => return cause_of(ev, sess.peer_resumes()),
             () = stop.notified() => return End::LocalStop,
         }
     }
@@ -540,5 +796,18 @@ mod tests {
             "after the loop ended there is nothing to be stalled"
         );
         assert_eq!(LAST_FRAME_MS.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[cfg(test)]
+mod resume_cap_tests {
+    use super::*;
+
+    /// Adversarial pass C1: an older phone would ask its user afresh on every retry; it gets no retries.
+    #[test]
+    fn retries_only_a_phone_that_can_resume() {
+        assert_eq!(cause_of(Some(AudioEvent::LinkDown), true), End::LinkDown);
+        assert_eq!(cause_of(Some(AudioEvent::LinkDown), false), End::LinkLost);
+        assert_eq!(cause_of(None, true), End::LinkLost);
     }
 }

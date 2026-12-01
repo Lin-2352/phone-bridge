@@ -4,8 +4,48 @@
 
 use std::time::{Duration, Instant};
 
+use pb_protocol::control::{ClipboardPullResult, ControlMsg};
+
 /// Time to receive an answer, not a deadline for transferring an accepted picture.
 pub const PULL_WAIT: Duration = Duration::from_secs(6);
+/// How long the PC listens on its own request connection. The phone either closes it at once (it answers on a
+/// connection of its own) or refuses on it straight away; it never thinks for longer there.
+pub const REPLY_WAIT: Duration = Duration::from_millis(1500);
+
+/// Where a reply to the request can come from (the request's own connection; a fake in tests).
+pub trait ControlRecv {
+    fn recv_control(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<Option<ControlMsg>, pb_transport::Error>> + Send;
+}
+
+impl ControlRecv for pb_transport::Session {
+    fn recv_control(
+        &mut self,
+    ) -> impl std::future::Future<Output = Result<Option<ControlMsg>, pb_transport::Error>> + Send
+    {
+        self.recv()
+    }
+}
+
+/// A refusal the phone sent back on the PC's own request connection: the phone does that when it cannot open a
+/// connection of its own for the answer (Share clipboard is off for this PC). `None` when the phone closed the
+/// connection, it broke, or nothing came within `wait`.
+pub async fn reply_on_request<R: ControlRecv + Send>(
+    conn: &mut R,
+    wait: Duration,
+) -> Option<ClipboardPullResult> {
+    let read = async {
+        loop {
+            match conn.recv_control().await {
+                Ok(Some(ControlMsg::ClipboardPullResult(r))) => return Some(r),
+                Ok(Some(_)) => continue,
+                Ok(None) | Err(_) => return None,
+            }
+        }
+    };
+    tokio::time::timeout(wait, read).await.ok().flatten()
+}
 /// Suppress repeated presses while the hotkey is held.
 pub const PULL_REPEAT: Duration = Duration::from_millis(1200);
 
@@ -313,5 +353,99 @@ mod tests {
                 "{about_the_phone}"
             );
         }
+    }
+
+    /// Messages a request connection gives back, then silence or a close.
+    struct Replies {
+        queue: std::collections::VecDeque<Result<Option<ControlMsg>, pb_transport::Error>>,
+        then_silent: bool,
+    }
+
+    impl ControlRecv for Replies {
+        async fn recv_control(&mut self) -> Result<Option<ControlMsg>, pb_transport::Error> {
+            match self.queue.pop_front() {
+                Some(r) => r,
+                None if self.then_silent => std::future::pending().await,
+                None => Ok(None),
+            }
+        }
+    }
+
+    fn refusal(reason: &str) -> ControlMsg {
+        ControlMsg::ClipboardPullResult(ClipboardPullResult {
+            ok: false,
+            reason: reason.into(),
+        })
+    }
+
+    /// The phone refuses on the connection the PC asked on (it has no other way back when Share clipboard is
+    /// off for this PC): the PC must read it there, or it logs "no answer" and keeps asking.
+    #[tokio::test]
+    async fn a_refusal_on_the_request_connection_is_returned() {
+        let mut r = Replies {
+            queue: [Ok(Some(refusal(
+                "Share clipboard is off on the phone for this PC",
+            )))]
+            .into(),
+            then_silent: false,
+        };
+        let got = reply_on_request(&mut r, REPLY_WAIT)
+            .await
+            .expect("the refusal");
+        assert!(!got.ok);
+        assert_eq!(
+            got.reason,
+            "Share clipboard is off on the phone for this PC"
+        );
+    }
+
+    #[tokio::test]
+    async fn other_messages_on_the_request_connection_are_skipped() {
+        let mut r = Replies {
+            queue: [
+                Ok(Some(ControlMsg::Heartbeat(Default::default()))),
+                Ok(Some(refusal(
+                    "The phone is locked. Unlock it and try again",
+                ))),
+            ]
+            .into(),
+            then_silent: false,
+        };
+        let got = reply_on_request(&mut r, REPLY_WAIT)
+            .await
+            .expect("the refusal");
+        assert_eq!(got.reason, "The phone is locked. Unlock it and try again");
+    }
+
+    /// The usual case: the phone took the request and closed; its answer comes on a connection of its own.
+    #[tokio::test]
+    async fn a_closed_request_connection_gives_nothing() {
+        let mut r = Replies {
+            queue: [Ok(None)].into(),
+            then_silent: false,
+        };
+        assert!(reply_on_request(&mut r, REPLY_WAIT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_broken_request_connection_gives_nothing() {
+        let mut r = Replies {
+            queue: [Err(pb_transport::Error::Closed)].into(),
+            then_silent: false,
+        };
+        assert!(reply_on_request(&mut r, REPLY_WAIT).await.is_none());
+    }
+
+    #[tokio::test]
+    async fn silence_on_the_request_connection_gives_nothing_after_the_wait() {
+        let mut r = Replies {
+            queue: [].into(),
+            then_silent: true,
+        };
+        let t0 = Instant::now();
+        assert!(reply_on_request(&mut r, Duration::from_millis(40))
+            .await
+            .is_none());
+        assert!(t0.elapsed() >= Duration::from_millis(40), "it waited");
     }
 }

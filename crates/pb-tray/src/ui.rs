@@ -424,13 +424,18 @@ fn session_flags() -> (bool, bool, bool, bool, bool) {
 /// The paired phone as Home's builder takes it.
 fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::PhoneIn {
     let c = crate::core::contact(&id);
+    let link = crate::core::link_of(&id);
     crate::pages::home::PhoneIn {
         name,
         fingerprint: id.fingerprint()[..9].to_owned(),
         changed: crate::core::is_changed(&id),
         open: c.open > 0,
-        last_seen: c.last_seen,
+        // The later of the two: a link that opened or closed is contact too.
+        last_seen: c
+            .last_seen
+            .max(link.and_then(|l| l.last_contact_ms).map(|ms| ms / 1000)),
         path: c.path,
+        link: link.map(|l| l.link),
     }
 }
 
@@ -438,7 +443,16 @@ fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::Ph
 /// the tiles and the header never disagree; built like Home's hero card.
 fn flyout_phone(st: &State) -> (Option<String>, Option<crate::pages::home::PhoneCard>) {
     use crate::pages::home;
-    let first = st.peers.lock().ok().and_then(|g| g.first().cloned());
+    let saved = st
+        .settings
+        .lock()
+        .map(|s| s.default_device.clone())
+        .unwrap_or_default();
+    let first = st
+        .peers
+        .lock()
+        .ok()
+        .and_then(|g| home::shown_phone(&g, &saved));
     let (screen, screen_live, camera, camera_live, control) = session_flags();
     let audio = [
         crate::audio::phase(crate::audio_state::Dir::PhoneToPc),
@@ -886,8 +900,13 @@ fn timeline_model(
 /// released on its own.
 fn page_model(st: &State) -> crate::pages::Model {
     use crate::pages::home;
-    let phone = st.peers.lock().ok().and_then(|g| g.first().cloned());
     let settings = st.settings.lock().map(|s| s.clone()).unwrap_or_default();
+    // The default phone: shares go there, so its sessions are the ones counted (review I4).
+    let phone = st
+        .peers
+        .lock()
+        .ok()
+        .and_then(|g| home::shown_phone(&g, &settings.default_device));
     let (screen, screen_live, camera, camera_live, control) = session_flags();
     let (notes, locked) = {
         let ns = notify_ui();
@@ -1596,6 +1615,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             let _ = st.settings.lock().map(|mut s| s.screen_dim = d);
             save_settings(st);
         }
+        UiEvent::ScreenTouch(t) => {
+            let _ = st.settings.lock().map(|mut s| s.screen_touch = t);
+            save_settings(st);
+        }
         UiEvent::ScreenFiles(files) => {
             drop_files(TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed), files);
         }
@@ -1698,6 +1721,21 @@ fn trim_working_set() {
     use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetSize};
     // SAFETY: (-1, -1) on our own process only trims; it sets no limits.
     let _ = unsafe { SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX) };
+}
+
+/// Runs the 250 ms "came back to the PC" timer only while it can do something (clipboard sharing on, not paused); a
+/// sleeping idle PC otherwise woke about 345,600 times a day for nothing. Called at start and whenever either changes.
+fn sync_away_timer(hwnd: HWND, st: &State) {
+    let (sharing, paused) = st
+        .settings
+        .lock()
+        .map(|s| (s.universal_clipboard, s.paused))
+        .unwrap_or((false, false));
+    if crate::clip_auto::away_timer_wanted(sharing, paused) {
+        arm_timer(hwnd, TIMER_AWAY, 250);
+    } else {
+        kill_timer(hwnd, TIMER_AWAY);
+    }
 }
 
 fn kill_timer(hwnd: HWND, id: usize) {
@@ -1957,6 +1995,12 @@ fn show_phone_notification(
                     package: n.package.clone(),
                     otp: n.otp.clone(),
                 },
+            );
+            // Windows removes the toast by itself at its expiry: that is not the person clearing it (audit b1).
+            ns.mirror.set_expiry(
+                &tag,
+                std::time::Instant::now()
+                    + std::time::Duration::from_secs(crate::toast_xml::expiry_secs(&spec)),
             );
             // Home presents it again under the settings of the moment; it
             // needs the text only, not the picture bytes.
@@ -2293,13 +2337,15 @@ fn set_paused(hwnd: HWND, st: &State, on: bool) {
         .map(|mut s| std::mem::replace(&mut s.paused, on))
         .unwrap_or(false);
     save_settings(st);
+    sync_away_timer(hwnd, st);
     let Some(t) = crate::pause::transition(was, on) else {
         return;
     };
     crate::applog::emit(crate::applog::pause(on));
     if t == crate::pause::Transition::Paused {
         st.log.line("PAUSE Relay paused: sessions closed");
-        // The setting is already on, so nothing new slips in while closing.
+        // The setting is already on, so nothing new slips in while closing. The transport is told first.
+        let _ = st.cmds.send(crate::core::Cmd::Away(Some(b"paused")));
         crate::core::pause_now();
         if crate::control::is_active() {
             end_control(hwnd, "Relay is paused");
@@ -2314,6 +2360,7 @@ fn set_paused(hwnd: HWND, st: &State, on: bool) {
         crate::qr_window::close();
     } else {
         st.log.line("PAUSE Relay resumed");
+        let _ = st.cmds.send(crate::core::Cmd::Away(None));
     }
     set_tip(hwnd, &current_tip(st));
     // The main window and an open flyout show it now.
@@ -2972,6 +3019,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 crate::core::set_all_perms(&st.settings, &paired_ids(st), |p| p.clipboard = true);
             }
             save_settings(st);
+            sync_away_timer(hwnd, st);
             st.log.line(&format!("SETTING universal_clipboard={on}"));
             balloon(
                 hwnd,
@@ -3116,10 +3164,15 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 .iter()
                 .any(|d| crate::audio::phase(*d) == crate::audio_state::Phase::Running);
             crate::audio::stop_all();
+            // The PC's speakers come back now, not when the share's task ends (the process is about to).
+            crate::pc_mute::restore_now();
+            // The phones read this PC as away now (the process ends before the core's own shutdown runs).
+            let _ = st.cmds.send(crate::core::Cmd::Away(Some(b"quit")));
             crate::screen_window::close();
-            if ended || audio {
-                std::thread::sleep(std::time::Duration::from_millis(400));
-            }
+            // Long enough for the core to close the connections as "going away" (and for ended transfers and
+            // audio to tell their peers).
+            let _ = (ended, audio);
+            std::thread::sleep(std::time::Duration::from_millis(400));
             crate::camera_window::close();
             // Nothing of the camera stays behind: Stop, Remove, Shutdown.
             crate::camera::stop();
@@ -3319,24 +3372,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_AWAY => {
-            // Input counts only as "back" when the session is unlocked; a locked PC has nobody at it.
+            // Input counts only as "back" when the session is unlocked; input at the lock screen keeps the PC away,
+            // so the first input after the unlock asks.
             let locked = notify_ui().locked;
-            match idle_time() {
-                None => {}
-                Some(idle) => {
-                    if let Some(pc_changed_ago_ms) = crate::clip_auto::poll(idle) {
-                        if locked {
-                            st.log.line("PULL auto: back, but the PC is locked");
-                        } else {
-                            st.log.line(&format!(
-                                "PULL auto: back after being away (changed {pc_changed_ago_ms} ms ago)"
-                            ));
-                            let _ = st.cmds.send(Cmd::PullClipboard {
-                                auto: true,
-                                pc_changed_ago_ms,
-                            });
-                        }
-                    }
+            if let Some(idle) = idle_time() {
+                if let Some(pc_changed_ago_ms) = crate::clip_auto::poll(idle, locked) {
+                    st.log.line(&format!(
+                        "PULL auto: back after being away (changed {pc_changed_ago_ms} ms ago)"
+                    ));
+                    let _ = st.cmds.send(Cmd::PullClipboard {
+                        auto: true,
+                        pc_changed_ago_ms,
+                    });
                 }
             }
             LRESULT(0)
@@ -3464,6 +3511,28 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // SAFETY: default handling.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        // Going to sleep: the phones read this PC as away now (not as a link that times out later). Back from
+        // sleep: a discovery probe brings their links back. A paused Relay stays away either way.
+        windows::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST => {
+            const PBT_APMSUSPEND: usize = 0x4;
+            const PBT_APMRESUMESUSPEND: usize = 0x7;
+            const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
+            if let Some(st) = STATE.get() {
+                let paused = st.settings.lock().map(|s| s.paused).unwrap_or(false);
+                match wparam.0 {
+                    PBT_APMSUSPEND if !paused => {
+                        st.log
+                            .line("POWER suspending: phones are told this PC is away");
+                        let _ = st.cmds.send(crate::core::Cmd::Away(Some(b"asleep")));
+                    }
+                    PBT_APMRESUMESUSPEND | PBT_APMRESUMEAUTOMATIC if !paused => {
+                        let _ = st.cmds.send(crate::core::Cmd::Away(None));
+                    }
+                    _ => {}
+                }
+            }
+            LRESULT(1)
+        }
         // Windows sign-out or shutdown: Stop, Remove, Shutdown now (Session
         // lifetime would also remove the device, but nothing is left to chance).
         WM_ENDSESSION => {
@@ -3471,6 +3540,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // The history first: stopping the camera can take a while
                 // and Windows may end the process at any moment now.
                 crate::timeline::with(|t| t.flush());
+                // The PC's speakers come back before Windows ends the process (no clean-up runs after this).
+                crate::audio::stop_all();
+                crate::pc_mute::restore_now();
+                if let Some(st) = STATE.get() {
+                    let _ = st.cmds.send(crate::core::Cmd::Away(Some(b"signing out")));
+                }
                 crate::camera::stop();
             }
             LRESULT(0)
@@ -3626,7 +3701,9 @@ pub fn create(
         );
         // Universal Clipboard: get WM_CLIPBOARDUPDATE for every clipboard change.
         let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
-        arm_timer(hwnd, TIMER_AWAY, 250);
+        if let Some(st) = STATE.get() {
+            sync_away_timer(hwnd, st);
+        }
         // Ctrl+Alt+P: drive the phone with this PC's mouse and keyboard.
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
             Some(hwnd),

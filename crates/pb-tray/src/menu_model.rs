@@ -104,7 +104,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     ] {
         match i.audio[d.index()] {
             Phase::Asking => items.push(Item::new(glyph::PHONE, asking, id)),
-            Phase::Running => items.push(Item::new(glyph::PHONE, running, id)),
+            Phase::Running | Phase::Retrying => items.push(Item::new(glyph::PHONE, running, id)),
             Phase::Idle => {}
         }
     }
@@ -256,6 +256,15 @@ mod tests {
                 assert!(!l.contains(banned), "{l} must stay in Settings");
             }
         }
+    }
+
+    #[test]
+    fn a_share_waiting_to_reconnect_can_be_stopped_from_the_menu() {
+        let s = Settings::default();
+        let mut i = inputs(&s);
+        i.audio = [Phase::Retrying, Phase::Idle];
+        let items = build(&i, &IDS);
+        assert!(labels(&items).contains(&"Stop phone audio on this PC"));
     }
 
     #[test]

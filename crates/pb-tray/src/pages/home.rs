@@ -34,6 +34,8 @@ pub struct PhoneCard {
     pub path: Path,
     /// Answered as a different device: reinstalled or reset.
     pub changed: bool,
+    /// What the transport knows about it (see pb-transport `presence`); `None` before it said anything.
+    pub link: Option<pb_transport::presence::Link>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +101,8 @@ pub struct PhoneIn {
     pub last_seen: Option<u64>,
     /// How it was last reached this run.
     pub path: Path,
+    /// What the transport knows about it now.
+    pub link: Option<pb_transport::presence::Link>,
 }
 
 /// Everything `build` reads, gathered by the UI thread.
@@ -126,6 +130,34 @@ pub struct Inputs<'a> {
     pub now: u64,
 }
 
+/// The phone Home and the flyout describe: the default (where shares go) while paired, else the first.
+pub fn shown_phone(
+    peers: &[(pb_identity::PeerId, String)],
+    saved_default: &str,
+) -> Option<(pb_identity::PeerId, String)> {
+    let ids: Vec<String> = peers.iter().map(|(id, _)| id.to_string()).collect();
+    crate::devices::default_position(&ids, saved_default).and_then(|i| peers.get(i).cloned())
+}
+
+#[cfg(test)]
+mod shown_phone_tests {
+    use super::*;
+
+    fn peer(n: u8) -> pb_identity::PeerId {
+        pb_identity::Identity::from_seed([n; 32]).peer_id()
+    }
+
+    /// Review I4: Home and the flyout describe the phone shares go to (the default), not just the first paired.
+    #[test]
+    fn the_card_shows_the_default_phone() {
+        let peers = vec![(peer(1), "A".to_string()), (peer(2), "B".to_string())];
+        assert_eq!(shown_phone(&peers, &peer(2).to_string()).unwrap().1, "B");
+        assert_eq!(shown_phone(&peers, "").unwrap().1, "A");
+        assert_eq!(shown_phone(&peers, "gone").unwrap().1, "A");
+        assert!(shown_phone(&[], "").is_none());
+    }
+}
+
 /// Whether the sessions alone prove contact: a live screen, camera or
 /// control session, or a running audio session, is an open connection too;
 /// one that waits to reconnect is not.
@@ -141,10 +173,17 @@ pub fn sessions_live(
     (screen && screen_live) || (camera && camera_live) || control || audio_on
 }
 
+/// Whether an audio direction is a session Home lists: running, or waiting between retries (Asking is not yet one).
+fn audio_listed(p: crate::audio_state::Phase) -> bool {
+    use crate::audio_state::Phase;
+    matches!(p, Phase::Running | Phase::Retrying)
+}
+
 /// The phone as the hero card (and the flyout header) shows it; `live`
 /// from [`sessions_live`].
 pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
-    let connected = !p.changed && (p.open || live);
+    let link_up = p.link == Some(pb_transport::presence::Link::Connected);
+    let connected = !p.changed && (p.open || live || link_up);
     PhoneCard {
         connected,
         // Shown only while not connected (it moves on every contact).
@@ -153,6 +192,7 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
         changed: p.changed,
         name: p.name,
         fingerprint: p.fingerprint,
+        link: p.link,
     }
 }
 
@@ -170,14 +210,15 @@ pub fn build(i: Inputs) -> HomeModel {
         (i.screen, i.screen_live, SessionKind::Screen),
         (i.camera, i.camera_live, SessionKind::Camera),
         (i.control, true, SessionKind::Control),
+        // A share between retries after a dead link is listed, not live ("Reconnecting…"), with its Stop.
         (
+            audio_listed(i.audio[0]),
             i.audio[0] == crate::audio_state::Phase::Running,
-            true,
             SessionKind::PhoneAudio,
         ),
         (
+            audio_listed(i.audio[1]),
             i.audio[1] == crate::audio_state::Phase::Running,
-            true,
             SessionKind::PcAudio,
         ),
     ]
@@ -272,14 +313,24 @@ pub fn status_text(c: &PhoneCard, now: u64, paused: bool) -> String {
 /// "Connected · USB", "Last seen 5 min ago" and the like. The path is
 /// only named while connected: an old one may no longer be true.
 pub fn status_line(c: &PhoneCard, now: u64) -> String {
+    use pb_transport::presence::Link;
     if !c.connected {
-        return if c.changed {
-            "Not connected".to_owned()
-        } else {
-            match c.last_seen {
+        if c.changed {
+            return "Not connected".to_owned();
+        }
+        let seen = c.last_seen.map(|at| format!("last seen {}", ago(at, now)));
+        let with_seen = |what: &str| match &seen {
+            Some(s) => format!("{what} \u{b7} {s}"),
+            None => what.to_owned(),
+        };
+        return match c.link {
+            Some(Link::Connecting) => "Connecting\u{2026}".to_owned(),
+            Some(Link::Away) => with_seen("Away"),
+            Some(Link::CantReach) => with_seen("Can't reach it"),
+            _ => match c.last_seen {
                 Some(at) => format!("Last seen {}", ago(at, now)),
                 None => "Not seen since Relay started".to_owned(),
-            }
+            },
         };
     }
     match c.path {
@@ -961,6 +1012,7 @@ mod tests {
             open,
             last_seen: Some(NOW - 300),
             path: Path::Wifi,
+            link: None,
         }
     }
 
@@ -1046,9 +1098,48 @@ mod tests {
             changed: false,
             name: "P".into(),
             fingerprint: String::new(),
+            link: None,
         };
         assert_eq!(status_text(&card, 0, true), "Relay is paused");
         assert_eq!(status_text(&card, 0, false), "Connected \u{b7} USB");
+    }
+
+    /// Part 6: the PC says what the transport knows about the phone, not only "last seen".
+    #[test]
+    fn the_status_line_says_connecting_away_and_cant_reach() {
+        use pb_transport::presence::Link;
+        let card = |link| {
+            phone_card(
+                PhoneIn {
+                    link: Some(link),
+                    ..phone(false, false)
+                },
+                false,
+            )
+        };
+        assert_eq!(
+            status_line(&card(Link::Connecting), NOW),
+            "Connecting\u{2026}"
+        );
+        assert_eq!(
+            status_line(&card(Link::Away), NOW),
+            "Away \u{b7} last seen 5 min ago"
+        );
+        assert_eq!(
+            status_line(&card(Link::CantReach), NOW),
+            "Can't reach it \u{b7} last seen 5 min ago"
+        );
+        assert_eq!(status_line(&card(Link::Ready), NOW), "Last seen 5 min ago");
+        // An open link reads Connected, with the path.
+        let up = phone_card(
+            PhoneIn {
+                link: Some(Link::Connected),
+                ..phone(false, false)
+            },
+            false,
+        );
+        assert!(up.connected);
+        assert_eq!(status_line(&up, NOW), "Connected \u{b7} Wi-Fi");
     }
 
     #[test]
@@ -1332,6 +1423,26 @@ mod tests {
         let p = build(i).phone.unwrap();
         assert!(p.connected);
         assert_eq!(p.last_seen, None);
+    }
+
+    /// Part 5 C1: a share between retries is listed with its Stop (it is the only way to end it from Home), shown as
+    /// not live, and does not make the phone read "Connected".
+    #[test]
+    fn a_share_waiting_to_reconnect_is_listed_with_stop_and_is_not_live() {
+        use crate::audio_state::Phase;
+        let s = Settings::default();
+        let mut i = inputs(&s, &[]);
+        i.phone = Some(phone(false, false));
+        i.audio = [Phase::Retrying, Phase::Idle];
+        let m = build(i);
+        assert!(!m.phone.unwrap().connected);
+        let row = m
+            .sessions
+            .iter()
+            .find(|r| r.kind == SessionKind::PhoneAudio)
+            .expect("the waiting share is listed");
+        assert!(!row.live);
+        assert_eq!(row.stop, Action::Stop(SessionKind::PhoneAudio));
     }
 
     #[test]

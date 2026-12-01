@@ -1360,6 +1360,7 @@ mod tests {
             last_seen: None,
             path: Path::Usb,
             changed: false,
+            link: None,
         };
         let phones = [
             None,

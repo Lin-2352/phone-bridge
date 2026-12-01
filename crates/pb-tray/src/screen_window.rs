@@ -82,11 +82,15 @@ pub struct WindowOpts {
     pub name: String,
     pub pinned: bool,
     pub dim: bool,
+    /// Touch was on when the window opened (kept across windows and reconnects).
+    pub touch: bool,
     /// The PC's codecs, best first (for fallback).
     pub codecs: Vec<Codec>,
     pub on_pin: Box<dyn Fn(bool) + Send + Sync>,
     /// Dim was switched in the toolbar: remembered for the next window.
     pub on_dim: Box<dyn Fn(bool) + Send + Sync>,
+    /// Touch was switched in the toolbar: remembered for the next window.
+    pub on_touch: Box<dyn Fn(bool) + Send + Sync>,
     pub on_files: Box<dyn Fn(Vec<PathBuf>) + Send + Sync>,
     /// The session ended; the text says why (for the status pill).
     pub on_ended: Box<dyn Fn(String) + Send + Sync>,
@@ -125,6 +129,8 @@ struct Shared {
     dim: bool,
     /// Touch on: the mouse and keys on the video drive the phone. Off: view only.
     touch: bool,
+    /// What the phone last said about acting on touch (`SCREEN_CONTROL_*`; 0 until it says).
+    control: u32,
     status: String,
     dragging: bool,
     last_touch: (u16, u16),
@@ -185,6 +191,37 @@ fn set_status(text: &str) {
     }
 }
 
+/// True when `window` is the one the shared state belongs to.
+fn owns(current: Option<isize>, window: isize) -> bool {
+    current == Some(window)
+}
+
+/// The phone's last touch report for the window being opened: it reports once, right after it accepts, which can
+/// be before the new window exists (review I2).
+static LAST_CONTROL: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A new window starts from nothing known.
+fn reset_control() {
+    LAST_CONTROL.store(0, Ordering::SeqCst);
+}
+
+/// What a new window starts with.
+fn seed_control() -> u32 {
+    LAST_CONTROL.load(Ordering::SeqCst)
+}
+
+/// The phone said whether it can act on touch: remember it and redraw the buttons and the status line.
+fn set_control(control: u32) {
+    LAST_CONTROL.store(control, Ordering::SeqCst);
+    if let Some(h) = with(|s| {
+        s.control = control;
+        s.hwnd
+    }) {
+        // SAFETY: posting to our own window.
+        let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_REDRAW, WPARAM(0), LPARAM(0)) };
+    }
+}
+
 /// Open the window for a running session (replaces an open one).
 pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
     close();
@@ -196,6 +233,7 @@ pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
     if let Ok(mut n) = LAST_NOTICE.lock() {
         n.clear();
     }
+    reset_control();
     let (state_done, state_done_rx) = tokio::sync::oneshot::channel::<()>();
     rt.spawn(async move {
         while let Some(r) = records.recv().await {
@@ -209,6 +247,11 @@ pub fn open(view: ScreenView, opts: WindowOpts, rt: &tokio::runtime::Handle) {
     });
     rt.spawn(async move {
         while let Some(st) = state.recv().await {
+            if st.control != pb_protocol::control::SCREEN_CONTROL_UNKNOWN {
+                // A report about touch, not a notice: keep the notice as it is.
+                set_control(st.control);
+                continue;
+            }
             if let Ok(mut n) = LAST_NOTICE.lock() {
                 n.clone_from(&st.notice);
             }
@@ -228,6 +271,7 @@ fn ui_thread(
 ) {
     let video = (remote.accept.width, remote.accept.height);
     let codec = Codec::from_u32(remote.accept.codec).unwrap_or(Codec::H264);
+    let my_hwnd: isize;
     // SAFETY: window creation and the message loop on this thread.
     unsafe {
         let Ok(module) = GetModuleHandleW(None) else {
@@ -326,7 +370,9 @@ fn ui_thread(
         let mut cr = RECT::default();
         let _ = GetWindowRect(hwnd, &mut wr);
         let _ = GetClientRect(hwnd, &mut cr);
-        *SHARED.lock().unwrap_or_else(|p| p.into_inner()) = Some(Shared {
+        // Locked before the touch report is read: one landing meanwhile waits and then reaches this window.
+        let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
+        *slot = Some(Shared {
             remote: remote.clone(),
             msgs: tx,
             opts: opts.clone(),
@@ -335,7 +381,8 @@ fn ui_thread(
             bars: [top_bar.0 as isize, bottom_bar.0 as isize],
             video,
             pinned: opts.pinned,
-            touch: true,
+            touch: opts.touch,
+            control: seed_control(),
             dim: opts.dim,
             status: String::new(),
             dragging: false,
@@ -348,6 +395,7 @@ fn ui_thread(
                 (wr.bottom - wr.top) - cr.bottom,
             ),
         });
+        drop(slot);
         fluent::frame(hwnd, false);
         for h in [hwnd, top_bar, bottom_bar] {
             fluent::register_window(h);
@@ -364,6 +412,7 @@ fn ui_thread(
                 SWP_NOMOVE | SWP_NOSIZE,
             );
         }
+        my_hwnd = hwnd.0 as isize;
         let _ = ShowWindow(hwnd, SW_SHOW);
         layout(hwnd);
         let (top, vid) = (hwnd.0 as isize, video_hwnd.0 as isize);
@@ -376,8 +425,14 @@ fn ui_thread(
             DispatchMessageW(&msg);
         }
     }
-    *SHARED.lock().unwrap_or_else(|p| p.into_inner()) = None;
-    FOCUSED.store(false, Ordering::Relaxed);
+    {
+        // A newer window may already own the slot (a reconnect replaced this one): leave its state alone.
+        let mut slot = SHARED.lock().unwrap_or_else(|p| p.into_inner());
+        if owns(slot.as_ref().map(|s| s.hwnd), my_hwnd) {
+            *slot = None;
+            FOCUSED.store(false, Ordering::Relaxed);
+        }
+    }
 }
 
 fn decode_thread(
@@ -708,32 +763,69 @@ pub fn bar_labels(button_width: f32, pinned: bool, dimmed: bool) -> Vec<BarItem>
 const TOUCH_GLYPH: char = '\u{E7C9}';
 
 /// The Touch toggle: "Touch" while the mouse and keys drive the phone, "View only" when they do not.
-pub fn touch_item(button_width: f32, on: bool) -> BarItem {
+pub fn touch_item(button_width: f32, label: &'static str) -> BarItem {
     let narrow = button_width < 60.0;
     BarItem {
         glyph: TOUCH_GLYPH,
-        label: if narrow {
-            ""
-        } else if on {
-            "Touch"
-        } else {
-            "View only"
-        },
+        label: if narrow { "" } else { label },
         essential: true,
     }
 }
 
-/// With Touch off the video ignores the mouse, the wheel and typing (Ctrl shortcuts such as Ctrl+W still work).
-fn blocks_input(view_only: bool, msg: u32, ctrl_down: bool) -> bool {
+/// With Touch off the video ignores the mouse, the wheel and all typing. Only Ctrl+W (close the
+/// window) still passes; every other key, Ctrl shortcuts included, would act on the phone.
+fn blocks_input(view_only: bool, msg: u32, ctrl_down: bool, vk: usize) -> bool {
     if !view_only {
         return false;
     }
     match msg {
         WM_LBUTTONDOWN | WM_MOUSEMOVE | WM_LBUTTONUP | WM_RBUTTONUP | WM_MBUTTONUP
         | WM_MOUSEWHEEL | WM_CHAR => true,
-        WM_KEYDOWN | WM_KEYUP => !ctrl_down,
+        WM_KEYDOWN | WM_KEYUP => !(ctrl_down && vk == 'W' as usize),
         _ => false,
     }
+}
+
+/// Why the phone cannot act on touch right now (the status line says it), or `None`.
+fn control_reason(control: u32) -> Option<&'static str> {
+    use pb_protocol::control::*;
+    match control {
+        SCREEN_CONTROL_SERVICE_OFF => Some("Touch is off: turn on Relay control on the phone"),
+        SCREEN_CONTROL_NOT_ALLOWED => Some("Touch is not allowed for this PC"),
+        SCREEN_CONTROL_PAUSED => Some("Touch is paused while the phone is locked"),
+        _ => None,
+    }
+}
+
+/// The phone said its input reaches nothing for good (control off, or not allowed for this PC). A pause is not
+/// one: it is only said (ruling R10).
+fn control_blocks(control: u32) -> bool {
+    use pb_protocol::control::*;
+    matches!(
+        control,
+        SCREEN_CONTROL_SERVICE_OFF | SCREEN_CONTROL_NOT_ALLOWED
+    )
+}
+
+/// The Touch button's words: never "Touch" when the phone would ignore it.
+fn touch_label(control: u32, touch: bool) -> &'static str {
+    if control_blocks(control) {
+        "No touch"
+    } else if touch {
+        "Touch"
+    } else {
+        "View only"
+    }
+}
+
+/// True when the window must not send input: switched to View only, or the phone said it cannot act.
+fn is_view_only(touch: bool, control: u32) -> bool {
+    !touch || control_blocks(control)
+}
+
+/// Back, Home and Recents are touches too: with Touch off they do nothing.
+fn nav_allowed(view_only: bool) -> bool {
+    !view_only
 }
 
 /// What the bars show.
@@ -744,6 +836,8 @@ struct BarView {
     pinned: bool,
     dim: bool,
     touch: bool,
+    /// What the phone last said about acting on touch (`SCREEN_CONTROL_*`).
+    control: u32,
 }
 
 /// Both bars as laid out in the main window's client area `c`; each bar
@@ -761,11 +855,16 @@ fn draw_bars(cv: &mut Canvas, c: RECT, v: &BarView) {
     fluent::text(cv, Font::Body, &line, tr, p.text, Align::Left);
     for (r, t) in targets(c, s) {
         let width = (r.right - r.left) as f32 / s;
-        let items = bar_labels(width, v.pinned, v.dim);
+        let dim_on = v.dim && !control_blocks(v.control);
+        let items = bar_labels(width, v.pinned, dim_on);
         let (item, on) = match t {
-            Target::Touch => (Some(touch_item(width, v.touch)), v.touch),
+            Target::Touch => (
+                Some(touch_item(width, touch_label(v.control, v.touch))),
+                v.touch && !control_blocks(v.control),
+            ),
             Target::Pin => (Some(items[0]), v.pinned),
-            Target::Dim => (Some(items[1]), v.dim),
+            // Dim works through the phone's control service: with no touch it does nothing, so it does not read on.
+            Target::Dim => (Some(items[1]), dim_on),
             Target::Back => (None, false),
             Target::Home => (None, false),
             Target::Recents => (None, false),
@@ -796,10 +895,15 @@ fn paint_bar(bar: HWND) {
     let Some((top, view)) = with(|sh| {
         let view = BarView {
             name: sh.opts.name.clone(),
-            status: sh.status.clone(),
+            status: if sh.status.is_empty() {
+                control_reason(sh.control).unwrap_or_default().to_owned()
+            } else {
+                sh.status.clone()
+            },
             pinned: sh.pinned,
             dim: sh.dim,
             touch: sh.touch,
+            control: sh.control,
         };
         (HWND(sh.hwnd as *mut _), view)
     }) else {
@@ -1029,19 +1133,26 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     .into_iter()
                     .find(|(r, _)| fluent::inside(r, x, y))
                 {
+                    let view_only = with(|sh| is_view_only(sh.touch, sh.control)).unwrap_or(false);
                     match t {
+                        Target::Back | Target::Home | Target::Recents
+                            if !nav_allowed(view_only) => {}
                         Target::Back => click_button(1),
                         Target::Home => click_button(2),
                         Target::Recents => click_button(4),
+                        Target::Touch if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {
+                            // The phone cannot act on touch: nothing to switch, the status line says why.
+                        }
                         Target::Touch => {
-                            let on = with(|sh| {
+                            let now = with(|sh| {
                                 sh.touch = !sh.touch;
-                                sh.touch
-                            })
-                            .unwrap_or(true);
-                            if !on {
-                                // Lift any finger or key still held when the mouse stops driving the phone.
-                                release_input();
+                                (sh.touch, sh.opts.clone())
+                            });
+                            // Lift any finger or key still held when the mouse stops driving
+                            // the phone, and start clean when it takes over again.
+                            release_input();
+                            if let Some((t, opts)) = now {
+                                (opts.on_touch)(t);
                             }
                         }
                         Target::Pin => {
@@ -1121,15 +1232,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_CLOSE => {
-                release_input();
-                if STREAMING.swap(false, Ordering::Relaxed) {
-                    if let Some(opts) = with(|s| s.opts.clone()) {
-                        (opts.on_closed)();
+                // Only the window that owns the shared state acts on it: a window a reconnect replaced must not
+                // stop the new window's session or end its streaming flag.
+                if owns(with(|s| s.hwnd), hwnd.0 as isize) {
+                    release_input();
+                    if STREAMING.swap(false, Ordering::Relaxed) {
+                        if let Some(opts) = with(|s| s.opts.clone()) {
+                            (opts.on_closed)();
+                        }
                     }
-                }
-                if let Some((r, msgs)) = with(|s| (s.remote.clone(), s.msgs.clone())) {
-                    r.close();
-                    let _ = msgs.send(Msg::Stop);
+                    if let Some((r, msgs)) = with(|s| (s.remote.clone(), s.msgs.clone())) {
+                        r.close();
+                        let _ = msgs.send(Msg::Stop);
+                    }
                 }
                 let _ = DestroyWindow(hwnd);
                 LRESULT(0)
@@ -1172,8 +1287,13 @@ extern "system" fn video_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPAR
     };
     // SAFETY: standard child window procedure.
     unsafe {
-        let view_only = !with(|s| s.touch).unwrap_or(true);
-        if blocks_input(view_only, msg, GetKeyState(i32::from(VK_CONTROL.0)) < 0) {
+        let view_only = with(|s| is_view_only(s.touch, s.control)).unwrap_or(false);
+        if blocks_input(
+            view_only,
+            msg,
+            GetKeyState(i32::from(VK_CONTROL.0)) < 0,
+            wparam.0,
+        ) {
             return LRESULT(0);
         }
         match msg {
@@ -1359,10 +1479,10 @@ mod bar_tests {
 
     #[test]
     fn touch_says_what_it_does_and_keeps_its_icon_when_narrow() {
-        assert_eq!(touch_item(72.0, true).label, "Touch");
-        assert_eq!(touch_item(72.0, false).label, "View only");
-        assert_eq!(touch_item(40.0, false).label, "");
-        assert!(touch_item(40.0, true).essential);
+        assert_eq!(touch_item(72.0, "Touch").label, "Touch");
+        assert_eq!(touch_item(72.0, "View only").label, "View only");
+        assert_eq!(touch_item(40.0, "View only").label, "");
+        assert!(touch_item(40.0, "Touch").essential);
     }
 
     #[test]
@@ -1375,22 +1495,113 @@ mod bar_tests {
             WM_CHAR,
         ] {
             assert!(
-                blocks_input(true, m, false),
+                blocks_input(true, m, false, 0),
                 "message {m} must be blocked when view only"
             );
             assert!(
-                !blocks_input(false, m, false),
+                !blocks_input(false, m, false, 0),
                 "message {m} passes when touch is on"
             );
         }
-        assert!(blocks_input(true, WM_KEYDOWN, false));
+        assert!(blocks_input(true, WM_KEYDOWN, false, 'A' as usize));
         assert!(
-            !blocks_input(true, WM_KEYDOWN, true),
+            !blocks_input(true, WM_KEYDOWN, true, 'W' as usize),
             "Ctrl+W must still close the window"
         );
         assert!(
-            !blocks_input(true, WM_KILLFOCUS, false),
+            !blocks_input(true, WM_KILLFOCUS, false, 0),
             "focus loss must still release held input"
         );
+    }
+
+    #[test]
+    fn view_only_blocks_ctrl_shortcuts() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_BACK, VK_RETURN};
+        // Ctrl+V, X, A, Backspace, Enter and Esc must not reach the phone while view only.
+        for vk in ['V', 'X', 'A', 'C'] {
+            assert!(
+                blocks_input(true, WM_KEYDOWN, true, vk as usize),
+                "Ctrl+{vk}"
+            );
+            assert!(
+                blocks_input(true, WM_KEYUP, true, vk as usize),
+                "Ctrl+{vk} up"
+            );
+        }
+        for vk in [VK_BACK.0, VK_RETURN.0, VK_ESCAPE.0, VK_CONTROL.0] {
+            assert!(blocks_input(true, WM_KEYDOWN, true, usize::from(vk)));
+            assert!(blocks_input(true, WM_KEYUP, true, usize::from(vk)));
+        }
+        // Touch on: everything passes.
+        assert!(!blocks_input(false, WM_KEYDOWN, true, 'V' as usize));
+    }
+
+    #[test]
+    fn touch_is_unavailable_when_the_phone_says_it_cannot_act() {
+        use pb_protocol::control::*;
+        assert_eq!(
+            control_reason(SCREEN_CONTROL_UNKNOWN),
+            None,
+            "an older phone says nothing"
+        );
+        assert_eq!(control_reason(SCREEN_CONTROL_AVAILABLE), None);
+        assert!(control_reason(SCREEN_CONTROL_SERVICE_OFF)
+            .unwrap()
+            .contains("Relay control"));
+        assert!(control_reason(SCREEN_CONTROL_NOT_ALLOWED)
+            .unwrap()
+            .contains("not allowed"));
+        assert!(control_reason(SCREEN_CONTROL_PAUSED)
+            .unwrap()
+            .contains("locked"));
+        // Ruling R10: a pause is said, never enforced here (the phone drops input itself while locked, and a
+        // pause it reported once may already be over).
+        assert!(!is_view_only(true, SCREEN_CONTROL_PAUSED));
+        assert_eq!(touch_label(SCREEN_CONTROL_PAUSED, true), "Touch");
+        assert!(!control_blocks(SCREEN_CONTROL_PAUSED));
+        assert!(control_blocks(SCREEN_CONTROL_NOT_ALLOWED));
+        // The button never says Touch when nothing would happen.
+        assert_eq!(touch_label(SCREEN_CONTROL_SERVICE_OFF, true), "No touch");
+        assert_eq!(touch_label(SCREEN_CONTROL_AVAILABLE, true), "Touch");
+        assert_eq!(touch_label(SCREEN_CONTROL_UNKNOWN, false), "View only");
+        // Input is held back on the PC too, so a click does not pretend to act.
+        assert!(is_view_only(true, SCREEN_CONTROL_SERVICE_OFF));
+        assert!(is_view_only(true, SCREEN_CONTROL_NOT_ALLOWED));
+        assert!(is_view_only(false, SCREEN_CONTROL_AVAILABLE));
+        assert!(!is_view_only(true, SCREEN_CONTROL_AVAILABLE));
+        assert!(!is_view_only(true, SCREEN_CONTROL_UNKNOWN));
+    }
+
+    #[test]
+    fn a_replaced_window_does_not_touch_the_new_windows_state() {
+        assert!(owns(Some(7), 7));
+        assert!(!owns(Some(9), 7), "the new window owns the slot");
+        assert!(!owns(None, 7), "nothing to clear");
+    }
+
+    #[test]
+    fn view_only_blocks_navigation_buttons() {
+        assert!(!nav_allowed(true), "Back, Home and Recents drive the phone");
+        assert!(nav_allowed(false));
+    }
+}
+
+#[cfg(test)]
+mod control_seed_tests {
+    use super::*;
+
+    /// Review I2 (2026-12-01): the phone reports once, right after it accepts; a report that lands before the new
+    /// window exists is kept for it, and a new window starts from nothing known.
+    #[test]
+    fn a_control_report_before_the_window_exists_is_kept_for_it() {
+        reset_control();
+        assert_eq!(seed_control(), 0);
+        set_control(pb_protocol::control::SCREEN_CONTROL_SERVICE_OFF);
+        assert_eq!(
+            seed_control(),
+            pb_protocol::control::SCREEN_CONTROL_SERVICE_OFF
+        );
+        reset_control();
+        assert_eq!(seed_control(), 0);
     }
 }
