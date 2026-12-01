@@ -232,6 +232,8 @@ private fun AudioToPc() {
     if (listener != null) LiveBanner("$listener can hear this phone") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }
     val from = AudioShare.playingFrom.value
     if (from != null) LiveBanner("Playing audio from $from") { AudioShare.stop(AudioDirection.PC_TO_PHONE) }
+    val held = AudioShare.heldFor.value
+    if (held != null) LiveBanner("Waiting for $held to reconnect") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }
     RelayRow(
         title = "Share this phone's audio without asking",
         supporting = if (skip) "On. $APP_NAME's own question is skipped. The microphone is never skipped" else "Off. This phone asks you first, then Android asks to capture",
@@ -269,10 +271,7 @@ private fun AudioToPc() {
     }
     RelayRow(
         title = "Silence this phone while streaming",
-        supporting = when {
-            silence -> "On. Audio plays only on the PC, and this phone's volume bar sets its level. Your own volume comes back when streaming stops"
-            else -> "Off. Audio plays on this phone and on the PC"
-        },
+        supporting = dev.phonebridge.app.audio.silenceRowText(silence, prefs.audioSilenceUnsupported),
         checked = silence,
         onChecked = { v ->
             silence = v
@@ -503,6 +502,7 @@ fun SettingsTab(onDone: () -> Unit) {
     var clipOn by remember(resumed) { mutableStateOf(prefs.clipboardSyncAll) }
     var sens by remember(resumed) { mutableStateOf(prefs.sendSensitive) }
     var images by remember(resumed) { mutableStateOf(prefs.clipboardImages) }
+    var touchPush by remember(resumed) { mutableStateOf(prefs.clipboardTouchPush) }
     var shots by remember(resumed) { mutableStateOf(prefs.shareScreenshots && ClipImages.hasImageAccess(ctx)) }
     // Android's own picture-access prompt: the user answers it, the switch follows the answer.
     val askPictures = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
@@ -578,10 +578,15 @@ fun SettingsTab(onDone: () -> Unit) {
                                 dev.phonebridge.app.devices.Allow.Always -> dev.phonebridge.app.devices.Allow.Never
                                 dev.phonebridge.app.devices.Allow.Never -> dev.phonebridge.app.devices.Allow.Ask
                             }
-                            if (next == dev.phonebridge.app.devices.Allow.Always) {
-                                guarded(Guarded.AlwaysAllow, "Always allow: $label") { prefs.setPcAllow(p.id, k, next) }
-                            } else {
+                            // A screen share already running learns a new Control answer at once (Never = view only).
+                            fun apply() {
                                 prefs.setPcAllow(p.id, k, next)
+                                if (k == dev.phonebridge.app.devices.ConsentKind.Control) dev.phonebridge.app.ScreenShare.controlChanged()
+                            }
+                            if (next == dev.phonebridge.app.devices.Allow.Always) {
+                                guarded(Guarded.AlwaysAllow, "Always allow: $label") { apply() }
+                            } else {
+                                apply()
                                 tick++
                             }
                         },
@@ -613,6 +618,8 @@ fun SettingsTab(onDone: () -> Unit) {
                 prefs.setPcNickname(p.id, text)
                 renaming = null
                 pcPrefsTick++
+                Bridge.linked.value = Bridge.defaultLabel(ctx)
+                dev.phonebridge.app.PbService.refresh(ctx)
             },
             dismissText = "Cancel",
         ) {
@@ -741,7 +748,7 @@ fun SettingsTab(onDone: () -> Unit) {
                             RelayCard {
                                 // The row below says how to pair; this one only states the fact.
                                 if (peers.isEmpty()) RelayRow("No PC paired yet")
-                                val live = remember(resumed, peers) { Bridge.node?.connectedPeers().orEmpty().toSet() }
+                                val links = Bridge.links.value
                                 val names = remember(peers, pcPrefsTick) {
                                     dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
                                 }
@@ -750,7 +757,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                 }
                                 peers.forEachIndexed { i, p ->
                                     if (i > 0) RowDivider()
-                                    val status = dev.phonebridge.app.devices.pcStatus(live = p.id in live, paired = true)
+                                    val status = dev.phonebridge.app.devices.pcStatus(link = links[p.id]?.state, paired = true)
                                     RelayRow(
                                         onClick = { permsFor = p },
                                         title = names[p.id] ?: p.name,
@@ -760,7 +767,13 @@ fun SettingsTab(onDone: () -> Unit) {
                                             Row {
                                                 if (peers.size > 1 && p.id != defaultId) {
                                                     TextButton(
-                                                        onClick = { prefs.defaultPc = p.id; pcPrefsTick++ },
+                                                        onClick = {
+                                                            prefs.defaultPc = p.id
+                                                            pcPrefsTick++
+                                                            // Every surface names the default PC with its own state.
+                                                            Bridge.linked.value = Bridge.defaultLabel(ctx)
+                                                            dev.phonebridge.app.PbService.refresh(ctx)
+                                                        },
                                                         modifier = Modifier.heightIn(min = 48.dp),
                                                     ) { Text("Make default") }
                                                 }
@@ -784,6 +797,36 @@ fun SettingsTab(onDone: () -> Unit) {
                                     titleColor = MaterialTheme.colorScheme.primary,
                                     trailing = { Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary) },
                                     onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) },
+                                )
+                            }
+                        }
+                        item { SectionHeader("Staying connected") }
+                        item {
+                            RelayCard {
+                                var stay by remember { mutableStateOf(prefs.stayConnected) }
+                                RelayRow(
+                                    title = "Stay connected while the screen is on",
+                                    supporting = "Both devices show Connected while you use this phone. Off: they connect only to send something. Your PC can tell when this phone's screen is on",
+                                    checked = stay,
+                                    onChecked = { on ->
+                                        stay = on
+                                        prefs.stayConnected = on
+                                        dev.phonebridge.app.syncLink(ctx)
+                                    },
+                                )
+                                RowDivider()
+                                RelayRow(
+                                    title = "Status notification",
+                                    supporting = "Android keeps it while $APP_NAME runs. Hide it in Android's settings for this category",
+                                    onClick = {
+                                        runCatching {
+                                            ctx.startActivity(
+                                                Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
+                                                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "status"),
+                                            )
+                                        }
+                                    },
                                 )
                             }
                         }
@@ -911,7 +954,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                     supporting = "Share what you copy with your paired PC",
                                     checked = clipOn,
                                     onChecked = { on ->
-                                        val apply = { clipOn = on; prefs.clipboardSync = on; Bridge.node?.setClipboardSync(on); dev.phonebridge.app.requestClipboardOverlay(ctx, on) }
+                                        val apply = { clipOn = on; prefs.clipboardSync = on; Bridge.node?.setClipboardSync(on); dev.phonebridge.app.requestClipboardOverlay(ctx, on); dev.phonebridge.app.syncTouchWatch(ctx) }
                                         val a = (ctx as? androidx.fragment.app.FragmentActivity)
                                         // Turning it on sends what you copy to a PC without asking: guarded; off only removes access.
                                         if (on && a != null) a.gated(Guarded.AlwaysAllow, "Share clipboard") { apply() } else apply()
@@ -922,6 +965,15 @@ fun SettingsTab(onDone: () -> Unit) {
                                     title = "Allow clipboard requests from PC",
                                     supporting = if (android.provider.Settings.canDrawOverlays(ctx)) "Display over other apps is allowed. Your PC can ask while this phone is unlocked" else "Allow Display over other apps so a paired PC can ask for the clipboard. You approve it in Android Settings",
                                     onClick = { dev.phonebridge.app.requestClipboardOverlay(ctx, true) },
+                                )
+                                RowDivider()
+                                val touchRowOn = dev.phonebridge.app.touchPushRowEnabled(prefs.clipboardSync, touchPush)
+                                RelayRow(
+                                    title = "Send copies right away",
+                                    supporting = (if (!touchRowOn) "Turn on Share clipboard first. " else "") + "A copy reaches your PC in about a second. It can briefly interrupt text selection, and Android shows a notice while it is on",
+                                    checked = touchPush,
+                                    onChecked = { touchPush = it; prefs.clipboardTouchPush = it; dev.phonebridge.app.syncTouchWatch(ctx) },
+                                    switchEnabled = touchRowOn,
                                 )
                                 RowDivider()
                                 RelayRow(

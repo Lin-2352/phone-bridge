@@ -28,6 +28,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import dev.phonebridge.app.widget.RelayWidget
+import dev.phonebridge.app.widget.inContact
 import dev.phonebridge.app.widget.widgetConnected
 import java.io.File
 import java.util.concurrent.CopyOnWriteArrayList
@@ -100,6 +101,29 @@ object Bridge {
         activity.value = liveSessions.intValue > 0 || uiVisible.get() > 0
     }
 
+    /** Every paired PC's link, from the node's `Links` events (never saved: a new process starts empty). */
+    val links = mutableStateOf<Map<String, PcLink>>(emptyMap())
+
+    /** The default PC's link (what the notification, tile and widget describe). */
+    fun defaultLink(ctx: Context): LinkState? = links.value.stateOf(defaultPeer(ctx)?.id)
+
+    /** A `Links` event: keep it, save each PC's last contact, redraw every surface. */
+    fun linksChanged(ctx: Context, all: List<uniffi.pb_ffi.PbLink>) {
+        val before = links.value
+        links.value = all.associate { it.peerId to PcLink(linkStateOf(it.state), it.lastContactMs.toLong()) }
+        // One line per change (no names): the gap from Connecting to Connected is the real dial time.
+        for ((id, l) in links.value) {
+            if (before[id]?.state != l.state) Log.i(TAG, "LINK ${id.take(8)} ${l.state}")
+        }
+        val prefs = Prefs(ctx)
+        for (l in all) {
+            val ms = l.lastContactMs.toLong()
+            if (ms > 0 && ms > prefs.pcLastSeenMs(l.peerId)) prefs.setPcLastSeenMs(l.peerId, ms)
+        }
+        val svc = PbService.instance
+        if (svc != null) svc.updateStatus() else { refreshTile(ctx); RelayWidget.update(ctx) }
+    }
+
     /** When the PC was last in contact (wall-clock ms), 0 if never; persisted as [Prefs.lastSeenMs]. */
     val lastSeen = mutableLongStateOf(0L)
     /** The last thing this phone tried to send to the PC failed; cleared by any later contact or a network change. */
@@ -131,16 +155,17 @@ object Bridge {
     fun status(ctx: Context, serviceUp: Boolean = false): RelayStatus {
         val up = running.value || serviceUp
         return relayStatus(
-            up, nodeReady.value, linked.value, isConnected(), controlledBy.value,
+            // That PC's own link: every share is a connection of its own PC, so another PC's never reads as this one.
+            up, nodeReady.value, linked.value, defaultLink(ctx), controlledBy.value,
             discoveryOff = node?.let { !it.discoveryActive() } ?: false,
-            attemptFailed = attemptFailed.value,
             identityLost = Prefs(ctx).identityLost,
+            audioHeld = AudioShare.heldFor.value,
         )
     }
 
     /** A PC session is live right now (Home's "Connected"). */
     fun isConnected(): Boolean =
-        widgetConnected(running.value, linked.value, liveSessions.intValue, controlledBy.value, ScreenShare.sharingWith.value, CameraShare.usedBy.value, AudioShare.activePeer())
+        widgetConnected(running.value, linked.value, liveSessions.intValue, controlledBy.value, inContact(ScreenShare.sharingWith.value, ScreenShare.waiting.value), inContact(CameraShare.usedBy.value, CameraShare.waiting.value), AudioShare.activePeer())
 
     /** The PC was in contact just now. */
     fun stampSeen(ctx: Context) {
@@ -175,6 +200,8 @@ object Bridge {
         node.setClipboardSync(clipPeers.isNotEmpty())
         node.setNotifyPeers(prefs.pcsWithFlag("notifications", ids))
         node.setAutoAcceptPeers(prefs.pcsWithFlag("auto_accept", ids))
+        // The touch window follows the same switches (per-PC row, Quick panel, pairing, service start).
+        syncTouchWatch(ctx)
     }
 
     /** What to call the default PC (its nickname, with a suffix when two share a name), or null when none is paired. */
@@ -225,6 +252,10 @@ object Bridge {
             val name = n.confirmPairing(accept)
             Log.i(TAG, "PAIRED with $name")
             val prefs = Prefs(ctx)
+            // "Share this phone's audio without asking" covers the PC paired just now (it used to wait for the next
+            // service start), and the node and the touch window follow the new list.
+            prefs.healHandsFree(n.peers().map { it.id })
+            applyPeerSwitches(ctx, n)
             if (n.peers().any { it.id !in pairedBefore && !prefs.pcFlag(it.id, "clipboard_sync") }) {
                 notifyInfo(ctx, "Paired with $name", NEW_PC_CLIPBOARD_NOTICE)
             }
@@ -232,6 +263,8 @@ object Bridge {
             linked.value = name
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
             stampSeen(ctx)
+            // A new PC gets its link at once (the screen is on: someone just paired it).
+            syncLink(ctx)
             PbService.refresh(ctx)
         } catch (e: Throwable) {
             Log.i(TAG, "Pairing not completed: ${e.message}")
@@ -268,6 +301,16 @@ class PbService : Service() {
     private val saves = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pb-saves") }
     private val router = EventRouter(events, saves)
     @Volatile private var destroyed = false
+    /** What the status notification says now, and whether the person swiped it away (see [statusPostNeeded]). */
+    private var statusText: String? = null
+    @Volatile private var statusSwiped = false
+
+    private val statusDismissed = object : android.content.BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) {
+            statusSwiped = true
+            Log.i(TAG, "STATUS notification dismissed: not posted again until the service or a share needs it")
+        }
+    }
     private var netCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var lanCallback: android.net.ConnectivityManager.NetworkCallback? = null
     private var rediscoverJob: kotlinx.coroutines.Job? = null
@@ -300,6 +343,8 @@ class PbService : Service() {
         nm.createNotificationChannel(NotificationChannel(CH_CONTROL, "Control requests", NotificationManager.IMPORTANCE_HIGH))
         try {
             startForeground(ONGOING_ID, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            statusText = Bridge.status(this, serviceUp = true).title
+            statusSwiped = false
         } catch (t: Throwable) {
             // A background restart (after a low-memory kill) may be refused on
             // Android 12+. Stop cleanly instead of crash-looping; RecoveryJob retries.
@@ -340,19 +385,16 @@ class PbService : Service() {
         // "<PC> not reachable, last seen 5 min ago" only moves when redrawn: do it while the PC is away
         // and the screen is on. With the screen off nobody sees it, so this never wakes the phone.
         Bridge.screenOn.value = getSystemService(android.os.PowerManager::class.java).isInteractive
-        if (Bridge.screenOn.value) TouchWatch.start(this) { PullClip.pushIfNew(applicationContext) }
+        syncTouchWatch(this)
+        androidx.core.content.ContextCompat.registerReceiver(
+            this, statusDismissed, android.content.IntentFilter(ACTION_STATUS_DISMISSED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         androidx.core.content.ContextCompat.registerReceiver(
             this, screenWatch,
             android.content.IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) },
             androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
         )
-        scope.launch {
-            while (true) {
-                Bridge.screenOn.first { it }
-                kotlinx.coroutines.delay(STATUS_REDRAW_MS)
-                if (statusRedrawDue(Bridge.screenOn.value, Bridge.nodeReady.value, Bridge.isConnected())) updateStatus()
-            }
-        }
         AppLog.permissionsChanged(this)
         val cb = object : android.net.ConnectivityManager.NetworkCallback() {
             override fun onAvailable(network: android.net.Network) {
@@ -409,7 +451,9 @@ class PbService : Service() {
     }
 
     override fun onDestroy() {
+        destroyed = true
         runCatching { unregisterReceiver(screenWatch) }
+        runCatching { unregisterReceiver(statusDismissed) }
         TouchWatch.stop(this)
         if (instance === this) instance = null
         AppLog.event("events", "service_stop")
@@ -459,6 +503,7 @@ class PbService : Service() {
             }
         }
         Bridge.nodeReady.value = false
+        Bridge.links.value = emptyMap()
         Bridge.liveSessions.intValue = 0
         Bridge.refreshActivity()
         cancelProgress(true)
@@ -583,6 +628,10 @@ class PbService : Service() {
         }
         // The accessibility service may have connected while we started.
         ControlService.instance?.let { n.setInputListener(it) }
+        // The touch window needs the published node (touchWatchWanted: running): the sync inside applyPeerSwitches and
+        // the one in onCreate both ran before it existed, so with "Send copies right away" on the window stayed down
+        // after every service start until the screen went off and on.
+        syncTouchWatch(this)
         // So the node knows what is already on the phone (sync with PCs).
         NotifyListener.instance?.seedAll()
         // A call silenced from the PC ended while Phone Bridge was not running.
@@ -591,11 +640,22 @@ class PbService : Service() {
         }
         Bridge.linked.value = Bridge.defaultLabel(this)
         Bridge.nodeReady.value = true
+        // What the node already knows (a fresh process gets no event for it), then hold the link if wanted.
+        Bridge.linksChanged(this, n.links())
+        syncLink(this)
         Prefs(this).let { if (it.identityLost) it.identityLost = identityLostAfter(it.identityLost, failure = null) }
         AppLog.event("events", "node_ready", "paired" to n.peers().size, "ids" to n.peers().joinToString(",") { it.id.take(8) })
         ScreenshotWatcher.sync(this)
         updateStatus()
         Log.i(TAG, "SERVICE node started id=${n.peerId()}")
+        // Read once, off the main thread: asking holds each network thread for a moment.
+        java.util.concurrent.Executors.newSingleThreadExecutor().apply {
+            execute {
+                AudioShare.networkThreads = runCatching { n.networkThreadIds().map { it.toInt() } }.getOrDefault(emptyList())
+                Log.i(TAG, "SERVICE network threads ${AudioShare.networkThreads}")
+            }
+            shutdown()
+        }
         runCatching { EncoderCaps.get() }.onSuccess { c ->
             Log.i(TAG, "SCREEN encoder caps ${c.encoderName} codecs=${c.codecs} vbr=${c.vbr} qpMax=${c.qpMax} align=${c.alignW}x${c.alignH}")
         }
@@ -684,6 +744,7 @@ class PbService : Service() {
                 Bridge.pcContact(this, opened = false)
             }
             is PbEvent.Reached -> Bridge.attemptDone(this, reached = true)
+            is PbEvent.Links -> Bridge.linksChanged(this, e.links)
             is PbEvent.OfferRefused -> {
                 AppLog.event("events", "offer_refused", "reason" to e.reason)
                 // At most one note a minute per PC, so a PC that keeps offering cannot fill the shade.
@@ -863,10 +924,18 @@ class PbService : Service() {
             return
         }
         if (e.resume && ScreenShare.resume(e.id)) return
+        // One capture grant at a time (audit e1): never end a running phone-audio share to start this one.
+        captureClash(Capture.Screen, screenLive = false, audioCapturing = audioProjecting)?.let { why ->
+            Log.i(TAG, "SCREEN request from ${e.peerName} refused: phone audio is captured")
+            notifyInfo(this, "Screen sharing did not start", why)
+            Bridge.node?.answerScreen(e.id, null)
+            return
+        }
         if (ScreenShare.armed != null && allowsUnasked(ConsentKind.Screen, peerId)) {
             val a = ScreenAsk(
                 e.id, e.peerName, e.maxLongSide.toInt(), e.sharp, e.dim,
                 List(e.codecs.size) { e.codecs[it].toInt() and 0xff },
+                peerId,
             )
             android.os.Handler(mainLooper).post { ScreenShare.startArmed(a) }
             Log.i(TAG, "SCREEN request from ${e.peerName}: instant")
@@ -942,6 +1011,11 @@ class PbService : Service() {
      * notification is the fallback when Android refuses to open it from the background.
      */
     private fun askAudio(e: PbEvent.AudioRequest) {
+        // The PC's retry after a dead link: the kept capture, or a quiet no. Never a question.
+        if (e.resume) {
+            AudioShare.resumeKept(e, blockedByNever(ConsentKind.Audio, askPeerId(e.peerId, Bridge.node?.peers()?.map { it.id }.orEmpty()), e.peerName))
+            return
+        }
         val mic = e.source.toInt() == 1
         // Starting the helper takes seconds and the PC waits for up to 40: never on the events thread.
         val prefs = Prefs(this)
@@ -957,10 +1031,26 @@ class PbService : Service() {
 
     private fun answerAudio(e: PbEvent.AudioRequest, mic: Boolean) {
         val audioPeer = askPeerId(e.peerId, Bridge.node?.peers()?.map { it.id }.orEmpty())
+        val src = if (mic) dev.phonebridge.app.audio.AudioSource.MICROPHONE else dev.phonebridge.app.audio.AudioSource.PLAYBACK
         if (blockedByNever(ConsentKind.Audio, audioPeer, e.peerName)) {
-            val src = if (mic) dev.phonebridge.app.audio.AudioSource.MICROPHONE else dev.phonebridge.app.audio.AudioSource.PLAYBACK
             AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.DECLINED, teardown = false)
             return
+        }
+        // Held for a PC whose link died: only that PC replaces it (audit e2); another one is told it is busy.
+        if (!dev.phonebridge.app.audio.freshRequestTakesHold(AudioShare.heldFor.value, e.peerName)) {
+            Log.i(TAG, "AUDIO request from ${e.peerName} refused: the capture is held for ${AudioShare.heldFor.value}")
+            AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
+            return
+        }
+        AudioShare.dropKept()
+        // One capture grant at a time (audit e1): never end a running screen share to start this one.
+        if (!mic && !HelperAudio.alive(this)) {
+            captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false)?.let { why ->
+                Log.i(TAG, "AUDIO request from ${e.peerName} refused: the screen is shared")
+                notifyInfo(this, "Phone audio did not start", why)
+                AudioShare.abort(AudioAsk(e.id, e.peerName, src, e.sampleRate.toInt(), e.channels.toInt()), dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
+                return
+            }
         }
         if (AudioShare.debugTone && applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0) {
             val src = dev.phonebridge.app.audio.AudioSource.PLAYBACK
@@ -1018,17 +1108,25 @@ class PbService : Service() {
         nm.cancel(AUDIO_ASK_ID)
     }
 
+    // Same monitor as updateStatus: an older title must not be posted after a newer one (review I3).
+    @Synchronized
     private fun applyTypes(): Boolean = try {
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
         if (projecting || audioProjecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
         if (micOn && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
         if (cameraOn && Build.VERSION.SDK_INT >= 30) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
-        startForeground(ONGOING_ID, statusNotification(), types)
+        val st = Bridge.status(this, serviceUp = true)
+        startForeground(ONGOING_ID, statusNotification(st), types)
+        statusText = st.title
+        statusSwiped = false
         true
     } catch (t: Throwable) {
         Log.e(TAG, "SERVICE types refused (projection=$projecting camera=$cameraOn): $t")
         false
     }
+
+    /** Phone audio holds Android's capture grant now (see [captureClash]). */
+    fun audioCapturing(): Boolean = audioProjecting
 
     /** While sharing the screen the service also runs as mediaProjection (Android 14+ rule). */
     fun enterProjection(): Boolean {
@@ -1209,9 +1307,11 @@ class PbService : Service() {
     }
 
     /** One quiet line: how Relay stands with the PC (see [Bridge.status]). Tap opens the app. */
-    private fun statusNotification(): Notification {
+    private fun statusNotification(st: RelayStatus = Bridge.status(this, serviceUp = true)): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val st = Bridge.status(this, serviceUp = true)
+        val swiped = PendingIntent.getBroadcast(
+            this, 0, Intent(ACTION_STATUS_DISMISSED).setPackage(packageName), PendingIntent.FLAG_IMMUTABLE,
+        )
         return Notification.Builder(this, CH_STATUS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             // The title alone: "last seen" is on Home and the tile, and a notification that sits for hours isn't the place for it.
@@ -1219,6 +1319,7 @@ class PbService : Service() {
             .setOngoing(true)
             .setShowWhen(false)
             .setContentIntent(open)
+            .setDeleteIntent(swiped)
             .build()
     }
 
@@ -1226,25 +1327,35 @@ class PbService : Service() {
     private val screenWatch = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             Bridge.screenOn.value = i.action == Intent.ACTION_SCREEN_ON
-            if (Bridge.screenOn.value) TouchWatch.start(c) { PullClip.pushIfNew(c.applicationContext) } else TouchWatch.stop(c)
-            if (statusRedrawDue(Bridge.screenOn.value, Bridge.nodeReady.value, Bridge.isConnected())) updateStatus()
+            syncTouchWatch(c)
+            syncLink(c)
         }
     }
 
+    // Called from the events thread, the main thread and network callbacks: one at a time, or an older title can
+    // be posted after a newer one and stay.
+    @Synchronized
     fun updateStatus() {
         // After stopForeground a notify would leave a stale status line behind.
         if (destroyed) return
-        getSystemService(NotificationManager::class.java).notify(ONGOING_ID, statusNotification())
+        // One look at the status: the title recorded is the one posted.
+        val st = Bridge.status(this, serviceUp = true)
+        val text = st.title
+        if (statusPostNeeded(statusText, text, statusSwiped, forced = false, important = Bridge.controlledBy.value != null)) {
+            statusText = text
+            getSystemService(NotificationManager::class.java).notify(ONGOING_ID, statusNotification(st))
+        }
         refreshTile(this)
         // Node up, PC paired or removed, control started or ended (all come through here).
         RelayWidget.update(this)
     }
 
     companion object {
+        private const val ACTION_STATUS_DISMISSED = "dev.phonebridge.app.STATUS_DISMISSED"
+
         /** The running service (screen sharing changes its foreground type). */
         @Volatile var instance: PbService? = null
 
-        private const val STATUS_REDRAW_MS = 60_000L
 
         const val ACTION_STOP = "dev.phonebridge.app.STOP"
         private const val ACTION_REFRESH = "dev.phonebridge.app.REFRESH"
@@ -1256,7 +1367,8 @@ class PbService : Service() {
 
         /** Pairing changed: refresh the status line and the tile. */
         fun refresh(ctx: Context) {
-            if (Bridge.running.value) ctx.startService(Intent(ctx, PbService::class.java).setAction(ACTION_REFRESH))
+            // Only a service that is up: during onDestroy a late event must not start a new one.
+            if (Bridge.running.value && instance != null) ctx.startService(Intent(ctx, PbService::class.java).setAction(ACTION_REFRESH))
         }
     }
 }
@@ -1347,7 +1459,7 @@ fun notifySharing(ctx: Context, peer: String?) {
     val n = Notification.Builder(ctx, "control")
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle("Sharing screen with $peer")
-        .setContentText(screenShareText(ControlService.instance != null, ScreenShare.inputWasIgnored()))
+        .setContentText(screenShareText(ScreenShare.touchUsable(), ScreenShare.inputWasIgnored()))
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 50)).build())
         .addAction(Notification.Action.Builder(null, "Restore brightness", action("bright", 51)).build())

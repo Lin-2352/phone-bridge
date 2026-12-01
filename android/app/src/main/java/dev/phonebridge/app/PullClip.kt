@@ -128,7 +128,10 @@ object PullClip {
         if (pullRefusal(power.isInteractive, keyguard.isKeyguardLocked, Settings.canDrawOverlays(app)) != null) return
         withFocus(app, onNoFocus = { Log.i(PTAG, "PUSH no focus") }, onNoWindow = {}) { cm ->
             val ts = cm.primaryClipDescription?.timestamp ?: 0L
-            if (autoPullVerdict(ts, System.currentTimeMillis(), prefs.lastPullSentTs, 0) != AutoVerdict.SEND) return@withFocus
+            val verdict = autoPullVerdict(ts, System.currentTimeMillis(), prefs.lastPullSentTs, 0)
+            // Times only (no content): copy time vs. now gives the copy-to-read delay for the device checks.
+            Log.i(PTAG, "PUSH read: copyTs=$ts now=${System.currentTimeMillis()} verdict=$verdict")
+            if (verdict != AutoVerdict.SEND) return@withFocus
             val before = prefs.lastPullSentTs
             prefs.lastPullSentTs = ts
             val undo = { prefs.lastPullSentTs = before }

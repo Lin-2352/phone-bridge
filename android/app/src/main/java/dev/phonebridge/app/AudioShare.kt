@@ -21,7 +21,14 @@ import dev.phonebridge.app.audio.CaptureLifecycle
 import dev.phonebridge.app.audio.acceptOrder
 import dev.phonebridge.app.audio.VolumeJobs
 import dev.phonebridge.app.audio.AudioSource
+import dev.phonebridge.app.audio.AUDIO_GRACE_MS
 import dev.phonebridge.app.audio.EndCause
+import dev.phonebridge.app.audio.KeptFormat
+import dev.phonebridge.app.audio.ResumeStep
+import dev.phonebridge.app.audio.audioLocksNeeded
+import dev.phonebridge.app.audio.resumeStep
+import dev.phonebridge.app.audio.forwardFrame
+import dev.phonebridge.app.audio.keepsCapture
 import dev.phonebridge.app.audio.NoSoundHint
 import dev.phonebridge.app.audio.endNotice
 import dev.phonebridge.app.audio.refusalNotice
@@ -29,12 +36,17 @@ import dev.phonebridge.app.audio.resolveEnd
 import dev.phonebridge.app.audio.sessionDetail
 import dev.phonebridge.app.audio.sessionNoticeText
 import dev.phonebridge.app.audio.PlayerAction
+import dev.phonebridge.app.audio.NetworkBoost
+import dev.phonebridge.app.audio.ShareEncoderKind
+import dev.phonebridge.app.audio.StepTimes
+import dev.phonebridge.app.audio.pickShareEncoder
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import uniffi.pb_ffi.AudioSink
 import uniffi.pb_ffi.PbAudioEnd
 import uniffi.pb_ffi.PbAudioOut
 import uniffi.pb_ffi.PbEvent
+import uniffi.pb_ffi.nativeOpusSupported
 
 private const val TAG = "PhoneBridgeAudio"
 /** How long the share waits for the phone to go silent before it answers the PC anyway. */
@@ -74,6 +86,15 @@ object AudioShare {
     /** The PC whose audio plays on this phone, while it does. */
     val playingFrom = mutableStateOf<String?>(null)
 
+    /**
+     * The PC this phone's capture is kept for after a dead link (muted, capturing, nothing sent), until it resumes,
+     * is stopped or the grace ends. Home, Settings, the status line, the tile and the widget say so from this.
+     */
+    val heldFor = mutableStateOf<String?>(null)
+
+    /** Notification, tile and widget read [heldFor] and the share state: redraw them when either changes. */
+    private fun redraw() { PbService.instance?.updateStatus() }
+
     /** Either direction's PC, for the "Connected" answer. */
     fun activePeer(): String? = sharingWith.value ?: playingFrom.value
 
@@ -85,12 +106,64 @@ object AudioShare {
     private var focus: PlaybackFocus? = null
     private var streamer: AudioCapture? = null
     private var tone: Thread? = null
-    private var encoder: OpusEncoder? = null
+    private var encoder: ShareEncoder? = null
 
-    /** Sends one capture frame to the PC: as Opus when this phone can, else as it is. */
-    private fun send(o: PbAudioOut, enc: OpusEncoder?, buf: ByteArray, len: Int, channels: Int) {
+    /** The running capture's format; after a dead link, [kept] holds it while the capture waits for the PC. */
+    private var format: KeptFormat? = null
+    private var kept: KeptFormat? = null
+    private val graceEnd = Runnable { synchronized(this) { releaseKept(expired = true) } }
+
+    /** Debug builds only, set over adb: "mediacodec" sends with Android's encoder instead of Relay's, to compare them. */
+    @Volatile var debugEncoder: String? = null
+
+    /** Relay's network threads (the library's runtime workers), read once when the node starts. */
+    @Volatile var networkThreads: List<Int> = emptyList()
+
+    /** Off only in debug builds over adb, to compare: Relay's network threads run at audio priority during a share. */
+    @Volatile var netBoostOn = true
+
+    private val netBoost = NetworkBoost(
+        get = { android.os.Process.getThreadPriority(it) },
+        set = { tid, p -> android.os.Process.setThreadPriority(tid, p) },
+    )
+
+    /** How a share's capture reaches the PC: Opus from Relay's encoder or Android's, else PCM as it is. */
+    private class ShareEncoder(private val native: Boolean, private val media: OpusEncoder?) {
+        val codec: UInt get() = if (native || media != null) 1u else 0u
+        val name: String get() = if (native) "native" else if (media != null) "mediacodec" else "pcm"
+        val droppedFrames: Long get() = media?.droppedFrames ?: 0L
+
+        fun send(o: PbAudioOut, buf: ByteArray, len: Int) = when {
+            native -> o.sendPcm(buf.copyOf(len))
+            media != null -> media.encode(buf, len) { o.sendFrame(it) }
+            else -> o.sendFrame(buf.copyOf(len))
+        }
+
+        fun release() {
+            media?.release()
+        }
+    }
+
+    private fun openEncoder(a: AudioAsk): ShareEncoder =
+        when (pickShareEncoder(debugEncoder, nativeOpusSupported(a.sampleRate.toUInt(), a.channels.toUInt()))) {
+            ShareEncoderKind.NATIVE -> ShareEncoder(true, null)
+            ShareEncoderKind.MEDIACODEC -> ShareEncoder(false, OpusEncoder.create(a.sampleRate, a.channels))
+        }
+
+    /** The slowest level and send steps of the running share, for its log line. Capture (or tone) thread only. */
+    private val stepTimes = StepTimes()
+
+    /**
+     * Sends one capture frame to the PC, at the level the phone's volume keys set. The send step is the whole call
+     * into Relay's library (with Android's encoder it includes that encoder's wait).
+     */
+    private fun send(o: PbAudioOut, enc: ShareEncoder, buf: ByteArray, len: Int, channels: Int) {
+        val began = System.nanoTime()
         PhoneSpeaker.applyLevel(buf, len, channels)
-        if (enc != null) enc.encode(buf, len) { o.sendFrame(it) } else o.sendFrame(buf.copyOf(len))
+        val levelled = System.nanoTime()
+        enc.send(o, buf, len)
+        stepTimes.note(StepTimes.Step.LEVEL, (levelled - began) / 1000)
+        stepTimes.note(StepTimes.Step.SEND, (System.nanoTime() - levelled) / 1000)
     }
     private var locks: AudioSessionLocks? = null
 
@@ -173,13 +246,14 @@ object AudioShare {
         endOverride = null
         val app = ctx.applicationContext
         var frames = 0L
-        val enc = OpusEncoder.create(a.sampleRate, a.channels)
+        stepTimes.take() // the last share's partial window is not this one's
+        val enc = openEncoder(a)
         encoder = enc
         val deliver = { buf: ByteArray, len: Int ->
             val o = out.get()
-            if (o != null) send(o, enc, buf, len, a.channels)
+            forwardFrame(o, send = { send(it, enc, buf, len, a.channels) }, closed = { it.ended() }, drop = { out.compareAndSet(it, null) })
             if (++frames % (10_000 / AudioStreamer.FRAME_MS) == 0L) {
-                Log.i(TAG, "AUDIO sharing captured_frames=$frames max_frame_gap_ms=${streamer?.takeMaxFrameGapMs()} loop=${streamer?.takeLoopWindow()} encoder_dropped=${enc?.droppedFrames} ${o?.statsLine()}")
+                Log.i(TAG, "AUDIO sharing captured_frames=$frames max_frame_gap_ms=${streamer?.takeMaxFrameGapMs()} loop=${streamer?.takeLoopWindow()} encoder=${enc.name} encoder_dropped=${enc.droppedFrames} ${stepTimes.take()} ${o?.statsLine()}")
             }
         }
         val lc = CaptureLifecycle().also { lifecycle = it }
@@ -205,6 +279,7 @@ object AudioShare {
             return
         }
         streamer = s
+        format = KeptFormat(a.sampleRate, a.channels)
         // As early as it can be: the sound must not be heard here once the user has said yes.
         // The helper's route already keeps the speaker silent, and the real volume bar sets the level.
         // Through the volume queue, so it never overtakes a restore still queued from the share before. The
@@ -232,8 +307,8 @@ object AudioShare {
     }
 
     /** The PC is told "yes" and the share is shown: the part of [launch] that follows the silencing. */
-    private fun completeLaunch(ctx: Context, a: AudioAsk, enc: OpusEncoder?, helper: Boolean) {
-        val o = Bridge.node?.answerAudioAccept(a.id, a.sampleRate.toUInt(), a.channels.toUInt(), if (enc != null) 1u else 0u)
+    private fun completeLaunch(ctx: Context, a: AudioAsk, enc: ShareEncoder, helper: Boolean) {
+        val o = Bridge.node?.answerAudioAccept(a.id, a.sampleRate.toUInt(), a.channels.toUInt(), enc.codec)
         if (o == null) {
             // The question timed out or the PC left meanwhile.
             teardownCapture()
@@ -249,17 +324,124 @@ object AudioShare {
             heardSound.set(false)
             main.postDelayed(soundWatch, SOUND_WATCH_MS)
         }
-        Log.i(TAG, "AUDIO phone to PC started source=${a.source} helper=$helper")
+        Log.i(TAG, "AUDIO phone to PC started source=${a.source} helper=$helper encoder=${enc.name}")
+    }
+
+    /**
+     * The PC's retry after a dead link (pb-ffi checked it is the same PC, within the grace): hand the kept capture
+     * to the new session at once. Android is not asked again and the phone stays as silent as it was. With nothing
+     * kept (stopped, or the grace ran out here first), the retry is refused without a word.
+     */
+    @Synchronized
+    fun resumeKept(e: PbEvent.AudioRequest, blockedByNever: Boolean) {
+        val node = Bridge.node ?: return
+        val enc = encoder
+        if (enc == null || resumeStep(blockedByNever, kept, e.sampleRate.toInt(), e.channels.toInt(), encoderReady = true) == ResumeStep.RefuseAndRelease) {
+            // Whatever it was (another format, a PC set to Never, nothing kept), the capture cannot serve this PC: let it
+            // go so the phone is not left muted for the rest of the grace.
+            releaseKept(expired = false)
+            node.answerAudioRefuse(e.id, AudioReason.DECLINED.code.toUByte())
+            Log.i(TAG, "AUDIO resume refused: nothing kept that fits")
+            return
+        }
+        main.removeCallbacks(graceEnd)
+        val o = node.answerAudioAccept(e.id, e.sampleRate, e.channels, enc.codec)
+        if (o == null) {
+            releaseKept(expired = true)
+            return
+        }
+        kept = null
+        heldFor.value = null
+        out.set(o)
+        val ctx = PbService.instance
+        began(AudioDirection.PHONE_TO_PC, e.peerName)
+        redraw()
+        if (ctx != null) notifySession(ctx, AudioDirection.PHONE_TO_PC, captureSource ?: AudioSource.PLAYBACK, e.peerName)
+        if (captureSource == AudioSource.PLAYBACK) {
+            noSound = NoSoundHint(NO_SOUND_HINT_MS)
+            heardSound.set(false)
+            main.postDelayed(soundWatch, SOUND_WATCH_MS)
+        }
+        AppLog.event("events", "audio_resumed", "direction" to "phone_to_pc")
+        Log.i(TAG, "AUDIO phone to PC resumed after a dead link")
+    }
+
+    /** A share the user starts replaces a capture kept for a retry (it would hold the direction). */
+    @Synchronized
+    fun dropKept() {
+        if (kept != null) releaseKept(expired = false)
+    }
+
+    /** The link died: keep capturing (nothing is sent) and stay silent, for the PC's retry, until [AUDIO_GRACE_MS]. */
+    private fun hold(ctx: Context?, peer: String?) {
+        kept = format
+        heldFor.value = peer ?: "the PC"
+        out.set(null)
+        // finished() let the locks go; the phone must stay reachable for the PC's retry.
+        locks?.acquire()
+        main.removeCallbacks(soundWatch)
+        noSound = null
+        main.postDelayed(graceEnd, AUDIO_GRACE_MS)
+        if (ctx != null) holdNotice(ctx)
+        redraw()
+        AppLog.event("events", "audio_held", "direction" to "phone_to_pc")
+        Log.i(TAG, "AUDIO phone to PC held for the PC's retry (link down)")
+    }
+
+    private fun releaseKept(expired: Boolean) {
+        if (kept == null) return
+        val ctx = PbService.instance
+        teardownCapture()
+        if (!audioLocksNeeded(sharingWith.value != null, playingFrom.value != null, kept != null)) locks?.release()
+        ctx?.getSystemService(NotificationManager::class.java)?.cancel(AUDIO_SHARE_ID)
+        redraw()
+        Log.i(TAG, "AUDIO kept capture released (expired=$expired)")
+        if (expired && ctx != null) endNotice(EndCause.LINK_LOST, AudioDirection.PHONE_TO_PC)?.let { notice(ctx, "Audio stopped", it) }
+    }
+
+    /** While the capture waits for the PC: says so, and Stop releases it. */
+    private fun holdNotice(ctx: Context) {
+        val stop = PendingIntent.getBroadcast(
+            ctx, 60 + AudioDirection.PHONE_TO_PC.wire,
+            Intent(ctx, AudioReceiver::class.java).putExtra("dir", AudioDirection.PHONE_TO_PC.wire),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = "The connection to the PC was lost. Relay waits about 2 and a half minutes for it to come back; nothing is sent meanwhile."
+        val n = Notification.Builder(ctx, "control")
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setContentTitle("Waiting for the PC")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setOnlyAlertOnce(true)
+            .setOngoing(true)
+            // Android 14 and later let the person swipe an ongoing notification away; while the capture is held that
+            // would leave no Stop anywhere, so a swipe puts it back (AudioReceiver, ACTION_RESHOW).
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    ctx, 70 + AudioDirection.PHONE_TO_PC.wire,
+                    Intent(ctx, AudioReceiver::class.java).setAction(AudioReceiver.ACTION_RESHOW),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
+            .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(AUDIO_SHARE_ID, n)
+    }
+
+    /** The "Waiting for the PC" notification was swiped away while the capture is still held: show it again. */
+    @Synchronized
+    fun reshowHold(ctx: Context) {
+        if (kept != null) holdNotice(ctx)
     }
 
     /** Debug builds only ([debugTone]): the real path from accept onward, with a tone as the source. */
     @Synchronized
     fun launchTone(ctx: Context, a: AudioAsk) {
         if (!sessions.tryBegin(AudioDirection.PHONE_TO_PC)) return
-        val enc = OpusEncoder.create(a.sampleRate, a.channels)
-        val o = Bridge.node?.answerAudioAccept(a.id, a.sampleRate.toUInt(), a.channels.toUInt(), if (enc != null) 1u else 0u)
+        val enc = openEncoder(a)
+        val o = Bridge.node?.answerAudioAccept(a.id, a.sampleRate.toUInt(), a.channels.toUInt(), enc.codec)
         if (o == null) {
-            enc?.release()
+            enc.release()
             sessions.end(AudioDirection.PHONE_TO_PC)
             return
         }
@@ -294,7 +476,7 @@ object AudioShare {
                 }
             } catch (_: Exception) {
             }
-            enc?.release()
+            enc.release()
         }, "pb-audio-tone").apply { start() }
         Log.i(TAG, "AUDIO test tone to the PC started")
     }
@@ -382,7 +564,13 @@ object AudioShare {
 
     private fun startPlayback(e: PbEvent.AudioStarted) {
         val ctx = PbService.instance ?: return
-        if (!sessions.tryBegin(AudioDirection.PC_TO_PHONE)) return
+        if (!sessions.tryBegin(AudioDirection.PC_TO_PHONE)) {
+            // Phone audio is shared to a PC (one share at a time): the PC must not think this one plays.
+            Log.i(TAG, "AUDIO PC audio refused: phone audio is being shared")
+            Bridge.node?.stopAudio(AudioDirection.PC_TO_PHONE.wire.toUByte())
+            notice(ctx, "PC audio did not start", "This phone's audio is being shared with a PC. Stop that first, then start PC audio again.")
+            return
+        }
         val p = AudioPlayer(e.sampleRate.toInt(), e.channels.toInt())
         if (!p.start()) {
             sessions.end(AudioDirection.PC_TO_PHONE)
@@ -408,10 +596,15 @@ object AudioShare {
 
     private fun ended(d: AudioDirection, cause: EndCause) {
         val ctx = PbService.instance
+        val peer = peerOf[d.ordinal]
         finished(d)
         when (d) {
             AudioDirection.PHONE_TO_PC -> {
                 val src = captureSource
+                if (keepsCapture(cause, streamer != null)) {
+                    hold(ctx, peer)
+                    return
+                }
                 teardownCapture()
                 ctx?.getSystemService(NotificationManager::class.java)?.cancel(AUDIO_SHARE_ID)
                 Log.i(TAG, "AUDIO phone to PC ended ($cause, source=$src)")
@@ -442,6 +635,10 @@ object AudioShare {
             val l = locks ?: AudioSessionLocks(app).also { locks = it }
             l.acquire()
         }
+        if (netBoostOn) {
+            val raised = netBoost.raise(networkThreads, android.os.Process.THREAD_PRIORITY_AUDIO)
+            if (raised.isNotEmpty()) Log.i(TAG, "AUDIO network threads $raised raised to audio priority")
+        }
         startedAt[d.ordinal] = System.currentTimeMillis()
         peerOf[d.ordinal] = peer
         if (d == AudioDirection.PHONE_TO_PC) sharingWith.value = peer else playingFrom.value = peer
@@ -454,13 +651,21 @@ object AudioShare {
         peerOf[d.ordinal] = null
         startedAt[d.ordinal] = 0
         if (d == AudioDirection.PHONE_TO_PC) sharingWith.value = null else playingFrom.value = null
-        if (sharingWith.value == null && playingFrom.value == null) locks?.release()
+        // A capture kept for the PC's retry (PC audio ending meanwhile must not drop the locks it needs) holds the locks.
+        if (!audioLocksNeeded(sharingWith.value != null, playingFrom.value != null, kept != null)) {
+            locks?.release()
+            netBoost.lower()
+        }
         if (peer == null || began == 0L) return
         val dir = if (d == AudioDirection.PHONE_TO_PC) TlDir.ToPc else TlDir.ToPhone
         Timeline.add(audioEntry(peer, dir, audioTitle(dir), (System.currentTimeMillis() - began) / 1000))
     }
 
     private fun teardownCapture() {
+        kept = null
+        heldFor.value = null
+        format = null
+        main.removeCallbacks(graceEnd)
         lifecycle?.beginTeardown()
         lifecycle = null
         val src = captureSource
@@ -479,12 +684,20 @@ object AudioShare {
         endOverride = null
         if (src != null) PbService.instance?.leaveAudio(src)
         sessions.end(AudioDirection.PHONE_TO_PC)
+        // finished() ran before this while a capture was still kept (a Stop, stopAll or the source ending during a hold),
+        // so it left the locks and the raised network threads alone: nothing else lets them go. Both are idempotent.
+        if (!audioLocksNeeded(sharingWith.value != null, playingFrom.value != null, kept = false)) {
+            locks?.release()
+            netBoost.lower()
+        }
+        redraw()
     }
 
     private fun causeOf(c: PbAudioEnd): EndCause = when (c) {
         is PbAudioEnd.PeerStopped -> EndCause.PEER_STOPPED
         is PbAudioEnd.LocalStop -> EndCause.LOCAL_STOP
         is PbAudioEnd.LinkLost -> EndCause.LINK_LOST
+        is PbAudioEnd.LinkDown -> EndCause.LINK_DOWN
         is PbAudioEnd.Violation -> EndCause.VIOLATION
         is PbAudioEnd.WriteFailed -> EndCause.WRITE_FAILED
     }
@@ -524,11 +737,22 @@ object AudioShare {
 
 /** "Stop" on an audio notification. */
 class AudioReceiver : BroadcastReceiver() {
+    companion object {
+        /** The held capture's notification was swiped away: show it again while the capture is still held. */
+        const val ACTION_RESHOW = "dev.phonebridge.app.AUDIO_RESHOW"
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == ACTION_RESHOW) {
+            AudioShare.reshowHold(context)
+            return
+        }
         val d = AudioDirection.fromWire(intent.getIntExtra("dir", -1)) ?: return
         AudioShare.stop(d)
         // A fresh process (the old one died) has nothing to stop; the stale bar must still go.
         context.getSystemService(NotificationManager::class.java)
             .cancel(if (d == AudioDirection.PHONE_TO_PC) AUDIO_SHARE_ID else AUDIO_PLAY_ID)
+        // Nor does it have a service to put the volume back: the share this bar belonged to may have muted the phone.
+        if (PbService.instance == null) restoreVolumeOutsideService(context)
     }
 }

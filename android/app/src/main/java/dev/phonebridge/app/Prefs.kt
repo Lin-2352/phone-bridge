@@ -104,6 +104,15 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("clipboard_images", false)
         set(v) = sp.edit().putBoolean("clipboard_images", v).apply()
 
+    /**
+     * "Send copies right away": read the clipboard a moment after a touch (keeps Android's overlay notice up).
+     * Off by default: measured 2026-11-15, the read lands in the middle of any press or drag longer than 0.7 s
+     * (Android reports only the start of a touch), which disturbs text selection.
+     */
+    var clipboardTouchPush: Boolean
+        get() = sp.getBoolean("clipboard_touch_push", false)
+        set(v) = sp.edit().putBoolean("clipboard_touch_push", v).apply()
+
     /** Send each new screenshot to the PC's clipboard. Off by default; needs picture access. */
     var shareScreenshots: Boolean
         get() = sp.getBoolean("share_screenshots", false)
@@ -392,6 +401,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("instant_screen", false)
         set(v) = sp.edit().putBoolean("instant_screen", v).apply()
 
+    /** Hold a quiet link to each PC while the screen is on, so both sides know they are connected (default on). */
+    var stayConnected: Boolean
+        get() = sp.getBoolean("stay_connected", true)
+        set(v) = sp.edit().putBoolean("stay_connected", v).apply()
+
     /**
      * Run at every service start: the "without asking" switches for audio and screen must do what they say.
      * Audio: grant the paired PCs when the switch is on but the list drifted empty. Screen: make sure Instant
@@ -501,6 +515,7 @@ class Prefs(context: Context) {
     }
 
     /** When this PC was last in contact (wall-clock ms), 0 if never. */
+    fun pcLastSeenMs(id: String): Long = sp.getLong("$id/last_seen_ms", 0L)
 
     fun setPcLastSeenMs(id: String, ms: Long) = sp.edit().putLong("$id/last_seen_ms", ms).apply()
 

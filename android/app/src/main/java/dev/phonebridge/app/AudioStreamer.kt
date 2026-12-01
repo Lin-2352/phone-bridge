@@ -105,6 +105,9 @@ class AudioStreamer(
                         .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                         .addMatchingUsage(AudioAttributes.USAGE_GAME)
                         .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+                        // Not Relay's own player: with PC audio playing on this phone at the same time, the capture would
+                        // send it straight back to the PC (a loop).
+                        .excludeUid(android.os.Process.myUid())
                         .build()
                     val format = AudioFormat.Builder()
                         .setEncoding(AudioFormat.ENCODING_PCM_16BIT)

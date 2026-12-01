@@ -163,6 +163,9 @@ class CameraConsentActivity : FragmentActivity() {
         // user opens another app.
         window.addFlags(holdWindowFlags())
         current = this
+        // The question is answered: from now on this window only holds the camera, and touch and keys from a PC
+        // must not stay paused for it (audit e4: up to 2 minutes).
+        ConsentGuard.end("CameraConsentActivity")
     }
 
     private fun decline() {

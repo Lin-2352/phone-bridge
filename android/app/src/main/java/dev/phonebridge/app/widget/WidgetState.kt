@@ -1,13 +1,17 @@
 package dev.phonebridge.app.widget
 
+import dev.phonebridge.app.LinkState
 import dev.phonebridge.app.relayStatus
 
 /**
  * The widget's status line: the shared [relayStatus] on one line. [running] means the service runs and
  * its node is up; [starting] the service runs but the node is not up yet.
  */
-fun widgetLabel(running: Boolean, pcName: String?, connected: Boolean, starting: Boolean = false, attemptFailed: Boolean = false): String =
-    relayStatus(running || starting, running, pcName, connected, attemptFailed = attemptFailed).line
+fun widgetLabel(running: Boolean, pcName: String?, link: LinkState?, starting: Boolean = false): String =
+    relayStatus(running || starting, running, pcName, link).line
+
+/** The peer of a screen or camera share for the "Connected" answer: none while it only waits for a resume after a dead link. */
+fun inContact(peer: String?, waitingForResume: Boolean): String? = if (waitingForResume) null else peer
 
 /**
  * Connected as Home means it (ui/home/HomeTab.kt `live`, worded "Connected" by `pcStatus`): only while

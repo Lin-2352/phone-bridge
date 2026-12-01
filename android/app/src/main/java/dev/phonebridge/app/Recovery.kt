@@ -47,11 +47,7 @@ fun ensureRunning(ctx: Context, why: String) {
     if (!Bridge.running.value) RelayWidget.update(ctx)
     if (honourUserStop(ctx)) {
         // A forced stop can land mid-share, and no service will run to put the volume back.
-        when (volumeRestoreAction(android.os.Build.VERSION.SDK_INT, inForegroundService = false, pending = true)) {
-            VolumeAction.RestoreNow -> PhoneSpeaker.restore(ctx)
-            VolumeAction.Defer -> Prefs(ctx).pendingVolumeRestore = true
-            VolumeAction.Nothing -> {}
-        }
+        restoreVolumeOutsideService(ctx)
         return
     }
     val p = Prefs(ctx)
@@ -64,9 +60,33 @@ fun ensureRunning(ctx: Context, why: String) {
         // battery optimisation (Settings offers that). Say so once, with a
         // tap that starts it from the foreground.
         Log.i(TAG, "RECOVERY refused ($why): $t")
+        // A process killed mid-share (or mid-hold) left the phone muted; with no service coming, put the volume back now.
+        restoreVolumeOutsideService(ctx)
         notifyStopped(ctx)
         // Killed without onDestroy (OEM task manager): the widget may still show the old state.
         RelayWidget.update(ctx)
+    }
+}
+
+/**
+ * Puts a muted phone's volume back with no service of ours running (see [outsideServiceVolumeAction]): at once where
+ * Android lets an app do it, otherwise at the next service start or app open. Off the caller's thread: it can sleep.
+ */
+fun restoreVolumeOutsideService(ctx: Context) {
+    val app = ctx.applicationContext
+    val live = AudioShare.sessions.isActive(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
+    when (outsideServiceVolumeAction(android.os.Build.VERSION.SDK_INT, live)) {
+        // Owed until it is done: a cold process can be frozen or killed before the queued job runs, and then the next
+        // app open or service start (MainActivity.onResume, PbService.onCreate) finishes it.
+        VolumeAction.RestoreNow -> {
+            Prefs(app).pendingVolumeRestore = true
+            dev.phonebridge.app.audio.VolumeJobs.shared.submit {
+                PhoneSpeaker.restore(app)
+                Prefs(app).pendingVolumeRestore = false
+            }
+        }
+        VolumeAction.Defer -> Prefs(app).pendingVolumeRestore = true
+        VolumeAction.Nothing -> {}
     }
 }
 

@@ -119,9 +119,12 @@ object PairingFlow {
             val name = n.confirmPairing(accept)
             Log.i(TAG, "PAIRED with $name")
             AppLog.event("events", "pair_step", "step" to "paired", "paired_now" to n.peers().size)
-            Bridge.linked.value = name
+            // The default PC's name (a second pairing does not change which PC the surfaces describe).
+            Bridge.linked.value = Bridge.defaultLabel(ctx) ?: name
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
             Bridge.stampSeen(ctx)
+            // The new PC gets its link now (audit d3: only the existing PCs had one).
+            dev.phonebridge.app.syncLink(ctx)
             PbService.refresh(ctx)
         } catch (e: CancellationException) {
             throw e
