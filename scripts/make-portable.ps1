@@ -18,7 +18,7 @@ New-Item -ItemType Directory -Force "$dir\data" | Out-Null
 Copy-Item "$BinDir\pb-tray.exe" "$dir\Relay.exe"
 # No relay-cli.exe: the command-line tool is for development and tests, not users.
 Copy-Item "$PSScriptRoot\..\packaging\portable\README.txt" "$dir\README.txt"
-Copy-Item "$PSScriptRoot\..\LICENSE-APACHE", "$PSScriptRoot\..\LICENSE-MIT" $dir
+Copy-Item "$PSScriptRoot\..\License\LICENSE-APACHE", "$PSScriptRoot\..\License\LICENSE-MIT" $dir
 if ($Zip) {
     $version = (Select-String -Path "$PSScriptRoot\..\Cargo.toml" -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
     $zipPath = Join-Path (Split-Path $dir) "Relay-$version-windows-x64-portable.zip"

@@ -34,12 +34,12 @@ WizardStyle=modern
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\Relay.exe
-LicenseFile=..\..\LICENSE-MIT
+LicenseFile=..\..\License\LICENSE-MIT
 
 [Files]
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "Relay.exe"; Flags: ignoreversion
-Source: "..\..\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\License\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\License\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\portable\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
