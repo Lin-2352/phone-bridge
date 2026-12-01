@@ -35,14 +35,31 @@ class TileLogicTest {
     fun theSubtitleFollowsTheRealState() {
         assertEquals("Starting\u2026", tileSubtitle(wished = true, running = false, starting = true, linked = null))
         assertEquals("On", tileSubtitle(wished = true, running = true, starting = false, linked = null))
-        assertEquals("RMX PC", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", live = true))
+        assertEquals("Connected to RMX PC", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", link = LinkState.Connected))
     }
 
     @Test
     fun aPairedPcNotInContactIsNotShownAsHealthy() {
         // F1: the active tile used to print the PC name whether or not it was reachable.
         // No last-seen time on the tile (owner, 2026-11-09): Home is the one place for it.
-        assertEquals("Not connected", tileSubtitle(true, true, false, "RMX PC", live = false))
-        assertEquals("On", tileSubtitle(true, true, false, null, live = false))
+        assertEquals("On", tileSubtitle(true, true, false, "RMX PC", link = LinkState.Ready))
+        assertEquals("Can't reach RMX PC", tileSubtitle(true, true, false, "RMX PC", link = LinkState.CantReach))
+        assertEquals("RMX PC is away", tileSubtitle(true, true, false, "RMX PC", link = LinkState.Away))
+        assertEquals("On", tileSubtitle(true, true, false, null, link = null))
+    }
+
+    /** Part 5 F3: with the keys unreadable a tap can only fail ("Stopped. Tap to start" sent the person the wrong way). */
+    @Test
+    fun aTileWithUnreadableKeysSaysToResetNotToStart() {
+        assertEquals(
+            "Reset in $APP_NAME",
+            tileSubtitle(wished = true, running = false, starting = false, linked = null, identityLost = true),
+        )
+        assertEquals("Off", tileSubtitle(wished = false, running = false, starting = false, linked = null, identityLost = false))
+    }
+
+    /** Audit d8: the service runs but its node is not up yet: every other surface says Starting, so does the tile. */
+    @Test fun a_running_service_whose_node_is_not_up_says_starting() {
+        assertEquals("Starting\u2026", tileSubtitle(wished = true, running = true, starting = false, linked = "RMX PC", link = null, nodeReady = false))
     }
 }

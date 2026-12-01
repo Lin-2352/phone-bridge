@@ -9,6 +9,3 @@ fun sampleIntervalMs(sessionActive: Boolean, uiVisible: Boolean, interactive: Bo
     interactive -> 10_000L
     else -> 60_000L
 }
-
-/** "Last seen 5 min ago" only needs redrawing while someone can see it: screen on, PC away. */
-fun statusRedrawDue(screenOn: Boolean, ready: Boolean, connected: Boolean): Boolean = screenOn && ready && !connected

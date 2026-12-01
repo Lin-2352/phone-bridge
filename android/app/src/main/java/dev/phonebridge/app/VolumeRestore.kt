@@ -15,3 +15,11 @@ fun volumeRestoreAction(sdkInt: Int, inForegroundService: Boolean, pending: Bool
     inForegroundService || sdkInt < AUDIO_HARDENING_SDK -> VolumeAction.RestoreNow
     else -> VolumeAction.Defer
 }
+
+/**
+ * A restore with no service of ours around (a Stop pressed on a notification the dead process left behind, or a
+ * service start Android refused): a live share keeps the phone muted on purpose and is left alone; otherwise as
+ * [volumeRestoreAction] with no foreground service.
+ */
+fun outsideServiceVolumeAction(sdkInt: Int, shareLive: Boolean): VolumeAction =
+    if (shareLive) VolumeAction.Nothing else volumeRestoreAction(sdkInt, inForegroundService = false, pending = true)

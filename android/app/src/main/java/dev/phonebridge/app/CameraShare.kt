@@ -208,6 +208,10 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
             // No repeat-previous-frame: a camera never stands still. Key
             // frames come on request, and every ten seconds as a safety net.
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10)
+            // As the screen encoder (latency audit 2026-11-30): no reordering, real-time priority, one frame in flight.
+            setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LATENCY, 1)
             setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
             setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
             setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
@@ -457,6 +461,9 @@ object CameraShare : CameraListener {
     /** Name of the PC using this camera, or null. */
     val usedBy = mutableStateOf<String?>(null)
 
+    /** The link died: the camera waits for the same PC; [usedBy] stays so Stop works, but nothing is in contact. */
+    val waiting = mutableStateOf(false)
+
     @Volatile var capture: CameraCapture? = null
         private set
     @Volatile private var appContext: Context? = null
@@ -503,6 +510,7 @@ object CameraShare : CameraListener {
         main.removeCallbacks(graceEnd)
         sender = s
         c.attach(s)
+        waiting.value = false
         usedBy.value = ask?.peer
         Log.i(TAG, "CAMERA resumed")
         return true
@@ -541,6 +549,7 @@ object CameraShare : CameraListener {
         capture = null
         sender = null
         usedBy.value = null
+        waiting.value = false
         CameraConsentActivity.close()
         // Even if the service is gone, the notification must not stay.
         (PbService.instance ?: appContext)?.let { notifyCamera(it, null) }
@@ -560,6 +569,7 @@ object CameraShare : CameraListener {
             if (resumable && capture != null) {
                 // The link dropped: keep the camera (frames are not sent) for a resume.
                 capture?.detach()
+                waiting.value = true
                 main.postDelayed(graceEnd, CAMERA_GRACE_MS)
                 Log.i(TAG, "CAMERA link lost; waiting for a resume")
             } else {

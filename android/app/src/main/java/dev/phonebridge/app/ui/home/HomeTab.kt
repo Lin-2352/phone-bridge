@@ -153,9 +153,13 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val audioOut = AudioShare.sharingWith.value
     val audioIn = AudioShare.playingFrom.value
     // Live, as on the PC: only while the PC really has a session open with this phone.
-    val live = widgetConnected(running, pc, Bridge.liveSessions.intValue, controller, screenTo, cameraTo, audioOut ?: audioIn)
+    val live = widgetConnected(running, pc, Bridge.liveSessions.intValue, controller, dev.phonebridge.app.widget.inContact(screenTo, ScreenShare.waiting.value), dev.phonebridge.app.widget.inContact(cameraTo, CameraShare.waiting.value), audioOut ?: audioIn)
     val storedSeen = remember(resumed) { prefs.lastSeenMs }
-    val lastSeen = maxOf(Bridge.lastSeen.longValue, storedSeen)
+    // That PC's own last contact (audit d5), and its own link (audit d1/d4): another PC's never reads as this one.
+    val defaultId = Bridge.defaultPeer(ctx)?.id
+    val homeLink = Bridge.links.value[defaultId ?: ""]
+    val lastSeen = dev.phonebridge.app.lastSeenFor(homeLink, defaultId?.let { prefs.pcLastSeenMs(it) } ?: 0L, maxOf(Bridge.lastSeen.longValue, storedSeen))
+    val linkUp = homeLink?.state == dev.phonebridge.app.LinkState.Connected
     // "Last seen 5 min ago" moves on, and the node-side needs are re-read, while Home is on screen
     // (stopped with the activity: no polling in the background).
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -260,7 +264,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, live, pcStatus(live, lastSeen, now, paired = pc != null)) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, pcStatus(homeLink?.state, lastSeen, now, paired = pc != null)) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem()) { need ->
@@ -299,6 +303,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             screenTo?.let { item(key = "session-screen") { SessionCard("Sharing your screen with $it", "Everything on this screen shows on your PC", Modifier.animateItem()) { ScreenShare.stop(userStopped = true) } } }
             cameraTo?.let { item(key = "session-camera") { SessionCard("$it is using the camera", "This phone is your PC's webcam", Modifier.animateItem()) { CameraShare.stop(userStopped = true) } } }
             audioOut?.let { item(key = "session-audio-out") { SessionCard(dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it).first, dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it).second, Modifier.animateItem()) { AudioShare.stop(AudioDirection.PHONE_TO_PC) } } }
+            AudioShare.heldFor.value?.let { item(key = "session-audio-held") { SessionCard("Waiting for $it", "The connection was lost. Phone audio goes on by itself when it is back; Stop ends it", Modifier.animateItem()) { AudioShare.stop(AudioDirection.PHONE_TO_PC) } } }
             audioIn?.let { item(key = "session-audio-in") { SessionCard("Playing audio from $it", "Your PC's sound plays on this phone", Modifier.animateItem()) { AudioShare.stop(AudioDirection.PC_TO_PHONE) } } }
             item(key = "recent-head") {
                 Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {

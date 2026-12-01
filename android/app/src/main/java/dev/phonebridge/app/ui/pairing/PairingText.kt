@@ -31,7 +31,7 @@ private fun joinErrorBase(reason: String?): String {
         "not a relay pairing code" in r || "malformed" in r -> NOT_RELAY
         "wrong pairing code" in r || "too many wrong attempts" in r -> REJECTED
         "expired" in r || "no pairing code is active" in r || "already used" in r -> EXPIRED
-        "timed out" in r || "transport error" in r || "connection closed" in r -> UNREACHABLE
+        "timed out" in r || "could not be reached" in r || "transport error" in r || "connection closed" in r -> UNREACHABLE
         else -> UNKNOWN
     }
 }
@@ -43,7 +43,7 @@ fun confirmErrorText(accepted: Boolean, reason: String?): String {
     return when {
         "no pairing in progress" in r -> "Pairing was cancelled before it finished. Scan the code again."
         "declined" in r || "refused" in r -> "Your PC did not confirm. Check that its pairing window is still open, then scan again."
-        "timed out" in r || "connection closed" in r || "transport error" in r -> "Lost contact with your PC before pairing finished. Check the Wi-Fi and scan again."
+        "timed out" in r || "could not be reached" in r || "connection closed" in r || "transport error" in r -> "Lost contact with your PC before pairing finished. Check the Wi-Fi and scan again."
         else -> "Pairing was not completed. On your PC choose Pair new device, then scan again."
     }
 }

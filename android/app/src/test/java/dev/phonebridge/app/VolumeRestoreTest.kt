@@ -16,4 +16,16 @@ class VolumeRestoreTest {
 
     @Test fun nothingPendingDoesNothing() =
         assertEquals(VolumeAction.Nothing, volumeRestoreAction(sdkInt = 37, inForegroundService = true, pending = false))
+
+    /** Part 5 B1/B2: a Stop pressed on a leftover notification, or a refused service start, restores with no service. */
+    @Test fun outsideTheServiceAnOlderAndroidRestoresAtOnceAndANewOneDefers() {
+        assertEquals(VolumeAction.RestoreNow, outsideServiceVolumeAction(sdkInt = 33, shareLive = false))
+        assertEquals(VolumeAction.Defer, outsideServiceVolumeAction(sdkInt = 37, shareLive = false))
+    }
+
+    /** A live share keeps the phone muted on purpose: a restore from the receiver or recovery must never end that. */
+    @Test fun outsideTheServiceALiveShareIsLeftAlone() {
+        assertEquals(VolumeAction.Nothing, outsideServiceVolumeAction(sdkInt = 33, shareLive = true))
+        assertEquals(VolumeAction.Nothing, outsideServiceVolumeAction(sdkInt = 37, shareLive = true))
+    }
 }

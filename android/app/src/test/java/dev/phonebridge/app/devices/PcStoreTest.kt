@@ -60,9 +60,11 @@ class PcStoreTest {
     @Test
     fun the_devices_list_never_shows_a_last_seen_time() {
         // Last seen lives on Home only (owner, 2026-11-09): here a PC is connected or it is not.
-        assertEquals("Connected", pcStatus(live = true, paired = true))
-        assertEquals("Not connected", pcStatus(live = false, paired = true))
-        assertEquals("Not paired", pcStatus(live = false, paired = false))
+        assertEquals("Connected", pcStatus(link = dev.phonebridge.app.LinkState.Connected, paired = true))
+        assertEquals("Not connected", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true))
+        assertEquals("Not paired", pcStatus(link = null, paired = false))
+        assertEquals("Away", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true))
+        assertEquals("Can't reach", pcStatus(link = dev.phonebridge.app.LinkState.CantReach, paired = true))
     }
 
     @Test

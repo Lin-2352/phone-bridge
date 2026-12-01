@@ -72,6 +72,7 @@ class ScreenConsentActivity : FragmentActivity() {
             sharp = i.getBooleanExtra("sharp", false),
             dim = i.getBooleanExtra("dim", false),
             codecs = i.getIntArrayExtra("codecs")?.toList().orEmpty(),
+            peerId = i.getStringExtra("peerId").orEmpty(),
         )
         ask = a
         showing = this
@@ -96,7 +97,7 @@ class ScreenConsentActivity : FragmentActivity() {
                 if (asking) {
                     ConsentDialog(
                         title = "Let ${a.peer} see this screen?",
-                        body = screenConsentBody(ControlService.instance != null),
+                        body = screenConsentBody(screenTouchUsable(Prefs(this@ScreenConsentActivity).pcAllow(peerId, ConsentKind.Control), ControlService.instance != null)),
                         onAllow = { gated(Guarded.AllowDecision, "Allow screen sharing") { allow(always = false) } },
                         onDeny = { if (!answered) decline() },
                         onAlways = if (peerId.isNotEmpty()) ({ gated(Guarded.AlwaysAllow, "Always allow screen sharing") { allow(always = true) } }) else null,
@@ -144,6 +145,12 @@ class ScreenConsentActivity : FragmentActivity() {
         Log.i(TAG, "SCREEN capture prompt answered after ${SystemClock.elapsedRealtime() - promptAt} ms")
         if (resultCode != RESULT_OK || data == null) {
             Log.i(TAG, "SCREEN capture prompt cancelled")
+            decline()
+            return
+        }
+        // Phone audio started while this window was open: taking the grant now would end it (audit e1).
+        if (captureClash(Capture.Screen, screenLive = false, audioCapturing = PbService.instance?.audioCapturing() == true) != null) {
+            Log.i(TAG, "SCREEN not started: phone audio holds the capture now")
             decline()
             return
         }

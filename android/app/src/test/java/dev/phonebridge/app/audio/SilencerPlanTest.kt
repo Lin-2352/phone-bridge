@@ -21,7 +21,7 @@ class SilencerPlanTest {
     @Test
     fun a_muted_share_starts_at_a_saved_pc_level_unless_it_was_silence() {
         assertEquals(5, muteShareStartStep(5))
-        assertEquals(PC_LEVEL_STEPS, muteShareStartStep(0))
+        assertEquals(SHARE_START_MAX_STEP, muteShareStartStep(0))
     }
 
     /** The volume bar set the level before this version: nothing may jump in the user's headphones. */
@@ -30,9 +30,34 @@ class SilencerPlanTest {
         assertEquals(8, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = 8, max = 16))
     }
 
+    /** The owner's ears: a share never starts loud, whatever the last share ended on (2026-11-15). */
     @Test
-    fun fresh_install_starts_at_full() {
-        assertEquals(PC_LEVEL_STEPS, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = -1, max = 16))
+    fun a_share_never_starts_louder_than_the_cap() {
+        for (saved in listOf(9, 12, 16)) assertEquals(8, shareStartStep(saved = saved, oldIndex = -1, max = 16))
+        assertEquals(8, shareStartStep(saved = 8, oldIndex = -1, max = 16))
+    }
+
+    @Test
+    fun a_quieter_level_from_the_last_share_is_kept() {
+        assertEquals(5, shareStartStep(saved = 5, oldIndex = -1, max = 16))
+        assertEquals(1, shareStartStep(saved = 1, oldIndex = -1, max = 16))
+    }
+
+    @Test
+    fun a_fresh_install_starts_at_the_cap_not_at_full() {
+        assertEquals(8, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = -1, max = 16))
+    }
+
+    @Test
+    fun silence_left_behind_starts_at_the_cap() {
+        assertEquals(8, muteShareStartStep(0))
+    }
+
+    @Test
+    fun the_old_volume_bar_cannot_start_it_louder_either() {
+        assertEquals(8, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = 14, max = 16))
+        assertEquals(8, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = 25, max = 25))
+        assertEquals(3, shareStartStep(saved = PC_LEVEL_STEPS, oldIndex = 3, max = 16))
     }
 
     @Test
@@ -102,6 +127,16 @@ class SilencerPlanTest {
         assertEquals(true, volumeGoesBack(savedOnEarphones = true, earphonesOn = true))
         assertEquals(false, volumeGoesBack(savedOnEarphones = false, earphonesOn = true))
         assertEquals(false, volumeGoesBack(savedOnEarphones = true, earphonesOn = false))
+    }
+
+    /** Part 5 F2: the row must not say "Audio plays only on the PC" once Android refused the silencer on this phone. */
+    @Test
+    fun the_silence_row_says_when_this_phone_cannot_do_it() {
+        org.junit.Assert.assertTrue(silenceRowText(silence = true, unsupported = false).startsWith("On."))
+        val t = silenceRowText(silence = true, unsupported = true)
+        org.junit.Assert.assertTrue(t, t.startsWith("Not supported on this phone"))
+        org.junit.Assert.assertTrue(t, !t.contains("plays only on the PC"))
+        org.junit.Assert.assertTrue(silenceRowText(silence = false, unsupported = true).startsWith("Off."))
     }
 
     /** A microphone share must say the microphone: it is what the user would want to know. */

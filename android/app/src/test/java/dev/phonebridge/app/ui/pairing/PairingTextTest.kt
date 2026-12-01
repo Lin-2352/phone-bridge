@@ -44,7 +44,8 @@ class PairingTextTest {
     }
 
     @Test fun unreachable_pc() {
-        for (r in listOf("timed out", "transport error: connect failed", "connection closed")) {
+        // "could not be reached" is what the dial that never connected says (Error::Unreachable, Part 5).
+        for (r in listOf("timed out", "transport error: connect failed", "connection closed", "could not be reached")) {
             val t = join(r)
             assertTrue("$r -> $t", t.startsWith("Could not reach your PC"))
             assertTrue(t, "same Wi-Fi" in t || "same network" in t)

@@ -44,10 +44,18 @@ fun vpnHint(vpnOn: Boolean, paired: Boolean, reachFailed: Boolean): String? =
  * else "Last seen 5 min ago". With no contact stamp ([lastSeenMs] 0): "Paired" when a PC is [paired]
  * (an upgrade from a version that kept no stamp: the PC has reached this phone before), else "Not seen yet".
  */
-fun pcStatus(live: Boolean, lastSeenMs: Long, nowMs: Long, paired: Boolean): String = when {
-    live -> "Connected"
-    lastSeenMs <= 0L -> if (paired) "Paired" else "Not seen yet"
-    else -> "Last seen ${ago(lastSeenMs, nowMs)}"
+fun pcStatus(link: dev.phonebridge.app.LinkState?, lastSeenMs: Long, nowMs: Long, paired: Boolean): String {
+    val seen = if (lastSeenMs > 0L) "last seen ${ago(lastSeenMs, nowMs)}" else null
+    return when (link) {
+        dev.phonebridge.app.LinkState.Connected -> "Connected"
+        dev.phonebridge.app.LinkState.Connecting -> "Connecting\u2026"
+        dev.phonebridge.app.LinkState.Away -> listOfNotNull("Away", seen).joinToString(" \u00b7 ")
+        dev.phonebridge.app.LinkState.CantReach -> listOfNotNull("Can't reach it", seen).joinToString(" \u00b7 ")
+        else -> when {
+            lastSeenMs <= 0L -> if (paired) "Paired" else "Not seen yet"
+            else -> "Last seen ${ago(lastSeenMs, nowMs)}"
+        }
+    }
 }
 
 private fun ago(atMs: Long, nowMs: Long): String {

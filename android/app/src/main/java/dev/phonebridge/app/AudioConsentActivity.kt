@@ -143,6 +143,11 @@ class AudioConsentActivity : FragmentActivity() {
             refuse(AudioReason.DECLINED)
             return
         }
+        // The screen started being shared while this window was open: taking the grant now would end it (audit e1).
+        if (captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false) != null) {
+            refuse(AudioReason.BUSY)
+            return
+        }
         // Android 14: the service must be in the mediaProjection type before the token is used.
         val reason = AudioShare.prepare(a)
         if (reason != null) {

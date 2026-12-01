@@ -21,14 +21,14 @@ fun tileClick(shownOn: Boolean, locked: Boolean): TileClick = when {
 /** The tile's second line, from what is really running. */
 fun tileSubtitle(
     wished: Boolean, running: Boolean, starting: Boolean, linked: String?,
-    live: Boolean = false,
+    link: LinkState? = null, identityLost: Boolean = false, nodeReady: Boolean = true,
 ): String = when {
+    // The service stopped on purpose and a start would only fail again: send the person to the reset, not to a tap.
+    identityLost -> "Reset in $APP_NAME"
     // The PC name only while it is really in contact. The last-seen time is on Home only.
-    running -> when {
-        linked == null -> "On"
-        live -> linked
-        else -> "Not connected"
-    }
+    // The service runs but its node is not up yet: Starting, as every other surface says.
+    running && !nodeReady -> "Starting\u2026"
+    running -> if (linked == null) "On" else linkTile(link, linked)
     starting -> "Starting\u2026"
     // Wanted on, but Android killed it: say so; a tap starts it again.
     wished -> "Stopped. Tap to start"

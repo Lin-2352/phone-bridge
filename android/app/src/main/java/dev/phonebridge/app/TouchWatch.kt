@@ -12,6 +12,43 @@ import android.view.View
 import android.view.WindowManager
 
 /**
+ * Whether the standing touch window may be up. While it is, Android shows "Relay is displaying over other apps",
+ * so it is up only when it can do its job: Relay running, screen on, clipboard sharing on for some PC, "Send copies
+ * right away" on and Display over other apps allowed. Relay off matters: a window raised then has nothing to take it
+ * down again.
+ */
+fun touchWatchWanted(
+    running: Boolean,
+    screenOn: Boolean,
+    clipboardSync: Boolean,
+    touchPush: Boolean,
+    overlayAllowed: Boolean,
+): Boolean = running && screenOn && clipboardSync && touchPush && overlayAllowed
+
+/**
+ * Whether "Send copies right away" can be changed: while some PC shares the clipboard, and always when it is on (so it
+ * can be turned off even after the last PC's sharing went off).
+ */
+fun touchPushRowEnabled(sharingOnAnyPc: Boolean, touchPush: Boolean): Boolean = sharingOnAnyPc || touchPush
+
+/**
+ * Starts or stops the touch window to match [touchWatchWanted]. Called from [Bridge.applyPeerSwitches] (pairing, every
+ * clipboard switch), right after the service publishes its node (before that "running" is false), on screen on/off
+ * and from the switch itself.
+ */
+fun syncTouchWatch(ctx: Context) {
+    val app = ctx.applicationContext
+    val prefs = Prefs(app)
+    val screenOn = app.getSystemService(android.os.PowerManager::class.java).isInteractive
+    val overlay = Settings.canDrawOverlays(app)
+    val sync = prefs.clipboardSync
+    val push = prefs.clipboardTouchPush
+    // Decided on the main thread, where start and stop run: a decision taken here and posted later could put the
+    // window up after the service stopped (the node is cleared in onDestroy right after TouchWatch.stop).
+    TouchWatch.apply(app) { touchWatchWanted(Bridge.node != null, screenOn, sync, push, overlay) }
+}
+
+/**
  * Knows when a finger touched the screen in another app (Android only says "a touch happened outside",
  * never where or what) so the clipboard is read once after the touching stops, not on a timer that
  * interrupts text selection. The window is 1x1, cannot be touched and never takes focus.
@@ -32,7 +69,7 @@ object TouchWatch {
             override fun onTouchEvent(event: MotionEvent): Boolean {
                 if (event.actionMasked == MotionEvent.ACTION_OUTSIDE) {
                     quiet?.let { main.removeCallbacks(it) }
-                    quiet = Runnable { onQuiet() }.also { main.postDelayed(it, QUIET_MS) }
+                    quiet = Runnable { Log.i(TAG, "TOUCH quiet"); onQuiet() }.also { main.postDelayed(it, QUIET_MS) }
                 }
                 return false
             }
@@ -44,6 +81,11 @@ object TouchWatch {
             PixelFormat.TRANSLUCENT,
         ).apply { gravity = Gravity.START or Gravity.TOP }
         if (runCatching { wm.addView(v, lp) }.isSuccess) view = v else Log.w(TAG, "TOUCH watch could not open its window")
+    }
+
+    /** Starts or stops the window as [wanted] says when this runs on the main thread (so after any earlier stop). */
+    fun apply(ctx: Context, wanted: () -> Boolean) = main.post {
+        if (wanted()) start(ctx) { PullClip.pushIfNew(ctx) } else stop(ctx)
     }
 
     fun stop(ctx: Context) = main.post {

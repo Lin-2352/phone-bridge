@@ -50,16 +50,20 @@ class AudioConsentTest {
         }
     }
 
-    @Test fun oneSessionPerDirection() {
+    /**
+     * One audio share at a time (ruling R12, 2026-12-01): with both on, "Silence this phone" mutes Relay's own player
+     * for PC audio while the notification says it plays, and the PC sends the phone's sound back to it.
+     */
+    @Test fun oneAudioShareAtATime() {
         val s = AudioSessions()
         assertTrue(s.tryBegin(AudioDirection.PHONE_TO_PC))
         assertFalse(s.tryBegin(AudioDirection.PHONE_TO_PC))
-        assertTrue("the other direction is independent", s.tryBegin(AudioDirection.PC_TO_PHONE))
-        assertTrue(s.isActive(AudioDirection.PHONE_TO_PC) && s.isActive(AudioDirection.PC_TO_PHONE))
+        assertFalse("the other direction waits", s.tryBegin(AudioDirection.PC_TO_PHONE))
+        assertTrue(s.isActive(AudioDirection.PHONE_TO_PC))
+        assertFalse(s.isActive(AudioDirection.PC_TO_PHONE))
         s.end(AudioDirection.PHONE_TO_PC)
-        assertFalse(s.isActive(AudioDirection.PHONE_TO_PC))
-        assertTrue(s.isActive(AudioDirection.PC_TO_PHONE))
-        assertTrue(s.tryBegin(AudioDirection.PHONE_TO_PC))
+        assertTrue("free once the other ended", s.tryBegin(AudioDirection.PC_TO_PHONE))
+        assertFalse(s.tryBegin(AudioDirection.PHONE_TO_PC))
     }
 
     @Test fun endingAnIdleDirectionIsHarmless() {

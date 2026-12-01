@@ -1,17 +1,34 @@
 package dev.phonebridge.app.audio
 
+/** The Settings row's second line: Android may have refused the silencer on this phone, and then audio is NOT silent. */
+fun silenceRowText(silence: Boolean, unsupported: Boolean): String = when {
+    silence && unsupported -> "Not supported on this phone: audio plays on the phone and on the PC"
+    silence -> "On. Audio plays only on the PC, and this phone's volume bar sets its level. Your own volume comes back when streaming stops"
+    else -> "Off. Audio plays on this phone and on the PC"
+}
+
 /** Relative steps that give the phone its own volume back. Negative [saved]: no share was running. */
 fun stepsBack(current: Int, saved: Int): Int = if (saved < 0) 0 else saved - current
 
-/** The PC level a muted share starts at. A saved 0 would be silence with nothing on screen to explain it. */
-fun muteShareStartStep(saved: Int): Int = if (saved <= 0) PC_LEVEL_STEPS else clampStep(saved)
+/**
+ * The loudest PC level a share starts at: 24 dB below full (6% of full level on the 3 dB steps), so audio that
+ * starts loud is never a shock in headphones, and a few presses reach a normal level (owner, 2026-11-15).
+ */
+const val SHARE_START_MAX_STEP = 8
+
+/**
+ * The PC level a muted share starts at: the last one, never above [SHARE_START_MAX_STEP]. A saved 0 would be
+ * silence with nothing on screen to explain it, so it starts at the cap.
+ */
+fun muteShareStartStep(saved: Int): Int =
+    if (saved <= 0) SHARE_START_MAX_STEP else clampStep(saved).coerceAtMost(SHARE_START_MAX_STEP)
 
 /**
  * The PC level a share starts at. [oldIndex]: where a version before this left the volume bar, which
  * set the level then, so nothing jumps in the user's headphones; -1 once it has been taken over.
  */
 fun shareStartStep(saved: Int, oldIndex: Int, max: Int): Int =
-    if (oldIndex > 0) stepForIndex(oldIndex, max) else muteShareStartStep(saved)
+    if (oldIndex > 0) stepForIndex(oldIndex, max).coerceAtMost(SHARE_START_MAX_STEP) else muteShareStartStep(saved)
 
 /** The level to keep for the next share. Silence is for now: the next share comes back at one that was heard. */
 fun rememberedStep(saved: Int, step: Int): Int = if (step > 0) step else saved

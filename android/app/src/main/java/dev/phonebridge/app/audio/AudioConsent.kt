@@ -35,13 +35,13 @@ enum class AudioDirection(val wire: Int) {
     }
 }
 
-/** One audio session per direction at a time. */
+/** One audio share at a time, in either direction (ruling R12). */
 class AudioSessions {
     private val active = BooleanArray(AudioDirection.entries.size)
 
-    /** False when [d] already has a session. */
+    /** False when any direction already has a session. */
     @Synchronized fun tryBegin(d: AudioDirection): Boolean {
-        if (active[d.ordinal]) return false
+        if (active.any { it }) return false
         active[d.ordinal] = true
         return true
     }
@@ -54,7 +54,7 @@ class AudioSessions {
 }
 
 /** Why a running session ended, as far as the user is concerned. */
-enum class EndCause { PEER_STOPPED, LOCAL_STOP, LINK_LOST, VIOLATION, WRITE_FAILED, SOURCE_ENDED }
+enum class EndCause { PEER_STOPPED, LOCAL_STOP, LINK_LOST, LINK_DOWN, VIOLATION, WRITE_FAILED, SOURCE_ENDED }
 
 /**
  * The cause to act on: what the node [reported] unless our own capture ended first ([override]). A stop the
@@ -68,6 +68,8 @@ fun endNotice(cause: EndCause, direction: AudioDirection): String? {
     val what = if (direction == AudioDirection.PHONE_TO_PC) "Sharing audio to the PC" else "Playing PC audio"
     return when (cause) {
         EndCause.LOCAL_STOP, EndCause.PEER_STOPPED -> null
+        // Phone to PC: the capture is kept for the PC's retry, nothing to say unless that runs out (then LINK_LOST).
+        EndCause.LINK_DOWN -> if (direction == AudioDirection.PHONE_TO_PC) null else endNotice(EndCause.LINK_LOST, direction)
         EndCause.LINK_LOST -> "$what stopped because the connection to the PC was lost. Check that both are on the same network, then ask again."
         EndCause.VIOLATION -> "$what stopped because the PC sent audio Relay could not accept. Update Relay on both devices, then ask again."
         EndCause.WRITE_FAILED -> "$what stopped because sending to the PC failed. Check the connection, then ask again."

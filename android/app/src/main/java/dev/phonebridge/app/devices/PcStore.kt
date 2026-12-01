@@ -130,9 +130,12 @@ fun shouldEnableInstantScreen(alwaysAllowedPcs: Int, instantOn: Boolean, already
     alwaysAllowedPcs > 0 && !instantOn && !alreadyHealed
 
 /** The status of one PC in a list. The last-seen time lives on the Home card only. */
-fun pcStatus(live: Boolean, paired: Boolean): String = when {
+fun pcStatus(link: dev.phonebridge.app.LinkState?, paired: Boolean): String = when {
     !paired -> "Not paired"
-    live -> "Connected"
+    link == dev.phonebridge.app.LinkState.Connected -> "Connected"
+    link == dev.phonebridge.app.LinkState.Connecting -> "Connecting\u2026"
+    link == dev.phonebridge.app.LinkState.Away -> "Away"
+    link == dev.phonebridge.app.LinkState.CantReach -> "Can't reach"
     else -> "Not connected"
 }
 

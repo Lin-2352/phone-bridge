@@ -17,6 +17,8 @@ import android.view.Display
 import android.view.Surface
 import android.view.WindowManager
 import androidx.compose.runtime.mutableStateOf
+import dev.phonebridge.app.devices.Allow
+import dev.phonebridge.app.devices.ConsentKind
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import uniffi.pb_ffi.PbScreen
@@ -51,6 +53,8 @@ data class ScreenAsk(
     val sharp: Boolean,
     val dim: Boolean,
     val codecs: List<Int>,
+    /** The PC's id, to read its Control permission (empty when unknown). */
+    val peerId: String = "",
 )
 
 /**
@@ -445,6 +449,9 @@ object ScreenShare : ScreenListener {
     /** Name of the PC seeing this screen, or null. */
     val sharingWith = mutableStateOf<String?>(null)
 
+    /** The link died: the capture waits (paused) for the same PC; [sharingWith] stays so Stop works, but nothing is in contact. */
+    val waiting = mutableStateOf(false)
+
     @Volatile var capture: ScreenCapture? = null
         private set
 
@@ -487,6 +494,7 @@ object ScreenShare : ScreenListener {
         c.attach(s)
         sharingWith.value = a.peer
         notifySharing(ctx, a.peer)
+        reportControl()
         Log.i(TAG, "SCREEN sharing with ${a.peer}")
         return true
     }
@@ -499,7 +507,11 @@ object ScreenShare : ScreenListener {
         main.removeCallbacks(graceEnd)
         screen = s
         c.attach(s)
+        waiting.value = false
         sharingWith.value = ask?.peer
+        // The reopened PC window starts blank: it learns about touch again, and a dropped input says so again.
+        inputIgnored = false
+        reportControl()
         Log.i(TAG, "SCREEN resumed")
         return true
     }
@@ -536,6 +548,7 @@ object ScreenShare : ScreenListener {
         c.attach(s)
         sharingWith.value = a.peer
         PbService.instance?.let { notifySharing(it, a.peer) }
+        reportControl()
         Log.i(TAG, "SCREEN sharing with ${a.peer} (instant)")
         return true
     }
@@ -568,9 +581,48 @@ object ScreenShare : ScreenListener {
         main.post { PbService.instance?.let { notifySharing(it, peer) } }
     }
 
+    /** The share notice may say the PC can use the screen (see [screenTouchUsable]). */
+    fun touchUsable(): Boolean {
+        val peerId = ask?.peerId.orEmpty()
+        val perm = PbService.instance?.let { Prefs(it).pcAllow(peerId, ConsentKind.Control) } ?: Allow.Ask
+        return screenTouchUsable(perm, serviceOn = ControlService.instance != null)
+    }
+
+    /** What touch can do for the PC window now (see [screenControlState]). */
+    private fun controlState(): Int {
+        val peerId = ask?.peerId.orEmpty()
+        val perm = PbService.instance?.let { Prefs(it).pcAllow(peerId, ConsentKind.Control) } ?: Allow.Ask
+        // A pause (locked, or a prompt of Relay's showing) is not reported: nothing would report its end, and the
+        // phone drops that input itself (ruling R10).
+        return screenControlState(perm, serviceOn = ControlService.instance != null, inputPaused = false)
+    }
+
+    /** Tell the PC window whether touch works, at start, at resume and whenever Relay control comes or goes. */
+    fun reportControl() {
+        val s = screen ?: return
+        runCatching { s.controlState(controlState().toUInt()) }
+    }
+
+    /** Relay control was switched on or off: the PC window learns it and a notice that no longer holds is cleared. */
+    fun controlChanged() {
+        if (screen == null) return
+        if (ControlService.instance != null && inputIgnored) {
+            inputIgnored = false
+            runCatching { screen?.notice("") }
+        }
+        reportControl()
+        refreshNotification()
+    }
+
+    /**
+     * True when input from the PC window reaches nothing: Relay control is off, or this PC is set to Never for
+     * control (the screen consent never covered touch for it: the PC can only ask). The PC window already knows
+     * through [reportControl]; the free-text notice stays for a PC that does not read the report.
+     */
     private fun controlMissing(): Boolean {
-        if (ControlService.instance != null) return false
-        if (!inputIgnored) {
+        val state = controlState()
+        if (!screenInputDropped(state)) return false
+        if (state == SCREEN_CONTROL_SERVICE_OFF && !inputIgnored) {
             inputIgnored = true
             Log.i(TAG, "SCREEN input from the PC ignored: Relay control is off")
             runCatching { screen?.notice(controlOffNotice()) }
@@ -601,6 +653,7 @@ object ScreenShare : ScreenListener {
         capture = null
         screen = null
         sharingWith.value = null
+        waiting.value = false
         PbService.instance?.let { notifySharing(it, null) }
         ControlService.instance?.endDim()
         ControlService.instance?.resetKeys()
@@ -684,6 +737,7 @@ object ScreenShare : ScreenListener {
             if (resumable && capture != null) {
                 // The link dropped: keep capturing (paused) for a resume.
                 capture?.pause()
+                waiting.value = true
                 main.postDelayed(graceEnd, RESUME_GRACE_MS)
                 Log.i(TAG, "SCREEN link lost; waiting for a resume")
             } else {

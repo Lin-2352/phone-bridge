@@ -12,14 +12,13 @@ data class RelayStatus(val title: String, val detail: String?) {
 }
 
 /**
- * [running] the service runs; [ready] its node is up (until then the PC is unknown); [connected] is
- * `widgetConnected`. Relay connects only when there is something to do, so having no open session says
- * nothing about the PC: "not reachable" is only for [attemptFailed], a real attempt that failed.
+ * [running] the service runs; [ready] its node is up (until then the PC is unknown); [link] is what Rust knows
+ * about that PC (see [effectiveLink]: a live share reads Connected). The words for the link are [linkTitle]'s.
  */
 fun relayStatus(
-    running: Boolean, ready: Boolean, pc: String?, connected: Boolean,
+    running: Boolean, ready: Boolean, pc: String?, link: LinkState?,
     controller: String? = null, discoveryOff: Boolean = false,
-    attemptFailed: Boolean = false, identityLost: Boolean = false,
+    identityLost: Boolean = false, audioHeld: String? = null,
 ): RelayStatus = when {
     // The service stopped on purpose: "is off" would send the user the wrong way.
     identityLost -> RelayStatus("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen")
@@ -27,10 +26,11 @@ fun relayStatus(
     !ready -> RelayStatus("Starting\u2026", null)
     controller != null -> RelayStatus("$controller is controlling this phone", null)
     pc == null -> RelayStatus("Not paired yet", null)
-    connected -> RelayStatus("Connected to $pc", null)
-    discoveryOff -> RelayStatus("$pc not reachable", DISCOVERY_OFF_TEXT)
-    attemptFailed -> RelayStatus("$pc not reachable", null)
-    else -> RelayStatus("Paired with $pc", null)
+    link == LinkState.Connected -> RelayStatus(linkTitle(link, pc), null)
+    // The phone's audio capture waits for the PC's retry (muted, capturing, nothing sent): say so on every surface.
+    audioHeld != null -> RelayStatus("Waiting for $audioHeld", "Phone audio goes on when it is back")
+    link == LinkState.CantReach && discoveryOff -> RelayStatus(linkTitle(link, pc), DISCOVERY_OFF_TEXT)
+    else -> RelayStatus(linkTitle(link, pc), null)
 }
 
 /** Said while the PC is away and another app holds the discovery port. */

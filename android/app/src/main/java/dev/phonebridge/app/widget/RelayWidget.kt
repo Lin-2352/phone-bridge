@@ -36,6 +36,7 @@ import androidx.glance.text.TextStyle
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.CameraShare
 import dev.phonebridge.app.MainActivity
+import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.AudioShare
 import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.SendClipboardActivity
@@ -61,7 +62,7 @@ class RelayWidget : GlanceAppWidget() {
     override val sizeMode = SizeMode.Responsive(setOf(COMPACT, ROOMY))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        scheduleStale(context, Bridge.isConnected())
+        scheduleStale(context, Bridge.defaultLink(context) == dev.phonebridge.app.LinkState.Connected)
         provideContent { GlanceTheme(colors = widgetColors) { Content(context) } }
     }
 
@@ -71,12 +72,12 @@ class RelayWidget : GlanceAppWidget() {
         val pc = Bridge.linked.value
         val connected = widgetConnected(
             Bridge.running.value, pc, Bridge.liveSessions.intValue, Bridge.controlledBy.value,
-            ScreenShare.sharingWith.value, CameraShare.usedBy.value, AudioShare.activePeer(),
+            inContact(ScreenShare.sharingWith.value, ScreenShare.waiting.value), inContact(CameraShare.usedBy.value, CameraShare.waiting.value), AudioShare.activePeer(),
         )
         val now = System.currentTimeMillis()
-        val label = relayStatus(Bridge.running.value, Bridge.nodeReady.value, pc, connected, attemptFailed = Bridge.attemptFailed.value).line
+        val label = relayStatus(Bridge.running.value, Bridge.nodeReady.value, pc, Bridge.defaultLink(ctx), identityLost = Prefs(ctx).identityLost, audioHeld = AudioShare.heldFor.value).line
         // "As of": a Connected drawn by a process that was killed later cannot be told from a live one otherwise.
-        val asOf = if (connected) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) else null
+        val asOf = if (Bridge.defaultLink(ctx) == dev.phonebridge.app.LinkState.Connected) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) else null
         // Compact: 2 + 14 + 2 + 22 = 40 dp; roomy: 4 + 17 + 4 + 30 + 4 = 59 dp.
         val compact = LocalSize.current.height < ROOMY.height
         val pad = if (compact) 2.dp else 4.dp

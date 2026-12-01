@@ -76,8 +76,9 @@ class ControlService : AccessibilityService(), InputListener {
         // The "turn it on" notice from a waiting request has done its job.
         getSystemService(android.app.NotificationManager::class.java).cancel(CONTROL_ASK_ID)
         Prefs(this).specialAccessConnected = true
-        // A share that started while control was off now really can be used (notification wording).
-        ScreenShare.refreshNotification()
+        // A share that started while control was off now really can be used: the PC window and the notification
+        // wording learn it, and a "touch is off" notice that no longer holds is cleared.
+        ScreenShare.controlChanged()
         Bridge.node?.setInputListener(this)
         readBounds()
         Log.i(TAG, "CONTROL service on (${w}x$h)")
@@ -85,6 +86,9 @@ class ControlService : AccessibilityService(), InputListener {
         // back. If refused, the "not running" notice tells the user.
         ensureRunning(this, "control")
     }
+
+    /** Input is paused for now: the phone is locked, or one of Relay's own prompts is showing. */
+    fun inputPaused(): Boolean = !inputAllowed(lockedNow(), ConsentGuard.active(SystemClock.elapsedRealtime()))
 
     /** Screen size now (it changes with rotation). */
     private fun readBounds() {
@@ -112,7 +116,7 @@ class ControlService : AccessibilityService(), InputListener {
         if (instance === this) {
             instance = null
             ConsentGuard.onFirstBegin = null
-            ScreenShare.refreshNotification()
+            ScreenShare.controlChanged()
             Bridge.node?.setInputListener(null)
             // Turned off mid-session: end it, or the PC keeps "controlling" nothing.
             if (Bridge.controlledBy.value != null) Bridge.node?.stopControl()
