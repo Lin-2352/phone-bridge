@@ -1235,6 +1235,78 @@ mod transfers {
         );
     }
 
+    /// Part 10: Pause on the sender is not a cancel. The receiver keeps what it got, so Resume sends only the rest
+    /// (before, a pause was a final cancel: the partial was deleted and the file restarted from byte 0).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_paused_resumable_send_keeps_the_partial_and_resumes_from_it() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("resume-pause");
+        let parts = tmp("resume-pause-parts");
+        let resume = resume_in(&parts);
+        let data = pattern(32 << 20);
+        let cancel = crate::files::Cancel::new();
+        let pausing = cancel.clone();
+        let pause_after: crate::files::Progress = Arc::new(move |done, _| {
+            if done >= 1 << 20 {
+                pausing.pause();
+            }
+        });
+        let again = data.clone();
+        let send = phone.send_file_resumable(
+            &pcid,
+            "p.bin",
+            data.len() as u64,
+            "",
+            move || Ok(std::io::Cursor::new(again.clone())),
+            TOKEN,
+            TransferOpts::new(Some(pause_after), Some(cancel.clone())),
+        );
+        let recv = receive_with(&mut pc_ev, &dir, Some(resume.clone()), None, None);
+        let (sent, got) = within("paused send", async { tokio::join!(send, recv) }).await;
+        assert!(matches!(sent, Err(Error::Cancelled)), "{sent:?}");
+        assert!(
+            !matches!(got, Err(Error::PeerCancelled)),
+            "a pause is not a cancel for the receiver: {got:?}"
+        );
+        let kept = resume
+            .store
+            .lock()
+            .unwrap()
+            .claim(phone.peer_id(), TOKEN, "p.bin", data.len() as u64)
+            .map(|c| c.len)
+            .expect("the partial is kept after a pause");
+        assert!(kept > 0, "some of the file is kept");
+
+        // Resume: only what is missing is sent, and the file arrives whole.
+        let seen = Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
+        let sp = seen.clone();
+        let progress: crate::files::Progress =
+            Arc::new(move |done, _| sp.lock().unwrap().push(done));
+        let again = data.clone();
+        let send = phone.send_file_resumable(
+            &pcid,
+            "p.bin",
+            data.len() as u64,
+            "",
+            move || Ok(std::io::Cursor::new(again.clone())),
+            TOKEN,
+            TransferOpts::new(Some(progress), None),
+        );
+        let recv = receive_with(&mut pc_ev, &dir, Some(resume.clone()), None, None);
+        let (sent, got) = within("resumed send", async { tokio::join!(send, recv) }).await;
+        assert_eq!(sent.unwrap(), sha(&data));
+        let Received::File { path, .. } = got.unwrap() else {
+            panic!("not a file")
+        };
+        assert_eq!(std::fs::read(path).unwrap(), data);
+        assert!(
+            seen.lock().unwrap().iter().all(|d| *d > kept),
+            "only the missing bytes were sent: kept {kept}, progress {:?}",
+            seen.lock().unwrap().first()
+        );
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_resumable_send_cancelled_by_the_sender_leaves_no_partial_on_the_receiver() {
         let (pc, mut pc_ev, phone, _pev) = paired().await;

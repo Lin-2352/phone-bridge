@@ -46,6 +46,10 @@ pub(crate) const CLOSE_SAVED: u32 = 200;
 
 /// Close code of whichever side cancelled the transfer on purpose.
 pub(crate) const CLOSE_CANCELLED: u32 = 300;
+/// Close code of a sender that paused a transfer (Part 10): the connection ends but nothing is final. The receiver
+/// reads it as a connection that went away, so a resumable receive keeps its partial for the Resume (an older
+/// receiver sees an unknown code and does what it does for any lost link).
+pub(crate) const CLOSE_PAUSED: u32 = 301;
 
 /// Progress callback: `(bytes_done, bytes_total)`.
 pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
@@ -63,6 +67,8 @@ pub struct Cancel(Arc<CancelInner>);
 
 #[derive(Default)]
 struct CancelInner {
+    /// Set by [`Cancel::pause`] before the flag: the stop is a pause, not a final cancel.
+    paused: std::sync::atomic::AtomicBool,
     flag: std::sync::atomic::AtomicBool,
     wake: tokio::sync::Notify,
 }
@@ -76,6 +82,20 @@ impl Cancel {
     pub fn cancel(&self) {
         self.0.flag.store(true, std::sync::atomic::Ordering::SeqCst);
         self.0.wake.notify_waiters();
+    }
+
+    /// Stop the transfer like [`Cancel::cancel`], but as a pause: the receiver is not told it was cancelled, so it
+    /// keeps what it has and a later resumable send of the same file continues from there.
+    pub fn pause(&self) {
+        self.0
+            .paused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.cancel();
+    }
+
+    /// Whether the stop was a [`Cancel::pause`].
+    pub fn is_paused(&self) -> bool {
+        self.0.paused.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     pub fn is_cancelled(&self) -> bool {
@@ -525,8 +545,15 @@ impl Node {
         let mut s = or_cancel(&opts.cancel, self.connect(peer)).await?;
         match send_on(&mut s, kind, name, size, mime, reader, &opts, resume).await {
             Err(Error::Cancelled) => {
-                // Tell the receiver on purpose, so it cleans up and says why.
-                s.conn.close(CLOSE_CANCELLED.into(), b"cancelled");
+                if opts.cancel.as_ref().is_some_and(|c| c.is_paused()) {
+                    // A pause: not final. The receiver sees the stream end early and keeps its partial; give it a
+                    // moment to say so before the connection goes.
+                    let _ = tokio::time::timeout(Duration::from_secs(2), s.conn.closed()).await;
+                    s.conn.close(CLOSE_PAUSED.into(), b"paused");
+                } else {
+                    // Tell the receiver on purpose, so it cleans up and says why.
+                    s.conn.close(CLOSE_CANCELLED.into(), b"cancelled");
+                }
                 Err(Error::Cancelled)
             }
             Err(e @ (Error::Transport(_) | Error::Closed)) => {
@@ -655,24 +682,35 @@ async fn send_on<R: AsyncRead + Unpin>(
         write_frame(&mut out, &FileHeader { id, offset: done }),
     )
     .await?;
-    while done < size {
-        let want = chunk_len(size - done, CHUNK);
-        let n = reader
-            .read(&mut buf[..want])
-            .await
-            .map_err(|e| Error::Io(e.to_string()))?;
-        if n == 0 {
-            return Err(Error::Io(format!(
-                "source ended after {done} of {size} bytes"
-            )));
+    let streamed: Result<(), Error> = async {
+        while done < size {
+            let want = chunk_len(size - done, CHUNK);
+            let n = reader
+                .read(&mut buf[..want])
+                .await
+                .map_err(|e| Error::Io(e.to_string()))?;
+            if n == 0 {
+                return Err(Error::Io(format!(
+                    "source ended after {done} of {size} bytes"
+                )));
+            }
+            hasher.update(&buf[..n]);
+            // Cancel also interrupts a write stalled by flow control.
+            or_cancel(cancel, async { out.write_all(&buf[..n]).await.map_err(tx) }).await?;
+            done += n as u64;
+            if let Some(p) = progress {
+                p(done, size);
+            }
         }
-        hasher.update(&buf[..n]);
-        // Cancel also interrupts a write stalled by flow control.
-        or_cancel(cancel, async { out.write_all(&buf[..n]).await.map_err(tx) }).await?;
-        done += n as u64;
-        if let Some(p) = progress {
-            p(done, size);
+        Ok(())
+    }
+    .await;
+    if let Err(e) = streamed {
+        if matches!(e, Error::Cancelled) && cancel.as_ref().is_some_and(|c| c.is_paused()) {
+            // A pause: end the stream cleanly, so everything already written still reaches the receiver and is kept.
+            let _ = out.finish();
         }
+        return Err(e);
     }
     out.finish().map_err(tx)?;
     let sha: [u8; 32] = hasher.finalize().into();
