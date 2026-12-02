@@ -3,6 +3,7 @@ package dev.phonebridge.app
 import dev.phonebridge.app.devices.Allow
 import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.devices.SecondAsk
+import dev.phonebridge.app.devices.declineOnClose
 import dev.phonebridge.app.devices.secondAsk
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
@@ -120,6 +121,15 @@ class ControlRequestActivity : FragmentActivity() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         if (current === this) current = null
+        // Closed by the system before an answer: the PC must not wait out its 30 s (ruling R10.1).
+        shown?.let { r ->
+            if (declineOnClose(answered, true, isChangingConfigurations)) {
+                answered = true
+                Bridge.node?.answerOffer(r.id.toULong(), false)
+                PbService.instance?.askAnswered(r.id.toULong())
+                Log.i(TAG, "CONTROL request closed without an answer: declined")
+            }
+        }
         super.onDestroy()
     }
 

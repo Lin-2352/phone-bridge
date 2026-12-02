@@ -1,6 +1,8 @@
 package dev.phonebridge.app.devices
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ConsentTest {
@@ -57,5 +59,22 @@ class ConsentTest {
     fun clipboard_goes_only_to_pcs_with_sync_on() {
         val all = mapOf<String, Any?>("a/clipboard_sync" to true, "b/clipboard_sync" to false, "c/other" to true)
         assertEquals(listOf("a"), peersWith(all, listOf("a", "b", "c", "d"), "clipboard_sync"))
+    }
+
+    // Part 10 ruling R10.1: Back denies, and so does any close without an answer (the PC must not wait its timeout).
+    @Test fun aWindowClosedWithoutAnAnswerDeclinesForThePc() {
+        assertTrue(declineOnClose(answered = false, haveRequest = true, changingConfig = false))
+    }
+
+    @Test fun anAnsweredRequestIsNotDeclinedAgainWhenTheWindowCloses() {
+        assertFalse(declineOnClose(answered = true, haveRequest = true, changingConfig = false))
+    }
+
+    @Test fun aRotationOrThemeChangeIsNotAnAnswer() {
+        assertFalse(declineOnClose(answered = false, haveRequest = true, changingConfig = true))
+    }
+
+    @Test fun nothingToDeclineWithoutARequest() {
+        assertFalse(declineOnClose(answered = false, haveRequest = false, changingConfig = false))
     }
 }

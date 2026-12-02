@@ -3,6 +3,7 @@ package dev.phonebridge.app
 import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.devices.ConsentStep
 import dev.phonebridge.app.devices.consentStep
+import dev.phonebridge.app.devices.declineOnClose
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.ui.RelayTheme
@@ -195,6 +196,14 @@ class CameraConsentActivity : FragmentActivity() {
         if (current === this) current = null
         if (showing === this) showing = null
         main.removeCallbacksAndMessages(null)
+        // Closed by the system before an answer: the PC must not wait out its 40 s (ruling R10.1).
+        ask?.let { a ->
+            if (declineOnClose(answered, true, isChangingConfigurations)) {
+                answered = true
+                Bridge.node?.answerCamera(a.id, null)
+                Log.i(TAG, "CAMERA request closed without an answer: declined")
+            }
+        }
         super.onDestroy()
     }
 }
