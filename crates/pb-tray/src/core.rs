@@ -219,9 +219,25 @@ static CONTACT: Mutex<Vec<(PeerId, Contact)>> = Mutex::new(Vec::new());
 /// What the transport knows about each paired phone (pb-transport `presence`), kept by `watch_links`.
 static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new());
 
+/// A phone can be reached now when its link reads Connected, or Ready (screen off, answered last time).
+/// Away (this PC or the phone paused), Can't reach and nothing known are not.
+pub fn link_reachable(link: Option<pb_transport::presence::Link>) -> bool {
+    use pb_transport::presence::Link;
+    matches!(link, Some(Link::Connected | Link::Ready))
+}
+
 #[cfg(test)]
 mod neighbor_answer_tests {
     use pb_transport::presence::Link;
+
+    #[test]
+    fn only_connected_or_ready_is_reachable() {
+        assert!(super::link_reachable(Some(Link::Connected)));
+        assert!(super::link_reachable(Some(Link::Ready)));
+        assert!(!super::link_reachable(Some(Link::Away)));
+        assert!(!super::link_reachable(Some(Link::CantReach)));
+        assert!(!super::link_reachable(None));
+    }
 
     /// Part 9: "on this network" is the answer of the last check only; a link that comes up again ends it.
     #[test]
@@ -380,6 +396,17 @@ pub fn contact(id: &PeerId) -> Contact {
         .unwrap_or_default()
 }
 
+/// This PC's route to `id`'s last address leaves through a VPN tunnel (a quick routing-table query).
+fn own_vpn_to(id: &PeerId) -> bool {
+    let addr = CONTACT
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .find(|(p, _)| p == id)
+        .and_then(|(_, c)| c.addr);
+    addr.is_some_and(crate::netpath::route_is_tunnel)
+}
+
 fn with_contact(id: &PeerId, f: impl FnOnce(&mut Contact)) {
     let mut g = CONTACT.lock().unwrap_or_else(|p| p.into_inner());
     if let Some((_, c)) = g.iter_mut().find(|(p, _)| p == id) {
@@ -482,18 +509,6 @@ fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) -> bool {
         }
         None => false,
     }
-}
-
-/// Some paired phone can be reached now (its link reads Connected or Ready).
-pub fn any_phone_reachable() -> bool {
-    use pb_transport::presence::Link;
-    LINKS
-        .lock()
-        .map(|g| {
-            g.iter()
-                .any(|l| matches!(l.link, Link::Connected | Link::Ready))
-        })
-        .unwrap_or(false)
 }
 
 /// The phone drives this PC's mouse and keyboard right now.
@@ -1479,7 +1494,10 @@ pub async fn run(
                             Err(e) => {
                                 log.line(&format!("NOTIFY action {kind:?} key={hash} failed: {e}"));
                                 ui(UiEvent::NotifyActionFailed {
-                                    reason: format!("Couldn't reach {name}"),
+                                    reason: crate::transfers::session_failure(&e, &name)
+                                        .unwrap_or_else(|| {
+                                            crate::transfers::reach_failed(&name, "do that", own_vpn_to(&peer))
+                                        }),
                                     reply,
                                 });
                             }
@@ -1911,7 +1929,9 @@ pub async fn run(
                                         format!("{name} didn't answer your control request")
                                     }
                                     e => crate::transfers::session_failure(&e, &name)
-                                        .unwrap_or_else(|| format!("Couldn't reach {name} to control it")),
+                                        .unwrap_or_else(|| {
+                                            crate::transfers::reach_failed(&name, "control it", own_vpn_to(&id))
+                                        }),
                                 };
                                 ui(UiEvent::Info(why));
                             }
@@ -3167,8 +3187,13 @@ fn show_screen(
                         _ if again => format!("{name} stopped sharing its screen"),
                         pb_transport::Error::Declined => format!("{name} didn't share its screen"),
                         pb_transport::Error::Timeout => format!("{name} didn't answer"),
-                        e => crate::transfers::session_failure(&e, &name)
-                            .unwrap_or_else(|| format!("Couldn't reach {name} to show its screen")),
+                        e => crate::transfers::session_failure(&e, &name).unwrap_or_else(|| {
+                            crate::transfers::reach_failed(
+                                &name,
+                                "show its screen",
+                                own_vpn_to(&id),
+                            )
+                        }),
                     }));
                     return;
                 }
@@ -3310,6 +3335,16 @@ fn show_camera(
             };
             // Open while the phone has not answered; any way out clears it.
             let pending = (!again).then(crate::camera::PendingGuard::new);
+            let access = crate::camera_register::camera_access();
+            if !again && crate::camera_status::blocked_before_asking(access) {
+                drop(pending);
+                log.line("CAMERA not started: Windows camera access is off (nothing was asked of the phone)");
+                tokio::task::spawn_blocking(crate::camera::stop);
+                ui(UiEvent::Info(crate::camera_status::start_failure_text(
+                    "", access,
+                )));
+                return;
+            }
             let opened = dial(&node, &id, node.open_camera(&id, start.clone(), asked)).await;
             drop(pending);
             match opened {
@@ -3370,7 +3405,10 @@ fn show_camera(
                         Err(e) => {
                             log.line(&format!("CAMERA start failed: {e}"));
                             crate::camera::stop();
-                            ui(UiEvent::Info("Couldn't start the phone camera".into()));
+                            ui(UiEvent::Info(crate::camera_status::start_failure_text(
+                                &e.to_string(),
+                                crate::camera_register::camera_access(),
+                            )));
                         }
                     }
                     return;
@@ -3386,8 +3424,9 @@ fn show_camera(
                         _ if again => format!("{name} stopped sharing its camera"),
                         pb_transport::Error::Declined => format!("{name} didn't share its camera"),
                         pb_transport::Error::Timeout => format!("{name} didn't answer"),
-                        e => crate::transfers::session_failure(&e, &name)
-                            .unwrap_or_else(|| format!("Couldn't reach {name} to use its camera")),
+                        e => crate::transfers::session_failure(&e, &name).unwrap_or_else(|| {
+                            crate::transfers::reach_failed(&name, "use its camera", own_vpn_to(&id))
+                        }),
                     }));
                     return;
                 }

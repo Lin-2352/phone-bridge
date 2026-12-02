@@ -54,6 +54,16 @@ struct Active {
 
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
+/// The log line for a control session that ended, whichever way.
+pub fn end_line(why: &str) -> String {
+    format!("CONTROL ended: {why}")
+}
+
+/// The log line for a session the phone accepted but this PC could not drive.
+pub fn start_failed_line() -> &'static str {
+    "CONTROL not started: could not take over this PC's mouse and keyboard (input hooks)"
+}
+
 pub fn is_active() -> bool {
     ACTIVE.lock().map(|g| g.is_some()).unwrap_or(false)
 }
@@ -368,4 +378,25 @@ extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -> L
         };
     }
     LRESULT(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_way_control_ends_leaves_a_log_line_with_its_reason() {
+        assert_eq!(
+            end_line("The phone ended control"),
+            "CONTROL ended: The phone ended control"
+        );
+        assert_eq!(
+            end_line("Back to this PC"),
+            "CONTROL ended: Back to this PC"
+        );
+        assert_eq!(
+            start_failed_line(),
+            "CONTROL not started: could not take over this PC's mouse and keyboard (input hooks)"
+        );
+    }
 }

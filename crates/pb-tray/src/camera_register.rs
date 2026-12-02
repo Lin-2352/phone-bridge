@@ -241,8 +241,18 @@ pub fn needs_install() -> bool {
         .is_some_and(|n| n == want)
 }
 
-/// Windows' "Camera access" switches: the machine-wide one (HKLM) and the
-/// user's (HKCU). Either `Deny` blocks every camera, this one included.
+/// Windows' camera consent store. HKLM holds the machine-wide switch. Under
+/// HKCU the top-level value is the one for Store apps; a desktop app such as
+/// Relay follows `NonPackaged` (measured 2026-12-02: top-level Deny with
+/// NonPackaged Allow, and the camera worked).
+const CONSENT_KEY: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam";
+const CONSENT_KEY_DESKTOP: &str =
+    "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam\\NonPackaged";
+
+/// Windows' "Camera access" switches for a desktop app: the machine-wide one
+/// (HKLM) and the user's one for desktop apps. Either `Deny` blocks every
+/// camera, this one included.
 pub fn combine_access(hklm: Option<&str>, hkcu: Option<&str>) -> crate::camera_status::Access {
     use crate::camera_status::Access;
     let is = |v: Option<&str>, w: &str| v.is_some_and(|x| x.eq_ignore_ascii_case(w));
@@ -284,10 +294,9 @@ fn read_string(root: HKEY, subkey: &str, name: &str) -> Option<String> {
 /// Read the two switches now.
 pub fn camera_access() -> crate::camera_status::Access {
     use windows::Win32::System::Registry::HKEY_CURRENT_USER;
-    let key = "Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\webcam";
     combine_access(
-        read_string(HKEY_LOCAL_MACHINE, key, "Value").as_deref(),
-        read_string(HKEY_CURRENT_USER, key, "Value").as_deref(),
+        read_string(HKEY_LOCAL_MACHINE, CONSENT_KEY, "Value").as_deref(),
+        read_string(HKEY_CURRENT_USER, CONSENT_KEY_DESKTOP, "Value").as_deref(),
     )
 }
 
@@ -638,6 +647,17 @@ mod tests {
         assert_eq!(combine_access(None, Some("Allow")), Access::Allow);
         assert_eq!(combine_access(None, None), Access::Unknown);
         assert_eq!(combine_access(Some(""), Some("Prompt")), Access::Unknown);
+    }
+
+    #[test]
+    fn the_per_user_switch_read_is_the_one_desktop_apps_obey() {
+        // The top-level per-user value is for Store apps; a desktop app such
+        // as Relay follows the NonPackaged one.
+        assert!(
+            CONSENT_KEY_DESKTOP.ends_with(r"\webcam\NonPackaged"),
+            "{CONSENT_KEY_DESKTOP}"
+        );
+        assert!(CONSENT_KEY_DESKTOP.starts_with(CONSENT_KEY));
     }
 
     #[test]

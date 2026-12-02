@@ -230,6 +230,9 @@ pub fn refused_text(d: Dir, phone: &str, e: &Error) -> String {
         Error::PeerChanged => {
             format!("The device answering is not {phone}. Check Devices in Relay.")
         }
+        Error::NotPaired | Error::UnknownPeer | Error::Rejected => {
+            format!("{phone} is not paired with this PC. Pair it again in Devices.")
+        }
         _ => unreachable_text(phone),
     }
 }
@@ -703,6 +706,15 @@ mod tests {
         assert!(t.contains("Couldn't reach P"), "{t}");
         assert!(t.contains("VPN"), "{t}");
         assert!(!t.contains("didn't answer"), "{t}");
+    }
+
+    #[test]
+    fn a_phone_that_is_not_paired_is_not_reported_as_unreachable_for_audio() {
+        for e in [Error::NotPaired, Error::UnknownPeer, Error::Rejected] {
+            let t = request_failed_text(Dir::PhoneToPc, "P", &e, true);
+            assert!(t.contains("not paired"), "{t}");
+            assert!(!t.contains("Couldn't reach"), "{t}");
+        }
     }
 
     #[test]

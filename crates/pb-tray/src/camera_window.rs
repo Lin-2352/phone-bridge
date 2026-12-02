@@ -546,7 +546,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 
 /// Open (or raise) the window. `phone` names the paired phone, if any.
 pub fn open(
-    phone: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    phone: Arc<dyn Fn() -> Option<(String, bool)> + Send + Sync>,
     on_action: Box<dyn Fn(Action) + Send>,
 ) {
     if let Some(h) = CURRENT.lock().ok().and_then(|g| g.as_ref().map(|s| s.hwnd)) {
@@ -638,7 +638,7 @@ pub fn open(
 /// Every 1.5 s: gather the facts, start or stop the preview, repaint.
 fn collect(
     hwnd: isize,
-    phone: Arc<dyn Fn() -> Option<String> + Send + Sync>,
+    phone: Arc<dyn Fn() -> Option<(String, bool)> + Send + Sync>,
     stop: Arc<AtomicBool>,
 ) {
     // SAFETY: COM and Media Foundation on this worker thread (the device list).
@@ -683,9 +683,10 @@ fn collect(
                 &start_error,
                 crate::camera::playback_error(),
             );
+        let shown = phone();
         let inputs = Inputs {
-            phone: phone(),
-            phone_connected: crate::core::any_phone_reachable(),
+            phone: shown.as_ref().map(|(n, _)| n.clone()),
+            phone_connected: shown.as_ref().is_some_and(|(_, up)| *up),
             installed,
             update_ready,
             access: crate::camera_register::camera_access(),

@@ -148,6 +148,24 @@ fn peer_check_due(last: Option<std::time::Instant>, now: std::time::Instant) -> 
     })
 }
 
+static LAST_NETWORK_NOTE: Mutex<Option<String>> = Mutex::new(None);
+
+/// When Windows calls every connected network Public, say why the phone cannot reach this PC (the firewall
+/// rule is for Private networks only). Said again whenever the network changes to such a one, not only at
+/// start: asked from the same looks as the peer check.
+fn network_note(hwnd: HWND) {
+    let text = crate::netprofile::news(
+        &mut LAST_NETWORK_NOTE.lock().unwrap_or_else(|p| p.into_inner()),
+        crate::netprofile::guidance(&crate::netprofile::connected()),
+    );
+    if let Some(text) = text {
+        crate::status::show(&text, 15);
+        // Also in the notification panel (where it can be expanded and read later), not only in the pill
+        // that goes away.
+        balloon(hwnd, "Relay", &text);
+    }
+}
+
 /// Asks which devices still answer as the paired one (Settings and Devices
 /// show the "Reinstalled or reset" note from it), debounced.
 fn check_peers(cmds: &UnboundedSender<Cmd>) {
@@ -164,6 +182,10 @@ fn check_peers(cmds: &UnboundedSender<Cmd>) {
         .unwrap_or(true);
     if due {
         let _ = cmds.send(Cmd::CheckPeers);
+        let raw = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
+        if raw != 0 {
+            network_note(HWND(raw as *mut _));
+        }
     }
 }
 
@@ -1268,17 +1290,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 balloon(hwnd, "Relay", n);
             }
             set_tip(hwnd, &current_tip(st));
-            // Once per run: when Windows calls every connected network Public, say why the phone
-            // cannot reach this PC (the firewall rule is for Private networks only).
-            static NETWORK_NOTE: std::sync::Once = std::sync::Once::new();
-            NETWORK_NOTE.call_once(|| {
-                if let Some(text) = crate::netprofile::guidance(&crate::netprofile::connected()) {
-                    crate::status::show(&text, 15);
-                    // Also in the notification panel (where it can be expanded and read later), not only
-                    // in the pill that goes away.
-                    balloon(hwnd, "Relay", &text);
-                }
-            });
+            network_note(hwnd);
             // Toasts restored from the notification centre whose phone is no
             // longer paired go now.
             let paired: Vec<pb_identity::PeerId> = st
@@ -1442,6 +1454,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     "Your mouse and keyboard now drive the phone. Press Ctrl+Alt+P to return.",
                 );
             } else {
+                st.log.line(crate::control::start_failed_line());
                 crate::status::show("Could not take over this PC's mouse and keyboard", 6);
                 // The session ends (sender dropped) and the phone hides its cursor.
                 balloon(
@@ -2294,6 +2307,9 @@ fn toggle_control(hwnd: HWND, st: &State) {
 }
 
 fn end_control(hwnd: HWND, why: &str) {
+    if let Some(st) = STATE.get() {
+        st.log.line(&crate::control::end_line(why));
+    }
     // Control ran until now (every caller ends a session that was set up):
     // that was contact with the phone, whether or not Home is open.
     if let Some((id, _)) = STATE
@@ -2514,10 +2530,7 @@ fn camera_summary(st: &State) -> crate::camera_status::Summary {
         .ok()
         .and_then(|g| crate::pages::home::shown_phone(&g, &saved));
     let phone_connected = shown.as_ref().is_some_and(|(id, _)| {
-        matches!(
-            crate::core::link_of(id).map(|l| l.link),
-            Some(pb_transport::presence::Link::Connected | pb_transport::presence::Link::Ready)
-        )
+        crate::core::link_reachable(crate::core::link_of(id).map(|l| l.link))
     });
     let inputs = crate::camera_status::Inputs {
         phone: shown.map(|(_, n)| n),
@@ -3189,7 +3202,13 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                     peers
                         .lock()
                         .ok()
-                        .and_then(|g| crate::pages::home::shown_phone(&g, &saved).map(|(_, n)| n))
+                        .and_then(|g| crate::pages::home::shown_phone(&g, &saved))
+                        .map(|(id, n)| {
+                            let up = crate::core::link_reachable(
+                                crate::core::link_of(&id).map(|l| l.link),
+                            );
+                            (n, up)
+                        })
                 }),
                 Box::new(move |a| {
                     let _ = cmds.send(match a {

@@ -245,7 +245,21 @@ pub fn session_failure(e: &Error, name: &str) -> Option<String> {
     match e {
         Error::VersionMismatch(side) => Some(update_hint(*side, name)),
         Error::Storage(_) => Some("Relay couldn't save its list of devices. Try again".into()),
+        Error::NotPaired | Error::UnknownPeer | Error::Rejected => Some(format!(
+            "{name} is not paired with this PC. Pair it again in Devices"
+        )),
         _ => None,
+    }
+}
+
+/// "Couldn't reach X to do Y", with this PC's own VPN named when its route to
+/// the phone leaves through one (the phone is then not at fault).
+pub fn reach_failed(name: &str, what: &str, own_vpn: bool) -> String {
+    let base = format!("Couldn't reach {name} to {what}");
+    if own_vpn {
+        format!("{base}: a VPN on this PC may be routing it away. Allow LAN connections in that VPN, or turn it off")
+    } else {
+        base
     }
 }
 

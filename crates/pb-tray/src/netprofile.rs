@@ -82,6 +82,15 @@ pub fn connected() -> Vec<Category> {
     Vec::new()
 }
 
+/// `now` is what `guidance` says about the networks this PC is on at this moment; `last` is what was
+/// last said. Returns the text only when it is new (a different network, or the same warning back after
+/// a break), so a network change is told once and a long run is not nagged.
+pub fn news(last: &mut Option<String>, now: Option<String>) -> Option<String> {
+    let fresh = now.clone().filter(|n| last.as_ref() != Some(n));
+    *last = now;
+    fresh
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,6 +101,22 @@ mod tests {
         let g = guidance(&[Public]).unwrap();
         assert!(g.contains("Public") && g.contains("Private") && g.contains("USB tethering"));
         assert!(guidance(&[Public, Public]).is_some());
+    }
+
+    #[test]
+    fn the_warning_is_said_again_when_the_network_changes_but_not_while_it_stays() {
+        let mut last = None;
+        let w = || guidance(&[Public]);
+        assert!(news(&mut last, w()).is_some(), "first time");
+        assert!(news(&mut last, w()).is_none(), "same network, already said");
+        assert!(
+            news(&mut last, None).is_none(),
+            "moved to a Private network: nothing to say"
+        );
+        assert!(
+            news(&mut last, w()).is_some(),
+            "back on a Public one: say it again"
+        );
     }
 
     #[test]
