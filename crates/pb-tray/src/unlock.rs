@@ -229,6 +229,7 @@ pub fn guard(
 
 /// The guard a dialog's answer needs: "Always allow" stores a standing grant, so it asks like the Settings switch for
 /// it does (while the gate is on), whatever that area's own switch says; "Allow once" follows its area.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn answer_guard(area: Guarded, always: bool) -> Guarded {
     if always {
         Guarded::AlwaysAllow

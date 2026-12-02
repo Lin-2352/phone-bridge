@@ -28,17 +28,20 @@ pub struct ToastSpec {
 pub const LONG_TEXT: usize = 120;
 
 /// Whether the lines add up to more than Windows shows of a toast.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_long(lines: &[String]) -> bool {
     lines.iter().map(|l| l.chars().count()).sum::<usize>() > LONG_TEXT
 }
 
 /// The full text of recent toasts whose text Windows cuts short, by tag: what clicking such a toast (or its "Read in
 /// full" button) opens (ruling R10.2). A short text is never kept, and a tag shown again forgets its old text.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub struct FullTexts {
     cap: usize,
     items: std::collections::VecDeque<(String, String, String)>,
 }
 
+#[cfg_attr(not(windows), allow(dead_code))]
 impl FullTexts {
     pub const fn new(cap: usize) -> Self {
         Self {

@@ -915,8 +915,7 @@ pub fn remember_always(settings: &SharedSettings, peer_hex: &str, control: bool)
     update_devices(|d| {
         let mut p = d.perms(peer_hex);
         if control {
-            p.control =
-                crate::devices::control_after(crate::dialog_window::Answer::Always, p.control);
+            p.control = crate::devices::control_after(true, p.control);
         } else {
             p.audio_skip_confirm = true;
         }

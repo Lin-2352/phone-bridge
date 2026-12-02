@@ -15,6 +15,8 @@ ignore = [
     # iroh -> netwatch. Re-check whenever iroh is updated.
     { id = "RUSTSEC-2024-0436", reason = "unmaintained proc-macro via iroh/netwatch, no runtime code" },
     { id = "RUSTSEC-2026-0374", reason = "basic-toml unmaintained: build-time macro dependency of iroh's n0-error-macros, no runtime code. Re-check whenever iroh is updated." },
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained (no safe upgrade exists): reached only through iroh -> netwatch -> wmi, for Windows interface queries; Relay passes it no untrusted input. Re-check whenever iroh is updated." },
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek AVX-512 backend bug: the affected backend exists only on a nightly compiler with an explicit cfg flag or target features (CI and releases build stable, none set), so Relay never compiles it. Re-check whenever iroh or ed25519-dalek is updated." },
 ]
 
 [licenses]
