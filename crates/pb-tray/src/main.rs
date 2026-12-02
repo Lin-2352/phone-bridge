@@ -103,6 +103,8 @@ mod qr;
 #[cfg(windows)]
 mod qr_window;
 mod queue;
+// Its only caller is the Windows tray window; elsewhere the module is built for its tests only.
+#[cfg_attr(not(windows), allow(dead_code))]
 mod receive_batch;
 #[cfg(windows)]
 mod relaunch;

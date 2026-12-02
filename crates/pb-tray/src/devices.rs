@@ -173,10 +173,12 @@ pub fn send_target(
 }
 
 /// A phone's control permission after it was asked (ruling P5): "Allow once" stores nothing.
-pub fn control_after(a: crate::dialog_window::Answer, now: Allow) -> Allow {
-    match a {
-        crate::dialog_window::Answer::Always => Allow::Always,
-        _ => now,
+/// `always`: the person chose "Always allow". Plain data, so it builds on every platform (the dialog type is Windows-only).
+pub fn control_after(always: bool, now: Allow) -> Allow {
+    if always {
+        Allow::Always
+    } else {
+        now
     }
 }
 
@@ -653,10 +655,8 @@ mod tests {
     /// Ruling P5: "Allow once" is never stored; "Always allow" is stored for that phone only.
     #[test]
     fn allow_once_is_not_stored() {
-        use crate::dialog_window::Answer;
-        assert_eq!(control_after(Answer::Once, Allow::Ask), Allow::Ask);
-        assert_eq!(control_after(Answer::No, Allow::Ask), Allow::Ask);
-        assert_eq!(control_after(Answer::Always, Allow::Ask), Allow::Always);
+        assert_eq!(control_after(false, Allow::Ask), Allow::Ask);
+        assert_eq!(control_after(true, Allow::Ask), Allow::Always);
     }
 
     /// Turning "Play PC audio without asking" off asks every phone again, also one that said "Always play".
