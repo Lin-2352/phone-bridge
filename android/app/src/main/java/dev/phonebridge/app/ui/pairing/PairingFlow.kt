@@ -10,7 +10,6 @@ import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.PbService
 import dev.phonebridge.app.Prefs
-import dev.phonebridge.app.vpnActive
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -42,7 +41,7 @@ object PairingFlow {
     /** Bumped by every start and cancel: an attempt whose number is out of date has been given up. */
     private var gen = 0
     @Volatile private var appCtx: Context? = null
-    private fun vpnNow() = appCtx?.let { vpnActive(it) } ?: false
+    private fun vpnNow() = dev.phonebridge.app.LanRoute.fact
 
     /** Join with a scanned or typed [code]; the progress shows at once. A second call while joining is ignored. */
     fun start(ctx: Context, code: String) {

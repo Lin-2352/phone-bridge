@@ -1,6 +1,8 @@
 package dev.phonebridge.app.ui.remote
 
 import dev.phonebridge.app.APP_NAME
+import dev.phonebridge.app.LanFact
+import dev.phonebridge.app.lanBlame
 import dev.phonebridge.app.outdatedText
 
 /** The touchpad's link to the PC: what the status line says and whether Retry shows. */
@@ -24,11 +26,11 @@ fun linkText(phase: LinkPhase, peer: String): String = when (phase) {
 }
 
 /** Why the input session could not start, with what to do. */
-fun startFailureText(peer: String, reason: String?): String =
+fun startFailureText(peer: String, reason: String?, net: LanFact = LanFact.Ok): String =
     outdatedText(reason, peer) ?: if (reason?.contains("declined") == true) {
         "$peer did not allow control. Turn on \u201cLet my phone control this PC\u201d in $APP_NAME settings on the PC."
     } else {
-        "Could not reach $peer. Is $APP_NAME running there?"
+        "Could not reach $peer. ${lanBlame(net) ?: "Is $APP_NAME running there?"}"
     }
 
 /** A key tap: press, then release. False as soon as one half is refused. */

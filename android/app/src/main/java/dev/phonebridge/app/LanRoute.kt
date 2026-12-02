@@ -36,10 +36,19 @@ fun lanNetworkToBind(nets: List<NetSnapshot>): Long? {
 fun offerNotificationText(sizeBytes: ULong): String =
     "%.1f MB. Swipe down for Accept or Decline".format(sizeBytes.toDouble() / 1_048_576)
 
-/** The "did not receive" notification: names the VPN when one is on, since it is the most likely reason a PC cannot be reached. */
-fun notReceivedText(peerName: String, fileName: String, vpnOn: Boolean): String =
-    if (vpnOn) "$peerName did not receive $fileName. A VPN is on and may be blocking the local network: allow local network access (or exclude $APP_NAME) in the VPN app, or turn it off."
-    else "$peerName did not receive $fileName. Is $APP_NAME running there?"
+/**
+ * What this phone itself knows about why a PC cannot be reached ([LanFact], measured), as one sentence every
+ * surface shares (send, Touchpad, pairing); null when the network is fine, so the caller keeps its own words.
+ */
+fun lanBlame(net: LanFact): String? = when (net) {
+    LanFact.VpnBlocked -> "A VPN on this phone is blocking $APP_NAME: reconnect it now that you are on Wi-Fi, allow LAN connections (or exclude $APP_NAME) in the VPN app, or turn it off."
+    LanFact.NoLan -> "This phone isn't on Wi-Fi."
+    LanFact.Ok -> null
+}
+
+/** The "did not receive" notification: says what the phone knows about the network, else asks if Relay runs there. */
+fun notReceivedText(peerName: String, fileName: String, net: LanFact): String =
+    "$peerName did not receive $fileName. ${lanBlame(net) ?: "Is $APP_NAME running there?"}"
 
 /**
  * What this phone knows itself about reaching a PC on the local network (Part 9, ruling P17). [VpnBlocked]: a VPN is

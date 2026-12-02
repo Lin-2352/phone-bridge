@@ -166,7 +166,7 @@ private class TouchpadSession(private val appContext: android.content.Context) {
                 status = linkText(LinkPhase.Connected, peer.name)
                 Log.i(TAG, "INPUT started to ${peer.name}")
             } catch (t: Throwable) {
-                fail(startFailureText(peer.name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message))
+                fail(startFailureText(peer.name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message, dev.phonebridge.app.LanRoute.fact))
                 Log.i(TAG, "INPUT refused: $t")
             }
         }

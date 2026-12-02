@@ -1,6 +1,8 @@
 package dev.phonebridge.app.ui.pairing
 
 import dev.phonebridge.app.APP_NAME
+import dev.phonebridge.app.LanFact
+import dev.phonebridge.app.lanBlame
 
 /*
  * The words of the pairing flow, as pure functions. The FFI's reason strings (pb-transport's Display impls)
@@ -16,14 +18,14 @@ private const val UNREACHABLE = "Could not reach your PC. Check that it is on th
 private const val UNKNOWN = "Pairing did not work. On your PC choose Pair new device to show a new code, then $SCAN_AGAIN."
 
 /** Why the first step (joining with the scanned code) failed, in a sentence with a next step. */
-fun joinErrorText(reason: String?, vpnOn: Boolean = false): String {
+fun joinErrorText(reason: String?, net: LanFact = LanFact.Ok): String {
     val text = joinErrorBase(reason)
-    // A wrong or expired code is the code's fault; any other failure to get through may be the VPN's.
+    // A wrong or expired code is the code's fault; any other failure to get through may be the network's,
+    // which this phone can measure (a VPN blocking Relay, no Wi-Fi).
     val codeProblem = text == NOT_RELAY || text == REJECTED || text == EXPIRED
-    return if (vpnOn && !codeProblem) "$text $VPN_HINT" else text
+    val blame = if (codeProblem) null else lanBlame(net)
+    return if (blame != null) "$text $blame" else text
 }
-
-private const val VPN_HINT = "A VPN is on and may be blocking the local network: turn it off, or allow local network access (or exclude $APP_NAME) in the VPN app."
 
 private fun joinErrorBase(reason: String?): String {
     val r = reason?.lowercase() ?: return UNKNOWN
