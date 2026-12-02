@@ -33,6 +33,7 @@ pub fn needs_network(c: &Cmd) -> bool {
     match c {
         Cmd::Pair
         | Cmd::CheckPeers
+        | Cmd::NetworkChanged
         | Cmd::SendClipboard(_)
         | Cmd::SendFiles(_)
         | Cmd::QueueResume
@@ -70,7 +71,10 @@ pub fn needs_network(c: &Cmd) -> bool {
 pub fn is_quiet(c: &Cmd) -> bool {
     matches!(
         c,
-        Cmd::ClipboardChanged { .. } | Cmd::ClipboardImageChanged { .. } | Cmd::CheckPeers
+        Cmd::ClipboardChanged { .. }
+            | Cmd::ClipboardImageChanged { .. }
+            | Cmd::CheckPeers
+            | Cmd::NetworkChanged
     )
 }
 

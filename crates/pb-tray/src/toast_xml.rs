@@ -27,6 +27,47 @@ pub struct ToastSpec {
 /// A toast whose text is longer than this is cut short by Windows, so it gets a "Read in full" button.
 pub const LONG_TEXT: usize = 120;
 
+/// Whether the lines add up to more than Windows shows of a toast.
+pub fn is_long(lines: &[String]) -> bool {
+    lines.iter().map(|l| l.chars().count()).sum::<usize>() > LONG_TEXT
+}
+
+/// The full text of recent toasts whose text Windows cuts short, by tag: what clicking such a toast (or its "Read in
+/// full" button) opens (ruling R10.2). A short text is never kept, and a tag shown again forgets its old text.
+pub struct FullTexts {
+    cap: usize,
+    items: std::collections::VecDeque<(String, String, String)>,
+}
+
+impl FullTexts {
+    pub const fn new(cap: usize) -> Self {
+        Self {
+            cap,
+            items: std::collections::VecDeque::new(),
+        }
+    }
+
+    pub fn remember(&mut self, tag: &str, title: &str, lines: &[String]) {
+        self.items.retain(|(t, _, _)| t != tag);
+        if !is_long(lines) {
+            return;
+        }
+        self.items
+            .push_back((tag.to_owned(), title.to_owned(), lines.join("\n")));
+        while self.items.len() > self.cap {
+            self.items.pop_front();
+        }
+    }
+
+    /// The title and full text kept for `tag`.
+    pub fn get(&self, tag: &str) -> Option<(&str, &str)> {
+        self.items
+            .iter()
+            .find(|(t, _, _)| t == tag)
+            .map(|(_, title, text)| (title.as_str(), text.as_str()))
+    }
+}
+
 /// Windows shows at most this many buttons, including Send.
 const MAX_BUTTONS: usize = 5;
 
@@ -189,7 +230,7 @@ pub enum ToastArgs {
     Silence {
         tag: String,
     },
-    /// Open the full text of a long notification (Home lists it in full).
+    /// Open the full text of a long notification (a window shows it in full).
     Full {
         tag: String,
     },
@@ -550,5 +591,46 @@ mod tests {
         ] {
             assert_eq!(parse_args(s), None, "{s}");
         }
+    }
+
+    // Part 10 ruling R10.2: clicking a toast opens what it is about; a long text opens in full.
+    #[test]
+    fn a_long_text_is_remembered_under_its_toast_and_a_short_one_is_not() {
+        let mut f = FullTexts::new(3);
+        f.remember("pb-1", "Title", &["x".repeat(LONG_TEXT + 1)]);
+        assert_eq!(f.get("pb-1").unwrap().1.len(), LONG_TEXT + 1);
+        f.remember("pb-2", "Short", &["hello".to_string()]);
+        assert!(f.get("pb-2").is_none());
+    }
+
+    #[test]
+    fn a_toast_shown_again_with_short_text_forgets_the_old_long_one() {
+        let mut f = FullTexts::new(3);
+        f.remember("pb-1", "T", &["x".repeat(LONG_TEXT + 5)]);
+        f.remember("pb-1", "T", &["ok".to_string()]);
+        assert!(f.get("pb-1").is_none());
+    }
+
+    #[test]
+    fn the_oldest_text_goes_when_the_store_is_full() {
+        let mut f = FullTexts::new(2);
+        let long = || vec!["y".repeat(LONG_TEXT + 1)];
+        f.remember("a", "T", &long());
+        f.remember("b", "T", &long());
+        f.remember("c", "T", &long());
+        assert!(f.get("a").is_none());
+        assert!(f.get("b").is_some() && f.get("c").is_some());
+    }
+
+    #[test]
+    fn the_lines_are_joined_for_reading() {
+        let mut f = FullTexts::new(2);
+        f.remember("a", "Chat", &["first line".repeat(10), "second".repeat(10)]);
+        let (title, text) = f.get("a").unwrap();
+        assert_eq!(title, "Chat");
+        assert!(
+            text.contains('\n') && text.starts_with("first line"),
+            "{text}"
+        );
     }
 }

@@ -445,6 +445,22 @@ fn stopping_sends_never_touches_an_incoming_file() {
     );
 }
 
+// Part 10: a pause keeps the receiver's partial (a resume then sends only the rest); a cancel and a quit are final.
+#[test]
+fn a_pause_marks_its_handle_as_a_pause_and_a_cancel_does_not() {
+    let now = Instant::now();
+    let mut r = Registry::new();
+    let (paused, cp) = r.add(nt(Dir::Send, "a", None), now);
+    let (cancelled, cc) = r.add(nt(Dir::Send, "b", None), now);
+    let (quit, cq) = r.add(nt(Dir::Send, "c", None), now);
+    assert!(r.cancel(paused, CancelBy::Pause, now));
+    assert!(r.cancel(cancelled, CancelBy::User, now));
+    assert!(r.cancel(quit, CancelBy::Quit, now));
+    assert!(cp.is_cancelled() && cp.is_paused(), "paused");
+    assert!(cc.is_cancelled() && !cc.is_paused(), "a cancel is final");
+    assert!(cq.is_cancelled() && !cq.is_paused(), "quitting is final");
+}
+
 #[test]
 #[cfg(windows)]
 fn pause_refuses_new_sends_and_quiet_commands_stay_quiet() {

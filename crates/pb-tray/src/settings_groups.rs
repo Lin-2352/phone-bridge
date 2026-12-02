@@ -40,6 +40,7 @@ pub const OPTIONS: &[&str] = &[
     "Camera window",
     "Phone app",
     "Accept files automatically",
+    "Announce received files",
     "Save received files to",
     "Show in Explorer \u{201c}Send to\u{201d}",
     "Start with Windows",
@@ -121,6 +122,7 @@ pub fn page_of(option: &str) -> Page {
         "Camera status" | "Camera window" => Page::Camera,
         "Phone app" => Page::Apps,
         "Accept files automatically"
+        | "Announce received files"
         | "Save received files to"
         | "Hello for saving incoming files"
         | "Show in Explorer \u{201c}Send to\u{201d}" => Page::Files,

@@ -82,7 +82,8 @@ impl SendQueue {
     }
 
     /// The next item to send, now marked Sending; None while one is sending, while paused, or
-    /// when nothing waits. Pausing stops the next item, never the current byte stream.
+    /// when nothing waits. This queue only stops the next item; the tray also pauses the file in flight
+    /// (`transfers::cancel_all_sending(CancelBy::Pause)`), which keeps the receiver's partial for the Resume.
     pub fn next(&mut self) -> Option<Item> {
         if self.paused || self.items.iter().any(|i| i.state == QueueState::Sending) {
             return None;

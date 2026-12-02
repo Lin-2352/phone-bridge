@@ -13,6 +13,8 @@ pub enum Key {
     AutoCopyText,
     /// Show the text or link itself in toasts.
     ToastShowText,
+    /// Announce received files with a toast that carries their count.
+    AnnounceReceived,
     Auto,
     SendTo,
     Startup,
@@ -58,6 +60,7 @@ pub struct Model {
     pub keep: bool,
     pub auto_copy_text: bool,
     pub toast_show_text: bool,
+    pub announce_received: bool,
     pub auto: bool,
     pub save_dir: String,
     pub sendto: bool,
@@ -116,6 +119,7 @@ impl Model {
             Key::Keep => self.keep,
             Key::AutoCopyText => self.auto_copy_text,
             Key::ToastShowText => self.toast_show_text,
+            Key::AnnounceReceived => self.announce_received,
             Key::Auto => self.auto,
             Key::SendTo => self.sendto,
             Key::Startup => self.startup,
@@ -295,6 +299,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
             Key::Auto,
             "Accept files automatically",
             "From your paired devices only",
+        ),
+        Row::Toggle(
+            Key::AnnounceReceived,
+            "Announce received files",
+            "A notification with how many files arrived; off shows nothing",
         ),
         Row::Folder,
         Row::Toggle(

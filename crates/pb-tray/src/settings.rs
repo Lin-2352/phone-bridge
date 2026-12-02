@@ -19,6 +19,8 @@ pub struct Settings {
     pub auto_copy_shared_text: bool,
     /// Toasts about text and links from the phone show their content (off: only who sent it).
     pub toast_show_text: bool,
+    /// Announce received files with a toast, grouped with their count (ruling R10.3). Off: Home's activity line only.
+    pub announce_received: bool,
     /// Also share copied pictures and screenshots (needs `universal_clipboard`).
     /// Off by default: pictures are as sensitive as text.
     pub share_images: bool,
@@ -107,6 +109,7 @@ impl Default for Settings {
             keep_in_history: false,
             auto_copy_shared_text: false,
             toast_show_text: false,
+            announce_received: true,
             share_images: false,
             auto_accept: true,
             allow_shortcut_files: false,
@@ -309,6 +312,9 @@ impl Settings {
                 "skip_private" => s.skip_private = parse_bool(v).unwrap_or(s.skip_private),
                 "keep_in_history" => s.keep_in_history = parse_bool(v).unwrap_or(s.keep_in_history),
                 "toast_show_text" => s.toast_show_text = parse_bool(v).unwrap_or(s.toast_show_text),
+                "announce_received" => {
+                    s.announce_received = parse_bool(v).unwrap_or(s.announce_received)
+                }
                 "auto_copy_shared_text" => {
                     s.auto_copy_shared_text = parse_bool(v).unwrap_or(s.auto_copy_shared_text)
                 }
@@ -448,12 +454,13 @@ gate_control={}
             self.keep_history
         );
         text += &format!(
-            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\nauto_copy_shared_text={}\ntoast_show_text={}\nallow_shortcut_files={}\nlog_dir={}\n",
+            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nallow_shortcut_files={}\nlog_dir={}\n",
             self.keep_logs,
             self.audio_skip_confirm_pc_to_phone,
             self.paused,
             self.auto_copy_shared_text,
             self.toast_show_text,
+            self.announce_received,
             self.allow_shortcut_files,
             // Not written when it is the default, so a moved folder keeps its logs with it.
             if self.log_dir == default_log_dir(path) {
@@ -711,6 +718,31 @@ theme=dark
     }
 
     #[test]
+    fn the_received_files_announcement_is_on_by_default_and_round_trips() {
+        assert!(Settings::default().announce_received);
+        let dir = std::env::temp_dir().join(format!("pb-announce-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.txt");
+        let off = Settings {
+            announce_received: false,
+            ..Settings::default()
+        };
+        off.save(&path).unwrap();
+        assert!(!Settings::load(&path).announce_received);
+        std::fs::write(
+            &path,
+            "keep_logs=true
+",
+        )
+        .unwrap();
+        assert!(
+            Settings::load(&path).announce_received,
+            "a missing key keeps the default"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn the_area_switches_round_trip() {
         let dir = std::env::temp_dir().join(format!("pb-gate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -961,6 +993,7 @@ theme=dark
             keep_in_history: true,
             auto_copy_shared_text: true,
             toast_show_text: true,
+            announce_received: false,
             allow_shortcut_files: true,
             share_images: true,
             auto_accept: false,

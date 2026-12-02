@@ -538,7 +538,12 @@ impl Registry {
             return false;
         }
         e.ended = Some(now);
-        e.cancel.cancel();
+        // A pause keeps the receiver's partial, so the Resume sends only the rest; a cancel or a quit is final.
+        if matches!(by, CancelBy::Pause) {
+            e.cancel.pause();
+        } else {
+            e.cancel.cancel();
+        }
         let batch = e.t.batch;
         if let (Some(b), true) = (batch, matches!(by, CancelBy::Pause | CancelBy::Quit)) {
             self.stop_batch(b.id);
