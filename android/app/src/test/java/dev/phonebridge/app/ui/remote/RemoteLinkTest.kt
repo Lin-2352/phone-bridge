@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.LanFact
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -19,6 +20,17 @@ class RemoteLinkTest {
         for (p in listOf(LinkPhase.Connecting, LinkPhase.Lost, LinkPhase.Failed, LinkPhase.Off)) {
             assertEquals(p, linkAfterSend(p, sent = false))
         }
+    }
+
+    @Test fun the_touchpad_blames_a_vpn_or_missing_wifi_when_it_is_the_cause() {
+        val plain = startFailureText("My PC", "timed out")
+        assertTrue(plain, plain.startsWith("Could not reach My PC") && "VPN" !in plain)
+        val vpn = startFailureText("My PC", "timed out", LanFact.VpnBlocked)
+        assertTrue(vpn, "VPN" in vpn && vpn.startsWith("Could not reach My PC"))
+        val off = startFailureText("My PC", "timed out", LanFact.NoLan)
+        assertTrue(off, "Wi-Fi" in off)
+        // A refusal by the PC is not the network's doing.
+        assertTrue("did not allow control" in startFailureText("My PC", "declined", LanFact.VpnBlocked))
     }
 
     @Test fun retry_only_when_something_failed() {

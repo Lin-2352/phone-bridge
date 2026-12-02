@@ -95,9 +95,20 @@ class LanRouteTest {
         assertTrue(seen.changed(1L, 0b0110))
     }
 
-    @Test fun aFailedSendNamesTheVpnWhenOneIsOn() {
-        val t = notReceivedText("My PC", "a.pdf", vpnOn = true)
+    @Test fun aFailedSendNamesTheVpnWhenItBlocksRelay() {
+        val t = notReceivedText("My PC", "a.pdf", LanFact.VpnBlocked)
         assertTrue(t, "VPN" in t && "My PC" in t && "a.pdf" in t)
+    }
+
+    @Test fun aFailedSendSaysWhenThePhoneIsNotOnWifi() {
+        val t = notReceivedText("My PC", "a.pdf", LanFact.NoLan)
+        assertTrue(t, "Wi-Fi" in t && "VPN" !in t)
+    }
+
+    @Test fun whatThePhoneKnowsAboutTheNetworkIsOneSentenceForEverySurface() {
+        assertNull(lanBlame(LanFact.Ok))
+        assertTrue("VPN" in lanBlame(LanFact.VpnBlocked)!!)
+        assertTrue("Wi-Fi" in lanBlame(LanFact.NoLan)!!)
     }
 
     @Test fun theOfferNotificationSaysWhereTheAnswerIs() {
@@ -106,5 +117,5 @@ class LanRouteTest {
     }
 
     @Test fun aFailedSendStaysPlainWithoutAVpn() =
-        assertEquals("My PC did not receive a.pdf. Is Relay running there?", notReceivedText("My PC", "a.pdf", vpnOn = false))
+        assertEquals("My PC did not receive a.pdf. Is Relay running there?", notReceivedText("My PC", "a.pdf", LanFact.Ok))
 }

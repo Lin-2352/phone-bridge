@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.pairing
 
+import dev.phonebridge.app.LanFact
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -8,21 +9,26 @@ import org.junit.Test
 class PairingTextTest {
     private fun join(r: String?) = joinErrorText(r)
 
-    @Test fun a_failed_join_names_the_vpn_when_one_is_on() {
+    @Test fun a_failed_join_names_the_vpn_when_it_blocks_relay() {
         for (reason in listOf("Failed", "timed out", "transport error", null)) {
-            val t = joinErrorText(reason, vpnOn = true)
+            val t = joinErrorText(reason, LanFact.VpnBlocked)
             assertTrue("$reason: $t", "VPN" in t)
         }
     }
 
+    @Test fun a_failed_join_says_when_the_phone_is_not_on_wifi() {
+        val t = joinErrorText("timed out", LanFact.NoLan)
+        assertTrue(t, "Wi-Fi" in t && "VPN" !in t)
+    }
+
     @Test fun a_vpn_is_not_blamed_for_a_wrong_or_expired_code() {
-        assertFalse("VPN" in joinErrorText("wrong pairing code", vpnOn = true))
-        assertFalse("VPN" in joinErrorText("the code expired", vpnOn = true))
+        assertFalse("VPN" in joinErrorText("wrong pairing code", LanFact.VpnBlocked))
+        assertFalse("VPN" in joinErrorText("the code expired", LanFact.VpnBlocked))
     }
 
     @Test fun without_a_vpn_the_text_is_unchanged() {
-        assertEquals(joinErrorText("timed out"), joinErrorText("timed out", vpnOn = false))
-        assertFalse("VPN" in joinErrorText("Failed", vpnOn = false))
+        assertEquals(joinErrorText("timed out"), joinErrorText("timed out", LanFact.Ok))
+        assertFalse("VPN" in joinErrorText("Failed", LanFact.Ok))
     }
 
     @Test fun expired_or_used_code_says_get_a_new_one() {
