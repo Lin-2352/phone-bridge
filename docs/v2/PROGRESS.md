@@ -259,6 +259,35 @@ Legend: `[x]` done · `[~]` in progress · `[ ]` to do · `[-]` dropped (with th
 - [ ] M11.6 Final whole-branch review (2026-11-08, PARTIAL: three Opus reviewers (protocol/transport/FFI, PC app, Android/CI/docs) found 20 defects, all verified. FIXED with tests: two receives sharing one partial and eviction deleting an open one (partials are locked while a receive uses them), hashing 2 GiB under the store lock, no cap on the number of partials, update links with dot-segments, manifest fuzz target never reaching the parser (now signs its input), a descriptor leaked when a resumable send failed early, Remove hitting a file already sending, a hand-Retried file also staying queued, a wrong batch label, no notice when a file joins a paused queue, Unpair leaving a queue behind, CI token permissions, camera left after uninstall, documents claiming a Keystore cipher, an update check and a drop guarantee that do not exist, checklist outage times that could not break the link. NOT fixed: a later drop can take the target meant for an open Send-files dialog; two quick drops with several phones lose the first; non-UTF-8 file names are lossy in drops and queue.txt; the batch Cancel clears every waiting file of the phone; pause between two queued files is not checked; the installer tool is installed unpinned in the job that signs; Android drops run on the main thread with no count cap and do not start Relay when it is off; a Keystore hiccup would wipe the phone's history. Final push and CI by full SHA still pending)
 - [ ] M11.7 Final push (no pull request)
 
+## M12 to M16: what is left, in five big milestones (added 2026-12-02)
+Grouped from the open rows above, DEVICE-CHECKS "Not run yet", the owner's to-do list and the Part 9 commits. Each row points at the rows it covers; nothing here is ticked until the covered rows are.
+
+### M12 Device verification round (needs the phone connected; the owner drives audio)
+- [ ] M12.1 Phone control and touch, with the new builds installed (the PC zip and debug APK of 2026-12-02): rerun `--control-phone` through `rog-desk` and read the `CONTROL ended: <reason>` line to find why it ended after about 4 s; real touch in the screen window; PC audio heard on the phone (quiet tone, owner at the phone, volume 1); Relay control switched OFF in Accessibility afterwards. Covers the owed lines in DEVICE-CHECKS round 6.
+- [ ] M12.2 The "Not run yet" list in DEVICE-CHECKS (M8.4 Never for camera and control, Always while locked, live clipboard and notification mirror per PC; M7 gate prompts, BiometricPrompt, Windows Hello; M8 Rename and permissions dialogs, share sheet, tile and widget, PC Send to; M9.3 large file across a broken link, M9.5 and M9.6 drops; M5.1 PC visuals; M9.0b; Check for updates; long notices; hide the transfer window).
+- [ ] M12.3 Install the new zip and APK on the real install (`%LOCALAPPDATA%\Programs\Relay`, still on the 2026-12-01 exe) and re-run the webcam and the VPN round (DEVICE-CHECKS round 6) on them.
+
+### M13 Owner decisions, then the build that follows each (waiting on the owner; see the list in the reply of 2026-12-02)
+- [ ] M13.1 Consent sheets: what Back does on the four consent screens (denies, or does nothing), then swap `ConsentDialog` for `ConsentSheet` (covers M6.11).
+- [ ] M13.2 Notifications: expandable text for Windows toasts (Windows gives a toast no expand control) and whether to announce "3 files" on receive.
+- [ ] M13.3 How friends install Relay (store route, Play testing track or Play Protect appeal; whether to pay Google's developer fee), then measure and write it up (relay-todo item 2).
+- [ ] M13.4 PC memory: whether to run the low-power-adapter test (covers the M5.11 follow-up), and whether a VPN-proof path is ever wanted (ruling P19 left it open).
+
+### M14 Android screens and polish
+- [ ] M14.1 The unfinished M6 screens: Home, Transfers (with Pause, Resume, Remove), Timeline, Remote and touchpad, Settings, pairing and SAS, widget, quick panel and tile (covers M6.5, M6.7, M6.8, M6.9, M6.10, M6.12, M6.13, M6.1 to M6.4 follow-ups).
+- [ ] M14.2 Screenshot jobs: Roborazzi goldens on Linux CI, the offscreen PC snapshot job, the emulator smoke job (covers M5.10, M6.15, M6.16, M6.R).
+- [ ] M14.3 The UI polish pass the owner asked for, trimming the 10.6 MB of background graphics, and the Floot leftovers (recapture, R-4, R-22, minors R-12 to R-20).
+
+### M15 Transfers, history and several devices, completed
+- [ ] M15.1 Transfers: Pause, Resume and Remove on the phone, automatic retry on the phone, the PC Retry button inside the queue, and the check that Pause stops the file in flight on the device (covers the M9.3 follow-up and the Pause row).
+- [ ] M15.2 History: wire clipboard and transfer history with the Keystore cipher, the switches and the viewer (covers the M9.4 follow-up).
+- [ ] M15.3 Several devices: a per-phone permissions page and Rename on the PC, Send to and drag and drop asking which phone, per-phone audio-skip, clipboard and notification switches read per phone (covers the M8.R, M8.4, M8.1 and M8.2 follow-ups), and an export and import of pairings on Android before the first public release.
+
+### M16 Release readiness
+- [ ] M16.1 Stay current: the Android update check, Windows ARM64, the Gradle SBOM and the in-app notices (covers M10.2, M10.6, M10.7, M10.8, M10.R and the rest of M10.1).
+- [ ] M16.2 CI: the flaky `audio_is_current_again_right_after_a_blackout` (needs a CI run to judge), and the Windows job running `test-hooks` suites.
+- [ ] M16.3 The final whole-branch review and the push (covers M11.6 and M11.7; the owner says when to push).
+
 ## Notes per session
 - 2026-11-05: spec approved. M0.1 done.
 - 2026-11-05: M0 done (CI run 41945588677 green on every job: Rust on Linux and Windows, Android tests and lint, qa APK for 3 ABIs, portable zip, deny). Windows code can be type-checked here: `apt-get install gcc-mingw-w64-x86-64`, `rustup target add x86_64-pc-windows-gnu`, `cargo check -p pb-tray --target x86_64-pc-windows-gnu`.
