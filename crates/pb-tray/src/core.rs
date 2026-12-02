@@ -622,6 +622,8 @@ pub enum Cmd {
     /// `Some(reason)`: refuse new sessions and close open ones as "going away" (paused, or the PC is going to
     /// sleep); `None`: back, and a discovery probe so the phones' links come back at once.
     Away(Option<&'static [u8]>),
+    /// This PC's own network changed (P15): look for the phones again.
+    NetworkChanged,
     Pair,
     /// Try each paired device once, to learn which ones answer as someone else now.
     CheckPeers,
@@ -1373,6 +1375,17 @@ pub async fn run(
                             }
                         });
                     }
+                }
+                Some(Cmd::NetworkChanged) => {
+                    log.line("NETWORK this PC's network changed: looking for the phones");
+                    let node = node.clone();
+                    tokio::spawn(async move {
+                        // At once, and again after the new network has settled (a DHCP lease can take seconds).
+                        for wait in [0u64, 5] {
+                            tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
+                            node.rediscover().await;
+                        }
+                    });
                 }
                 Some(Cmd::CheckPeers) => {
                     let targets: Vec<PeerId> = peers.lock().map(|g| g.iter().map(|(id, _)| *id).collect()).unwrap_or_default();
@@ -2260,7 +2273,7 @@ fn queues() -> &'static Mutex<crate::queue::Queues> {
     Q.get_or_init(|| Mutex::new(crate::queue::Queues::default()))
 }
 
-/// Pauses or resumes every phone's queue: the next file waits, the one sending finishes.
+/// Pauses or resumes every phone's queue: the next file waits; the caller also pauses the one sending (Cmd::QueuePause).
 pub fn queue_set_paused(paused: bool) {
     if let Ok(mut q) = queues().lock() {
         q.set_all_paused(paused);

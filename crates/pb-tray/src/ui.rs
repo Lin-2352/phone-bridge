@@ -1117,11 +1117,50 @@ fn icon_data(hwnd: HWND) -> NOTIFYICONDATAW {
 
 /// A message from Phone Bridge itself: a toast (it stays in the notification
 /// centre), or a tray balloon when toasts are not available.
+/// The full text of recent toasts Windows cuts short, by tag: what a click on such a toast opens (ruling R10.2).
+static FULL_TEXTS: Mutex<crate::toast_xml::FullTexts> =
+    Mutex::new(crate::toast_xml::FullTexts::new(40));
+
+fn remember_full(tag: &str, title: &str, lines: &[String]) {
+    FULL_TEXTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .remember(tag, title, lines);
+}
+
+/// Opens the full text kept for `tag` in a Relay window; false when none was kept.
+fn show_full_text(tag: &str) -> bool {
+    let kept = FULL_TEXTS
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .get(tag)
+        .map(|(t, x)| (t.to_owned(), x.to_owned()));
+    match kept {
+        Some((title, text)) => {
+            crate::dialog_window::info(Dialog::notice(title, text));
+            true
+        }
+        None => false,
+    }
+}
+
+/// The open batch of received files per phone (see `receive_batch`).
+static RECEIVED: Mutex<crate::receive_batch::Batches> =
+    Mutex::new(crate::receive_batch::Batches::new());
+
 fn balloon(hwnd: HWND, title: &str, text: &str) {
+    balloon_with(hwnd, title, text, false);
+}
+
+/// `replace_last`: reuse the tag of Relay's previous own toast, so Windows replaces it in place.
+fn balloon_with(hwnd: HWND, title: &str, text: &str, replace_last: bool) {
     use crate::toast_xml::{args, ToastArgs, ToastSpec};
     let tag = {
         let mut n = notify_ui();
         n.toasts_ok.then(|| {
+            if replace_last && !n.last_own_tag.is_empty() {
+                return n.last_own_tag.clone();
+            }
             // A few rotating tags: newer messages replace older ones, so
             // Phone Bridge's own toasts never crowd out phone notifications
             // (Windows keeps 20 per app).
@@ -1132,6 +1171,7 @@ fn balloon(hwnd: HWND, title: &str, text: &str) {
         })
     };
     if let Some(tag) = tag {
+        remember_full(&tag, title, &[text.to_owned()]);
         let spec = ToastSpec {
             group: "pb".into(),
             title: title.into(),
@@ -1492,17 +1532,27 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 *l = None;
             }
             note_activity(&format!("Last: {name} received"));
-            balloon(
-                hwnd,
-                &format!("{from} sent {name}"),
-                &format!(
-                    "{}, saved to {}. Click to show.",
-                    crate::transfers::fmt_bytes(size),
-                    path.parent()
-                        .map(|d| d.display().to_string())
-                        .unwrap_or_default()
-                ),
+            // Files from one phone that arrive together are one announcement with their count (ruling R10.3).
+            let folder = path
+                .parent()
+                .map(|d| d.display().to_string())
+                .unwrap_or_default();
+            let a = RECEIVED.lock().unwrap_or_else(|p| p.into_inner()).add(
+                &from,
+                &name,
+                size,
+                &folder,
+                now_ms().max(0) as u64,
             );
+            let announce = st
+                .settings
+                .lock()
+                .map(|s| s.announce_received)
+                .unwrap_or(true);
+            if announce {
+                // A later file of the batch replaces the toast of the one before instead of stacking another.
+                balloon_with(hwnd, &a.title, &a.text, a.count > 1);
+            }
         }
         UiEvent::AskControl {
             from,
@@ -1522,7 +1572,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
                     let s2 = settings.clone();
                     crate::unlock::gate_answer(
-                        crate::unlock::Guarded::AllowControl,
+                        crate::unlock::answer_guard(
+                            crate::unlock::Guarded::AllowControl,
+                            a == crate::dialog_window::Answer::Always,
+                        ),
                         settings,
                         raw,
                         "Allow PC control",
@@ -1604,7 +1657,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     log.line(&format!("AUDIO question for \"{from}\" answered {a:?}"));
                     let s2 = settings.clone();
                     crate::unlock::gate_answer(
-                        crate::unlock::Guarded::AllowAudio,
+                        crate::unlock::answer_guard(
+                            crate::unlock::Guarded::AllowAudio,
+                            a == crate::dialog_window::Answer::Always,
+                        ),
                         settings,
                         raw,
                         "Allow audio sharing",
@@ -1985,7 +2041,8 @@ fn show_phone_notification(
             ));
         }
     }
-    if p.lines.iter().map(|l| l.chars().count()).sum::<usize>() > crate::toast_xml::LONG_TEXT {
+    remember_full(&tag, &p.title, &p.lines);
+    if crate::toast_xml::is_long(&p.lines) {
         buttons.push((
             "Read in full".into(),
             a(ToastArgs::Full { tag: tag.clone() }),
@@ -2136,18 +2193,25 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
                 return;
             }
             if matches!(a, ToastArgs::Full { .. }) {
-                crate::main_window::open(crate::main_window::Page::Home);
+                // Its whole text in a window; Home only when it was not kept (a restart).
+                if !show_full_text(&tag) {
+                    crate::main_window::open(crate::main_window::Page::Home);
+                }
                 return;
             }
             if tag.starts_with("pb-") {
-                // Phone Bridge's own message: like a balloon click.
+                // Phone Bridge's own message: like a balloon click (the link or file it is about), and a long one
+                // that is about neither opens in full.
                 if notify_ui().last_own_tag == tag {
                     if let Some(u) = LAST_LINK.lock().ok().and_then(|mut g| g.take()) {
                         open_link(&u);
+                        return;
                     } else if let Some(p) = LAST_FILE.lock().ok().and_then(|g| g.clone()) {
                         reveal(&p);
+                        return;
                     }
                 }
+                show_full_text(&tag);
                 return;
             }
             // Which phone and notification: from the list, or (after a
@@ -2473,6 +2537,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         keep,
         auto_copy_text: n.auto_copy_shared_text,
         toast_show_text: n.toast_show_text,
+        announce_received: n.announce_received,
         auto,
         save_dir,
         sendto: sendto_enabled(),
@@ -2723,6 +2788,13 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 .settings
                 .lock()
                 .map(|mut s| s.toast_show_text = !s.toast_show_text);
+            save_settings(st);
+        }
+        Action::Toggle(Key::AnnounceReceived) => {
+            let _ = st
+                .settings
+                .lock()
+                .map(|mut s| s.announce_received = !s.announce_received);
             save_settings(st);
         }
         Action::Toggle(Key::AutoCopyText) => {
@@ -3791,6 +3863,22 @@ pub fn create(
             Box::new(move |a, reply| push(ToastEvent::Activated(a, reply))),
             Box::new(move |tag| on_dismiss(ToastEvent::Dismissed(tag))),
         );
+        // Ruling P15: this PC's own network changing sends the discovery probe at once (debounced).
+        if let Some(st) = STATE.get() {
+            let cmds = st.cmds.clone();
+            let gate = std::sync::Mutex::new(crate::netwatch::Debounce::default());
+            let started = crate::netwatch::start(move || {
+                if gate
+                    .lock()
+                    .map(|mut g| g.due(std::time::Instant::now()))
+                    .unwrap_or(false)
+                {
+                    let _ = cmds.send(Cmd::NetworkChanged);
+                }
+            });
+            st.log
+                .line(&format!("NETWORK change watch started={started}"));
+        }
         if let Some(st) = STATE.get() {
             match &registered {
                 Ok(()) => st.log.line("TOAST identity registered"),

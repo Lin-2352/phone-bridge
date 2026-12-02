@@ -85,6 +85,7 @@ mod netpath;
 mod netprofile;
 #[cfg(windows)]
 mod netsample;
+mod netwatch;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod notify;
 #[cfg(windows)]
@@ -102,6 +103,7 @@ mod qr;
 #[cfg(windows)]
 mod qr_window;
 mod queue;
+mod receive_batch;
 #[cfg(windows)]
 mod relaunch;
 #[cfg(windows)]

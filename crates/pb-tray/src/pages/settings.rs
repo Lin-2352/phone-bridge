@@ -186,13 +186,14 @@ const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
-const KEYS: [Key; 23] = [
+const KEYS: [Key; 24] = [
     Key::Share,
     Key::ShareImages,
     Key::Passwords,
     Key::Keep,
     Key::AutoCopyText,
     Key::ToastShowText,
+    Key::AnnounceReceived,
     Key::Auto,
     Key::SendTo,
     Key::Startup,
@@ -1114,6 +1115,7 @@ mod tests {
             Key::Keep,
             Key::AutoCopyText,
             Key::ToastShowText,
+            Key::AnnounceReceived,
             Key::Auto,
             Key::SendTo,
             Key::Startup,
@@ -1362,6 +1364,7 @@ mod tests {
             | Key::Keep
             | Key::AutoCopyText
             | Key::ToastShowText
+            | Key::AnnounceReceived
             | Key::Auto
             | Key::SendTo
             | Key::Startup
@@ -1390,7 +1393,7 @@ mod tests {
             };
             assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
         }
-        assert_eq!(KEYS.len(), 23);
+        assert_eq!(KEYS.len(), 24);
         for r in rows(&model()) {
             if let Row::Toggle(k, ..) = r {
                 assert!(KEYS.contains(&k), "{k:?} missing from KEYS");

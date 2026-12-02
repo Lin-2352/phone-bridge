@@ -227,6 +227,16 @@ pub fn guard(
     });
 }
 
+/// The guard a dialog's answer needs: "Always allow" stores a standing grant, so it asks like the Settings switch for
+/// it does (while the gate is on), whatever that area's own switch says; "Allow once" follows its area.
+pub fn answer_guard(area: Guarded, always: bool) -> Guarded {
+    if always {
+        Guarded::AlwaysAllow
+    } else {
+        area
+    }
+}
+
 #[cfg(windows)]
 /// Wraps a dialog's answer: a "yes" goes through the gate first, and a failed or cancelled unlock turns it into a
 /// "no" (nothing is allowed). A "no" never needs the gate.
@@ -251,6 +261,36 @@ pub fn gate_answer(
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    // Part 10: "Always allow" in a consent dialog stores a standing grant, like the Settings switch, so it asks while the
+    // gate is on even when that area's own switch is off (the area switches are for "Allow once").
+    #[test]
+    fn always_allow_in_a_dialog_is_guarded_like_the_settings_switch() {
+        assert_eq!(
+            answer_guard(Guarded::AllowControl, true),
+            Guarded::AlwaysAllow
+        );
+        assert_eq!(
+            answer_guard(Guarded::AllowAudio, true),
+            Guarded::AlwaysAllow
+        );
+        assert_eq!(
+            answer_guard(Guarded::AllowControl, false),
+            Guarded::AllowControl
+        );
+        assert_eq!(answer_guard(Guarded::AllowFile, false), Guarded::AllowFile);
+    }
+
+    #[test]
+    fn an_area_switch_off_still_leaves_always_allow_asking() {
+        let s = crate::settings::Settings {
+            unlock_gate: true,
+            gate_control: false,
+            ..Default::default()
+        };
+        assert!(!s.gate_on(answer_guard(Guarded::AllowControl, false)));
+        assert!(s.gate_on(answer_guard(Guarded::AllowControl, true)));
+    }
 
     #[test]
     fn asks_the_first_time_and_not_within_60_s() {
