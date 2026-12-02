@@ -5,6 +5,7 @@ import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.devices.ConsentStep
 import dev.phonebridge.app.devices.alwaysStoredNow
 import dev.phonebridge.app.devices.consentStep
+import dev.phonebridge.app.devices.declineOnClose
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.ui.RelayTheme
@@ -202,6 +203,14 @@ class ScreenConsentActivity : FragmentActivity() {
     override fun onDestroy() {
         if (showing === this) showing = null
         main.removeCallbacksAndMessages(null)
+        // Closed by the system before an answer: the PC must not wait out its 40 s (ruling R10.1).
+        ask?.let { a ->
+            if (declineOnClose(answered, true, isChangingConfigurations)) {
+                answered = true
+                Bridge.node?.answerScreen(a.id, null)
+                Log.i(TAG, "SCREEN request closed without an answer: declined")
+            }
+        }
         super.onDestroy()
     }
 }

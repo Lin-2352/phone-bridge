@@ -62,9 +62,21 @@ enum class LanFact { Ok, NoLan, VpnBlocked }
  * The [LanFact] for these networks. [wifiAddrs] are the LAN network's own IPv4 addresses, [probeLocal] the address a
  * socket aimed inside that network got (null: not measured), [otherLocal] whether a hotspot or USB link is up.
  */
-fun lanFact(nets: List<NetSnapshot>, wifiAddrs: Set<String>, probeLocal: String?, otherLocal: Boolean): LanFact {
+fun lanFact(
+    nets: List<NetSnapshot>,
+    wifiAddrs: Set<String>,
+    probeLocal: String?,
+    otherLocal: Boolean,
+    hotspotAddrs: Set<String> = emptySet(),
+    hotspotProbe: String? = null,
+): LanFact {
     val lan = nets.any { !it.vpn && (it.wifi || it.ethernet) }
-    if (!lan) return if (otherLocal) LanFact.Ok else LanFact.NoLan
+    if (!lan) {
+        if (!otherLocal) return LanFact.NoLan
+        // A hotspot or USB link this phone hosts: with a VPN up its range is measured like the Wi-Fi's (ruling R10.6).
+        if (nets.none { it.vpn } || hotspotProbe == null) return LanFact.Ok
+        return if (hotspotProbe in hotspotAddrs) LanFact.Ok else LanFact.VpnBlocked
+    }
     if (nets.none { it.vpn } || probeLocal == null) return LanFact.Ok
     return if (probeLocal in wifiAddrs) LanFact.Ok else LanFact.VpnBlocked
 }
@@ -88,6 +100,16 @@ fun probeTarget(gateway: String?, addr: String): String? {
     val own = octets(addr) ?: return null
     if (octets(gateway) != null && gateway != "0.0.0.0") return gateway
     return (own.take(3) + (own[3] xor 1)).joinToString(".")
+}
+
+/**
+ * Where the probe aims on a hotspot or USB link this phone hosts: a neighbour address inside its own range (the phone
+ * is usually the gateway itself, so there is none to ask for). No packet is sent.
+ */
+fun hotspotTarget(addr: String): String? {
+    val o = addr.split('.').takeIf { p -> p.size == 4 && p.all { it.toIntOrNull() in 0..255 } }?.map { it.toInt() } ?: return null
+    val last = if (o[3] < 254) o[3] + 1 else o[3] - 1
+    return (o.take(3) + last).joinToString(".")
 }
 
 /** The binding asked of Android: what it granted, and the (Wi-Fi, VPNs) pair it last refused (not asked again). */
@@ -195,7 +217,11 @@ object LanRoute {
     private fun measure(cm: ConnectivityManager, nets: List<Pair<NetSnapshot, Network>>): LanFact {
         val snaps = nets.map { it.first }
         val lan = nets.firstOrNull { !it.first.vpn && it.first.wifi } ?: nets.firstOrNull { !it.first.vpn && it.first.ethernet }
-        if (lan == null) return lanFact(snaps, emptySet(), null, otherLocalUp())
+        if (lan == null) {
+            val hotspot = otherLocalAddrs()
+            val probe = if (snaps.any { it.vpn }) hotspot.firstOrNull()?.let(::hotspotTarget)?.let(::probeLocal) else null
+            return lanFact(snaps, emptySet(), null, otherLocal = hotspot.isNotEmpty(), hotspotAddrs = hotspot, hotspotProbe = probe)
+        }
         if (snaps.none { it.vpn }) return LanFact.Ok
         val lp = cm.getLinkProperties(lan.second) ?: return LanFact.Ok
         val addrs = lp.linkAddresses.mapNotNull { (it.address as? Inet4Address)?.hostAddress }.toSet()
@@ -220,9 +246,11 @@ object LanRoute {
         }
     }
 
-    private fun otherLocalUp(): Boolean = runCatching {
-        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().any { i ->
-            i.isUp && isLocalIface(i.name) && i.inetAddresses.toList().any { it is Inet4Address && it.isSiteLocalAddress }
-        }
-    }.getOrDefault(false)
+    /** The IPv4 addresses of a hotspot or USB interface that is up (empty: none, so no PC can be on it). */
+    private fun otherLocalAddrs(): Set<String> = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
+            .filter { it.isUp && isLocalIface(it.name) }
+            .flatMap { i -> i.inetAddresses.toList().filter { it is Inet4Address && it.isSiteLocalAddress }.mapNotNull { it.hostAddress } }
+            .toSet()
+    }.getOrDefault(emptySet())
 }

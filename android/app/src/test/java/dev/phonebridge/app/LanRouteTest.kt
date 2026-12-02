@@ -53,6 +53,35 @@ class LanRouteTest {
         assertEquals(LanFact.Ok, lanFact(listOf(cell), emptySet(), null, otherLocal = true))
     }
 
+    // Part 10 (ruling R10.6): the phone hosts the hotspot, a VPN is up, the PC joined it. The hotspot's own range is
+    // measured like the Wi-Fi's: a VPN that takes it into the tunnel must read blocked, not "fine".
+    private val hotspotAddr = setOf("192.168.43.1")
+
+    @Test fun a_vpn_that_swallows_the_hotspot_reads_blocked() =
+        assertEquals(
+            LanFact.VpnBlocked,
+            lanFact(listOf(cell, vpn), emptySet(), null, otherLocal = true, hotspotAddrs = hotspotAddr, hotspotProbe = "10.2.0.2"),
+        )
+
+    @Test fun a_vpn_that_lets_the_hotspot_through_is_ok() =
+        assertEquals(
+            LanFact.Ok,
+            lanFact(listOf(cell, vpn), emptySet(), null, otherLocal = true, hotspotAddrs = hotspotAddr, hotspotProbe = "192.168.43.1"),
+        )
+
+    @Test fun a_hotspot_without_a_vpn_is_ok_without_a_probe() =
+        assertEquals(LanFact.Ok, lanFact(listOf(cell), emptySet(), null, otherLocal = true, hotspotAddrs = hotspotAddr, hotspotProbe = null))
+
+    @Test fun an_unmeasured_hotspot_route_is_never_called_blocked() =
+        assertEquals(LanFact.Ok, lanFact(listOf(cell, vpn), emptySet(), null, otherLocal = true, hotspotAddrs = hotspotAddr, hotspotProbe = null))
+
+    @Test fun the_hotspot_probe_aims_at_a_neighbour_in_its_own_range() {
+        assertEquals("192.168.43.2", hotspotTarget("192.168.43.1"))
+        assertEquals("192.168.43.253", hotspotTarget("192.168.43.254"))
+        assertEquals("192.168.43.9", hotspotTarget("192.168.43.8"))
+        assertNull(hotspotTarget("not an address"))
+    }
+
     @Test fun hotspot_and_usb_interfaces_are_local_and_mobile_or_tunnel_ones_are_not() {
         for (n in listOf("ap0", "wlan1", "swlan0", "rndis0", "usb0", "eth0")) assertTrue(n, isLocalIface(n))
         for (n in listOf("ccmni0", "rmnet_data1", "tun0", "lo", "dummy0", "v4-rmnet_data0", "ppp0", "wlan0")) assertTrue(n, !isLocalIface(n))

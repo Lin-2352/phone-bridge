@@ -8,6 +8,14 @@ enum class ConsentKind(val key: String, val label: String) {
     Audio("audio", "an audio share"),
 }
 
+/**
+ * Whether a consent window that is being destroyed owes the PC a "declined" (ruling R10.1: Back denies, and so does any
+ * close without an answer). Not after an answer, and not for a recreation (rotation, theme), which asks the same
+ * question again.
+ */
+fun declineOnClose(answered: Boolean, haveRequest: Boolean, changingConfig: Boolean): Boolean =
+    !answered && haveRequest && !changingConfig
+
 /** Whether a "blocked by Never" note may be shown again: at most one per PC and kind a minute. */
 fun shouldNotifyBlock(lastMs: Long?, nowMs: Long): Boolean = lastMs == null || nowMs < lastMs || nowMs - lastMs >= 60_000L
 
