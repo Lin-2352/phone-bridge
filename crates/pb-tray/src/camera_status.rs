@@ -10,6 +10,25 @@ pub enum Access {
     Unknown,
 }
 
+/// What to tell the person when the camera could not be started. Windows'
+/// own words ("Access is denied") name no fix, so they are replaced by the
+/// switch that causes them.
+pub fn start_failure_text(error: &str, access: Access) -> String {
+    let denied =
+        error.contains("0x80070005") || error.to_ascii_lowercase().contains("access is denied");
+    if denied || access == Access::Deny {
+        "Windows blocks cameras for desktop apps: turn on Settings, Privacy & security, Camera, \"Let desktop apps access your camera\"".into()
+    } else {
+        "Couldn't start the phone camera".into()
+    }
+}
+
+/// With Windows' camera switch read as off, asking the phone to share its
+/// camera would end the same way after it had been asked and had agreed.
+pub fn blocked_before_asking(access: Access) -> bool {
+    access == Access::Deny
+}
+
 /// Everything the rows are made from.
 #[derive(Clone, Debug)]
 pub struct Inputs {
@@ -387,6 +406,28 @@ mod tests {
             .detail;
         assert!(d.contains("Camera"), "{d}");
         assert!(!all_ok(&r));
+    }
+
+    #[test]
+    fn a_start_refused_by_windows_says_why_and_where_to_turn_it_on() {
+        // The Frame Server's own words are not an answer for the person.
+        let t = start_failure_text("Access is denied. (0x80070005)", Access::Allow);
+        assert!(t.contains("Privacy"), "{t}");
+        assert!(t.contains("desktop apps"), "{t}");
+        // The switch read as off gives the same answer whatever the error says.
+        assert_eq!(start_failure_text("boom", Access::Deny), t);
+        // Any other failure keeps the plain words.
+        assert_eq!(
+            start_failure_text("boom", Access::Allow),
+            "Couldn't start the phone camera"
+        );
+    }
+
+    #[test]
+    fn a_camera_that_windows_blocks_is_not_asked_of_the_phone() {
+        assert!(blocked_before_asking(Access::Deny));
+        assert!(!blocked_before_asking(Access::Allow));
+        assert!(!blocked_before_asking(Access::Unknown));
     }
 
     #[test]

@@ -647,3 +647,22 @@ fn a_storage_failure_is_not_called_unreachable() {
     assert!(session_failure(&e, "Pixel").unwrap().contains("Try again"));
     assert!(session_failure(&Error::Timeout, "Pixel").is_none());
 }
+
+#[test]
+fn a_phone_that_is_not_paired_is_not_reported_as_unreachable() {
+    for e in [Error::NotPaired, Error::UnknownPeer, Error::Rejected] {
+        let s = session_failure(&e, "Pixel").unwrap();
+        assert!(s.contains("Pixel") && s.contains("not paired"), "{s}");
+        assert!(s.contains("Devices"), "{s}");
+    }
+    assert!(session_failure(&Error::Timeout, "Pixel").is_none());
+}
+
+#[test]
+fn a_failed_reach_names_this_pcs_own_vpn_when_it_routes_the_phone_away() {
+    let plain = reach_failed("Pixel", "show its screen", false);
+    assert_eq!(plain, "Couldn't reach Pixel to show its screen");
+    let vpn = reach_failed("Pixel", "show its screen", true);
+    assert!(vpn.starts_with(&plain), "{vpn}");
+    assert!(vpn.contains("VPN on this PC"), "{vpn}");
+}
