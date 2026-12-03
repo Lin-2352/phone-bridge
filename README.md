@@ -44,9 +44,7 @@ These are protections, so only lift them for a build you trust, and check its SH
 
 Requires Android 10 or later and Windows 10 2004 or later. The webcam needs Windows 11, and icons look best there too.
 
-The release also has `Relay-<version>-windows-x64.exe`, the app as a single file with nothing to unzip. It keeps its data in `%LOCALAPPDATA%\Relay` (an install made by an older version keeps `%LOCALAPPDATA%\PhoneBridge`) rather than beside it, and it can't set up the webcam, so use the zip if you want either of those.
-
-**Updates.** Relay does not check for updates by itself and sends nothing to anyone: look at the [releases page](https://github.com/Lin-2352/phone-bridge/releases). A signed-release check is built into the code but switched off until the project's public key is added, so for now an update is a manual download. Check the SHA-256 in the release notes.
+**Updates.** Relay never checks for updates by itself. *Check for updates* in Settings (on the PC and on the phone) asks GitHub's release list once, when you press it, and says whether a newer version is listed; a newer one is only a link to its [release page](https://github.com/Lin-2352/phone-bridge/releases). Nothing is downloaded or installed for you, and the check does not verify a signature, so check the SHA-256 in the release notes before you install.
 
 Each release is also on the [Packages page](https://github.com/Lin-2352/phone-bridge/pkgs/container/relay), for pulling with `oras pull ghcr.io/lin-2352/relay:<version>`.
 
@@ -121,7 +119,7 @@ pwsh scripts/make-portable.ps1 -Zip      # dist\Relay and a zip
 pwsh scripts/android-build.ps1
 ```
 
-Checks to run before a pull request (CI covers the Rust ones and Android lint, not the Android unit tests):
+Checks to run before a pull request (CI runs all of them):
 
 ```powershell
 cargo fmt --all -- --check
@@ -134,7 +132,7 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md) before opening a pull request.
 
 ## Known issues
 
-- **One PC at a time.** You can pair several, but status and sends use just one of them, chosen by internal ID rather than by when you paired it, and there's no picker yet. Pairing another PC can change which one that is.
+- **Several PCs.** You can pair several. When you share to Relay with more than one PC paired, the confirm step lets you change which PC gets it; the tile, the widget and notification actions use the default PC, which you choose in Devices.
 - **Control needs turning on each time.** *Relay control* switches its accessibility service off after each session, because many banking apps refuse to open while one is on. The switch is in Android's Accessibility settings.
 - **Locking the phone ends a screen share.** Android stops the capture, and starting again needs a new yes on the phone.
 - **Games and the volume bar.** In most apps the phone's normal volume bar sets the PC's level. A game on Android's low-latency audio output gets a cast-style bar instead, because raising the real volume would unmute the phone. When a new sound starts, Relay unmutes for up to a third of a second at the lowest volume to tell which kind it is. In a game that both uses that output and keeps the volume keys for itself, a press can be heard very faintly for an instant. Tested on one phone.

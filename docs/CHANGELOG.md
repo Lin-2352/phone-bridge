@@ -15,10 +15,19 @@
 
 ### Changed
 - The wire protocol's draft label is gone; new fields are optional, so 0.2.0 devices ignore them.
+- **"Connected" means the phone and the PC can reach each other.** While the phone's screen is on it keeps one quiet link to its PCs, so both sides show Connected, Connecting… or Not connected with the reason (for example "A VPN on this phone is blocking Relay" or "This phone isn't on Wi-Fi"), and a state never stays wrong after a missed event.
+- **Every question offers Allow once, Always allow and Deny** on both devices; "Always" is kept per device and can be set back to asking in Settings. Back, Esc, or closing the question without an answer means Deny.
+- **Playing PC audio on the phone mutes the PC's own speakers** and restores them however the share ends.
+- **The phone's screen on the PC:** *View only* blocks every key and click, and the window says why touch is unavailable when Relay control is off on the phone.
+- **Audio from the phone survives a dropped link:** the PC retries for 2 minutes and the phone keeps its capture for 150 s, without asking again.
+- **Relay control switches itself off** after a session, and after 2 minutes if no PC used it, because payment apps refuse to run while an accessibility service is on.
+- **Received files are announced with their count** ("Pixel sent 3 files"), with a setting to turn the announcement off. A long Relay toast opens in full when clicked.
+- **Pause keeps its place:** a paused file continues from where it stopped.
+- **Check for updates** in Settings on both apps asks GitHub's release list once, when pressed, and opens the release page of a newer version; nothing is downloaded or installed, and nothing is checked in the background.
 
 ### Not done yet
 - Clipboard history is built (encrypted, opt-in, seven days) but has no switch or list on screen.
-- The update check has no button yet, and the app cannot verify a manifest until the owner's public key is added.
+- The update check does not verify a signature: the signed release manifest needs the owner's public key, which is not added yet.
 - The phone does not retry a dropped link by itself. The PC's *Retry* button on a failed row sends outside the queue.
 - Most of this version has been tested by automatic tests only. The checklist of what still needs a person with a phone is `docs/DEVICE-TEST-CHECKLIST.md`.
 
