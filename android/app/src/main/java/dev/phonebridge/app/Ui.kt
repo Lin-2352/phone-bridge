@@ -11,6 +11,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -34,7 +39,8 @@ object Radius {
 /**
  * The app's dialog: one shape and type convention. The primary action is a
  * filled button on the right; the dismiss action is a TextButton on its left.
- * [destructive] draws the primary in the error colour (Remove).
+ * [destructive] draws the primary in the error colour (Remove). [extraText] adds a third answer as a text button
+ * left of the dismiss one ("Change PC"); a null or blank label draws no button (C2.3).
  */
 @Composable
 fun RelayDialog(
@@ -45,8 +51,12 @@ fun RelayDialog(
     dismissText: String? = null,
     onDismiss: () -> Unit = onDismissRequest,
     destructive: Boolean = false,
+    extraText: String? = null,
+    onExtra: () -> Unit = {},
     content: @Composable () -> Unit,
 ) {
+    val extra = extraText?.takeIf { it.isNotBlank() }
+    val dismiss = dismissText?.takeIf { it.isNotBlank() }
     AlertDialog(
         onDismissRequest = onDismissRequest,
         shape = RoundedCornerShape(Radius.hero),
@@ -65,7 +75,13 @@ fun RelayDialog(
                 Button(onClick = onConfirm) { Text(confirmText) }
             }
         },
-        dismissButton = dismissText?.let { { TextButton(onClick = onDismiss) { Text(it) } } },
+        // The flow row lays these out left to right before the confirm button: extra, dismiss, then the main action.
+        dismissButton = if (extra == null && dismiss == null) null else {
+            {
+                if (extra != null) TextButton(onClick = onExtra) { Text(extra) }
+                if (dismiss != null) TextButton(onClick = onDismiss) { Text(dismiss) }
+            }
+        },
     )
 }
 
@@ -92,6 +108,7 @@ fun ConsentDialog(
         title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                IgnoreObscuredTouches()
                 Text(body, style = MaterialTheme.typography.bodyMedium)
                 if (onAlways != null) TextButton(onClick = onAlways) { Text(answers[2]) }
             }
@@ -99,4 +116,35 @@ fun ConsentDialog(
         dismissButton = { FilledTonalButton(onClick = onDeny) { Text(answers[0]) } },
         confirmButton = { Button(onClick = onAllow) { Text(answers[1]) } },
     )
+}
+
+/** Logged once per process: a popup whose window could not be found keeps only the view-level filter. */
+@Volatile private var noPopupWindowLogged = false
+
+/**
+ * Call inside a dialog's or sheet's content. That popup draws in a window of its own, which the activity's
+ * `dispatchTouchEvent` never sees, so its window callback is wrapped in [ObscuredTouchFilter]: a tap that went
+ * through, or next to, another app's overlay never sends, picks or answers (the [isObscured] rule, partial cover
+ * included). The original callback comes back when the popup goes. `filterTouchesWhenObscured` stays as a second layer.
+ */
+@Composable
+fun IgnoreObscuredTouches() {
+    val view = LocalView.current
+    val window = remember(view) {
+        generateSequence(view.parent) { it.parent }.filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
+    }
+    SideEffect {
+        view.filterTouchesWhenObscured = true
+        view.rootView.filterTouchesWhenObscured = true
+    }
+    DisposableEffect(window) {
+        val before = window?.callback
+        val ours = if (window == null || before == null || before is ObscuredTouchFilter) null else ObscuredTouchFilter(before)
+        if (window != null && ours != null) window.callback = ours
+        if (window == null && !noPopupWindowLogged) {
+            noPopupWindowLogged = true
+            android.util.Log.w("PhoneBridge", "TOUCH no popup window found: only fully covered taps are dropped")
+        }
+        onDispose { if (window != null && ours != null && window.callback === ours) window.callback = ours.original }
+    }
 }

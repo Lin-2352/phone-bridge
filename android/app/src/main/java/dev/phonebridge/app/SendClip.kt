@@ -11,6 +11,13 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.fragment.app.FragmentActivity
+import dev.phonebridge.app.ui.DevicePickerSheet
+import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
+import dev.phonebridge.app.ui.pickerRows
 import kotlinx.coroutines.launch
 
 private const val TAG = "PhoneBridge"
@@ -43,8 +50,18 @@ class SendClipTileService : TileService() {
 @Suppress("DEPRECATION")
 private fun TileService.collapseAndStartLegacy(i: Intent) = startActivityAndCollapse(i)
 
-/** Lets the person pick which paired PC sends go to; the choice is the default everywhere (tile, widget, share). */
-class ChoosePcActivity : Activity() {
+/**
+ * Lets the person pick which paired PC sends go to; the choice is the default everywhere (tile, widget, share).
+ * Relay's own PC list, in the chosen look; dismissing it changes nothing.
+ */
+class ChoosePcActivity : FragmentActivity() {
+    /** A PC was picked: the sheet stays until finish() lands, and a second tap must not pick again. */
+    private var picked = false
+
+    /** A tap that went through another app's overlay never picks. */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
+        if (isObscured(ev.flags)) true else super.dispatchTouchEvent(ev)
+
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         val peers = Bridge.node?.peers().orEmpty()
@@ -53,19 +70,34 @@ class ChoosePcActivity : Activity() {
             return
         }
         val prefs = Prefs(this)
+        window.decorView.filterTouchesWhenObscured = true
+        ThemeChoice.loadFrom(prefs)
         val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
-        val order = (dev.phonebridge.app.devices.sendTarget(peers, null, prefs.defaultPc) as? dev.phonebridge.app.devices.SendTarget.Ask)?.ids
-            ?: peers.map { it.id }
-        android.app.AlertDialog.Builder(this)
-            .setTitle("Send to")
-            .setItems(order.map { names[it] ?: it }.toTypedArray()) { _, i ->
-                prefs.defaultPc = order[i]
-                Bridge.linked.value = Bridge.defaultLabel(this)
-                PbService.refresh(this)
-                finish()
+        setContent {
+            RelayTheme {
+                val rows = pickerRows(
+                    peers,
+                    live = Bridge.links.value.filterValues { it.state == LinkState.Connected }.keys,
+                    lastSeen = peers.associate { it.id to prefs.pcLastSeenMs(it.id) },
+                    defaultId = Bridge.defaultPeer(this)?.id,
+                    nowMs = System.currentTimeMillis(),
+                    names = names,
+                )
+                DevicePickerSheet(
+                    rows,
+                    onPick = { id ->
+                        if (!picked) {
+                            picked = true
+                            prefs.defaultPc = id
+                            Bridge.linked.value = Bridge.defaultLabel(this)
+                            PbService.refresh(this)
+                            finish()
+                        }
+                    },
+                    onDismiss = { finish() },
+                )
             }
-            .setOnCancelListener { finish() }
-            .show()
+        }
     }
 }
 

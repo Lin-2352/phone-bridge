@@ -53,6 +53,19 @@ object ConsentGuard {
 fun isObscured(motionFlags: Int): Boolean =
     motionFlags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
 
+/**
+ * A popup window's callback with the [isObscured] rule in front: a tap that went through, or next to, another app's
+ * window reaches nothing; every other call goes to [original] unchanged. Compose dialogs and sheets draw in windows of
+ * their own, which the activity's `dispatchTouchEvent` never sees. [flagsOf] reads the event's flags (a test feeds one).
+ */
+class ObscuredTouchFilter(
+    val original: android.view.Window.Callback,
+    private val flagsOf: (MotionEvent?) -> Int = { it?.flags ?: 0 },
+) : android.view.Window.Callback by original {
+    override fun dispatchTouchEvent(event: MotionEvent?): Boolean =
+        if (isObscured(flagsOf(event))) true else original.dispatchTouchEvent(event)
+}
+
 /** Protections for a window that asks for consent. */
 object SecureWindow {
     fun apply(activity: Activity) {
