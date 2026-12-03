@@ -373,7 +373,14 @@ fn draw(c: &mut Canvas, v: &View) {
         }
         if v.hover == Some(b) && !accent {
             // GDI took the corner's diameter (6 px); Direct2D the radius.
-            fluent::round_rect(c, &r, Some((p.hover, 1.0)), Some(p.stroke), 3.0 * s, false);
+            fluent::round_rect(
+                c,
+                &r,
+                Some((p.hover, 1.0)),
+                Some(p.stroke),
+                crate::tokens::RADIUS[0] * s,
+                false,
+            );
             // The label in the same font as the plain button, so it does not jump.
             fluent::text(c, Font::Body, label, r, p.text, Align::Center);
         } else {

@@ -1409,14 +1409,8 @@ fn paint(hwnd: HWND) {
     }
 }
 
-/// A 2 px accent ring just outside `r`.
-fn focus_ring(c: &Canvas, r: RectF) {
-    let radius = RADIUS[1] * c.s;
-    for grow in [2.0, 1.0] {
-        let o = rectf(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow);
-        round_rect(c, &o, None, Some(c.p.primary), radius + grow, false);
-    }
-}
+/// The shared accent ring just outside `r`.
+use fluent::focus_ring;
 
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);

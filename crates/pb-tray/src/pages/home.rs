@@ -837,7 +837,14 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
             } else {
                 pal.text2
             };
-            round_rect(c, &disc, Some((tint, 0.14)), None, 24.0 * s, false);
+            round_rect(
+                c,
+                &disc,
+                Some((tint, 0.14)),
+                None,
+                fluent::pill(&disc),
+                false,
+            );
             fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, disc, tint);
             let tx = disc.right + SPACE[3] * s;
             let badge_w = if card.connected && !m.paused {

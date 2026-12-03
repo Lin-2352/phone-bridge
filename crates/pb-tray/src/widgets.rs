@@ -164,7 +164,14 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             r.left + 3.0 * c.s,
             r.bottom - 16.0 * c.s,
         );
-        round_rect(c, &bar, Some((p.primary, 1.0)), None, 1.5 * c.s, false);
+        round_rect(
+            c,
+            &bar,
+            Some((p.primary, 1.0)),
+            None,
+            fluent::pill(&bar),
+            false,
+        );
     }
     let g = rectf(r.left, r.top + 8.0 * c.s, r.right, r.top + 30.0 * c.s);
     icon_sized(

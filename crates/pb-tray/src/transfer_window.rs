@@ -561,7 +561,14 @@ fn paint_rows(
         );
         // The bar: track, then the done part (indeterminate-looking at 0 %).
         let bar = from_rect(l.bar);
-        round_rect(c, &bar, Some((p.stroke, 1.0)), None, 2.0 * s, false);
+        round_rect(
+            c,
+            &bar,
+            Some((p.stroke, 1.0)),
+            None,
+            fluent::pill(&bar),
+            false,
+        );
         let frac = f32::from(row.percent() as u16) / 100.0;
         if frac > 0.0 {
             let fill = rectf(
@@ -575,7 +582,7 @@ fn paint_rows(
                 State::Done => p.success,
                 _ => p.primary,
             };
-            round_rect(c, &fill, Some((ink, 1.0)), None, 2.0 * s, false);
+            round_rect(c, &fill, Some((ink, 1.0)), None, fluent::pill(&bar), false);
         }
         for (a, r) in &l.buttons {
             let r = from_rect(*r);

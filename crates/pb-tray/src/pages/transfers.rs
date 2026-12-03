@@ -571,10 +571,24 @@ pub fn content_height(width: f32, s: f32, m: &TransfersModel) -> f32 {
 fn checkbox(c: &Canvas, r: RectF, on: bool) {
     let (s, pal) = (c.s, c.p);
     if on {
-        round_rect(c, &r, Some((pal.primary, 1.0)), None, 4.0 * s, false);
+        round_rect(
+            c,
+            &r,
+            Some((pal.primary, 1.0)),
+            None,
+            crate::tokens::RADIUS[0] * s,
+            false,
+        );
         fluent::icon(c, fluent::glyph::CHECK, r, pal.on_primary);
     } else {
-        round_rect(c, &r, None, Some(pal.outline_strong), 4.0 * s, false);
+        round_rect(
+            c,
+            &r,
+            None,
+            Some(pal.outline_strong),
+            crate::tokens::RADIUS[0] * s,
+            false,
+        );
     }
 }
 

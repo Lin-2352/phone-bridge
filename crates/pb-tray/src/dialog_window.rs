@@ -45,7 +45,7 @@ use windows::{
 use crate::{
     d2d::{Backdrop, Surface},
     ease,
-    fluent::{self, from_rect, px, rectf, round_rect, text, text_wrapped, Align, Canvas, Font},
+    fluent::{self, from_rect, px, round_rect, text, text_wrapped, Align, Canvas, Font},
     tokens::RADIUS,
 };
 
@@ -478,10 +478,7 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         let down = v.pressed == Some(b);
         let (fill, stroke, ink) = button_style(&p, accent, t, down);
         if v.focus == Some(b) {
-            // A ring 2 px outside the button.
-            let g = 2.0 * s;
-            let ring = rectf(r.left - g, r.top - g, r.right + g, r.bottom + g);
-            round_rect(c, &ring, None, Some(p.text), radius + g, false);
+            fluent::focus_ring_around(c, r, radius);
         }
         round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
         text(c, Font::Body, label, r, ink, Align::Center);
