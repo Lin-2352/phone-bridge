@@ -83,7 +83,7 @@ fun endNotice(cause: EndCause, direction: AudioDirection): String? {
         // Phone to PC: the capture is kept for the PC's retry, nothing to say unless that runs out (then LINK_LOST).
         EndCause.LINK_DOWN -> if (direction == AudioDirection.PHONE_TO_PC) null else endNotice(EndCause.LINK_LOST, direction)
         EndCause.LINK_LOST -> "$what stopped because the connection to the PC was lost. Check that both are on the same network, then ask again."
-        EndCause.VIOLATION -> "$what stopped because the PC sent audio Relay could not accept. Update Relay on both devices, then ask again."
+        EndCause.VIOLATION -> "$what stopped because the PC sent audio Relay couldn't accept. Update Relay on both devices, then ask again."
         EndCause.WRITE_FAILED -> "$what stopped because sending to the PC failed. Check the connection, then ask again."
         EndCause.SOURCE_ENDED -> "$what stopped because Android ended the capture (the sharing was closed from the status bar, or the phone ran low on resources). Ask again to restart it."
     }
@@ -94,9 +94,9 @@ fun refusalNotice(reason: AudioReason, source: AudioSource): String = when (reas
     AudioReason.DECLINED -> "Audio sharing was declined. Ask again from the PC when you want it."
     AudioReason.UNAVAILABLE ->
         if (source == AudioSource.PLAYBACK) {
-            "Relay could not capture this phone's audio. It needs Android 10 or newer and the screen-capture permission; ask again and allow the Android prompt."
+            "Relay couldn't capture this phone's audio. It needs Android 10 or newer and the screen-capture permission; ask again and allow the Android prompt."
         } else {
-            "Relay could not open the microphone. Close other apps that use it, then ask again."
+            "Relay couldn't open the microphone. Close other apps that use it, then ask again."
         }
     AudioReason.BUSY -> "Audio is already being shared in this direction. Stop it from the notification first, then ask again."
     AudioReason.BAD_PARAMS -> "The PC asked for an audio format Relay does not support. Update Relay on the PC and try again."

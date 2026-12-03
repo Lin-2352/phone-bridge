@@ -77,7 +77,7 @@ fun LinkIndicator(phone: String, pc: String?, live: Boolean, pcDim: Boolean = fa
                 )
             }
         }
-        DeviceBadge(pc ?: "Not paired", badge, onBadge, isPhone = false, dim = pcDim)
+        DeviceBadge(pc ?: "No PC paired", badge, onBadge, isPhone = false, dim = pcDim)
     }
 }
 

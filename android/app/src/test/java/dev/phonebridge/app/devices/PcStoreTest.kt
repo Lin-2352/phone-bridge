@@ -62,7 +62,7 @@ class PcStoreTest {
         // Last seen lives on Home only (owner, 2026-11-09). d9: the row reads the notification's own words (LinkText.kt).
         assertEquals("Connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Connected, paired = true, pc = "Desk"))
         assertEquals("Not connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Ready, paired = true, pc = "Desk"))
-        assertEquals("Not paired", pcStatus(link = null, paired = false, pc = "Desk"))
+        assertEquals("No PC paired", pcStatus(link = null, paired = false, pc = "Desk"))
         assertEquals("Not connected to Desk", pcStatus(link = dev.phonebridge.app.LinkState.Away, paired = true, pc = "Desk"))
         for (s in dev.phonebridge.app.LinkState.entries) {
             assertEquals("$s", dev.phonebridge.app.linkTitle(s, "Desk"), pcStatus(link = s, paired = true, pc = "Desk"))
@@ -176,7 +176,7 @@ class PcStoreTest {
     @Test
     fun widget_label_names_the_default() {
         assertEquals("Desk", widgetLabel("Desk", "Connected"))
-        assertEquals("Not paired", widgetLabel(null, "Not paired"))
+        assertEquals("No PC paired", widgetLabel(null, "No PC paired"))
     }
 
     @Test

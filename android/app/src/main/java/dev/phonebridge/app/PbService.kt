@@ -602,7 +602,7 @@ class PbService : Service() {
                 AppLog.event("events", "node_failed", "failure" to failure.name, "why" to reason, "try" to attempt)
                 val wait = nodeRetryDelayMs(attempt)
                 if (wait == null) {
-                    notifyInfo(this, "$APP_NAME could not start", "Open $APP_NAME to try again. If this keeps happening, restart your phone")
+                    notifyInfo(this, "$APP_NAME couldn't start", "Open $APP_NAME to try again. If this keeps happening, restart your phone")
                     android.os.Handler(mainLooper).post { stopSelf() }
                     return
                 }
@@ -832,7 +832,7 @@ class PbService : Service() {
             var created: Uri? = null
             try {
                 val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-                val uri = DocumentsContract.createDocument(contentResolver, dir, mime, e.name) ?: error("could not create file")
+                val uri = DocumentsContract.createDocument(contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
                 created = uri
                 contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
                 src.delete()
@@ -866,7 +866,7 @@ class PbService : Service() {
         }
         if (uri == null) {
             src.delete()
-            notifySimple("Could not save ${e.name}", "Storage is not available")
+            notifySimple("Couldn't save ${e.name}", "Storage is not available")
             return
         }
         try {
@@ -879,7 +879,7 @@ class PbService : Service() {
         } catch (t: Throwable) {
             runCatching { contentResolver.delete(uri, null, null) }
             src.delete()
-            notifySimple("Could not save ${e.name}", t.message ?: "")
+            notifySimple("Couldn't save ${e.name}", t.message ?: "")
         }
     }
 
@@ -890,11 +890,10 @@ class PbService : Service() {
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        val mb = size.toDouble() / 1_048_576
         val n = Notification.Builder(this, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("$from sent $name")
-            .setContentText("%.1f MB, saved to %s".format(mb, folder))
+            .setContentText("${sizeText(size.toLong())}, saved to $folder")
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

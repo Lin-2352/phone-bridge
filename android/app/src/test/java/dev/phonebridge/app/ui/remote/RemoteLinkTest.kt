@@ -24,9 +24,9 @@ class RemoteLinkTest {
 
     @Test fun the_touchpad_blames_a_vpn_or_missing_wifi_when_it_is_the_cause() {
         val plain = startFailureText("My PC", "timed out")
-        assertTrue(plain, plain.startsWith("Could not reach My PC") && "VPN" !in plain)
+        assertTrue(plain, plain.startsWith("Couldn't reach My PC") && "VPN" !in plain)
         val vpn = startFailureText("My PC", "timed out", LanFact.VpnBlocked)
-        assertTrue(vpn, "VPN" in vpn && vpn.startsWith("Could not reach My PC"))
+        assertTrue(vpn, "VPN" in vpn && vpn.startsWith("Couldn't reach My PC"))
         val off = startFailureText("My PC", "timed out", LanFact.NoLan)
         assertTrue(off, "Wi-Fi" in off)
         // A refusal by the PC is not the network's doing.
@@ -49,8 +49,8 @@ class RemoteLinkTest {
 
     @Test fun start_failures() {
         assertTrue(startFailureText("Desk", "the other device declined").contains("did not allow control"))
-        assertTrue(startFailureText("Desk", "timed out").startsWith("Could not reach Desk"))
-        assertTrue(startFailureText("Desk", null).startsWith("Could not reach Desk"))
+        assertTrue(startFailureText("Desk", "timed out").startsWith("Couldn't reach Desk"))
+        assertTrue(startFailureText("Desk", null).startsWith("Couldn't reach Desk"))
     }
 
     @Test fun key_press_reports_both_halves() {

@@ -87,7 +87,7 @@ class DropReceiver(private val activity: Activity) : DragAndDropTarget {
             if (node == null || peer == null) {
                 opened.forEach { runCatching { android.os.ParcelFileDescriptor.adoptFd(it.fd).close() }; runCatching { it.keep?.close() } }
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Toast.makeText(app, if (node == null) "$APP_NAME could not start. Try again" else "Pair $APP_NAME with your PC first", Toast.LENGTH_LONG).show()
+                    Toast.makeText(app, if (node == null) "$APP_NAME couldn't start. Try again" else "No PC paired. Pair a PC in $APP_NAME first", Toast.LENGTH_LONG).show()
                 }
                 return@launch
             }

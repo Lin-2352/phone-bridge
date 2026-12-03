@@ -34,7 +34,8 @@ class StatusLineTest {
     @Test fun off_starting_unpaired() {
         assertEquals("$APP_NAME is off", st(running = false).title)
         assertEquals("Starting\u2026", st(ready = false).title)
-        assertEquals("Not paired yet", st(pc = null).title)
+        assertEquals("No PC paired", st(pc = null).title)
+        assertEquals("Pair a PC in $APP_NAME", st(pc = null).detail)
     }
 
     @Test fun every_link_state_is_said_as_it_is() {

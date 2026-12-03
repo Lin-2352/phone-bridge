@@ -6,8 +6,6 @@ import android.util.Log
 import androidx.core.util.AtomicFile
 import java.io.File
 import java.io.FileNotFoundException
-import java.math.BigDecimal
-import java.math.RoundingMode
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -125,16 +123,6 @@ fun prune(list: List<TlEntry>, nowMs: Long): List<TlEntry> {
     return list.filter { it.at >= oldest }.sortedByDescending { it.at }.take(TL_MAX_ENTRIES)
 }
 
-/** Rust's `{:.1}`: ties round to even on the exact binary value. */
-private fun oneDecimal(v: Double) = BigDecimal(v).setScale(1, RoundingMode.HALF_EVEN).toPlainString()
-
-internal fun humanSize(n: Long): String = when {
-    n < 1000 -> "$n B"
-    n < 1_000_000 -> "${oneDecimal(n / 1e3)} KB"
-    n < 1_000_000_000 -> "${oneDecimal(n / 1e6)} MB"
-    else -> "${oneDecimal(n / 1e9)} GB"
-}
-
 private fun count(label: String, n: Int?) = when (n) {
     null -> label
     1 -> "$label, 1 character"
@@ -145,14 +133,14 @@ private fun count(label: String, n: Int?) = when (n) {
 fun summary(e: TlEntry): String = when (e.kind) {
     TlKind.File -> {
         val name = e.name ?: "File"
-        e.size?.let { "$name, ${humanSize(it)}" } ?: name
+        e.size?.let { "$name, ${sizeText(it)}" } ?: name
     }
     TlKind.ClipText -> count("Text", e.chars)
     TlKind.Link -> count("Link", e.chars)
     TlKind.ClipImage -> buildString {
         append("Picture")
         if (e.width != null && e.height != null) append(", ${e.width} × ${e.height}")
-        e.size?.let { append(", ${humanSize(it)}") }
+        e.size?.let { append(", ${sizeText(it)}") }
     }
     TlKind.Notification -> "${e.app ?: "App"} notification"
     TlKind.Audio -> {

@@ -92,7 +92,7 @@ object ClipImages {
         val node = Bridge.awaitNode() ?: return "$APP_NAME is not running"
         val peerId = clipboardImagePeerId(requestedPeerId, Bridge.defaultPeer(ctx)?.id)
         val peer = node.peers().firstOrNull { it.id == peerId }
-            ?: return if (requestedPeerId != null) "The requesting PC is no longer paired" else "Pair $APP_NAME with your PC first"
+            ?: return if (requestedPeerId != null) "The requesting PC is no longer paired" else "No PC paired. Pair a PC in $APP_NAME first"
         if (requestedPeerId != null) {
             val prefs = Prefs(ctx)
             if (!prefs.pcFlag(requestedPeerId, "clipboard_sync") || !prefs.clipboardImages) {

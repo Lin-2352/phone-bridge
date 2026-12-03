@@ -28,7 +28,7 @@ fun relayStatus(
     !running -> RelayStatus("$APP_NAME is off", null)
     !ready -> RelayStatus("Starting\u2026", null)
     controller != null -> RelayStatus("$controller is controlling this phone", null)
-    pc == null -> RelayStatus("Not paired yet", null)
+    pc == null -> RelayStatus("No PC paired", "Pair a PC in $APP_NAME")
     link == LinkState.Connected -> RelayStatus(linkTitle(link, pc), null)
     // The phone's audio capture waits for the PC's retry (muted, capturing, nothing sent): say so on every surface.
     audioHeld != null -> RelayStatus("Waiting for $audioHeld", "Phone audio goes on when it is back")

@@ -279,7 +279,7 @@ fun shouldEnableInstantScreen(alwaysAllowedPcs: Int, instantOn: Boolean, already
 /** The status of one PC in a list. The last-seen time lives on the Home card only. */
 fun pcStatus(link: dev.phonebridge.app.LinkState?, paired: Boolean, pc: String): String =
     // d9: the status notification's own words (LinkText.kt), so a Ready PC reads "Paired with" in both places.
-    if (!paired) "Not paired" else dev.phonebridge.app.linkTitle(link, pc)
+    if (!paired) "No PC paired" else dev.phonebridge.app.linkTitle(link, pc)
 
 /**
  * Gives every paired PC today's global switches, once (marked `pcs_migrated`). Always stays in the allow sets, so

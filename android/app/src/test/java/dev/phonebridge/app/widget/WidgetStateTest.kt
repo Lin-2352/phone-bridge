@@ -12,7 +12,7 @@ class WidgetStateTest {
     fun labels_cover_off_unpaired_connected_unreachable() {
         assertEquals("$APP_NAME is off", widgetLabel(running = false, pcName = "DESK", link = LinkState.Connected))
         assertEquals("$APP_NAME is off", widgetLabel(running = false, pcName = null, link = null))
-        assertEquals("Not paired yet", widgetLabel(running = true, pcName = null, link = null))
+        assertEquals("No PC paired · pair a PC in $APP_NAME", widgetLabel(running = true, pcName = null, link = null))
         assertEquals("Connected to DESK", widgetLabel(running = true, pcName = "DESK", link = LinkState.Connected))
         assertEquals("Not connected to DESK", widgetLabel(running = true, pcName = "DESK", link = LinkState.Ready))
         assertEquals("Not connected to DESK · the PC is off or on another network", widgetLabel(true, "DESK", LinkState.CantReach))

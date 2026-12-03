@@ -55,15 +55,3 @@ fun liteSwitch(manual: Boolean, signals: LiteSignals): LiteSwitch {
     }
     return LiteSwitch(checked = true, enabled = false, supporting = why)
 }
-
-/** The line under the lite switch: the reason it is on by itself, or "Off". */
-fun liteText(reason: LiteReason?): String = when (reason) {
-    null -> "Off"
-    LiteReason.Forced -> "On: you turned it on"
-    LiteReason.LowRam -> "On: this phone is low on memory"
-    LiteReason.SmallMemory -> "On: this phone has little memory"
-    LiteReason.OldAndroid -> "On: Android is older than 12"
-    LiteReason.BatterySaver -> "On: battery saver"
-    LiteReason.AnimationsOff -> "On: animations are off"
-    LiteReason.SlowFrames -> "On: effects were slow on this phone"
-}

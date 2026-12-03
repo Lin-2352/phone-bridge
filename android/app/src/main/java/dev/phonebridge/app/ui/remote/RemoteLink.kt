@@ -30,7 +30,7 @@ fun startFailureText(peer: String, reason: String?, net: LanFact = LanFact.Ok): 
     outdatedText(reason, peer) ?: if (reason?.contains("declined") == true) {
         "$peer did not allow control. Turn on \u201cLet my phone control this PC\u201d in $APP_NAME settings on the PC."
     } else {
-        "Could not reach $peer. ${lanBlame(net) ?: "Is $APP_NAME running there?"}"
+        "Couldn't reach $peer. ${lanBlame(net) ?: "Is $APP_NAME running there?"}"
     }
 
 /** A key tap: press, then release. False as soon as one half is refused. */

@@ -142,7 +142,7 @@ class SendClipboardActivity : Activity() {
 /** Sends text to the default PC as a clipboard update; null when it went, else what to tell the user. */
 suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String? {
     val node = Bridge.awaitNode() ?: return "$APP_NAME is not running"
-    val peer = Bridge.defaultPeer(app) ?: return "Pair $APP_NAME with your PC first"
+    val peer = Bridge.defaultPeer(app) ?: return "No PC paired. Pair a PC in $APP_NAME first"
     return try {
         node.sendClipboard(peer.id, text, sensitive)
         Log.i(TAG, "SENDCLIP text to ${peer.name}")

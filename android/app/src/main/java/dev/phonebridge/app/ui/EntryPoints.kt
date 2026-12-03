@@ -16,7 +16,7 @@ val entryPoints: List<EntryPoint> = listOf(
     EntryPoint(Destination.Remote, "Bottom bar", "Remote", true),
     EntryPoint(Destination.Remote, "Home, quick actions", "Touchpad", false, "Opens the full-screen touchpad directly instead of the tab"),
     EntryPoint(Destination.Settings, "Bottom bar", "Settings", true),
-    EntryPoint(Destination.Pair, "Home, hero card", "Pair", true),
+    EntryPoint(Destination.Pair, "Home, hero card", "Pair a PC", true),
     EntryPoint(Destination.Pair, "Home, quick actions (only while a PC is paired)", "Pair another PC", false, "Hero button is gone once a PC is paired"),
     EntryPoint(Destination.Pair, "Remote, when unpaired", "Scan code", false, "The tab cannot work without a PC; other screens' buttons are not in view"),
     EntryPoint(Destination.Pair, "Settings, Connection", "Pair a new PC", false, "Where people look to add a PC"),

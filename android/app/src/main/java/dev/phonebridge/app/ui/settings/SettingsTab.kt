@@ -84,7 +84,6 @@ import dev.phonebridge.app.ClipImages
 import dev.phonebridge.app.ControlService
 import dev.phonebridge.app.controlSettingsIntent
 import dev.phonebridge.app.Group
-import dev.phonebridge.app.LogFields
 import dev.phonebridge.app.NotifyListener
 import dev.phonebridge.app.PbService
 import dev.phonebridge.app.PhoneSpeaker
@@ -733,7 +732,7 @@ fun SettingsTab(onDone: () -> Unit) {
             saveLabel = treeLabel(tree),
             themeName = listOf("System", "Light", "Dark").getOrElse(ThemeChoice.mode.intValue) { "System" },
             keepLogs = prefs.keepLogs,
-            logSize = LogFields.mb(AppLog.sizeBytes()),
+            logSize = dev.phonebridge.app.sizeText(AppLog.sizeBytes()),
         )
     }
     val fadeMs = if (animationsEnabled(ctx)) 160 else 0
@@ -791,7 +790,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         item {
                             RelayCard {
                                 // The row below says how to pair; this one only states the fact.
-                                if (peers.isEmpty()) RelayRow("No PC paired yet")
+                                if (peers.isEmpty()) RelayRow("No PC paired")
                                 val links = Bridge.links.value
                                 val names = remember(peers, pcPrefsTick) {
                                     dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
@@ -939,7 +938,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         item {
                             RelayCard {
                                 SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
-                                    listOf("Native glass", "Relay glass").forEachIndexed { i, label ->
+                                    listOf("Wallpaper colours", "Relay colours").forEachIndexed { i, label ->
                                         SegmentedButton(
                                             selected = ThemeChoice.look.intValue == i,
                                             onClick = { ThemeChoice.look.intValue = i; prefs.themeLook = i },
@@ -1213,7 +1212,7 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
         days = AppLog.dayCount()
     }
     if (confirming) {
-        ConfirmRow(rowAction(RowId.ClearAllLogs, logSize = LogFields.mb(size)), onDone = { confirming = false }) {
+        ConfirmRow(rowAction(RowId.ClearAllLogs, logSize = dev.phonebridge.app.sizeText(size)), onDone = { confirming = false }) {
             val cleared = AppLog.clearAll()
             refresh()
             if (!cleared) note = "Couldn't clear the logs"
@@ -1228,7 +1227,7 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
     RowDivider()
     RelayRow(
         title = "Log size",
-        supporting = note ?: "${LogFields.mb(size)} in $days ${if (days == 1) "day" else "days"}",
+        supporting = note ?: "${dev.phonebridge.app.sizeText(size)} in $days ${if (days == 1) "day" else "days"}",
         onClick = { refresh() },
     )
     RowDivider()

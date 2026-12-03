@@ -253,7 +253,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, pcStatus(homeLink?.state, lastSeen, now, paired = pc != null)) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem()) { need ->
@@ -335,8 +335,8 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
             }
             !ready -> HeroText("Starting…", null)
             pc == null -> {
-                HeroText("Not paired yet", "On your PC, open $APP_NAME and choose Pair new device, then tap Pair.")
-                Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair") }
+                HeroText("No PC paired", "On your PC, open $APP_NAME and choose Pair new device, then tap Pair a PC.")
+                Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair a PC") }
             }
             else -> HeroText(pc, status, accent = live)
         }

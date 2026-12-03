@@ -22,10 +22,11 @@ data class SettingEntry(val group: Group, val title: String, val subtitle: Strin
 
 /** Every individual setting, in page order; mirrors the rows on the pages. */
 val settingEntries: List<SettingEntry> = listOf(
-    SettingEntry(Group.Settings, "Look", "Native glass or Relay glass"),
+    SettingEntry(Group.Settings, "Look", "Wallpaper colours (Android 12 and later) or Relay colours"),
     SettingEntry(Group.Settings, "Lite mode", "No blur and no idle animation; turns on by itself when the phone needs it"),
     SettingEntry(Group.Connection, "Paired PCs", "Remove a PC you no longer use"),
     SettingEntry(Group.Connection, "Pair a new PC", "Scan the QR code shown on your PC"),
+    SettingEntry(Group.Connection, "Status notification", "Hide it in Android's settings for this category"),
     SettingEntry(Group.Camera, "PCs always allowed to use the camera", "Skip the question; Android's camera indicator still shows"),
     SettingEntry(Group.Screen, "Let my PC control this phone", "Use the PC's mouse and keyboard here; needs Accessibility permission"),
     SettingEntry(Group.Screen, "Keep Control on between sessions", "Don't switch Relay control off after each session"),
@@ -35,22 +36,29 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Screen, "Show my screen on my PC without asking", "Skip the question before your screen is shared"),
     SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
     SettingEntry(Group.Files, "Save files to", "Choose the folder for received files"),
+    SettingEntry(Group.Audio, "Start from the PC with nothing to tap", "Display over other apps, so the PC can start phone audio without a tap"),
     SettingEntry(Group.Audio, "Silence this phone while streaming", "Its speaker stays quiet while its audio plays on your PC"),
     SettingEntry(Group.Audio, "Silence earphones too", "Connected earphones stay silent as well"),
     SettingEntry(Group.Audio, "Volume keys in every app", "Set the PC's level in YouTube and Instagram too, through $APP_NAME control"),
     SettingEntry(Group.Audio, "Share this phone's audio without asking", "Skips only $APP_NAME's question; Android's capture prompt and the microphone question always appear"),
     SettingEntry(Group.Settings, "Theme", "System, Light or Dark"),
+    SettingEntry(Group.Settings, "Ask for unlock before sensitive actions", "Allowing, always-allow and pairing ask for your fingerprint or screen lock"),
+    SettingEntry(Group.Settings, "Disconnect everything", "Close every connection, stop every share and turn every always allow off"),
     SettingEntry(Group.Settings, "Share clipboard", "Share what you copy with your paired PC"),
+    SettingEntry(Group.Settings, "Allow clipboard requests from PC", "Let a paired PC ask for this phone's clipboard"),
+    SettingEntry(Group.Settings, "Send copies right away", "A copy reaches your PC in about a second"),
     SettingEntry(Group.Settings, "Passwords and codes", "Whether text marked sensitive is sent"),
     SettingEntry(Group.Settings, "Share copied images", "Put pictures copied on your PC on this phone's clipboard"),
     SettingEntry(Group.Settings, "Send new screenshots to PC", "Each screenshot you take is copied to your PC's clipboard"),
     SettingEntry(Group.Settings, APP_NAME, "Turn it on or off; off means your PC cannot reach this phone"),
+    SettingEntry(Group.Settings, "Your phone's background settings", "Your phone maker's settings that keep $APP_NAME running"),
     SettingEntry(Group.Settings, "Keep running in background", "Let Android bring $APP_NAME back when memory is low"),
     SettingEntry(Group.Settings, "Keep logs", "Technical notes about connections and transfers, never your content"),
     SettingEntry(Group.Settings, "Log size", "How much space the daily logs use"),
     SettingEntry(Group.Settings, "Export logs", "Share a zip of the daily logs"),
     SettingEntry(Group.Settings, "Clear all logs", "Delete every daily log on this phone"),
     SettingEntry(Group.Settings, "Hide the status notification", "Open the notification's Android settings"),
+    SettingEntry(Group.Settings, "Check for updates", "Look for a newer release of $APP_NAME"),
 )
 
 /** Settings whose title or subtitle contains [query] (case-insensitive); a blank query matches nothing. */
@@ -99,13 +107,13 @@ data class StatusInput(
     val saveLabel: String = "",
     val themeName: String = "System",
     val keepLogs: Boolean = true,
-    val logSize: String = "0.0 MB",
+    val logSize: String = "0 B",
 )
 
 /** The live one-line status shown under a group's entry; falls back to nothing blank. */
 fun statusLine(g: Group, s: StatusInput): String = when (g) {
     Group.Connection -> when (s.pairedNames.size) {
-        0 -> "No PC paired yet"
+        0 -> "No PC paired"
         1 -> "Paired with ${s.pairedNames[0]}"
         else -> "Paired with ${s.pairedNames[0]} and ${s.pairedNames.size - 1} more"
     }

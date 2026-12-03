@@ -36,9 +36,26 @@ fun lastSeenAfter(before: LinkState?, after: LinkState?, contactMs: Long, nowMs:
  * says why when it is known.
  */
 fun linkTitle(state: LinkState?, pc: String): String = when (state) {
-    LinkState.Connected -> "Connected to $pc"
     LinkState.Connecting -> "Connecting to $pc…"
-    LinkState.Away, LinkState.CantReach, LinkState.Ready, LinkState.Unknown, null -> "Not connected to $pc"
+    else -> "${linkWord(state)} to $pc"
+}
+
+/** The link in a word, for a place that already names the PC (C9.5): Connected, Connecting…, Not connected. */
+fun linkWord(state: LinkState?): String = when (state) {
+    LinkState.Connected -> "Connected"
+    LinkState.Connecting -> "Connecting…"
+    LinkState.Away, LinkState.CantReach, LinkState.Ready, LinkState.Unknown, null -> "Not connected"
+}
+
+/**
+ * Home's line under the PC's name: [linkWord], then while not connected the last contact ([seenAgo], "5 min ago";
+ * last seen lives on Home only, owner 2026-11-09) and, on a line of its own, [linkReason].
+ */
+fun linkStatus(state: LinkState?, net: LanFact = LanFact.Ok, seenAgo: String? = null): String {
+    val word = linkWord(state)
+    if (state == LinkState.Connected || state == LinkState.Connecting) return word
+    val head = if (seenAgo != null) "$word · last seen $seenAgo" else word
+    return linkReason(state, net)?.let { "$head\n$it" } ?: head
 }
 
 /**
