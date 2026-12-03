@@ -2513,7 +2513,9 @@ fn load_queue_file(path: &std::path::Path) -> (crate::queue::Queues, Option<Stri
             let _ = std::fs::remove_file(&bad);
             let kept = std::fs::rename(path, &bad).is_ok();
             let note = if kept {
-                format!("QUEUE queue.txt can't be read ({e}): kept as queue.bad.txt, starting empty")
+                format!(
+                    "QUEUE queue.txt can't be read ({e}): kept as queue.bad.txt, starting empty"
+                )
             } else {
                 format!("QUEUE queue.txt can't be read ({e}) or set aside as queue.bad.txt")
             };
