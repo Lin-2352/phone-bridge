@@ -56,4 +56,30 @@ class DevicePickerTest {
         )
         assertEquals(setOf("Pixel (1A2B)", "Pixel (9Z8Y)"), rows.map { it.label }.toSet())
     }
+
+    @Test
+    fun nicknames_label_the_rows_when_given() {
+        val rows = pickerRows(
+            peers = listOf(peer("a", "Alpha"), peer("b", "Bravo")),
+            live = emptySet(),
+            lastSeen = emptyMap(),
+            defaultId = null,
+            nowMs = 0,
+            names = mapOf("a" to "Desk"),
+        )
+        assertEquals(listOf("Bravo", "Desk"), rows.map { it.label })
+    }
+
+    @Test
+    fun a_zero_last_seen_reads_not_seen_yet() {
+        val rows = pickerRows(
+            peers = listOf(peer("a", "Alpha")),
+            live = emptySet(),
+            lastSeen = mapOf("a" to 0L),
+            defaultId = null,
+            nowMs = 10_000_000_000L,
+            names = emptyMap(),
+        )
+        assertEquals("Not seen yet", rows.single().status)
+    }
 }

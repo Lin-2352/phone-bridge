@@ -37,4 +37,42 @@ class OwnComponentsTest {
     @Test fun no_stock_snackbar_host_outside_the_relay_one() = onlyInside("SnackbarHost", "RelaySnackbar.kt")
 
     @Test fun no_stock_dropdown_menu_outside_the_relay_one() = onlyInside("DropdownMenu", "RelayMenu.kt")
+
+    /** C1.3: the phone maker's dialog style never shows; comments count too, so the name cannot creep back in. */
+    @Test fun no_platform_alert_dialog() {
+        val banned = listOf("android.app." + "AlertDialog", "AlertDialog." + "Builder")
+        val kotlinAndJava = root.walkTopDown().filter { it.isFile && it.extension in setOf("kt", "java") }.toList()
+        val hits = kotlinAndJava.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, line -> if (banned.any { it in line }) "${f.path}:${i + 1}" else null }
+        }
+        assertEquals("platform dialog in use", emptyList<String>(), hits)
+    }
+
+    /** C1.1: a window Relay draws itself shows the look and theme the person chose, so it loads that choice first. */
+    @Test fun every_activity_that_draws_loads_the_theme_choice() {
+        val activity = Regex("class\\s+\\w+\\s*:\\s*[\\w.]*Activity\\s*\\(")
+        val drawing = sources.filter { f -> f.readText().let { activity.containsMatchIn(it) && "RelayTheme {" in it } }
+        assertTrue("no activity draws with RelayTheme under $root", drawing.isNotEmpty())
+        // Loaded before the window is first drawn: the first setContent (Activity or ComposeView) comes after it.
+        val firstDraw = Regex("setContent\\s*[({]")
+        val missing = drawing.filter { f ->
+            val text = f.readText()
+            val load = text.indexOf("ThemeChoice.loadFrom(")
+            val draw = firstDraw.find(text)?.range?.first ?: Int.MAX_VALUE
+            load < 0 || load > draw
+        }.map { it.path }
+        assertEquals("draws RelayTheme without ThemeChoice.loadFrom before its first setContent", emptyList<String>(), missing)
+    }
+
+    /** A screen that guards a question with ConsentGuard also guards its popup's own window (a tap through
+     *  another app's overlay, even partly covering it, never answers): ConsentDialog does it, any other
+     *  dialog calls IgnoreObscuredTouches(). */
+    @Test fun every_guarded_question_drops_overlaid_taps_in_its_popup() {
+        val missing = sources.filter { f ->
+            val t = f.readText()
+            t.contains("ConsentGuard.begin(") && !t.contains("IgnoreObscuredTouches()") &&
+                !Regex("""(?<![A-Za-z0-9_])ConsentDialog\(""").containsMatchIn(t)
+        }.map { it.path }
+        assertEquals(emptyList<String>(), missing)
+    }
 }

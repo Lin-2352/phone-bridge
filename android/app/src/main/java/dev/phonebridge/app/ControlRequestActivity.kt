@@ -8,6 +8,8 @@ import dev.phonebridge.app.devices.secondAsk
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
@@ -41,6 +43,7 @@ class ControlRequestActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SecureWindow.apply(this)
+        ThemeChoice.loadFrom(Prefs(this))
         lifecycle.addObserver(ConsentGuard.observer("ControlRequestActivity"))
         current = this
         setContent {

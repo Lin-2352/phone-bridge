@@ -24,6 +24,8 @@ import dev.phonebridge.app.audio.ConsentStep
 import dev.phonebridge.app.audio.chooseCapture
 import dev.phonebridge.app.audio.consentSteps
 import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
 
 private const val TAG = "PhoneBridgeAudio"
 private const val REQ_CAPTURE = 9
@@ -54,6 +56,7 @@ class AudioConsentActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SecureWindow.apply(this)
+        ThemeChoice.loadFrom(Prefs(this))
         lifecycle.addObserver(ConsentGuard.observer("AudioConsentActivity"))
         val i = intent
         val source = if (i.getIntExtra("source", 0) == 1) AudioSource.MICROPHONE else AudioSource.PLAYBACK

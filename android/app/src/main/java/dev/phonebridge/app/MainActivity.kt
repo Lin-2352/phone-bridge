@@ -246,6 +246,8 @@ class MainActivity : FragmentActivity() {
                 dismissText = "No",
                 onDismiss = { scope.launch { PairingFlow.confirm(applicationContext, false) } },
             ) {
+                // The dialog is its own window: a tap through another app's overlay never confirms.
+                IgnoreObscuredTouches()
                 Text("Check that your PC shows this code.", style = MaterialTheme.typography.bodyMedium)
                 Text(
                     groupCode(code),

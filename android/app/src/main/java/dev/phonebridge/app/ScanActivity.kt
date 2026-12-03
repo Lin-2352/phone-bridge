@@ -1,6 +1,8 @@
 package dev.phonebridge.app
 
 import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
 import dev.phonebridge.app.ui.pairing.DenialAction
 import dev.phonebridge.app.ui.pairing.NotRelayTracker
 import dev.phonebridge.app.ui.pairing.PairingFlow
@@ -97,6 +99,7 @@ class ScanActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ThemeChoice.loadFrom(Prefs(this))
         preview = PreviewView(this)
         setContentView(FrameLayout(this).apply {
             addView(preview)

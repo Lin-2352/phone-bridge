@@ -1,12 +1,26 @@
 package dev.phonebridge.app
 
-import android.app.Activity
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.fragment.app.FragmentActivity
+import dev.phonebridge.app.ui.DevicePickerSheet
+import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
+import dev.phonebridge.app.ui.shareDialogModel
 import kotlinx.coroutines.launch
 
 /** Whether a content authority is one of ours. Android reads "0@authority" as that user's copy of it. */
@@ -23,9 +37,19 @@ private const val TAG = "PhoneBridge"
  * travel inline. Sending continues in the background and reports through
  * notifications.
  */
-class ShareActivity : Activity() {
+class ShareActivity : FragmentActivity() {
     /** Files opened for the sheet and not sent yet: closed if the user cancels or leaves. */
     private var unsent: List<OutgoingShare.Out> = emptyList()
+    /** The PC the confirm dialog names; "Change PC" sets it. */
+    private var chosenId by mutableStateOf<String?>(null)
+    /** The PC list is open in place of the confirm dialog. */
+    private var picking by mutableStateOf(false)
+    /** Send or Cancel was tapped: the dialog stays until finish() lands, and a second tap must not send again. */
+    private var decided = false
+
+    /** A tap that went through another app's overlay is not a decision. */
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
+        if (isObscured(ev.flags)) true else super.dispatchTouchEvent(ev)
 
     override fun onDestroy() {
         unsent.forEach { runCatching { android.os.ParcelFileDescriptor.adoptFd(it.fd).close() }; runCatching { it.keep?.close() } }
@@ -51,7 +75,6 @@ class ShareActivity : Activity() {
         // The service may have been stopped by Android and is starting again
         // now; then the node (and the peer list) comes a moment later.
         val known = Bridge.defaultPeer(this)
-        var chosenId: String? = known?.id
         if (Bridge.node != null && known == null) {
             Toast.makeText(this, "Pair $APP_NAME with your PC first", Toast.LENGTH_LONG).show()
             finish()
@@ -121,41 +144,66 @@ class ShareActivity : Activity() {
             opened.map { it.name },
         )
         window.decorView.filterTouchesWhenObscured = true
-        showSheet(opened, toSend, preview, uris.size - opened.size, chosenId)
+        showSheet(opened, toSend, preview, uris.size - opened.size, known?.id)
     }
 
-    /** The confirm sheet. With several PCs paired it offers "Change PC" (the default is preselected). */
-    private fun showSheet(opened: List<OutgoingShare.Out>, toSend: SharedTextKind?, preview: String, dropped: Int, chosenId: String?) {
-        val peers = Bridge.node?.peers().orEmpty()
-        val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to Prefs(this).pcNickname(it.id) })
-        val target = peers.firstOrNull { it.id == chosenId }
-        val label = target?.let { names[it.id] ?: it.name }
-        val b = android.app.AlertDialog.Builder(this)
-            .setTitle("Send to ${label ?: "your PC"}?")
-            .setMessage(preview)
-            .setPositiveButton("Send") { _, _ -> send(opened, toSend, label, dropped, target?.id) }
-            .setNegativeButton("Cancel") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-        if (peers.size > 1) {
-            b.setNeutralButton("Change PC") { _, _ ->
-                val order = (dev.phonebridge.app.devices.sendTarget(peers, null, chosenId) as? dev.phonebridge.app.devices.SendTarget.Ask)?.ids
-                    ?: peers.map { it.id }
-                android.app.AlertDialog.Builder(this)
-                    .setTitle("Send to")
-                    .setItems(order.map { names[it] ?: it }.toTypedArray()) { _, i ->
-                        showSheet(opened, toSend, preview, dropped, order[i])
+    /**
+     * The confirm dialog, in Relay's own style. With several PCs paired it offers "Change PC" (the default is
+     * preselected), which opens the PC list in its place; a pick or a dismiss of the list comes back here. Back, a tap
+     * outside or Cancel finish without sending.
+     */
+    private fun showSheet(opened: List<OutgoingShare.Out>, toSend: SharedTextKind?, preview: String, dropped: Int, chosen: String?) {
+        chosenId = chosen
+        val prefs = Prefs(this)
+        ThemeChoice.loadFrom(prefs)
+        setContent {
+            RelayTheme {
+                val peers = Bridge.node?.peers().orEmpty()
+                val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
+                val m = shareDialogModel(
+                    peers, chosenId, names,
+                    defaultId = Bridge.defaultPeer(this)?.id,
+                    live = Bridge.links.value.filterValues { it.state == LinkState.Connected }.keys,
+                    lastSeen = peers.associate { it.id to prefs.pcLastSeenMs(it.id) },
+                    nowMs = System.currentTimeMillis(),
+                )
+                if (picking) {
+                    DevicePickerSheet(
+                        m.rows,
+                        onPick = { id -> chosenId = id; picking = false },
+                        onDismiss = { picking = false },
+                    )
+                } else {
+                    RelayDialog(
+                        title = m.title,
+                        onDismissRequest = { cancel() },
+                        confirmText = "Send",
+                        onConfirm = { send(opened, toSend, m.targetId?.let { names[it] }, dropped, m.targetId) },
+                        dismissText = "Cancel",
+                        extraText = if (m.canChangePc) "Change PC" else null,
+                        onExtra = { picking = true },
+                    ) {
+                        IgnoreObscuredTouches()
+                        Text(
+                            preview,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier.verticalScroll(rememberScrollState()),
+                        )
                     }
-                    .setOnCancelListener { showSheet(opened, toSend, preview, dropped, chosenId) }
-                    .show()
+                }
             }
         }
-        val sheet = b.create()
-        // A tap that went through another app's overlay is not a decision.
-        sheet.setOnShowListener { sheet.getButton(android.app.AlertDialog.BUTTON_POSITIVE)?.filterTouchesWhenObscured = true }
-        sheet.show()
+    }
+
+    private fun cancel() {
+        if (decided) return
+        decided = true
+        finish()
     }
 
     private fun send(opened: List<OutgoingShare.Out>, toSend: SharedTextKind?, knownName: String?, dropped: Int, peerId: String?) {
+        if (decided) return
+        decided = true
         unsent = emptyList()
         val app = applicationContext
         Bridge.scope.launch {
