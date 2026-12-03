@@ -158,6 +158,10 @@ fun IgnoreObscuredTouches() {
         view.rootView.filterTouchesWhenObscured = true
     }
     DisposableEffect(window) {
+        // Other apps' overlays are hidden while this popup shows (Android 12+): a dimmer or a floating button
+        // would otherwise cover it and every tap on it would be dropped.
+        val hides = window != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+        if (hides) window!!.setHideOverlayWindows(true)
         val before = window?.callback
         val ours = if (window == null || before == null || before is ObscuredTouchFilter) null else ObscuredTouchFilter(before)
         if (window != null && ours != null) window.callback = ours
@@ -165,6 +169,9 @@ fun IgnoreObscuredTouches() {
             noPopupWindowLogged = true
             android.util.Log.w("PhoneBridge", "TOUCH no popup window found: only fully covered taps are dropped")
         }
-        onDispose { if (window != null && ours != null && window.callback === ours) window.callback = ours.original }
+        onDispose {
+            if (window != null && ours != null && window.callback === ours) window.callback = ours.original
+            if (hides) window!!.setHideOverlayWindows(false)
+        }
     }
 }

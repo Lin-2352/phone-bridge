@@ -70,7 +70,8 @@ class ChoosePcActivity : FragmentActivity() {
             return
         }
         val prefs = Prefs(this)
-        window.decorView.filterTouchesWhenObscured = true
+        // Covered taps are dropped, so other apps' overlays are hidden first (Android 12+), as on the consent screens.
+        SecureWindow.apply(this)
         ThemeChoice.loadFrom(prefs)
         val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
         setContent {
