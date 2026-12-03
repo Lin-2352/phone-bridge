@@ -256,7 +256,7 @@ Each item gives the fix, then its tests.
 - **Motion:** springs in `ease.rs`, frame-driven only while something animates, and off when Windows animations are off.
 - **Screens:**
   - tray flyout;
-  - main window: Home, Devices, Transfers, Timeline, Settings;
+  - main window: Home, Devices, Transfers, History, Settings;
   - pairing and QR;
   - consent dialogs;
   - screen-window chrome;
@@ -279,7 +279,7 @@ Each item gives the fix, then its tests.
   - Turns on automatically for any of: `isLowRamDevice`, under 3 GB RAM, Android below 12, battery saver, or animations off. There's also a manual toggle.
   - It means no blur, short fades only, and nothing animating while idle.
 - **Screens:**
-  - Home, device picker, Transfers, Timeline;
+  - Home, device picker, Transfers, History;
   - Remote and touchpad, Settings;
   - consent sheets, pairing and SAS;
   - widget, quick panel, tile;
