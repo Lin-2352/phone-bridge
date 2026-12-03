@@ -38,25 +38,33 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /**
- * Phone and PC joined by the link line: the design's signature element. While [live] the dashes
- * flow from phone to PC in the accent colour; paired but idle they rest, dimmed; unpaired they fade further.
+ * Whether the link line moves: only while something passes over a link that is up, and never under reduced motion.
+ * Connected alone is the normal state whenever the phone's screen is on, so a line that moved while merely connected
+ * redrew Home at the display's full rate for as long as it was open.
+ */
+fun linkFlows(connected: Boolean, sharing: Boolean, reducedMotion: Boolean): Boolean = connected && sharing && !reducedMotion
+
+/**
+ * Phone and PC joined by the link line: the design's signature element. While [connected] the line is in the accent
+ * colour, still; while [flowing] (see [linkFlows]) its dashes move from phone to PC; paired but not connected it rests,
+ * dimmed; unpaired it fades further.
  */
 @Composable
-fun LinkIndicator(phone: String, pc: String?, live: Boolean, pcDim: Boolean = false) {
+fun LinkIndicator(phone: String, pc: String?, connected: Boolean, flowing: Boolean, pcDim: Boolean = false) {
     val badge = MaterialTheme.colorScheme.primaryContainer
     val onBadge = MaterialTheme.colorScheme.onPrimaryContainer
     val outline = MaterialTheme.colorScheme.outline
     val line by animateColorAsState(
         when {
-            live -> MaterialTheme.colorScheme.primary
+            connected -> MaterialTheme.colorScheme.primary
             pc != null -> outline
             else -> outline.copy(alpha = 0.35f)
         },
         label = "link colour",
     )
-    // One dash period (dash + gap) per 900 ms, only while live: an idle Home draws no frames.
+    // One dash period (dash + gap) per 900 ms, only while flowing: an idle Home draws no frames.
     // Read in the draw phase only, so the flow redraws the line without recomposing.
-    val phase = if (live) {
+    val phase = if (flowing) {
         rememberInfiniteTransition(label = "link flow")
             .animateFloat(0f, 1f, infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart), label = "link phase")
     } else {
