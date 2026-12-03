@@ -3254,6 +3254,7 @@ async fn install_camera(log: &Log, ui: &(dyn Fn(UiEvent) + Send + Sync)) -> bool
         ));
         return false;
     };
+    log.line("CAMERA install asked: Windows shows its permission prompt");
     ui(UiEvent::Info(
         "Setting up the phone camera: Windows will ask once for permission".into(),
     ));
@@ -3272,6 +3273,7 @@ async fn install_camera(log: &Log, ui: &(dyn Fn(UiEvent) + Send + Sync)) -> bool
             return true;
         }
         Ok(Err(RegisterError::Declined)) => {
+            log.line("CAMERA install not allowed: the Windows prompt was declined or timed out");
             "The camera needs a one-time permission to install".to_string()
         }
         Ok(Err(RegisterError::Failed(c))) if c == crate::camera_register::EXIT_UNSAFE_FOLDER => {
