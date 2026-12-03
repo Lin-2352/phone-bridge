@@ -147,6 +147,6 @@ mod tests {
         let mut b = Batches::default();
         b.add("Pixel", "a", 1_048_576, FOLDER, 0);
         let a = b.add("Pixel", "b", 1_048_576, FOLDER, 1);
-        assert!(a.text.contains("2.0 MB"), "{}", a.text);
+        assert!(a.text.contains("2.1 MB"), "{}", a.text);
     }
 }

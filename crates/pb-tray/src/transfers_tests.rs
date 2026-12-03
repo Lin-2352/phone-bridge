@@ -174,25 +174,32 @@ fn eta_is_zero_when_complete_and_none_for_an_empty_total() {
 
 // ---- formatting ----
 
+/// COMPONENTS C8.1: one size format on both apps, decimal units, one decimal under 10, none above
+/// (the phone's `sizeText` gives the same strings).
 #[test]
-fn bytes_use_the_right_unit() {
+fn sizes_are_decimal_with_one_decimal_under_ten() {
     assert_eq!(fmt_bytes(0), "0 B");
-    assert_eq!(fmt_bytes(512), "512 B");
+    assert_eq!(fmt_bytes(820), "820 B");
+    assert_eq!(fmt_bytes(999), "999 B");
+    assert_eq!(fmt_bytes(1000), "1.0 KB");
     assert_eq!(fmt_bytes(1536), "1.5 KB");
-    assert_eq!(fmt_bytes(100 * 1024), "100 KB");
-    assert_eq!(fmt_bytes(5_452_595), "5.2 MB");
-    assert_eq!(fmt_bytes(3 * 1024 * 1024 * 1024), "3.0 GB");
+    assert_eq!(fmt_bytes(9_950), "10 KB");
+    assert_eq!(fmt_bytes(20_000), "20 KB");
+    assert_eq!(fmt_bytes(999_999), "1.0 MB");
+    assert_eq!(fmt_bytes(9_500_000), "9.5 MB");
+    assert_eq!(fmt_bytes(1_200_000_000), "1.2 GB");
+    assert_eq!(fmt_bytes(u64::MAX), "18446744074 GB");
 }
 
 #[test]
 fn a_tiny_file_does_not_read_as_zero_megabytes() {
     assert_ne!(fmt_bytes(40_000), "0.0 MB");
-    assert_eq!(fmt_bytes(40_000), "39 KB");
+    assert_eq!(fmt_bytes(40_000), "40 KB");
 }
 
 #[test]
 fn speed_and_eta_read_naturally() {
-    assert_eq!(fmt_speed(5_452_595.0), "5.2 MB/s");
+    assert_eq!(fmt_speed(5_452_595.0), "5.5 MB/s");
     assert_eq!(fmt_speed(800.0), "800 B/s");
     assert_eq!(fmt_eta(s(8)), "8 s left");
     assert_eq!(fmt_eta(Duration::ZERO), "almost done");

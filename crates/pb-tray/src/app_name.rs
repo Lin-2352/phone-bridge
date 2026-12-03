@@ -136,6 +136,38 @@ mod tests {
         assert!(found.is_empty(), "say it the glossary's way: {found:#?}");
     }
 
+    /// COMPONENTS C8.1: sizes are formatted by `transfers::fmt_bytes` only (there were three formats).
+    #[test]
+    fn one_size_format() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs")
+                    || p.ends_with("transfers.rs")
+                    || p.to_string_lossy().ends_with("_tests.rs")
+                {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+                let body = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                for (i, l) in body.lines().enumerate() {
+                    let code = l.split("//").next().unwrap_or("");
+                    if [" KB\"", " MB\"", " GB\""].iter().any(|u| code.contains(u)) {
+                        found.push(format!("{}:{}: {}", p.display(), i + 1, l.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "format sizes with fmt_bytes: {found:#?}");
+    }
+
     /// REL-2: Relay.exe's Properties > Details say Relay and its version.
     #[cfg(windows)]
     #[test]

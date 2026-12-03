@@ -318,16 +318,7 @@ pub fn prune(v: &mut Vec<Entry>, now: u64) {
 }
 
 fn human_size(n: u64) -> String {
-    let f = n as f64;
-    if n < 1000 {
-        format!("{n} B")
-    } else if n < 1_000_000 {
-        format!("{:.1} KB", f / 1e3)
-    } else if n < 1_000_000_000 {
-        format!("{:.1} MB", f / 1e6)
-    } else {
-        format!("{:.1} GB", f / 1e9)
-    }
+    crate::transfers::fmt_bytes(n)
 }
 
 pub fn summary(e: &Entry) -> String {
