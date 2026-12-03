@@ -160,6 +160,8 @@ mod look;
 // Used from Task 11 (the settings page search).
 #[allow(dead_code)]
 mod search_box;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod search_view;
 mod snapshot;
 #[allow(dead_code)]
 mod tokens;

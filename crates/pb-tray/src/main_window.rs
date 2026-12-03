@@ -36,25 +36,25 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, GetDpiForWindow, GetSystemMetricsForDpi, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{
-                GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent,
-                TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_DOWN, VK_END, VK_HOME, VK_NEXT,
-                VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
+                GetDoubleClickTime, GetFocus, GetKeyState, ReleaseCapture, SetCapture, SetFocus,
+                TrackMouseEvent, TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, VK_DOWN, VK_END,
+                VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect,
                 IsIconic, IsZoomed, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
                 RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
                 EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-                IDC_ARROW, IDC_HAND, MINMAXINFO, NCCALCSIZE_PARAMS, SC_CLOSE, SC_MAXIMIZE,
-                SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
+                IDC_ARROW, IDC_HAND, IDC_IBEAM, MINMAXINFO, NCCALCSIZE_PARAMS, SC_CLOSE,
+                SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-                SW_SHOW, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_CTLCOLOREDIT,
-                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-                WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST,
-                WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE,
-                WM_NCMOUSEMOVE, WM_NOTIFY, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND,
-                WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+                SW_SHOW, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
+                WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+                WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
+                WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NOTIFY, WM_PAINT, WM_SETCURSOR,
+                WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_APPWINDOW,
+                WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -65,7 +65,7 @@ use crate::{
     core::{Log, SharedSettings},
     d2d::{self, Backdrop, Surface},
     ease::Anim,
-    fluent::{self, rectf, round_rect, text, Align, Canvas, Font, Palette, RectF},
+    fluent::{self, rectf, round_rect, text, Align, Canvas, Font, RectF},
     focus,
     pages::{self, settings, timeline, Hit, Model},
     search_box::{self, SearchBox},
@@ -248,16 +248,45 @@ fn within(r: &RectF, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
-fn target_at(f: &Frame, hits: &[Hit], x: f32, y: f32) -> Option<Target> {
+/// What a click at (x, y) lands on: a nav item or a page hit. Nothing under the search field (`search`)
+/// takes it: the field is on top (COMPONENTS C4.5).
+fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> Option<Target> {
     if let Some((_, p)) = f.nav.iter().find(|(r, _)| within(r, x, y)) {
         return Some(Target::Nav(*p));
     }
-    if !within(&f.pane, x, y) {
+    if !within(&f.pane, x, y) || search.is_some_and(|r| within(&r, x, y)) {
         return None;
     }
     hits.iter()
         .find(|h| within(&h.r, x, y))
         .map(|h| Target::Hit(h.id))
+}
+
+/// Where the search field is, if the page shows one: on Settings fixed above the rows; on History in
+/// the title row, scrolling with the page like the title beside it (COMPONENTS C4.5). `tsearch`: History
+/// has rows or a query.
+fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
+    match page {
+        Page::Settings => Some(settings::search_rect(f.content, f.pane, s)),
+        Page::Timeline if tsearch => Some(timeline::search_rect(scrolled(f.content, s, sc), s)),
+        _ => None,
+    }
+}
+
+/// Whether History shows its search field: it has rows, or a query hides them all.
+fn tsearch_of(st: &State) -> bool {
+    st.page == Page::Timeline && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())
+}
+
+/// The search field's frame on the current page, if any.
+fn search_now(st: &State, f: &Frame) -> Option<RectF> {
+    search_frame(
+        st.page,
+        f,
+        st.scale,
+        &st.scroll[st.page.index()],
+        tsearch_of(st),
+    )
 }
 
 /// The page's full content rect, moved up by the scroll offset (logical px).
@@ -354,6 +383,8 @@ struct State {
     sub: settings::Page,
     query: String,
     search_focused: bool,
+    /// The last press in the search field (when and where), to tell a double click.
+    box_click: Option<(Instant, f32, f32)>,
     /// The page last entered (`note_page`).
     entered: Option<Page>,
 }
@@ -375,6 +406,8 @@ enum Drag {
     Thumb { grab_y: f32, start: f32 },
     /// The track held down: pages toward `y` at `next`, then repeatedly.
     Track { y: f32, next: Instant },
+    /// A press in the search field's text: the selection follows the pointer.
+    Select,
 }
 
 impl State {
@@ -409,10 +442,8 @@ thread_local! {
     /// The Settings search box, apart from `STATE` because its calls send
     /// notifications back into `wndproc`: only `borrow()` it around a call.
     static SEARCH: RefCell<Option<SearchBox>> = const { RefCell::new(None) };
-    /// The palette of the last paint, to repaint the search box on a theme change.
     /// The tooltip over the client area.
     static TIP: RefCell<Option<crate::tooltip::Tip>> = const { RefCell::new(None) };
-    static PAINTED: std::cell::Cell<Option<Palette>> = const { std::cell::Cell::new(None) };
 }
 
 /// Runs `f` on the search box, if there is one. `f` may send messages to
@@ -490,21 +521,12 @@ fn sync_search(hwnd: HWND) {
     let (w, h) = client_size(hwnd);
     let Some(place) = with(hwnd, |st| {
         let f = frame(w, h, st.scale);
-        match st.page {
-            Page::Settings => Some((
-                settings::search_rect(f.content, f.pane, st.scale),
-                st.scale,
-                st.query.clone(),
-                "Search settings",
-            )),
-            Page::Timeline if !st.tl_base.groups.is_empty() || !st.tquery.is_empty() => Some((
-                timeline::search_rect(f.content, st.scale),
-                st.scale,
-                st.tquery.clone(),
-                "Search history",
-            )),
-            _ => None,
-        }
+        let r = search_now(st, &f)?;
+        Some(if st.page == Page::Settings {
+            (r, st.scale, st.query.clone(), "Search settings")
+        } else {
+            (r, st.scale, st.tquery.clone(), "Search history")
+        })
     }) else {
         return;
     };
@@ -675,7 +697,7 @@ fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
     let t = if on_bar {
         None
     } else {
-        target_at(&f, &hits, x, y)
+        target_at(&f, &hits, search_now(st, &f), x, y)
     };
     let nav = match t {
         Some(Target::Nav(p)) => Some(p),
@@ -1171,11 +1193,10 @@ struct Snapshot {
     bar_look: Look,
     hover: Option<Target>,
     pressed: Option<Target>,
-    /// Rows waiting for their delete (the undo bar shows), and whether the
-    /// Timeline search box is up.
+    /// Rows waiting for their delete (the undo bar shows).
     undo: usize,
-    tsearch: bool,
-    search_focused: bool,
+    /// The search field as this frame draws it, if the page shows one.
+    search: Option<search_box::FieldSnap>,
 }
 
 fn paint(hwnd: HWND) {
@@ -1203,15 +1224,20 @@ fn paint(hwnd: HWND) {
         hover: st.hover,
         pressed: st.pressed,
         undo: st.undo.as_ref().map_or(0, |u| u.keys.len()),
-        tsearch: st.page == Page::Timeline
-            && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty()),
-        search_focused: st.search_focused,
+        search: None,
     });
-    // The search box takes its colours at its own paint: repaint it when
-    // the theme changed.
-    let p = fluent::palette();
-    if PAINTED.with(|c| c.replace(Some(p))) != Some(p) {
-        with_search(|sb| sb.redraw());
+    // The search field: placed where this frame puts it (History's scrolls), then measured.
+    let mut snap = snap;
+    let place = with(hwnd, |st| {
+        let (w, h) = client_size(hwnd);
+        search_now(st, &frame(w, h, st.scale)).map(|r| (r, st.scale))
+    })
+    .flatten();
+    if let (Some(sn), Some((r, s))) = (snap.as_mut(), place) {
+        sn.search = with_search(|sb| {
+            sb.place(r, s);
+            sb.snap()
+        });
     }
     let t_draw = Instant::now();
     let painted = SURFACE.with(|cell| {
@@ -1327,14 +1353,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             round_rect(c, &h.r, Some((p.text, a)), None, RADIUS[0] * s, false);
         }
     }
-    if snap.page == Page::Settings {
-        // The frame around the native edit, which draws itself on top.
-        let sb = settings::search_rect(f.content, f.pane, s);
-        search_box::draw_frame(c, sb, snap.search_focused);
-    }
-    if snap.tsearch {
-        let sb = timeline::search_rect(f.content, s);
-        search_box::draw_frame(c, sb, snap.search_focused);
+    if let Some(field) = &snap.search {
+        search_box::draw_field(c, field);
     }
     if snap.undo > 0 {
         let (bar, button) = undo_rects(&f, s);
@@ -1519,7 +1539,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     unsafe {
                         let _ = ScreenToClient(hwnd, &mut p);
                     }
-                    match target_at(&f, &hits, p.x as f32, p.y as f32) {
+                    match target_at(&f, &hits, search_now(st, &f), p.x as f32, p.y as f32) {
                         Some(Target::Hit(id)) => Some((id, p.x as f32, p.y as f32)),
                         _ => None,
                     }
@@ -1686,7 +1706,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let text = with(hwnd, |st| {
                 let (x, y) = cursor_client(hwnd)?;
                 let (f, hits) = layout_now(hwnd, st);
-                let name = match target_at(&f, &hits, x, y)? {
+                let name = match target_at(&f, &hits, search_now(st, &f), x, y)? {
                     Target::Nav(p) => p.label().to_owned(),
                     Target::Hit(id) => {
                         let h = hits.iter().find(|h| h.id == id)?;
@@ -1760,6 +1780,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_MOUSEMOVE => {
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
+            // Selecting in the search field: the selection follows the pointer (captured).
+            let select = with(hwnd, |st| {
+                if !matches!(st.drag, Some(Drag::Select)) {
+                    return None;
+                }
+                let (w, h) = client_size(hwnd);
+                search_now(st, &frame(w, h, st.scale))
+                    .map(|r| search_box::edit_rect(r, st.scale).left)
+            })
+            .flatten();
+            if let Some(left) = select {
+                with_search(|sb| sb.drag_to(x - left));
+                return LRESULT(0);
+            }
             let r = with(hwnd, |st| {
                 // Dragging the thumb: the pointer may be anywhere (captured).
                 if let Some(Drag::Thumb { grab_y, start }) = st.drag {
@@ -1849,19 +1883,45 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 repaint(hwnd);
                 return LRESULT(0);
             }
+            // SAFETY: a plain query.
+            let dbl = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
             let in_search = with(hwnd, |st| {
                 let (f, hits) = layout_now(hwnd, st);
-                st.pressed = target_at(&f, &hits, x, y);
+                let sr = search_now(st, &f);
+                st.pressed = target_at(&f, &hits, sr, x, y);
                 // The pointer took over: hide the keyboard focus ring.
                 st.focus = None;
-                st.page == Page::Settings
-                    && within(&settings::search_rect(f.content, f.pane, st.scale), x, y)
+                let r = sr.filter(|r| within(r, x, y) && within(&f.pane, x, y))?;
+                // A second press soon at the same spot is a double click (the class has no CS_DBLCLKS).
+                let double = st.box_click.is_some_and(|(t, px, py)| {
+                    now.duration_since(t) <= dbl && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0
+                });
+                st.box_click = (!double).then_some((now, x, y));
+                Some((r, st.scale, double))
             })
-            .unwrap_or(false);
-            // The search frame (glyph, border) focuses its edit; any other
-            // click takes the keyboard back from it. After the borrow: the
-            // edit notifies us of the focus change.
-            let into_box = in_search && with_search(|sb| sb.focus()).is_some();
+            .flatten();
+            // The search frame focuses its edit and a press in its text places the caret (Shift extends,
+            // a double click picks a word); any other click takes the keyboard back from it. After the
+            // borrow: the edit notifies us of the focus change.
+            let into_box = in_search.is_some_and(|(r, s, double)| {
+                with_search(|sb| {
+                    sb.focus();
+                    let at = x - search_box::edit_rect(r, s).left;
+                    if double {
+                        sb.select_word(at);
+                    } else {
+                        sb.click(at, wparam.0 & 0x0004 != 0);
+                    }
+                })
+                .is_some()
+            });
+            if into_box {
+                with(hwnd, |st| st.drag = Some(Drag::Select));
+                // SAFETY: capture on our own window until the button comes up.
+                unsafe {
+                    SetCapture(hwnd);
+                }
+            }
             // SAFETY: focus query and change on our own window.
             unsafe {
                 if !into_box && GetFocus() != hwnd {
@@ -1897,7 +1957,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             let t = with(hwnd, |st| {
                 let (f, hits) = layout_now(hwnd, st);
-                let up = target_at(&f, &hits, x, y);
+                let up = target_at(&f, &hits, search_now(st, &f), x, y);
                 let down = st.pressed.take();
                 down.filter(|_| down == up)
             })
@@ -1921,10 +1981,27 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // The pointer is a hand over anything clickable, an arrow elsewhere
         // (including the scrollbar).
         WM_SETCURSOR if lo(lparam.0) as u32 == HTCLIENT => {
-            let hand = with(hwnd, |st| st.hover.is_some()).unwrap_or(false);
+            let (hand, ibeam) = with(hwnd, |st| {
+                let ibeam = cursor_client(hwnd).is_some_and(|(x, y)| {
+                    let (w, h) = client_size(hwnd);
+                    let f = frame(w, h, st.scale);
+                    search_now(st, &f).is_some_and(|r| {
+                        within(&f.pane, x, y) && within(&search_box::edit_rect(r, st.scale), x, y)
+                    })
+                });
+                (st.hover.is_some(), ibeam)
+            })
+            .unwrap_or((false, false));
+            let shape = if ibeam {
+                IDC_IBEAM
+            } else if hand {
+                IDC_HAND
+            } else {
+                IDC_ARROW
+            };
             // SAFETY: loads a system cursor and sets it for this message.
             unsafe {
-                if let Ok(c) = LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }) {
+                if let Ok(c) = LoadCursorW(None, shape) {
                     SetCursor(Some(c));
                 }
             }
@@ -2023,13 +2100,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_COMMAND if lo(wparam.0 as isize) as u16 == ID_SEARCH && lparam.0 != 0 => {
             on_search(hwnd, hi(wparam.0 as isize) as u16 as u32);
             LRESULT(0)
-        }
-        WM_CTLCOLOREDIT => {
-            let p = fluent::palette();
-            let hdc = windows::Win32::Graphics::Gdi::HDC(wparam.0 as *mut _);
-            with_search(|sb| sb.on_ctl_color(hdc, &p))
-                // SAFETY: default handling.
-                .unwrap_or_else(|| unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) })
         }
         WM_DROPFILES => {
             let drop = HDROP(wparam.0 as *mut _);
@@ -2302,6 +2372,7 @@ fn create(page: Page, opened: Instant) {
             sub: settings::Page::Devices,
             query: String::new(),
             search_focused: false,
+            box_click: None,
             entered: None,
         })
     });
@@ -2510,20 +2581,250 @@ mod tests {
         );
     }
 
+    /// The main window drawn offscreen (no window, no screen capture) for page `page`.
+    fn render_main(
+        w: u32,
+        h: u32,
+        page: Page,
+        search: Option<search_box::FieldSnap>,
+        p: fluent::Palette,
+    ) -> Vec<u8> {
+        let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
+        let snap = Snapshot {
+            page,
+            model: Model::default(),
+            active: true,
+            maximized: false,
+            cap_hover: None,
+            cap_pressed: None,
+            nav_t: [0.0; 5],
+            focus: None,
+            scroll: Scroll::new(0.0, 0.0),
+            bar_t: 0.0,
+            bar_look: Look::Idle,
+            hover: None,
+            pressed: None,
+            undo: 0,
+            search,
+        };
+        off.render(|dc| {
+            // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+            unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+            let mut c = Canvas { dc, s: 1.0, p };
+            draw(&mut c, rectf(0.0, 0.0, w as f32, h as f32), &snap);
+        })
+        .expect("render")
+    }
+
+    fn field_with(
+        outer: RectF,
+        text: &str,
+        sel: (u32, u32),
+        focused: bool,
+    ) -> search_box::FieldSnap {
+        search_box::FieldSnap::measure(
+            outer,
+            1.0,
+            crate::search_view::SearchView {
+                text: text.into(),
+                sel,
+                caret: sel.1,
+                focused,
+                caret_on: true,
+            },
+            "Search settings",
+            0.0,
+        )
+    }
+
+    /// The owner's report: text typed into the search field was invisible. In a render of the
+    /// Settings page, the field's text box holds pixels in the text colour once something is typed.
+    #[test]
+    fn a_typed_query_is_visible_in_the_render() {
+        let (w, h) = (1000u32, 700u32);
+        let f = frame(w as f32, h as f32, 1.0);
+        let outer = settings::search_rect(f.content, f.pane, 1.0);
+        let tr = search_box::edit_rect(outer, 1.0);
+        for dark in [false, true] {
+            let p = fluent::palette_for(dark);
+            let typed = render_main(
+                w,
+                h,
+                Page::Settings,
+                Some(field_with(outer, "camera", (6, 6), false)),
+                p,
+            );
+            let empty = render_main(
+                w,
+                h,
+                Page::Settings,
+                Some(field_with(outer, "", (0, 0), false)),
+                p,
+            );
+            let near = |px: &[u8], rgb: u32| {
+                let (r, g, b) = ((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
+                (px[2] as i32 - r as i32).abs() < 48
+                    && (px[1] as i32 - g as i32).abs() < 48
+                    && (px[0] as i32 - b as i32).abs() < 48
+            };
+            let in_box = |img: &[u8], rgb: u32| {
+                let mut n = 0;
+                for y in tr.top as usize..tr.bottom as usize {
+                    for x in tr.left as usize..(tr.left as usize + 120) {
+                        let i = (y * w as usize + x) * 4;
+                        if near(&img[i..i + 4], rgb) {
+                            n += 1;
+                        }
+                    }
+                }
+                n
+            };
+            assert!(
+                in_box(&typed, p.text) > 20,
+                "dark={dark}: typed text has {} text-coloured pixels",
+                in_box(&typed, p.text)
+            );
+            assert!(
+                in_box(&empty, p.text) < in_box(&typed, p.text) / 4,
+                "dark={dark}: the empty field shows the placeholder, not text"
+            );
+        }
+    }
+
+    fn write_png(path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) {
+        let rgba: Vec<u8> = bgra
+            .chunks(4)
+            .flat_map(|p| [p[2], p[1], p[0], 255])
+            .collect();
+        let file = std::fs::File::create(path).expect("png file");
+        let mut e = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        e.set_color(png::ColorType::Rgba);
+        e.set_depth(png::BitDepth::Eight);
+        e.write_header()
+            .expect("png header")
+            .write_image_data(&rgba)
+            .expect("png data");
+    }
+
+    /// Review renders of the search field for a person (and Claude) to look at, without capturing any
+    /// screen: `cargo test -p pb-tray -- --ignored write_search_review_pngs`. Written to
+    /// `PB_SNAPSHOT_OUT` or `local/test-pc/out/eyes/pc`. The backdrop is the page colour, not real glass.
+    #[test]
+    #[ignore]
+    fn write_search_review_pngs() {
+        let dir = std::env::var_os("PB_SNAPSHOT_OUT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../local/test-pc/out/eyes/pc")
+            });
+        std::fs::create_dir_all(&dir).expect("out dir");
+        let (w, h) = (900u32, 520u32);
+        let f = frame(w as f32, h as f32, 1.0);
+        let outer = settings::search_rect(f.content, f.pane, 1.0);
+        let long = "a very long query that does not fit in the field at all, typed to the end";
+        let n = long.encode_utf16().count() as u32;
+        for dark in [false, true] {
+            let p = fluent::palette_for(dark);
+            let mode = if dark { "dark" } else { "light" };
+            for (name, field) in [
+                ("empty", field_with(outer, "", (0, 0), false)),
+                ("typed-focused", field_with(outer, "camera", (6, 6), true)),
+                ("selected", field_with(outer, "camera", (0, 3), true)),
+                ("long", field_with(outer, long, (n, n), true)),
+            ] {
+                let img = render_main(w, h, Page::Settings, Some(field), p);
+                write_png(&dir.join(format!("search-{name}-{mode}.png")), w, h, &img);
+            }
+        }
+    }
+
+    #[test]
+    fn the_history_search_box_scrolls_with_its_page() {
+        let f = frame(1000.0, 700.0, 1.0);
+        let mut sc = Scroll::new(3000.0, 500.0);
+        let top0 = search_frame(Page::Timeline, &f, 1.0, &sc, true)
+            .expect("History with rows has a search box")
+            .top;
+        sc.offset = 200.0;
+        let top1 = search_frame(Page::Timeline, &f, 1.0, &sc, true)
+            .expect("box")
+            .top;
+        assert!((top1 - (top0 - 200.0)).abs() < 0.01, "{top0} -> {top1}");
+        // Settings keeps its box fixed above the rows.
+        assert_eq!(
+            search_frame(Page::Settings, &f, 1.0, &sc, false),
+            search_frame(Page::Settings, &f, 1.0, &Scroll::new(3000.0, 500.0), false)
+        );
+        assert!(search_frame(Page::Settings, &f, 1.0, &sc, false).is_some());
+        // History with nothing in it, and pages without a search: none.
+        assert_eq!(search_frame(Page::Timeline, &f, 1.0, &sc, false), None);
+        assert_eq!(search_frame(Page::Home, &f, 1.0, &sc, true), None);
+    }
+
+    #[test]
+    fn rows_under_the_search_box_take_no_clicks() {
+        for s in [1.0, 1.5] {
+            let f = frame(1200.0, 800.0, s);
+            let mut scrolled_down = Scroll::new(3000.0, 500.0);
+            scrolled_down.offset = 10.0;
+            for (page, sc) in [
+                (Page::Settings, Scroll::new(0.0, 0.0)),
+                (Page::Timeline, Scroll::new(0.0, 0.0)),
+                (Page::Timeline, scrolled_down.clone()),
+            ] {
+                let sb = search_frame(page, &f, s, &sc, true).expect("box");
+                let row = Hit {
+                    id: 9,
+                    r: rectf(f.pane.left, sb.top - 20.0, f.pane.right, sb.bottom + 20.0),
+                };
+                let (cx, cy) = ((sb.left + sb.right) / 2.0, (sb.top + sb.bottom) / 2.0);
+                assert_eq!(
+                    target_at(&f, &[row], Some(sb), cx, cy),
+                    None,
+                    "{page:?} at {s}"
+                );
+                assert_eq!(
+                    target_at(&f, &[row], Some(sb), cx, sb.bottom + 10.0),
+                    Some(Target::Hit(9))
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn both_pages_use_one_search_box_height() {
+        for s in [1.0, 1.5] {
+            let f = frame(1200.0, 800.0, s);
+            let sc = Scroll::new(0.0, 0.0);
+            for page in [Page::Settings, Page::Timeline] {
+                let r = search_frame(page, &f, s, &sc, true).expect("box");
+                assert!(
+                    ((r.bottom - r.top) - search_box::HEIGHT * s).abs() < 0.01,
+                    "{page:?} at {s}: {}",
+                    r.bottom - r.top
+                );
+            }
+        }
+    }
+
     #[test]
     fn clicks_map_to_nav_items_and_page_hits() {
         let f = frame(1000.0, 700.0, 1.5);
         let (r, _) = f.nav[1];
         assert_eq!(
-            target_at(&f, &[], r.left + 2.0, r.top + 2.0),
+            target_at(&f, &[], None, r.left + 2.0, r.top + 2.0),
             Some(Target::Nav(Page::Devices))
         );
         let hit = Hit {
             id: 7,
             r: rectf(400.0, 300.0, 500.0, 340.0),
         };
-        assert_eq!(target_at(&f, &[hit], 450.0, 320.0), Some(Target::Hit(7)));
-        assert_eq!(target_at(&f, &[hit], 600.0, 600.0), None);
+        assert_eq!(
+            target_at(&f, &[hit], None, 450.0, 320.0),
+            Some(Target::Hit(7))
+        );
+        assert_eq!(target_at(&f, &[hit], None, 600.0, 600.0), None);
     }
 
     #[test]
@@ -2631,8 +2932,7 @@ mod tests {
                 hover: None,
                 pressed: None,
                 undo: 0,
-                tsearch: false,
-                search_focused: false,
+                search: None,
             };
             surface.resize(w as u32, h as u32);
             surface
@@ -2678,8 +2978,7 @@ mod tests {
                 hover: Some(Target::Hit(1)),
                 pressed: None,
                 undo: 0,
-                tsearch: false,
-                search_focused: false,
+                search: None,
             };
             surface
                 .draw(|dc| {
