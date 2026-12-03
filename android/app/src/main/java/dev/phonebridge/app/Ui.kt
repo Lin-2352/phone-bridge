@@ -16,7 +16,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.Dp
@@ -92,14 +97,15 @@ fun RelayDialog(
                     ),
                 ) { Text(main) }
                 main != null -> Button(onClick = onConfirm) { Text(main) }
-                buttons.text != null -> TextButton(onClick = onDismiss) { Text(buttons.text) }
+                buttons.text != null -> TextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(buttons.text) }
             }
         },
         // The flow row lays these out left to right before the confirm button: extra, dismiss, then the main action.
+        // The dismiss says no (Cancel, No): the only one a covered tap may press below Android 12 ([honoursCoveredTap]).
         dismissButton = if (extra == null && leftDismiss == null) null else {
             {
                 if (extra != null) TextButton(onClick = onExtra) { Text(extra) }
-                if (leftDismiss != null) TextButton(onClick = onDismiss) { Text(leftDismiss) }
+                if (leftDismiss != null) TextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(leftDismiss) }
             }
         },
     )
@@ -133,7 +139,8 @@ fun ConsentDialog(
                 if (onAlways != null) TextButton(onClick = onAlways) { Text(answers[2]) }
             }
         },
-        dismissButton = { FilledTonalButton(onClick = onDeny) { Text(answers[0]) } },
+        // Deny is the one answer a covered tap may still give below Android 12 ([honoursCoveredTap]).
+        dismissButton = { FilledTonalButton(onClick = onDeny, modifier = safeTapArea()) { Text(answers[0]) } },
         confirmButton = { Button(onClick = onAllow) { Text(answers[1]) } },
     )
 }
@@ -141,11 +148,42 @@ fun ConsentDialog(
 /** Logged once per process: a popup whose window could not be found keeps only the view-level filter. */
 @Volatile private var noPopupWindowLogged = false
 
+/** Where each popup window's Safe buttons ([safeTapArea]) are, in that window's coordinates, keyed by its root view. */
+private object SafeTaps {
+    private val areas = java.util.WeakHashMap<android.view.View, MutableMap<Any, androidx.compose.ui.geometry.Rect>>()
+
+    @Synchronized fun put(root: android.view.View, key: Any, r: androidx.compose.ui.geometry.Rect) {
+        areas.getOrPut(root) { HashMap() }[key] = r
+    }
+
+    @Synchronized fun remove(root: android.view.View, key: Any) {
+        areas[root]?.remove(key)
+    }
+
+    @Synchronized fun contains(root: android.view.View, x: Float, y: Float): Boolean =
+        areas[root]?.values?.any { it.contains(androidx.compose.ui.geometry.Offset(x, y)) } == true
+}
+
+/**
+ * The modifier for a button that says no (Cancel, Deny, No): below Android 12 a tap through another app's overlay
+ * may still press it ([honoursCoveredTap]), where [IgnoreObscuredTouches] filters the popup. Every other button is
+ * a Grant and stays out of reach of a covered tap.
+ */
+@Composable
+fun safeTapArea(): Modifier {
+    val root = LocalView.current.rootView
+    val key = remember { Any() }
+    DisposableEffect(root) { onDispose { SafeTaps.remove(root, key) } }
+    return Modifier.onGloballyPositioned { SafeTaps.put(root, key, it.boundsInWindow()) }
+}
+
 /**
  * Call inside a dialog's or sheet's content. That popup draws in a window of its own, which the activity's
  * `dispatchTouchEvent` never sees, so its window callback is wrapped in [ObscuredTouchFilter]: a tap that went
  * through, or next to, another app's overlay never sends, picks or answers (the [isObscured] rule, partial cover
- * included). The original callback comes back when the popup goes. `filterTouchesWhenObscured` stays as a second layer.
+ * included). The original callback comes back when the popup goes. `filterTouchesWhenObscured` stays as a second
+ * layer from Android 12. Below Android 12 overlays cannot be hidden: the filter alone decides there, so a covered
+ * tap on a Safe button ([safeTapArea]: a single finger) still says no, and after a dropped tap one line says why.
  */
 @Composable
 fun IgnoreObscuredTouches() {
@@ -153,9 +191,14 @@ fun IgnoreObscuredTouches() {
     val window = remember(view) {
         generateSequence(view.parent) { it.parent }.filterIsInstance<DialogWindowProvider>().firstOrNull()?.window
     }
+    val sdk = android.os.Build.VERSION.SDK_INT
+    var covered by remember { mutableStateOf(false) }
     SideEffect {
-        view.filterTouchesWhenObscured = true
-        view.rootView.filterTouchesWhenObscured = true
+        // The view-level filter would drop the covered tap on Cancel before the window filter's rule could pass it; it
+        // stays wherever no window filter is in place (runs after the DisposableEffect below has installed it).
+        val viewLayer = sdk >= android.os.Build.VERSION_CODES.S || window?.callback !is ObscuredTouchFilter
+        view.filterTouchesWhenObscured = viewLayer
+        view.rootView.filterTouchesWhenObscured = viewLayer
     }
     DisposableEffect(window) {
         // Other apps' overlays are hidden while this popup shows (Android 12+): a dimmer or a floating button
@@ -163,7 +206,12 @@ fun IgnoreObscuredTouches() {
         val hides = window != null && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
         if (hides) window!!.setHideOverlayWindows(true)
         val before = window?.callback
-        val ours = if (window == null || before == null || before is ObscuredTouchFilter) null else ObscuredTouchFilter(before)
+        val root = view.rootView
+        val ours = if (window == null || before == null || before is ObscuredTouchFilter) null else ObscuredTouchFilter(
+            before,
+            kindAt = { ev -> if (ev != null && ev.pointerCount == 1 && SafeTaps.contains(root, ev.x, ev.y)) TapKind.Safe else TapKind.Grant },
+            onDropped = { covered = true },
+        )
         if (window != null && ours != null) window.callback = ours
         if (window == null && !noPopupWindowLogged) {
             noPopupWindowLogged = true
@@ -173,5 +221,8 @@ fun IgnoreObscuredTouches() {
             if (window != null && ours != null && window.callback === ours) window.callback = ours.original
             if (hides) window!!.setHideOverlayWindows(false)
         }
+    }
+    if (covered && sdk < android.os.Build.VERSION_CODES.S) {
+        Text("Another app is covering the screen. Turn it off to answer.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
     }
 }

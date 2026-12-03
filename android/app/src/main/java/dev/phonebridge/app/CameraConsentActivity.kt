@@ -71,6 +71,7 @@ class CameraConsentActivity : FragmentActivity() {
     /** "Always allow" was chosen: stored once Android's camera permission is granted, never before. */
     private var alwaysChosen = false
     private var asking by mutableStateOf(false)
+    private var askedAt = 0L
     private val main = Handler(Looper.getMainLooper())
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
@@ -94,7 +95,8 @@ class CameraConsentActivity : FragmentActivity() {
         showing = this
         peerId = i.getStringExtra("peerId").orEmpty()
         getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Camera, a.id))
-        val left = ASK_MS - (SystemClock.elapsedRealtime() - i.getLongExtra("at", SystemClock.elapsedRealtime()))
+        askedAt = i.getLongExtra("at", SystemClock.elapsedRealtime())
+        val left = ASK_MS - (SystemClock.elapsedRealtime() - askedAt)
         if (left <= 0) {
             android.widget.Toast.makeText(this, "That request has expired", android.widget.Toast.LENGTH_SHORT).show()
             decline()
@@ -133,8 +135,8 @@ class CameraConsentActivity : FragmentActivity() {
     }
 
     /** Android's camera permission answered: an "Always allow" chosen here is stored only if it said yes. */
-    private fun storeAlways(granted: Boolean) {
-        if (dev.phonebridge.app.devices.alwaysStoredNow(alwaysChosen, granted)) {
+    private fun storeAlways(granted: Boolean, tooLate: Boolean = false) {
+        if (storesAlways(alwaysChosen, granted, tooLate)) {
             Prefs(this).setPcAllow(peerId, ConsentKind.Camera, dev.phonebridge.app.devices.Allow.Always)
         }
         alwaysChosen = false
@@ -143,7 +145,6 @@ class CameraConsentActivity : FragmentActivity() {
     private fun ensurePermission() {
         answered = true
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
-            storeAlways(granted = true)
             begin()
         } else {
             requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
@@ -154,7 +155,6 @@ class CameraConsentActivity : FragmentActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_CAMERA) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            storeAlways(granted = true)
             begin()
         } else {
             storeAlways(granted = false)
@@ -168,6 +168,17 @@ class CameraConsentActivity : FragmentActivity() {
     /** Take the camera service type while this window is visible, then open the camera. */
     private fun begin() {
         val a = ask ?: return finish()
+        // Android's camera permission was answered after the PC's request ended: nothing waits for the camera now,
+        // and an "Always allow" chosen for it is not stored either.
+        val late = answerTooLate(askedAt, SystemClock.elapsedRealtime())
+        storeAlways(granted = true, tooLate = late)
+        if (late) {
+            Log.i(TAG, "CAMERA permission answered after the request ended")
+            notifyInfo(this, "The camera did not start", "The PC stopped waiting. Ask again from the PC.")
+            settled = true
+            finish()
+            return
+        }
         if (PbService.instance?.enterCamera() != true) {
             Log.e(TAG, "CAMERA could not enter the camera service type")
             decline()

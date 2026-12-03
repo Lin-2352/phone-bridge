@@ -26,6 +26,21 @@ class ConsentGuardTest {
         assertFalse(ConsentGuard.active(120_000))
     }
 
+    /** AND-2: below Android 12 a screen dimmer cannot be hidden; a covered tap may still say no. */
+    @Test fun a_covered_cancel_still_cancels_before_android_12() {
+        assertTrue(honoursCoveredTap(TapKind.Safe, 29))
+        assertTrue(honoursCoveredTap(TapKind.Safe, 30))
+    }
+
+    @Test fun a_covered_send_never_sends() {
+        for (sdk in listOf(29, 30, 31, 34, 36)) assertFalse("sdk $sdk", honoursCoveredTap(TapKind.Grant, sdk))
+    }
+
+    /** From Android 12 Relay's windows hide other apps' overlays: a covered tap is dropped, whatever it would do. */
+    @Test fun android_12_and_later_drop_covered_taps_as_today() {
+        for (sdk in listOf(31, 32, 34, 36)) assertFalse("sdk $sdk", honoursCoveredTap(TapKind.Safe, sdk))
+    }
+
     @Test fun obscuredFlagsAreDetected() {
         assertTrue(isObscured(MotionEvent.FLAG_WINDOW_IS_OBSCURED))
         assertTrue(isObscured(MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED))

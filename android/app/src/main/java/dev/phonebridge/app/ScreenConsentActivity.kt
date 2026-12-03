@@ -31,6 +31,25 @@ private const val REQ_CAPTURE = 7
 private const val ASK_MS = 30_000L
 
 /**
+ * How long the native side waits for the answer to a screen, camera or audio request, counted from the request: Rust's
+ * `SHARE_ANSWER_TIMEOUT` (crates/pb-ffi/src/lib.rs) and the audio `ASK_TIMEOUT` (crates/pb-ffi/src/audio.rs), 35 s.
+ */
+const val SHARE_ANSWER_WINDOW_MS = 35_000L
+
+/**
+ * Android's own prompt (capture, camera or microphone permission) was answered after the native side stopped waiting:
+ * nothing waits for that share any more, so it must not start (seen on the device: "Start now" at 40.5 s).
+ */
+fun answerTooLate(askedAtMs: Long, nowMs: Long, windowMs: Long = SHARE_ANSWER_WINDOW_MS): Boolean = nowMs - askedAtMs >= windowMs
+
+/**
+ * Whether "Always allow" is stored: [chose] it, Android's prompt said yes, and in time. A yes after the PC stopped
+ * waiting starts nothing, so it saves nothing either.
+ */
+fun storesAlways(chose: Boolean, androidPromptOk: Boolean, tooLate: Boolean): Boolean =
+    alwaysStoredNow(chose, androidPromptOk) && !tooLate
+
+/**
  * "Let <PC> see this screen?" (skipped with "Always allow"), then Android's
  * own capture prompt, which Android shows every session. On success the
  * capture starts and the PC gets its answer.
@@ -131,8 +150,8 @@ class ScreenConsentActivity : FragmentActivity() {
     }
 
     /** The person said yes to every prompt in the way: an "Always allow" chosen here is stored now. */
-    private fun storeAlways(androidPromptOk: Boolean) {
-        if (alwaysStoredNow(alwaysChosen, androidPromptOk)) Prefs(this).setPcAllow(peerId, ConsentKind.Screen, Allow.Always)
+    private fun storeAlways(androidPromptOk: Boolean, tooLate: Boolean = false) {
+        if (storesAlways(alwaysChosen, androidPromptOk, tooLate)) Prefs(this).setPcAllow(peerId, ConsentKind.Screen, Allow.Always)
         alwaysChosen = false
     }
 
@@ -172,8 +191,18 @@ class ScreenConsentActivity : FragmentActivity() {
             decline()
             return
         }
-        // Both Relay's question and Android's prompt said yes: "Always allow" holds from now on (G7).
-        storeAlways(androidPromptOk = true)
+        // The PC's request ended while Android's prompt was up: no projection is taken (so none to release) and no
+        // service type entered, and the person is told why nothing happened.
+        val late = answerTooLate(askedAt, SystemClock.elapsedRealtime())
+        // Both Relay's question and Android's prompt said yes, in time: "Always allow" holds from now on (G7).
+        storeAlways(androidPromptOk = true, tooLate = late)
+        if (late) {
+            Log.i(TAG, "SCREEN capture answered after the request ended")
+            notifyInfo(this, "Screen sharing did not start", "The PC stopped waiting. Ask again from the PC.")
+            settled = true
+            finish()
+            return
+        }
         // Phone audio started while this window was open: taking the grant now would end it (audit e1). Said on the
         // phone as when the request first arrived (M15), not only to the PC.
         captureClash(Capture.Screen, screenLive = false, audioCapturing = PbService.instance?.audioCapturing() == true)?.let { why ->

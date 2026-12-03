@@ -48,6 +48,7 @@ class AudioConsentActivity : FragmentActivity() {
     /** "Always allow" was chosen (phone audio only): stored once the share is really granted, never before (G6, G7). */
     private var alwaysChosen = false
     private var asking by mutableStateOf(false)
+    private var askedAt = 0L
     private val main = Handler(Looper.getMainLooper())
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
@@ -72,6 +73,7 @@ class AudioConsentActivity : FragmentActivity() {
         live = this
         getSystemService(NotificationManager::class.java).cancel(askNoteId(dev.phonebridge.app.devices.ConsentKind.Audio, a.id))
         val at = i.getLongExtra("at", SystemClock.elapsedRealtime())
+        askedAt = at
         val left = ASK_MS - (SystemClock.elapsedRealtime() - at)
         if (left <= 0) {
             android.widget.Toast.makeText(this, "That request has expired", android.widget.Toast.LENGTH_SHORT).show()
@@ -149,9 +151,9 @@ class AudioConsentActivity : FragmentActivity() {
     }
 
     /** The share is granted now (Android's prompt said yes, or the helper needs none): store "Always allow" if chosen. */
-    private fun storeAlways(granted: Boolean) {
+    private fun storeAlways(granted: Boolean, tooLate: Boolean = false) {
         val a = ask ?: return
-        if (dev.phonebridge.app.devices.alwaysStoredNow(alwaysChosen, granted)) {
+        if (storesAlways(alwaysChosen, granted, tooLate)) {
             Prefs(this).setPcAllow(a.peerId, dev.phonebridge.app.devices.ConsentKind.Audio, dev.phonebridge.app.devices.Allow.Always)
         }
         alwaysChosen = false
@@ -167,7 +169,10 @@ class AudioConsentActivity : FragmentActivity() {
             refuse(AudioReason.DECLINED)
             return
         }
-        storeAlways(granted = true)
+        // Answered after the PC's request ended: no "Always allow" is stored for a share that never starts.
+        val late = answerTooLate(askedAt, SystemClock.elapsedRealtime())
+        storeAlways(granted = true, tooLate = late)
+        if (endedMeanwhile(late)) return
         // The screen started being shared while this window was open: taking the grant now would end it (audit e1).
         if (captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false) != null) {
             refuse(AudioReason.BUSY)
@@ -196,7 +201,19 @@ class AudioConsentActivity : FragmentActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_MIC) return
-        if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) next() else refuse(AudioReason.NO_PERMISSION)
+        if (grantResults.firstOrNull() != PackageManager.PERMISSION_GRANTED) refuse(AudioReason.NO_PERMISSION) else if (!endedMeanwhile()) next()
+    }
+
+    /**
+     * Android's prompt was answered after the PC's request ended ([answerTooLate]): nothing is prepared or captured,
+     * and the person is told why nothing happened. True when the request is over.
+     */
+    private fun endedMeanwhile(late: Boolean = answerTooLate(askedAt, SystemClock.elapsedRealtime())): Boolean {
+        if (!late) return false
+        Log.i(TAG, "AUDIO prompt answered after the request ended")
+        notifyInfo(this, "Audio sharing did not start", "The PC stopped waiting. Ask again from the PC.")
+        refuse(AudioReason.DECLINED)
+        return true
     }
 
     /** Microphone path: nothing more to ask. The service type needs the grant, so [AudioShare.prepare] runs here. */
