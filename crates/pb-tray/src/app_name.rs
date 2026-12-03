@@ -212,9 +212,22 @@ mod tests {
             "RUN_KEY",                   // registry value name
             "an older build",            // the test of the legacy camera name
         ];
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-        for e in std::fs::read_dir(dir).unwrap() {
-            let p = e.unwrap().path();
+        // Every source file, in every folder (pages/ was skipped while this read one folder).
+        let mut todo = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut files = Vec::new();
+        while let Some(d) = todo.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    todo.push(p);
+                } else {
+                    files.push(p);
+                }
+            }
+        }
+        // Path::ends_with compares whole components, so "/" works on Windows too.
+        assert!(files.iter().any(|p| p.ends_with("pages/home.rs")));
+        for p in files {
             if p.extension().is_none_or(|x| x != "rs") || p.ends_with("app_name.rs") {
                 continue;
             }

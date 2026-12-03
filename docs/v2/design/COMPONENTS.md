@@ -6,7 +6,7 @@ Each rule is checked by a test where a test can see it; the test is named in bra
 
 ## C1 Popups: every popup is Relay's own
 1. Every dialog, menu, notice and picker is drawn by Relay in its own style, in the look and theme the person chose.
-2. Banned on the PC: `MessageBoxW`, `TaskDialog*`, `CreatePopupMenu`, `TrackPopupMenu*` (scan test `no_old_win32_popups`). The PC's own parts are `menu.rs` (menus, at the tray or at a point in a window) and `dialog_window` (questions, notices, details).
+2. Banned on the PC: `MessageBoxW`, `TaskDialog*`, `CreatePopupMenu`, `TrackPopupMenu*` (scan test `no_win32_popup_menus_or_message_boxes_left`). The PC's own parts are `menu.rs` (menus, at the tray or at a point in a window) and `dialog_window` (questions, notices, details).
 3. Banned on Android: `android.app.AlertDialog`, a bare `SnackbarHost`, `DropdownMenu` and `AlertDialog` outside the Relay wrappers (scan tests `no_platform_alert_dialog`, `no_stock_snackbar_host_outside_the_relay_one`, `no_stock_dropdown_menu_outside_the_relay_one`). Android's own parts are `RelayDialog`, `ConsentDialog`, `RelayMenu`, `RelaySnackbarHost` and `DevicePickerSheet`.
 4. Things Windows or Android draw themselves and Relay cannot restyle: Windows toasts, Windows Hello, the UAC prompt, Android's capture prompt, the biometric prompt, system notifications, the share sheet. Relay only chooses their words.
 5. A popup opened for one item (a History row, a device) closes when that item goes away, and never acts on an item that is no longer there.
@@ -23,7 +23,7 @@ Each rule is checked by a test where a test can see it; the test is named in bra
 ## C3 Notices: when to use a bar, a toast, a dialog or the row itself
 1. A timed bar (Android `RelaySnackbarHost`: 16 dp corners, `surfaceContainerHigh`, `onSurface` text, at most two lines, 4 s, 10 s when it has an action) only confirms something the person just did ("Copied", "Sent to ROG"). It never carries an explanation the person needs to act on.
 2. An explanation ("This file was not kept", "Turn on Relay control on the phone") lives where the person is looking: in the row's Details, in a dialog, or on the screen as a line of text.
-3. An Android toast only from a place with no Relay window (a tile, a widget, the share target finishing, a notification action); one line, at most 60 characters (scan test `toasts_only_where_allowed_and_short`).
+3. An Android toast only from a place with no Relay window (a tile, a widget, the share target finishing, a notification action); one line, at most 60 characters (the scan test `toasts_only_where_allowed_and_short` is not written yet: audit row AND-8).
 4. A Windows toast for things that happen while no Relay window is open (a file arrived, a phone asked for something). Clicking it opens what it is about (ruling R10.2).
 
 ## C4 Text field
