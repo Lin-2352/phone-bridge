@@ -131,7 +131,7 @@ const LINK_H: f32 = 40.0;
 const LINK_GAP: f32 = 4.0;
 /// The search box sits in the title's line, 2 px down.
 const SEARCH_TOP: f32 = 2.0;
-const SEARCH_H: f32 = 36.0;
+const SEARCH_H: f32 = crate::search_box::HEIGHT;
 /// From the search box to the first row.
 const LIST_GAP: f32 = 12.0;
 const HEAD_H: f32 = SEARCH_TOP + SEARCH_H + LIST_GAP;

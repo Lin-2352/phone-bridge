@@ -726,6 +726,79 @@ pub fn text_width(c: &Canvas, font: Font, s: &str) -> f32 {
         .map_or(0.0, |m| m.widthIncludingTrailingWhitespace)
 }
 
+/// One line of text laid out for hit-testing, in the same format `text` draws with: the x of a position
+/// and the position at an x. No wrapping and no trimming, so positions past the visible box still measure.
+pub struct LineLayout {
+    layout: windows::Win32::Graphics::DirectWrite::IDWriteTextLayout,
+    len: u32,
+}
+
+/// `t` in `font` at scale `s`, left-aligned, for hit-testing (positions are UTF-16 units).
+pub fn line_layout(font: Font, s: f32, t: &str) -> Option<LineLayout> {
+    let f = format(font, s, Align::Left)?;
+    let (_, dwrite) = d2d::factories();
+    let chars = utf16(t);
+    // SAFETY: a text layout made here and owned by the returned value.
+    let layout = unsafe { dwrite.CreateTextLayout(&chars, &f, 100_000.0, 1_000.0) }.ok()?;
+    Some(LineLayout {
+        layout,
+        len: chars.len() as u32,
+    })
+}
+
+impl LineLayout {
+    /// The x of the boundary before UTF-16 position `pos` (the end of the text past its last unit).
+    pub fn x_of(&self, pos: u32) -> f32 {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS;
+        if self.len == 0 {
+            return 0.0;
+        }
+        let (at, trailing) = if pos >= self.len {
+            (self.len - 1, true)
+        } else {
+            (pos, false)
+        };
+        let (mut x, mut y) = (0.0f32, 0.0f32);
+        let mut m = DWRITE_HIT_TEST_METRICS::default();
+        // SAFETY: a query on our own layout with out-params owned here.
+        let ok = unsafe {
+            self.layout
+                .HitTestTextPosition(at, trailing, &mut x, &mut y, &mut m)
+        };
+        if ok.is_ok() {
+            x
+        } else {
+            0.0
+        }
+    }
+
+    /// The nearest position to `x` (a cluster boundary, so never inside a surrogate pair).
+    pub fn pos_at(&self, x: f32) -> u32 {
+        use windows::Win32::Graphics::DirectWrite::DWRITE_HIT_TEST_METRICS;
+        let mut trailing = windows::core::BOOL(0);
+        let mut inside = windows::core::BOOL(0);
+        let mut m = DWRITE_HIT_TEST_METRICS::default();
+        // SAFETY: a query on our own layout with out-params owned here.
+        let ok = unsafe {
+            self.layout
+                .HitTestPoint(x, 1.0, &mut trailing, &mut inside, &mut m)
+        };
+        if ok.is_err() {
+            return 0;
+        }
+        let p = m.textPosition + if trailing.as_bool() { m.length } else { 0 };
+        p.min(self.len)
+    }
+
+    /// The width of the whole line.
+    pub fn width(&self) -> f32 {
+        let mut m = DWRITE_TEXT_METRICS::default();
+        // SAFETY: a query on our own layout.
+        let _ = unsafe { self.layout.GetMetrics(&mut m) };
+        m.widthIncludingTrailingWhitespace
+    }
+}
+
 /// Width `s` actually takes when laid out (and trimmed) in `r`.
 #[cfg(test)]
 pub(crate) fn laid_out_width(c: &Canvas, font: Font, s: &str, r: RectF, align: Align) -> f32 {
@@ -1283,7 +1356,7 @@ mod tests {
     /// not match itself; fluent.rs is scanned too (the GDI kit lived here).
     fn gdi_calls(files: &[(String, String)]) -> Vec<String> {
         // (needle, files allowed to use it)
-        let rules: [(&str, &[&str]); 12] = [
+        let rules: [(&str, &[&str]); 15] = [
             (concat!("gdi_", "text("), &[]),
             (concat!("gdi_", "round_rect("), &[]),
             (concat!("gdi_", "paint("), &[]),
@@ -1293,8 +1366,12 @@ mod tests {
             (concat!("Draw", "TextW("), &[]),
             (concat!("Fill", "Rect("), &[]),
             (concat!("Round", "Rect("), &[]),
-            // WM_CTLCOLOREDIT: the EDIT control's own text colour.
-            (concat!("SetText", "Color("), &["search_box.rs"]),
+            // The search field draws its own text: the EDIT paints nothing (C4.3).
+            (concat!("SetText", "Color("), &[]),
+            (concat!("SetBk", "Color("), &[]),
+            (concat!("CreateSolid", "Brush("), &[]),
+            // Only the search field hides its EDIT behind an empty region.
+            (concat!("SetWindow", "Rgn("), &["search_box.rs"]),
             // The native EDIT control needs a GDI font.
             (concat!("CreateFont", "W("), &["search_box.rs"]),
             // `paint_with` validates the window with a paint pass.
@@ -1333,8 +1410,9 @@ mod tests {
         let found = gdi_calls(&[
             file("pages/home.rs", concat!("Bit", "Blt(hdc, 0)").into()),
             file("a.rs", concat!("Fill", "Rect(hdc, &r, b)").into()),
-            file("search_box.rs", concat!("SetText", "Color(hdc, c)").into()),
+            file("search_box.rs", concat!("SetWindow", "Rgn(edit, r)").into()),
             file("b.rs", concat!("SetText", "Color(hdc, c)").into()),
+            file("c.rs", concat!("SetWindow", "Rgn(w, r)").into()),
             file("fluent.rs", concat!("Begin", "Paint(hwnd, &mut ps)").into()),
         ]);
         assert_eq!(
@@ -1342,6 +1420,7 @@ mod tests {
             [
                 concat!("a.rs: Fill", "Rect("),
                 concat!("b.rs: SetText", "Color("),
+                concat!("c.rs: SetWindow", "Rgn("),
                 concat!("pages/home.rs: Bit", "Blt("),
             ]
         );

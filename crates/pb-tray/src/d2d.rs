@@ -1018,3 +1018,168 @@ mod tests {
         }
     }
 }
+
+/// A Direct2D target with no window, on the WARP (software) device, whose pixels can be read back: the
+/// renders that let tests and a person look at a surface without capturing any screen (plan Part 11,
+/// ruling R11.2). Test builds only.
+#[cfg(test)]
+pub(crate) struct Offscreen {
+    dc: ID2D1DeviceContext,
+    target: ID2D1Bitmap1,
+    read: ID2D1Bitmap1,
+    size: (u32, u32),
+}
+
+#[cfg(test)]
+impl Offscreen {
+    pub(crate) fn new(w: u32, h: u32) -> Result<Offscreen, String> {
+        use windows::core::Interface;
+        use windows::Win32::Graphics::Direct2D::{
+            Common::D2D_SIZE_U, D2D1_BITMAP_OPTIONS_CPU_READ,
+        };
+        let mut d3d = None;
+        // SAFETY: device and resource creation with owned out-params; nothing here touches a window.
+        unsafe {
+            D3D11CreateDevice(
+                None,
+                D3D_DRIVER_TYPE_WARP,
+                HMODULE::default(),
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                None,
+                D3D11_SDK_VERSION,
+                Some(&mut d3d),
+                None,
+                None,
+            )
+            .map_err(err)?;
+            let d3d: ID3D11Device = d3d.ok_or("no WARP device")?;
+            let dxgi: IDXGIDevice = d3d.cast().map_err(err)?;
+            let (factory, _) = factories();
+            let device: ID2D1Device = factory.CreateDevice(&dxgi).map_err(err)?;
+            let dc = device
+                .CreateDeviceContext(D2D1_DEVICE_CONTEXT_OPTIONS_NONE)
+                .map_err(err)?;
+            let props = |options| D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                bitmapOptions: options,
+                ..Default::default()
+            };
+            let size = D2D_SIZE_U {
+                width: w,
+                height: h,
+            };
+            let target = dc
+                .CreateBitmap(size, None, 0, &props(D2D1_BITMAP_OPTIONS_TARGET))
+                .map_err(err)?;
+            let read = dc
+                .CreateBitmap(
+                    size,
+                    None,
+                    0,
+                    &props(D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW),
+                )
+                .map_err(err)?;
+            Ok(Offscreen {
+                dc,
+                target,
+                read,
+                size: (w, h),
+            })
+        }
+    }
+
+    /// Draws one frame with `f` and returns its pixels: premultiplied BGRA, top row first.
+    pub(crate) fn render(
+        &mut self,
+        f: impl FnOnce(&ID2D1DeviceContext),
+    ) -> Result<Vec<u8>, String> {
+        use windows::Win32::Graphics::Direct2D::D2D1_MAP_OPTIONS_READ;
+        let (w, h) = self.size;
+        // SAFETY: drawing on our own target, then a copy into our CPU-readable bitmap, mapped and
+        // unmapped here; rows are copied within the mapped pitch.
+        unsafe {
+            self.dc.SetTarget(&self.target);
+            self.dc.BeginDraw();
+            f(&self.dc);
+            self.dc.EndDraw(None, None).map_err(err)?;
+            self.read
+                .CopyFromBitmap(None, &self.target, None)
+                .map_err(err)?;
+            let m = self.read.Map(D2D1_MAP_OPTIONS_READ).map_err(err)?;
+            let row = w as usize * 4;
+            let mut out = Vec::with_capacity(row * h as usize);
+            for y in 0..h as usize {
+                let p = m.bits.add(y * m.pitch as usize);
+                out.extend_from_slice(std::slice::from_raw_parts(p, row));
+            }
+            self.read.Unmap().map_err(err)?;
+            Ok(out)
+        }
+    }
+}
+
+#[cfg(test)]
+mod offscreen_tests {
+    use super::*;
+
+    #[test]
+    fn an_offscreen_target_reads_back_what_was_drawn() {
+        let mut off = Offscreen::new(8, 8).expect("offscreen");
+        let px = off
+            .render(|dc| {
+                // SAFETY: drawing calls inside the render's BeginDraw/EndDraw.
+                unsafe {
+                    dc.Clear(Some(&color(0xFFFFFF, 1.0)));
+                    if let Ok(b) = dc.CreateSolidColorBrush(&color(0x3651C5, 1.0), None) {
+                        let r = windows::Win32::Graphics::Direct2D::Common::D2D_RECT_F {
+                            left: 2.0,
+                            top: 2.0,
+                            right: 6.0,
+                            bottom: 6.0,
+                        };
+                        dc.FillRectangle(&r, &b);
+                    }
+                }
+            })
+            .expect("render");
+        assert_eq!(px.len(), 8 * 8 * 4);
+        let at = |x: usize, y: usize| &px[(y * 8 + x) * 4..(y * 8 + x) * 4 + 4];
+        assert_eq!(at(3, 3), [0xC5, 0x51, 0x36, 0xFF], "BGRA of the fill");
+        assert_eq!(at(0, 0), [0xFF, 0xFF, 0xFF, 0xFF], "the clear colour");
+    }
+
+    #[test]
+    fn offscreen_rendering_makes_no_window() {
+        use windows::core::BOOL;
+        use windows::Win32::{
+            Foundation::LPARAM, System::Threading::GetCurrentThreadId,
+            UI::WindowsAndMessaging::EnumThreadWindows,
+        };
+        unsafe extern "system" fn count(_h: HWND, l: LPARAM) -> BOOL {
+            // SAFETY: `l` points at the counter below for the length of the call.
+            unsafe { *(l.0 as *mut u32) += 1 };
+            BOOL(1)
+        }
+        let windows_now = || {
+            let mut n = 0u32;
+            // SAFETY: enumerates this thread's windows into a counter that outlives the call.
+            unsafe {
+                let _ = EnumThreadWindows(
+                    GetCurrentThreadId(),
+                    Some(count),
+                    LPARAM(&mut n as *mut u32 as isize),
+                );
+            }
+            n
+        };
+        let before = windows_now();
+        let mut off = Offscreen::new(16, 16).expect("offscreen");
+        off.render(|_| {}).expect("render");
+        assert_eq!(windows_now(), before);
+    }
+}
