@@ -1167,6 +1167,84 @@ mod retry_target_tests {
     }
 }
 
+#[cfg(test)]
+mod queue_missing_phone_tests {
+    use super::*;
+    use pb_identity::PeerStore as _;
+
+    /// A file for a phone that is not there keeps its place and is listed once, with one notice (Part 12, T2: its
+    /// failed row, Retry button and all, stayed beside the waiting file, and two notices said two things).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_for_a_missing_phone_is_listed_once_and_said_once() {
+        const NAME: &str = "Missing phone (queue test)";
+        let d = std::env::temp_dir().join(format!("pb-queue-missing-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("relay-test-missing.bin");
+        std::fs::write(&file, b"abc").unwrap();
+        // A paired phone with no address to try.
+        let phone = pb_identity::Identity::from_seed([0xE7; 32]).peer_id();
+        let mut peers = pb_identity::MemoryPeerStore::default();
+        peers.pin(pb_identity::PairedPeer {
+            id: phone,
+            name: NAME.into(),
+            addrs: Vec::new(),
+        });
+        let store: SharedStore = Arc::new(Mutex::new(peers));
+        let (node, _events) = Node::bind(
+            &pb_identity::Identity::from_seed([0xE6; 32]),
+            store,
+            NodeConfig {
+                device_name: "PC".into(),
+                port: None,
+                discovery_port: None,
+                tuning: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+        let key = phone.to_string();
+        queues()
+            .lock()
+            .unwrap()
+            .of(&key)
+            .enqueue(file.clone(), "relay-test-missing.bin".into(), 3, [7; 16])
+            .unwrap();
+        let said = Mutex::new(Vec::new());
+        drain_queue(
+            &node,
+            &phone,
+            NAME,
+            &Log::open(d.join("tray.log")),
+            &|e| {
+                if let UiEvent::Info(t) = e {
+                    said.lock().unwrap().push(t);
+                }
+            },
+            &SharedSettings::default(),
+        )
+        .await;
+        let said = said.into_inner().unwrap();
+        let rows: Vec<_> = crate::transfers::rows()
+            .into_iter()
+            .filter(|r| r.peer == NAME)
+            .collect();
+        assert!(
+            rows.is_empty(),
+            "the queue lists the file, not a failed row too: {} left",
+            rows.len()
+        );
+        assert_eq!(said.len(), 1, "{said:#?}");
+        assert!(said[0].contains("its files wait"), "{said:#?}");
+        let mut q = queues().lock().unwrap();
+        let queue = q.of(&key);
+        assert!(queue.is_paused());
+        assert_eq!(queue.rows().len(), 1);
+        queue.clear_waiting();
+        drop(q);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
 /// Append-only log for diagnosis. Never receives clipboard content that was
 /// marked sensitive.
 #[derive(Clone)]
@@ -1383,6 +1461,7 @@ pub async fn run(
                     &log,
                     &*ui,
                     &settings,
+                    false,
                 )
                 .await;
             });
@@ -2333,7 +2412,7 @@ async fn drain_queue(
             t.insert(token_key.clone(), item.token);
         }
         let outcome = send_one_file(
-            node, id, name, &item.path, row, cancel, item.token, log, ui, settings,
+            node, id, name, &item.path, row, cancel, item.token, log, ui, settings, true,
         )
         .await;
         let mut stop = false;
@@ -2364,6 +2443,8 @@ async fn drain_queue(
                 SendOutcome::Failed => q.of(&key).fail(item.id),
                 // The phone is not there: this file and the rest wait for it, until Resume queue.
                 SendOutcome::NotThere => {
+                    // The queue lists the file: its failed row (and Retry) would list it twice.
+                    drop_row = true;
                     q.of(&key).retry(item.id);
                     q.of(&key).pause();
                     stop = true;
@@ -2531,7 +2612,8 @@ fn file_name_of(path: &std::path::Path) -> String {
 }
 
 /// One tracked send: progress and cancel go through the transfer registry;
-/// every outcome ends in the registry (the window) and a toast.
+/// every outcome ends in the registry (the window) and a toast. A `queued` file whose phone is not there says
+/// nothing here: the queue keeps it and says so ([`drain_queue`]).
 #[allow(clippy::too_many_arguments)]
 async fn send_one_file(
     node: &Node,
@@ -2544,6 +2626,7 @@ async fn send_one_file(
     log: &Log,
     ui: &(impl Fn(UiEvent) + ?Sized),
     settings: &SharedSettings,
+    queued: bool,
 ) -> SendOutcome {
     use crate::transfers as tr;
     let file_name = file_name_of(path);
@@ -2685,7 +2768,7 @@ async fn send_one_file(
                     );
                     // A pause or cancel that raced the failure keeps its own wording.
                     let live = tr::fail(row, f.clone());
-                    if live {
+                    if live && !(queued && outcome == SendOutcome::NotThere) {
                         ui(UiEvent::Info(format!("{}. {}", f.title, f.hint)));
                     }
                 }
