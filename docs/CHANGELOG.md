@@ -34,6 +34,7 @@
 - **One word for one thing:** History (not Timeline), Deny, No phone paired, Accept for a file offer.
 - **Relay.exe names itself Relay** in Explorer and Task Manager, and the Start with Windows entry is called Relay (an old "Phone Bridge" entry is moved over, never doubled).
 - **The phone asks for the unlock wherever protection is lowered:** the Quick panel and Settings follow one rule (Share clipboard, Passwords and codes, Accept files automatically, control, screen and audio without asking); *Disconnect everything* asks first; a switch changed while Relay is off keeps its value.
+- **Phone dialogs and History:** a lone Cancel is drawn as text, per-PC permissions show Ask, Always and Never, open dialogs and typed text survive rotation, History times follow the 12/24-hour setting, and the settings that changed nothing (*Reduce transparency*) are gone.
 - The screen window sends Dim again when Relay control comes back on the phone; a share question on the phone gives up before the PC does.
 
 ### Not done yet
