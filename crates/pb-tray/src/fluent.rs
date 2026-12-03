@@ -709,10 +709,15 @@ pub fn reduced_motion() -> bool {
     ok.is_ok() && !on.as_bool()
 }
 
-/// The keyboard focus ring: two accent outlines just outside `r`.
+/// The keyboard focus ring: two accent outlines just outside `r` (a card or row, radius 8).
 pub fn focus_ring(c: &Canvas, r: RectF) {
-    let radius = crate::tokens::RADIUS[1] * c.s;
-    for grow in [2.0, 1.0] {
+    focus_ring_around(c, r, crate::tokens::RADIUS[1] * c.s);
+}
+
+/// The one focus ring (COMPONENTS C6) around a control whose corners have `radius`: 2 px of accent with a
+/// 1 px gap, so it also shows around an accent-filled button.
+pub fn focus_ring_around(c: &Canvas, r: RectF, radius: f32) {
+    for grow in [3.0, 2.0] {
         let o = rectf(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow);
         round_rect(c, &o, None, Some(c.p.primary), radius + grow, false);
     }
@@ -933,6 +938,11 @@ pub fn button(c: &Canvas, r: RectF, label: &str, accent: bool) {
         round_rect(c, &r, Some((p.card, 1.0)), Some(p.stroke), radius, false);
         text(c, Font::Body, label, r, p.text, Align::Center);
     }
+}
+
+/// The radius that makes `r` a pill (or a circle when it is square): half its shorter side.
+pub fn pill(r: &RectF) -> f32 {
+    ((r.right - r.left).min(r.bottom - r.top) / 2.0).max(0.0)
 }
 
 /// WM_PAINT through Direct2D: validates the window, sizes the surface to the
@@ -1433,6 +1443,59 @@ mod tests {
             })
             .collect();
         assert!(found.is_empty(), "old Win32 popups left in: {found:#?}");
+    }
+
+    /// COMPONENTS C6: corner radii come from the tokens (`tokens::RADIUS`) or make a pill or circle
+    /// (`pill`); no rectangle invents its own radius (finding PC-7: 2, 3, 4 and 5 px were all in use).
+    /// COMPONENTS C6: one focus ring, drawn by `focus_ring` / `focus_ring_around` only (finding PC-7 found
+    /// four styles: the main window had a copy, the dialog drew a text-coloured 1 px ring).
+    #[test]
+    fn one_focus_ring_for_every_window() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let defs: Vec<&String> = files
+            .iter()
+            .filter(|(_, b)| b.contains(concat!("fn focus", "_ring(")))
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(defs, ["fluent.rs"], "focus ring defined elsewhere");
+        let dialog = &files
+            .iter()
+            .find(|(n, _)| n == "dialog_window.rs")
+            .expect("dialog")
+            .1;
+        assert!(
+            dialog.contains("focus_ring_around("),
+            "the dialog's buttons use the shared ring"
+        );
+    }
+
+    #[test]
+    fn every_corner_radius_comes_from_the_tokens() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let mut found = Vec::new();
+        for (n, body) in &files {
+            let body = body.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+            for (i, l) in body.lines().enumerate() {
+                let Some(at) = l.find("round_rect(") else {
+                    continue;
+                };
+                let args = &l[at..];
+                let literal = args.rsplit(',').nth(1).map(|r| r.trim()).is_some_and(|r| {
+                    r != "0.0"
+                        && r.split('*')
+                            .next()
+                            .is_some_and(|x| x.trim().parse::<f32>().is_ok())
+                });
+                if literal {
+                    found.push(format!("{n}:{}: {}", i + 1, l.trim()));
+                }
+            }
+        }
+        assert!(found.is_empty(), "radius not from the tokens: {found:#?}");
     }
 
     #[test]

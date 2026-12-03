@@ -774,7 +774,14 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
                 Mark::Bad => p.danger,
                 Mark::Wait | Mark::Idle => p.text2,
             };
-            round_rect(c, &dot, Some((colour, 1.0)), None, 5.0 * s, false);
+            round_rect(
+                c,
+                &dot,
+                Some((colour, 1.0)),
+                None,
+                fluent::pill(&dot),
+                false,
+            );
             let l = il + 22.0 * s;
             let right = left_of(l, b.left, s);
             let t = rectf(l, card.top + 12.0 * s, right, card.top + 36.0 * s);
@@ -871,7 +878,14 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
                 lr.left + 3.0 * s,
                 lr.bottom - 10.0 * s,
             );
-            round_rect(c, &bar, Some((p.primary, 1.0)), None, 1.5 * s, false);
+            round_rect(
+                c,
+                &bar,
+                Some((p.primary, 1.0)),
+                None,
+                fluent::pill(&bar),
+                false,
+            );
         }
         let t = rectf(lr.left + 16.0 * s, lr.top, lr.right, lr.bottom);
         let rgb = if on { p.text } else { p.text2 };
