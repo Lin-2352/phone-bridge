@@ -65,6 +65,9 @@ import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.Timeline
+import androidx.compose.runtime.derivedStateOf
+import dev.phonebridge.app.ui.rememberNow
+import java.time.Instant
 import java.time.ZoneId
 
 /** A day with its entries, each with its [keyedEntries] key (unique, survives new entries at the top). */
@@ -130,7 +133,11 @@ fun TimelineTab() {
         ),
     ) { mutableStateOf(emptyMap<String, Boolean>()) }
     val animate = remember { animationsEnabled(ctx) }
-    val grouped = remember(entries, dayTick) { days(entries, System.currentTimeMillis(), ZoneId.systemDefault()) }
+    // "Today" follows the clock Home uses: at midnight the rows move to "Yesterday" without a restart. Only a new
+    // local day regroups the list, not every tick.
+    val clock = rememberNow()
+    val today by remember(zone) { derivedStateOf { Instant.ofEpochMilli(clock.value).atZone(zone).toLocalDate() } }
+    val grouped = remember(entries, dayTick, today, zone) { days(entries, today.atStartOfDay(zone).toInstant().toEpochMilli(), zone) }
     val rows = remember(grouped) { grouped.flatMap { it.rows } }
 
     fun expandedOf(d: Day, count: Int) = isDayExpanded(d.dayKey, d.isToday, count, overrides)
@@ -138,7 +145,7 @@ fun TimelineTab() {
     Scaffold(
         topBar = {
             RelayTopBar(
-                title = "Timeline",
+                title = "History",
                 actions = {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     RelayMenu(expanded = menu, onDismiss = { menu = false }) {

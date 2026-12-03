@@ -40,7 +40,7 @@ import dev.phonebridge.app.ui.timeline.TimelineTab
 /** The four top-level destinations, in bar order. */
 enum class Tab(val route: String, val label: String) {
     Home("home", "Home"),
-    Timeline("timeline", "Timeline"),
+    Timeline("timeline", "History"),
     Remote("remote", "Remote"),
     Settings("settings", "Settings"),
 }

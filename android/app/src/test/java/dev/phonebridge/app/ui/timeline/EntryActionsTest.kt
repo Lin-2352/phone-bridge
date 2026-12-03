@@ -9,6 +9,7 @@ import dev.phonebridge.app.notificationEntry
 import java.io.File
 import java.time.ZoneId
 import java.time.ZoneOffset
+import java.util.Locale
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -55,13 +56,13 @@ class EntryActionsTest {
 
     @Test fun details_list_what_is_stored_and_nothing_else() {
         val zone = ZoneOffset.UTC
-        val d = detailLines(received, zone).toMap()
+        val d = detailLines(received, zone, true, Locale.UK).toMap()
         assertEquals("File", d["Type"])
         assertEquals("From PC", d["Direction"])
         assertEquals("a.pdf", d["Name"])
         assertEquals("10 B", d["Size"])
         assertTrue(d.containsKey("When"))
-        val t = detailLines(clipTextEntry("PC", "hello", at = at), zone).toMap()
+        val t = detailLines(clipTextEntry("PC", "hello", at = at), zone, true, Locale.UK).toMap()
         assertEquals("5", t["Characters"])
         assertEquals("Sent to PC", t["Direction"])
         assertTrue(t.keys.none { it == "Name" || it == "Text" })
@@ -91,14 +92,14 @@ class EntryActionsTest {
     @Test fun details_say_why_it_cannot_open() {
         for (e in notKept) {
             val hint = tapHint(e)!!
-            assertTrue("$e: ${detailsLines(e)}", hint in detailsLines(e))
+            assertTrue("$e: ${detailsLines(e, is24 = true)}", hint in detailsLines(e, is24 = true))
         }
-        assertTrue(cannotOpenText(received, fileExists = { false })!! in detailsLines(received, why = cannotOpenText(received) { false }))
+        assertTrue(cannotOpenText(received, fileExists = { false })!! in detailsLines(received, is24 = true, why = cannotOpenText(received) { false }))
         assertTrue(cannotOpenText(received) { false }!!.contains("moved or deleted"))
         // A row that opens has no "why" line, only its facts.
         assertEquals(null, cannotOpenText(received))
-        assertEquals(detailLines(received, ZoneOffset.UTC).map { (k, v) -> "$k: $v" }, detailsLines(received, ZoneOffset.UTC))
-        assertTrue(detailsLines(sent, ZoneOffset.UTC).containsAll(detailLines(sent, ZoneOffset.UTC).map { (k, v) -> "$k: $v" }))
+        assertEquals(detailLines(received, ZoneOffset.UTC, true, Locale.UK).map { (k, v) -> "$k: $v" }, detailsLines(received, ZoneOffset.UTC, is24 = true, locale = Locale.UK))
+        assertTrue(detailsLines(sent, ZoneOffset.UTC, is24 = true, locale = Locale.UK).containsAll(detailLines(sent, ZoneOffset.UTC, true, Locale.UK).map { (k, v) -> "$k: $v" }))
     }
 
     @Test fun home_recent_and_history_decide_a_tap_the_same_way() {

@@ -33,6 +33,29 @@ fun liteReason(s: LiteSignals): LiteReason? = when {
     else -> null
 }
 
+/** What the Lite mode switch shows: on or off, whether it can be flipped, and its second line. */
+data class LiteSwitch(val checked: Boolean, val enabled: Boolean, val supporting: String)
+
+/**
+ * The switch shows the state in effect (COMPONENTS C10.2): when something other than the switch turns Lite on
+ * (battery saver, animations off, a small or old phone, slow frames) it reads on, is disabled, and says why. The
+ * manual choice is kept as it was and shows again once that reason goes.
+ */
+fun liteSwitch(manual: Boolean, signals: LiteSignals): LiteSwitch {
+    val forcedBy = liteReason(signals.copy(forced = false))
+        ?: return LiteSwitch(checked = manual, enabled = true, supporting = "No blur and no idle animation")
+    val why = when (forcedBy) {
+        LiteReason.BatterySaver -> "On while battery saver is on"
+        LiteReason.AnimationsOff -> "On while animations are off"
+        LiteReason.LowRam -> "On because this phone is low on memory"
+        LiteReason.SmallMemory -> "On because this phone has little memory"
+        LiteReason.OldAndroid -> "On because Android is older than 12"
+        LiteReason.SlowFrames -> "On because effects were slow on this phone"
+        LiteReason.Forced -> "On" // not reached: forced is cleared above
+    }
+    return LiteSwitch(checked = true, enabled = false, supporting = why)
+}
+
 /** The line under the lite switch: the reason it is on by itself, or "Off". */
 fun liteText(reason: LiteReason?): String = when (reason) {
     null -> "Off"

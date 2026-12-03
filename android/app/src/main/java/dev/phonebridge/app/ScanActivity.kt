@@ -50,7 +50,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.ComposeView
@@ -199,7 +198,8 @@ class ScanActivity : ComponentActivity() {
     /** Full page shown before the camera is asked for and after it was refused; a pasted code is the way around the camera. */
     @Composable
     private fun CameraPage(title: String, body: String, primary: String, onPrimary: () -> Unit) {
-        var code by remember { mutableStateOf("") }
+        // A pasted code survives rotation (AND-11); saved state stays with this task and is gone when it ends.
+        var code by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
         val clipboard = LocalClipboardManager.current
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             Column(

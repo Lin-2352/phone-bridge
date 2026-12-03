@@ -133,6 +133,9 @@ object ThemeChoice {
     val liteForced = mutableStateOf(false)
 }
 
+/** Whether slow frames turned Lite on for this run of the app (read by the Lite mode switch, C10.2). */
+val LocalSlowFrames = androidx.compose.runtime.compositionLocalOf { false }
+
 /** Copies the saved appearance into the observable choice (call where the app starts or resumes). */
 fun ThemeChoice.loadFrom(p: Prefs) {
     mode.intValue = p.theme
@@ -163,14 +166,15 @@ fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Uni
     }
     // Blur is in use while glass is Relay glass and the phone is not already lite; slow frames then turn lite on.
     val blurActive = look == Look.Relay && !choice.liteForced.value && blurMode(Build.VERSION.SDK_INT, Modes()) == BlurMode.Haze
-    val signals = rememberLiteSignals(forced = choice.liteForced.value, slowFrames = rememberSlowFrames(blurActive))
+    val slowFrames = rememberSlowFrames(blurActive)
+    val signals = rememberLiteSignals(forced = choice.liteForced.value, slowFrames = slowFrames)
     val modes = Modes(
         reducedTransparency = choice.reduceTransparency.value,
         lite = liteReason(signals) != null,
     )
     val glass = resolve(materialFor(look, dark), modes)
     val haze = remember { HazeState() }
-    CompositionLocalProvider(LocalGlass provides glass, LocalModes provides modes, LocalHazeState provides haze) {
+    CompositionLocalProvider(LocalGlass provides glass, LocalModes provides modes, LocalHazeState provides haze, LocalSlowFrames provides slowFrames) {
         MaterialTheme(
             colorScheme = scheme,
             typography = RelayTypography,

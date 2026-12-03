@@ -11,7 +11,7 @@ data class EntryPoint(val dest: Destination, val where: String, val label: Strin
 /** Every control that navigates, kept here so a duplicate is a visible decision and a test failure otherwise. */
 val entryPoints: List<EntryPoint> = listOf(
     EntryPoint(Destination.Home, "Bottom bar", "Home", true),
-    EntryPoint(Destination.Timeline, "Bottom bar", "Timeline", true),
+    EntryPoint(Destination.Timeline, "Bottom bar", "History", true),
     EntryPoint(Destination.Timeline, "Home, Recent", "See all", false, "Continues the three recent items it sits under"),
     EntryPoint(Destination.Remote, "Bottom bar", "Remote", true),
     EntryPoint(Destination.Remote, "Home, quick actions", "Touchpad", false, "Opens the full-screen touchpad directly instead of the tab"),

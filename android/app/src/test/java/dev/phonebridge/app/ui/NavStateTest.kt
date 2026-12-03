@@ -28,6 +28,6 @@ class NavStateTest {
 
     @Test fun tabs_in_bar_order_with_routes_and_labels() {
         assertEquals(listOf("home", "timeline", "remote", "settings"), Tab.entries.map { it.route })
-        assertEquals(listOf("Home", "Timeline", "Remote", "Settings"), Tab.entries.map { it.label })
+        assertEquals(listOf("Home", "History", "Remote", "Settings"), Tab.entries.map { it.label })
     }
 }

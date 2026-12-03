@@ -7,14 +7,11 @@ import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.fragment.app.FragmentActivity
 import dev.phonebridge.app.ui.DevicePickerSheet
 import dev.phonebridge.app.ui.RelayTheme
@@ -184,11 +181,8 @@ class ShareActivity : FragmentActivity() {
                         onExtra = { picking = true },
                     ) {
                         IgnoreObscuredTouches()
-                        Text(
-                            preview,
-                            style = MaterialTheme.typography.bodyMedium,
-                            modifier = Modifier.verticalScroll(rememberScrollState()),
-                        )
+                        // RelayDialog's content scrolls (C2.6); a second scroll inside it would get no height limit.
+                        Text(preview, style = MaterialTheme.typography.bodyMedium)
                     }
                 }
             }

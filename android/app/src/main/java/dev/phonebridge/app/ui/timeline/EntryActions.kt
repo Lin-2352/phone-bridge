@@ -62,12 +62,28 @@ fun cannotOpenText(e: TlEntry, fileExists: (String) -> Boolean = { true }): Stri
 }
 
 /**
+ * The line Details leads with, the same from a tap and from the row's menu (C5.2): a file Relay kept is looked for
+ * first ([fileExists] touches storage, so it runs on [io]), so one that is gone says so; anything else has its rule.
+ */
+suspend fun detailsWhy(
+    e: TlEntry,
+    io: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO,
+    fileExists: (String) -> Boolean,
+): String? = if (!isOpenable(e)) cannotOpenText(e) else kotlinx.coroutines.withContext(io) { cannotOpenText(e, fileExists) }
+
+/**
  * What the Details dialog shows, in order: [why] the row cannot open (when it cannot), then each stored fact as
  * "Label: value". [why] defaults to the rule from the stored facts; a caller that found the file gone or no viewer
  * for it passes that line instead.
  */
-fun detailsLines(e: TlEntry, zone: ZoneId = ZoneId.systemDefault(), why: String? = cannotOpenText(e)): List<String> =
-    listOfNotNull(why) + detailLines(e, zone).map { (label, value) -> "$label$DETAIL_SEPARATOR$value" }
+fun detailsLines(
+    e: TlEntry,
+    zone: ZoneId = ZoneId.systemDefault(),
+    is24: Boolean,
+    locale: java.util.Locale = java.util.Locale.getDefault(),
+    why: String? = cannotOpenText(e),
+): List<String> =
+    listOfNotNull(why) + detailLines(e, zone, is24, locale).map { (label, value) -> "$label$DETAIL_SEPARATOR$value" }
 
 /** Between a fact's label and its value in [detailsLines]; labels never contain it. */
 const val DETAIL_SEPARATOR = ": "
@@ -82,11 +98,12 @@ private fun kindName(k: TlKind) = when (k) {
 }
 
 /** The stored facts of an entry, label then value, for the Details dialog. Only what the timeline keeps. */
-fun detailLines(e: TlEntry, zone: ZoneId): List<Pair<String, String>> = buildList {
+fun detailLines(e: TlEntry, zone: ZoneId, is24: Boolean, locale: java.util.Locale): List<Pair<String, String>> = buildList {
     add("Type" to if (e.kind == TlKind.File) "File" else kindName(e.kind))
     add("Direction" to if (e.dir == TlDir.ToPc) "Sent to ${e.peer}" else "From ${e.peer}")
     val t = Instant.ofEpochMilli(e.at).atZone(zone)
-    add("When" to "%04d-%02d-%02d %02d:%02d".format(t.year, t.monthValue, t.dayOfMonth, t.hour, t.minute))
+    // The time part is the row's own, so it follows the 12/24-hour setting the same way (C8.2).
+    add("When" to "%04d-%02d-%02d %s".format(t.year, t.monthValue, t.dayOfMonth, clockText(e.at, zone, is24, locale)))
     e.name?.let { add("Name" to it) }
     e.app?.let { add("App" to it) }
     e.size?.let { add("Size" to humanSize(it)) }

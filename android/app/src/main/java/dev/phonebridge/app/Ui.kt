@@ -1,6 +1,9 @@
 package dev.phonebridge.app
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
@@ -36,18 +39,30 @@ object Radius {
     val hero = 28.dp
 }
 
+/** The buttons a [RelayDialog] draws: [filled] is the main action on the right, [text] the dismiss as a text button. */
+data class DialogButtons(val filled: String?, val text: String?)
+
+/**
+ * Which buttons a dialog draws (COMPONENTS C2.3): a null or blank label draws no button, and with no main action
+ * the dismiss ("Cancel" on a progress dialog) is a text button, never the filled main action.
+ */
+fun dialogButtons(confirm: String?, dismiss: String?): DialogButtons =
+    DialogButtons(confirm?.takeIf { it.isNotBlank() }, dismiss?.takeIf { it.isNotBlank() })
+
 /**
  * The app's dialog: one shape and type convention. The primary action is a
  * filled button on the right; the dismiss action is a TextButton on its left.
  * [destructive] draws the primary in the error colour (Remove). [extraText] adds a third answer as a text button
- * left of the dismiss one ("Change PC"); a null or blank label draws no button (C2.3).
+ * left of the dismiss one ("Change PC"). A null or blank label draws no button, and a dialog with no main action
+ * shows its dismiss alone as a text button ([dialogButtons]). The content scrolls inside the dialog when it is longer
+ * than the window, and the buttons stay in view (C2.6).
  */
 @Composable
 fun RelayDialog(
     title: String?,
     onDismissRequest: () -> Unit,
-    confirmText: String,
-    onConfirm: () -> Unit,
+    confirmText: String?,
+    onConfirm: () -> Unit = {},
     dismissText: String? = null,
     onDismiss: () -> Unit = onDismissRequest,
     destructive: Boolean = false,
@@ -56,30 +71,35 @@ fun RelayDialog(
     content: @Composable () -> Unit,
 ) {
     val extra = extraText?.takeIf { it.isNotBlank() }
-    val dismiss = dismissText?.takeIf { it.isNotBlank() }
+    val buttons = dialogButtons(confirmText, dismissText)
+    val main = buttons.filled
+    // With no main action the dismiss takes the right-hand slot itself; otherwise it sits left of the main action.
+    val leftDismiss = if (main != null) buttons.text else null
     AlertDialog(
         onDismissRequest = onDismissRequest,
         shape = RoundedCornerShape(Radius.hero),
         title = title?.let { { Text(it, style = MaterialTheme.typography.headlineSmall) } },
-        text = { Column(verticalArrangement = Arrangement.spacedBy(Spacing.lg)) { content() } },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) { content() }
+        },
         confirmButton = {
-            if (destructive) {
-                Button(
+            when {
+                main != null && destructive -> Button(
                     onClick = onConfirm,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
-                ) { Text(confirmText) }
-            } else {
-                Button(onClick = onConfirm) { Text(confirmText) }
+                ) { Text(main) }
+                main != null -> Button(onClick = onConfirm) { Text(main) }
+                buttons.text != null -> TextButton(onClick = onDismiss) { Text(buttons.text) }
             }
         },
         // The flow row lays these out left to right before the confirm button: extra, dismiss, then the main action.
-        dismissButton = if (extra == null && dismiss == null) null else {
+        dismissButton = if (extra == null && leftDismiss == null) null else {
             {
                 if (extra != null) TextButton(onClick = onExtra) { Text(extra) }
-                if (dismiss != null) TextButton(onClick = onDismiss) { Text(dismiss) }
+                if (leftDismiss != null) TextButton(onClick = onDismiss) { Text(leftDismiss) }
             }
         },
     )
