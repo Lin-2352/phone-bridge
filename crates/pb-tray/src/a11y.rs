@@ -135,7 +135,7 @@ mod tests {
             1.0,
             &m,
         );
-        let nav: Vec<NavItem> = ["Home", "Timeline", "Devices", "Settings"]
+        let nav: Vec<NavItem> = ["Home", "History", "Devices", "Settings"]
             .iter()
             .enumerate()
             .map(|(k, l)| NavItem {

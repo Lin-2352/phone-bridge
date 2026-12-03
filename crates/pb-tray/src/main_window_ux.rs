@@ -444,7 +444,7 @@ fn uia_run() {
     };
     pump(300);
     let has = |name: &str, ct: i32| seen.iter().any(|(n, c)| n == name && *c == ct);
-    for tab in ["Home", "Timeline", "Devices", "Settings"] {
+    for tab in ["Home", "History", "Devices", "Settings"] {
         assert!(has(tab, 50019), "nav item {tab} missing: {seen:?}");
     }
     assert!(

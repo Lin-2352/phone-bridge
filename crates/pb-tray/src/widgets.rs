@@ -377,7 +377,7 @@ mod tests {
         let r = nav_rail(
             rectf(0., 0., 72., 600.),
             1.0,
-            &["Home", "Timeline", "Devices", "Settings"],
+            &["Home", "History", "Devices", "Settings"],
             2,
         );
         assert_eq!(r.len(), 4);

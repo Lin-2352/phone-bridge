@@ -61,6 +61,54 @@ mod tests {
         }
     }
 
+    /// R11.4: the feature is called History everywhere a person reads it (the code may still say
+    /// timeline). Scans the non-test part of every source file for a string literal saying "Timeline".
+    #[test]
+    fn the_feature_is_called_history_on_screen() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap();
+                let body = text
+                    .split(
+                        "#[cfg(test)]
+mod tests",
+                    )
+                    .next()
+                    .unwrap_or("");
+                let body = body
+                    .split(
+                        "#[cfg(test)]
+mod tests",
+                    )
+                    .next()
+                    .unwrap_or("");
+                for (i, l) in body.lines().enumerate() {
+                    let code = l.split("//").next().unwrap_or("");
+                    let mut parts = code.split('"');
+                    parts.next();
+                    let in_literal = parts
+                        .step_by(2)
+                        .any(|lit| lit.contains(concat!("Time", "line")));
+                    if in_literal {
+                        found.push(format!("{}:{}: {}", p.display(), i + 1, l.trim()));
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "say History: {found:#?}");
+    }
+
     /// REL-2: Relay.exe's Properties > Details say Relay and its version.
     #[cfg(windows)]
     #[test]

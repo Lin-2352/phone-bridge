@@ -2851,7 +2851,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             ask_yes_no(
                 Dialog::question(
                     "Clear history?".into(),
-                    "Everything in the Timeline will be deleted.".into(),
+                    "Everything in History will be deleted.".into(),
                     "Clear",
                     "Cancel",
                 ),

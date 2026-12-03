@@ -172,7 +172,7 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
         ],
         Row::ClearHistory => vec![
             "Clear history".into(),
-            "Delete everything in the Timeline".into(),
+            "Delete everything in History".into(),
         ],
         Row::LogFolder => vec!["Log folder".into(), m.log_dir.clone()],
         Row::ClearLogs => vec![

@@ -352,7 +352,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::KeepHistory,
             "Keep history",
-            "Remember what moved in the Timeline; off deletes it",
+            "Remember what moved in History; off deletes it",
         ),
         Row::ClearHistory,
         Row::Header("Logs"),

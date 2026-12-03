@@ -720,7 +720,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
                 r.right - PAD * s,
                 r.top + (PAD + TITLE_H) * s,
             );
-            text(c, Font::Title, "Timeline", t, pal.text, Align::Left);
+            text(c, Font::Title, "History", t, pal.text, Align::Left);
             let body_r = rectf(
                 r.left,
                 list_top(r, s),
@@ -737,7 +737,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
         r.right - PAD * s,
         r.top + (PAD + TITLE_H) * s,
     );
-    text(c, Font::Title, "Timeline", title, pal.text, Align::Left);
+    text(c, Font::Title, "History", title, pal.text, Align::Left);
     let all = if m.all_open() {
         "Collapse all"
     } else {
