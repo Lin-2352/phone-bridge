@@ -33,9 +33,9 @@ impl ToastImages {
         if !png.starts_with(b"\x89PNG\r\n\x1a\n") || hash.is_empty() {
             return None;
         }
-        let path = self
-            .dir
-            .join(format!("icon-{}.png", hex(&hash[..hash.len().min(8)])));
+        // Named after its own bytes: the hash comes from the other device and is not checked against them.
+        let digest = pb_transport::notify::key_hash(&hex(png));
+        let path = self.dir.join(format!("icon-{}.png", &digest[..16]));
         if !path.exists() {
             std::fs::write(&path, png).ok()?;
         }
@@ -114,6 +114,19 @@ mod tests {
 
     const PNG: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 1, 2, 3];
     const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 1, 2, 3];
+
+    /// The file was named after the first 8 bytes of the hash the phone sends, and the cache is shared by every
+    /// phone: an icon whose hash shared that prefix got the other one's picture (Part 12, S5).
+    #[test]
+    fn two_icons_with_the_same_hash_prefix_keep_their_own_pictures() {
+        let t = ToastImages::new(tmp("prefix"));
+        let other: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10, 9, 9, 9];
+        let a = t.icon(&[1, 2, 3, 4, 5, 6, 7, 8, 0xAA], PNG).unwrap();
+        let b = t.icon(&[1, 2, 3, 4, 5, 6, 7, 8, 0xBB], other).unwrap();
+        assert_ne!(a, b);
+        assert_eq!(std::fs::read(&b).unwrap(), other);
+        assert_eq!(std::fs::read(&a).unwrap(), PNG);
+    }
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pb-toast-img-{tag}-{}", std::process::id()));

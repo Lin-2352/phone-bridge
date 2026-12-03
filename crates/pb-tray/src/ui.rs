@@ -1999,11 +1999,8 @@ fn show_phone_notification(
         .settings
         .lock()
         .map(|mut s| {
-            let known = s.notify_apps.iter().any(|(p, _, _)| *p == n.package);
-            if !known && !n.package.is_empty() {
-                s.notify_apps.push((n.package.clone(), app.clone(), false));
-            }
-            !known
+            let on = s.notify_enabled;
+            crate::notify::remember_app(&mut s.notify_apps, on, &n.package, &app)
         })
         .unwrap_or(false);
     if new_app {

@@ -104,6 +104,30 @@ pub fn cleared_log_line(key: &str) -> String {
     )
 }
 
+/// Apps kept for the per-app switches in Settings.
+pub const MAX_APPS: usize = 200;
+
+/// Remembers an app that posted, for the per-app switches. True when the list changed (so it is saved).
+/// Nothing is kept while mirroring is off. Over [`MAX_APPS`] the oldest app that is not muted goes.
+pub fn remember_app(
+    apps: &mut Vec<(String, String, bool)>,
+    mirroring: bool,
+    package: &str,
+    name: &str,
+) -> bool {
+    if !mirroring || package.is_empty() || apps.iter().any(|(p, _, _)| p == package) {
+        return false;
+    }
+    if apps.len() >= MAX_APPS {
+        let Some(i) = apps.iter().position(|(_, _, muted)| !muted) else {
+            return false;
+        };
+        apps.remove(i);
+    }
+    apps.push((package.to_owned(), name.to_owned(), false));
+    true
+}
+
 pub fn tag(peer: &PeerId, key: &str) -> String {
     key_hash(&format!("{peer}|{key}"))
 }
@@ -321,6 +345,29 @@ pub fn otp_should_clear(set_seq: u32, now_seq: u32, now_text: Option<&str>, code
 mod tests {
 
     /// A notification key names its app and often its conversation (Part 12, C4): tray.log gets its hash only.
+    /// Every app that ever posted was kept, and settings.txt was saved for each new one, also with mirroring off
+    /// (Part 12, S3). The list is capped; a muted app (a choice the person made) is never the one let go.
+    #[test]
+    fn the_app_list_is_bounded_and_keeps_muted_apps() {
+        let mut apps: Vec<(String, String, bool)> = Vec::new();
+        assert!(
+            !remember_app(&mut apps, false, "a.off", "Off"),
+            "mirroring off: nothing kept"
+        );
+        assert!(remember_app(&mut apps, true, "a.muted", "Muted"));
+        apps[0].2 = true;
+        for i in 0..MAX_APPS + 5 {
+            remember_app(&mut apps, true, &format!("p{i}"), "x");
+        }
+        assert_eq!(apps.len(), MAX_APPS);
+        assert!(apps.iter().any(|(p, _, m)| p == "a.muted" && *m));
+        assert!(
+            !remember_app(&mut apps, true, "a.muted", "Muted"),
+            "known: nothing to save"
+        );
+        assert!(!remember_app(&mut apps, true, "", "No package"));
+    }
+
     #[test]
     fn cleared_log_line_has_no_raw_key() {
         let line = cleared_log_line("0|com.example.chat|7|alice|10123");
