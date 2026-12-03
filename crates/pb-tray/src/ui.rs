@@ -2965,54 +2965,118 @@ fn set_keep_history(st: &State, on: bool) {
 
 const RUN_KEY: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 
-fn startup_enabled() -> bool {
+/// The Run value Relay writes, and the one older builds wrote.
+const RUN_NAME: &str = crate::app_name::APP_NAME;
+
+/// The command line stored under Run value `name`, if it exists.
+fn run_value(name: &str) -> Option<String> {
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
+    let n = wide(name);
     let mut size = 0u32;
-    // SAFETY: size query only.
+    // SAFETY: a size query, then a read into a buffer of that size; `n` is NUL-terminated.
     unsafe {
         RegGetValueW(
             HKEY_CURRENT_USER,
             RUN_KEY,
-            w!("Phone Bridge"),
+            PCWSTR(n.as_ptr()),
             RRF_RT_REG_SZ,
             None,
             None,
             Some(&mut size),
         )
+        .ok()
+        .ok()?;
+        let mut buf = vec![0u16; (size as usize).div_ceil(2).max(1)];
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            PCWSTR(n.as_ptr()),
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr() as *mut _),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
     }
-    .is_ok()
+}
+
+fn write_run_value(name: &str, command: &str) -> Result<(), String> {
+    use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ};
+    let (n, value) = (wide(name), wide(command));
+    // SAFETY: NUL-terminated UTF-16 name and value with its byte length.
+    unsafe {
+        RegSetKeyValueW(
+            HKEY_CURRENT_USER,
+            RUN_KEY,
+            PCWSTR(n.as_ptr()),
+            REG_SZ.0,
+            Some(value.as_ptr() as *const _),
+            (value.len() * 2) as u32,
+        )
+    }
+    .ok()
+    .map_err(|e| e.to_string())
+}
+
+fn delete_run_value(name: &str) -> Result<(), String> {
+    use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_CURRENT_USER};
+    let n = wide(name);
+    // SAFETY: deletes our own value; `n` is NUL-terminated.
+    unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, PCWSTR(n.as_ptr())) }
+        .ok()
+        .map_err(|e| e.to_string())
+}
+
+fn run_steps(steps: &[crate::run_entry::RunStep]) -> Result<(), String> {
+    use crate::run_entry::RunStep;
+    for s in steps {
+        match s {
+            RunStep::WriteNew => {
+                let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+                write_run_value(
+                    RUN_NAME,
+                    &crate::relaunch::command_line(&exe, crate::relaunch::args()),
+                )?
+            }
+            RunStep::CopyOldToNew => {
+                let old = run_value(crate::app_name::LEGACY_RUN_NAME).ok_or("old entry gone")?;
+                write_run_value(RUN_NAME, &old)?
+            }
+            RunStep::DeleteNew => delete_run_value(RUN_NAME)?,
+            RunStep::DeleteOld => delete_run_value(crate::app_name::LEGACY_RUN_NAME)?,
+        }
+    }
+    Ok(())
+}
+
+fn startup_enabled() -> bool {
+    run_value(RUN_NAME).is_some() || run_value(crate::app_name::LEGACY_RUN_NAME).is_some()
+}
+
+/// At start: an old "Phone Bridge" Run entry that starts this exe becomes one entry named Relay (Task
+/// Manager's Startup tab then shows Relay). An entry for another copy is left alone.
+/// Returns the log line to write when it did something.
+pub fn migrate_startup_entry() -> Option<String> {
+    let old = run_value(crate::app_name::LEGACY_RUN_NAME)?;
+    let mine = std::env::current_exe().is_ok_and(|e| crate::run_entry::starts_exe(&old, &e));
+    let steps = crate::run_entry::migrate_steps(true, run_value(RUN_NAME).is_some(), mine);
+    if steps.is_empty() {
+        return None;
+    }
+    Some(match run_steps(&steps) {
+        Ok(()) => format!("STARTUP entry renamed to {RUN_NAME}"),
+        Err(e) => format!("STARTUP entry not renamed: {e}"),
+    })
 }
 
 /// "Start with Windows": a per-user Run entry for this exe (no admin, removable).
 fn set_startup(on: bool) -> Result<(), String> {
-    use windows::Win32::System::Registry::{
-        RegDeleteKeyValueW, RegSetKeyValueW, HKEY_CURRENT_USER, REG_SZ,
-    };
-    if on {
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let value = wide(&crate::relaunch::command_line(
-            &exe,
-            crate::relaunch::args(),
-        ));
-        // SAFETY: NUL-terminated UTF-16 value with its byte length.
-        unsafe {
-            RegSetKeyValueW(
-                HKEY_CURRENT_USER,
-                RUN_KEY,
-                w!("Phone Bridge"),
-                REG_SZ.0,
-                Some(value.as_ptr() as *const _),
-                (value.len() * 2) as u32,
-            )
-        }
-        .ok()
-        .map_err(|e| e.to_string())
-    } else {
-        // SAFETY: deletes our own value.
-        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, RUN_KEY, w!("Phone Bridge")) }
-            .ok()
-            .map_err(|e| e.to_string())
-    }
+    let old = run_value(crate::app_name::LEGACY_RUN_NAME).is_some();
+    let new = run_value(RUN_NAME).is_some();
+    run_steps(&crate::run_entry::set_steps(old, new, on))
 }
 
 /// Folder picker for "Save received files to"; runs on its own thread.
