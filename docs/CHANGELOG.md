@@ -25,6 +25,17 @@
 - **Pause keeps its place:** a paused file continues from where it stopped.
 - **Check for updates** in Settings on both apps asks GitHub's release list once, when pressed, and opens the release page of a newer version; nothing is downloaded or installed, and nothing is checked in the background.
 
+### Fixed (December UI audit)
+- **The PC's search field shows what you type**, also on glass: Relay draws the text, caret, selection and placeholder itself. History's field scrolls with its page.
+- **History rows use Relay's own menu and Details** on both apps instead of the plain Windows menu, the Windows message box or the stock Android bar. A row that is not a file opens its Details, which say first why it cannot open.
+- **"Send to PC?", "Change PC" and the widget's PC list** on the phone are Relay's own dialog and sheet, in the theme you chose, and ignore taps made through another app's overlay.
+- **One look on the PC:** one focus ring, corner radii and hover from the design tokens, 32 px buttons, Relay glass at its full tint, and with transparency off the Relay look keeps its own colour.
+- **Windows open where you are:** dialogs, the camera window and the transfers card open on the monitor under the pointer, and every window follows a move to a monitor with another scale. Enter no longer cancels pairing in the QR window.
+- **One word for one thing:** History (not Timeline), Deny, No phone paired, Accept for a file offer.
+- **Relay.exe names itself Relay** in Explorer and Task Manager, and the Start with Windows entry is called Relay (an old "Phone Bridge" entry is moved over, never doubled).
+- **The phone asks for the unlock wherever protection is lowered:** the Quick panel and Settings follow one rule (Share clipboard, Passwords and codes, Accept files automatically, control, screen and audio without asking); *Disconnect everything* asks first; a switch changed while Relay is off keeps its value.
+- The screen window sends Dim again when Relay control comes back on the phone; a share question on the phone gives up before the PC does.
+
 ### Not done yet
 - Clipboard history is built (encrypted, opt-in, seven days) but has no switch or list on screen.
 - The update check does not verify a signature: the signed release manifest needs the owner's public key, which is not added yet.
