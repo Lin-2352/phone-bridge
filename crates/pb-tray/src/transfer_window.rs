@@ -46,9 +46,9 @@ const TIMER: usize = 1;
 const WM_POKE: u32 = WM_APP + 7;
 const WIDTH: i32 = 440;
 const MARGIN: i32 = 16;
-const ROW_H: i32 = 112;
+const ROW_H: i32 = 116;
 const MAX_ROWS: usize = 4;
-const BUTTON_H: i32 = 28;
+const BUTTON_H: i32 = 32;
 
 pub(crate) static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static OPENING: AtomicBool = AtomicBool::new(false);
@@ -630,6 +630,20 @@ mod tests {
             "all done: the next transfer shows the window again"
         );
         assert!(!next_hidden(false, 3), "never hidden by itself");
+    }
+
+    /// COMPONENTS C6.3: buttons are 32 px high, and a row's buttons keep 8 px from the next row.
+    #[test]
+    fn card_buttons_are_32_px_and_keep_their_gap() {
+        let rows = [row_in("active"), row_in("active")];
+        let (l, _) = layout(1.0, &rows);
+        let b = l[0].buttons[0].1;
+        assert_eq!(b.bottom - b.top, 32);
+        assert!(
+            l[1].name.top - b.bottom >= 8,
+            "gap {}",
+            l[1].name.top - b.bottom
+        );
     }
 
     fn row_in(state: &str) -> Row {
