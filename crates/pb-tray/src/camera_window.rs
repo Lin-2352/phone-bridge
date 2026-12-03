@@ -36,8 +36,9 @@ use windows::{
                 AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW,
                 LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos,
                 ShowWindow, IDC_ARROW, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP,
-                WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_PAINT, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED,
+                WS_SYSMENU,
             },
         },
     },
@@ -453,6 +454,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     // SAFETY: standard window procedure for our own window.
     unsafe {
         match msg {
+            WM_DPICHANGED => fluent::take_dpi_rect(hwnd, lparam),
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 paint(hwnd);

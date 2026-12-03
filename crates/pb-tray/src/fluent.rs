@@ -709,6 +709,35 @@ pub fn reduced_motion() -> bool {
     ok.is_ok() && !on.as_bool()
 }
 
+/// WM_DPICHANGED for a window that lays itself out from `scale(hwnd)` when it paints: take the rect
+/// Windows suggests for the new scale (same place, new size) and draw again.
+pub fn take_dpi_rect(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::InvalidateRect,
+        UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+    };
+    // SAFETY: lParam is the suggested RECT Windows passes with WM_DPICHANGED; the move and the
+    // repaint are on our own window.
+    unsafe {
+        let r = *(lparam.0 as *const RECT);
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    windows::Win32::Foundation::LRESULT(0)
+}
+
 /// The keyboard focus ring: two accent outlines just outside `r` (a card or row, radius 8).
 pub fn focus_ring(c: &Canvas, r: RectF) {
     focus_ring_around(c, r, crate::tokens::RADIUS[1] * c.s);
@@ -1469,6 +1498,40 @@ mod tests {
             dialog.contains("focus_ring_around("),
             "the dialog's buttons use the shared ring"
         );
+    }
+
+    /// COMPONENTS C6 / finding PC-8: every window Relay draws follows a move to a monitor with another
+    /// scale (without it the window keeps its old pixel size and the new layout is cut or loose).
+    #[test]
+    fn every_window_follows_a_scale_change() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let windows = [
+            "main_window.rs",
+            "flyout.rs",
+            "dialog_window.rs",
+            "menu.rs",
+            "qr_window.rs",
+            "transfer_window.rs",
+            "camera_window.rs",
+            "screen_window.rs",
+        ];
+        let missing: Vec<&str> = windows
+            .into_iter()
+            .filter(|w| {
+                let body = &files.iter().find(|(n, _)| n == w).expect("window file").1;
+                let body = body
+                    .split(
+                        "#[cfg(test)]
+mod tests",
+                    )
+                    .next()
+                    .unwrap_or("");
+                !body.contains(concat!("WM_DPI", "CHANGED =>"))
+            })
+            .collect();
+        assert!(missing.is_empty(), "no WM_DPICHANGED handler: {missing:?}");
     }
 
     #[test]
