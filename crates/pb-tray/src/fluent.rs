@@ -1404,6 +1404,31 @@ mod tests {
         assert!(offending.is_empty(), "GDI drawing left in: {offending:#?}");
     }
 
+    /// Every menu, message and question is Relay's own window (COMPONENTS C1): no Win32 popup menu,
+    /// message box or task dialog is left anywhere under src/.
+    #[test]
+    fn no_win32_popup_menus_or_message_boxes_left() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        sources(&root, &root, &mut files);
+        let banned = [
+            concat!("MessageBox", "W("),
+            concat!("TrackPopup", "Menu"),
+            concat!("CreatePopup", "Menu("),
+            concat!("Task", "Dialog"),
+        ];
+        let found: Vec<String> = files
+            .iter()
+            .flat_map(|(n, body)| {
+                banned
+                    .iter()
+                    .filter(|b| body.contains(*b))
+                    .map(move |b| format!("{n}: {b}"))
+            })
+            .collect();
+        assert!(found.is_empty(), "old Win32 popups left in: {found:#?}");
+    }
+
     #[test]
     fn the_gdi_guard_catches_each_call_outside_its_allow_list() {
         let file = |n: &str, body: String| (n.to_owned(), body);

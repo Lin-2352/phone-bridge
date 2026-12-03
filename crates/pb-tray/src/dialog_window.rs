@@ -1323,6 +1323,43 @@ mod tests {
         let _ = unsafe { DestroyWindow(hwnd) };
     }
 
+    /// Review renders of a History row's Details dialog, light and dark, without capturing any screen:
+    /// `cargo test -p pb-tray -- --ignored write_details_review_pngs`.
+    #[test]
+    #[ignore]
+    fn write_details_review_pngs() {
+        let dir = crate::d2d::eyes_dir();
+        let d = Dialog::notice(
+            "Details".to_owned(),
+            "Relay keeps only the length of copied text, never the text itself.\n\
+             Text, 5 characters\n\u{2191} To Pixel 8 \u{b7} 07:35"
+                .to_owned(),
+        );
+        let l = measure(1.0, &d);
+        let (w, h) = (px(1.0, WIDTH) as u32, l.height as u32);
+        for dark in [false, true] {
+            let p = fluent::palette_for(dark);
+            let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
+            let img = off
+                .render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    let mut c = fluent::Canvas { dc, s: 1.0, p };
+                    let v = View {
+                        dialog: &d,
+                        layout: l,
+                        hover: [0.0; 3],
+                        focus: Some(Button::Primary),
+                        pressed: None,
+                    };
+                    paint_dialog(&mut c, &v);
+                })
+                .expect("render");
+            let mode = if dark { "dark" } else { "light" };
+            crate::d2d::write_png(&dir.join(format!("details-{mode}.png")), w, h, &img);
+        }
+    }
+
     #[test]
     fn after_a_dpi_change_the_dialog_stays_centred_on_the_suggestion() {
         let sug = rect(100, 200, 700, 600);

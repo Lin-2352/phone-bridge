@@ -223,9 +223,31 @@ pub fn row_actions(x: &RowModel) -> Vec<RowAct> {
     v
 }
 
-/// The text of the Details box for a row.
-pub fn details(x: &RowModel) -> String {
-    let mut s = format!("{}\n{}", x.title, x.meta);
+/// The Details line for a kept file that is no longer where Relay saved it.
+pub const FILE_GONE: &str = "This file was moved or deleted, so it cannot be opened.";
+
+/// Why a click on the row does not open anything, in the phone's words; None when it opens.
+/// `present`: the row's file is where Relay saved it.
+pub fn why_not(x: &RowModel, present: bool) -> Option<String> {
+    use crate::app_name::APP_NAME;
+    let keeps = |what: &str| format!("{APP_NAME} keeps only {what}");
+    Some(match (x.kind, &x.file) {
+        (_, Some(_)) if present => return None,
+        (_, Some(_)) => FILE_GONE.to_owned(),
+        (Kind::File, None) => {
+            format!("{APP_NAME} did not keep this file, so it cannot be opened from here.")
+        }
+        (Kind::ClipText, None) => keeps("the length of copied text, never the text itself."),
+        (Kind::ClipImage, None) => keeps("the size of a picture, never the picture."),
+        (Kind::Notification, None) => keeps("the app name of a notification, never its content."),
+        (Kind::Audio, None) => keeps("who shared audio and for how long, never the audio."),
+    })
+}
+
+/// The text of the Details dialog for a row: why it cannot open (when it cannot), then its facts.
+pub fn details(x: &RowModel, present: bool) -> String {
+    let mut s = why_not(x, present).map(|w| w + "\n").unwrap_or_default();
+    s.push_str(&format!("{}\n{}", x.title, x.meta));
     if let Some(p) = &x.file {
         s.push_str(&format!("\nSaved to: {p}"));
     }
@@ -553,7 +575,7 @@ fn buttons(row: RectF, s: f32) -> (RectF, RectF) {
 }
 
 /// Hit ids: a row's Open is 2 key + 1, its Show in folder 2 key + 2.
-fn open_id(key: u32) -> u32 {
+pub fn open_id(key: u32) -> u32 {
     2 * key + 1
 }
 
@@ -810,11 +832,52 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
     })
 }
 
+/// A row's tooltip: its full title and caption, only when one of them is cut where it is drawn.
+/// `title` and `meta` are (laid-out width, room) in pixels.
+pub fn row_tip(x: &RowModel, meta: &str, title: (f32, f32), caption: (f32, f32)) -> Option<String> {
+    let cut = |(w, room): (f32, f32)| w > room + 0.5;
+    (cut(title) || cut(caption)).then(|| format!("{}\n{}", x.title, meta))
+}
+
+/// The rooms a row's title and caption get in the row rect `ir` at scale `s` (as `draw` lays it out).
+pub fn row_text_rooms(ir: RectF, s: f32, x: &RowModel) -> (f32, f32) {
+    let right = if x.file.is_some() {
+        buttons(ir, s).0.left
+    } else {
+        more_rect(ir, s).left
+    };
+    let (_, title, meta, _) = widgets::row_layout(rectf(ir.left, ir.top, right, ir.bottom), s, 0.0);
+    (title.right - title.left, meta.right - meta.left)
+}
+
+/// The row under a row body hit (not its buttons), for the tooltip.
+pub fn row_at<'a>(hit: &Hit, m: &'a TimelineModel) -> Option<&'a RowModel> {
+    match row_of(hit.id, m)? {
+        (x, 0) => Some(x),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
 pub fn click(hit: &Hit, m: &TimelineModel) -> Option<Action> {
+    click_with(hit, m, &|_| FileState::Present)
+}
+
+/// What a click on `hit` does; `state` says whether a row's file is still there (a cached check).
+pub fn click_with(
+    hit: &Hit,
+    m: &TimelineModel,
+    state: &dyn Fn(&str) -> FileState,
+) -> Option<Action> {
     if let Some((x, part)) = row_of(hit.id, m) {
         match part {
-            // Clicking a received file opens it (the tray re-checks it is there).
-            0 => return x.file.clone().map(Action::OpenFile),
+            // A kept file opens (the tray re-checks it is there); anything else shows its Details.
+            0 => {
+                return Some(match &x.file {
+                    Some(p) if state(p) != FileState::Missing => Action::OpenFile(p.clone()),
+                    _ => Action::TimelineDetails(x.key),
+                })
+            }
             3 => return Some(Action::TimelineMenu(x.key)),
             _ => {}
         }
@@ -1075,7 +1138,84 @@ mod tests {
             [RowAct::CopyPath, RowAct::Details, RowAct::Delete]
         );
         assert_eq!(row_actions(text_row), [RowAct::Details, RowAct::Delete]);
-        assert!(details(file_row).contains("a.pdf"));
+        assert!(details(file_row, true).contains("a.pdf"));
+    }
+
+    #[test]
+    fn a_click_on_a_row_that_is_not_a_file_opens_details() {
+        let now = DAY + 8 * H;
+        let m = build(&[text(now - 60)], true, now, 0);
+        let (r, view) = page();
+        let hits = layout_with(r, view, 1.0, &m, &|_| FileState::Present);
+        let key = match &m.items.iter().find(|i| matches!(i, Item::Row(_))) {
+            Some(Item::Row(x)) => x.key,
+            _ => panic!("a row"),
+        };
+        let body = hits.iter().find(|h| h.id == row_id(key)).expect("row body");
+        assert_eq!(
+            click_with(body, &m, &|_| FileState::Present),
+            Some(Action::TimelineDetails(key))
+        );
+    }
+
+    #[test]
+    fn a_click_on_a_file_that_is_gone_opens_details() {
+        let now = DAY + 8 * H;
+        let m = build(&[file(now - 60, r"C:/x/gone.pdf")], true, now, 0);
+        let (r, view) = page();
+        let hits = layout_with(r, view, 1.0, &m, &|_| FileState::Missing);
+        let key = match &m.items.iter().find(|i| matches!(i, Item::Row(_))) {
+            Some(Item::Row(x)) => x.key,
+            _ => panic!("a row"),
+        };
+        let body = hits.iter().find(|h| h.id == row_id(key)).expect("row body");
+        assert_eq!(
+            click_with(body, &m, &|_| FileState::Missing),
+            Some(Action::TimelineDetails(key))
+        );
+        assert!(matches!(
+            click_with(body, &m, &|_| FileState::Present),
+            Some(Action::OpenFile(_))
+        ));
+    }
+
+    #[test]
+    fn details_say_why_a_row_cannot_open() {
+        let now = DAY + 8 * H;
+        let rows = |e: Entry| -> RowModel {
+            let m = build(&[e], true, now, 0);
+            match m.items.into_iter().find(|i| matches!(i, Item::Row(_))) {
+                Some(Item::Row(x)) => x,
+                _ => panic!("a row"),
+            }
+        };
+        let t = rows(text(now - 60));
+        assert!(details(&t, true)
+            .starts_with("Relay keeps only the length of copied text, never the text itself.\n"));
+        let f = rows(file(now - 60, r"C:/x/a.pdf"));
+        let kept = details(&f, true);
+        assert!(why_not(&f, true).is_none(), "a kept file opens: no why");
+        assert!(kept.starts_with(&f.title) && kept.contains("Saved to: "));
+        assert!(details(&f, false)
+            .starts_with("This file was moved or deleted, so it cannot be opened.\n"));
+    }
+
+    #[test]
+    fn a_row_that_fits_has_no_tooltip_and_a_cut_one_has_one() {
+        let now = DAY + 8 * H;
+        let m = build(&[text(now - 60)], true, now, 0);
+        let x = match m.items.iter().find(|i| matches!(i, Item::Row(_))) {
+            Some(Item::Row(x)) => x.clone(),
+            _ => panic!("a row"),
+        };
+        // Title 100 px and caption 120 px wide in rooms of 300 px: nothing is cut.
+        assert_eq!(row_tip(&x, &x.meta, (100.0, 300.0), (120.0, 300.0)), None);
+        assert_eq!(
+            row_tip(&x, &x.meta, (400.0, 300.0), (120.0, 300.0)),
+            Some(format!("{}\n{}", x.title, x.meta)),
+            "a cut title shows the full text"
+        );
+        assert!(row_tip(&x, &x.meta, (100.0, 300.0), (301.0, 300.0)).is_some());
     }
 
     #[test]

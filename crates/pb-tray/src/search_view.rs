@@ -144,6 +144,19 @@ pub fn word_at(text: &str, pos: u32) -> (u32, u32) {
     (a as u32, b as u32)
 }
 
+/// A drag after a double click: the selection grows by whole words from the double-clicked `word`.
+/// Returns (anchor, caret).
+pub fn extend_word(text: &str, word: (u32, u32), pos: u32) -> (u32, u32) {
+    let (a, b) = word;
+    if pos < a {
+        (b, word_at(text, pos).0)
+    } else if pos > b {
+        (a, word_at(text, pos).1)
+    } else {
+        (a, b)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -165,6 +178,28 @@ mod tests {
             .into_iter()
             .min_by(|&a, &b| (x_of(a) - x).abs().total_cmp(&(x_of(b) - x).abs()))
             .unwrap_or(0)
+    }
+
+    #[test]
+    fn a_word_drag_extends_by_whole_words() {
+        let t = "alpha beta gamma";
+        let beta = (6, 10);
+        assert_eq!(
+            extend_word(t, beta, 8),
+            (6, 10),
+            "inside the word: the word"
+        );
+        assert_eq!(extend_word(t, beta, 10), (6, 10));
+        assert_eq!(
+            extend_word(t, beta, 13),
+            (6, 16),
+            "right: to the end of gamma"
+        );
+        assert_eq!(
+            extend_word(t, beta, 2),
+            (10, 0),
+            "left: from beta's end to alpha's start"
+        );
     }
 
     /// 10 px per UTF-16 unit.
