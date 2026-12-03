@@ -127,6 +127,8 @@ class ControlRequestActivity : FragmentActivity() {
                 answered = true
                 Bridge.node?.answerOffer(r.id.toULong(), false)
                 PbService.instance?.askAnswered(r.id.toULong())
+                // Its notification goes too: its buttons would answer nothing now.
+                getSystemService(NotificationManager::class.java).cancel(askNoteId(ConsentKind.Control, r.id.toULong()))
                 Log.i(TAG, "CONTROL request closed without an answer: declined")
             }
         }
