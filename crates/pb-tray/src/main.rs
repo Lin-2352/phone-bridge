@@ -298,7 +298,7 @@ fn main() {
                 audio::TEST_SYNTH.store(true, std::sync::atomic::Ordering::Relaxed)
             }
             // Everything after --send is a file (Explorer "Send to" passes paths).
-            "--send" => send_files.extend(args.by_ref().map(PathBuf::from)),
+            "--send" => send_files.extend(args.by_ref().map(send_path)),
             _ => {}
         }
     }
@@ -579,5 +579,26 @@ mod test_hooks_absent {
     #[test]
     fn test_auto_accept_flag_is_ignored_without_test_hooks() {
         assert!(!super::is_test_auto_accept("--test-auto-accept"));
+    }
+}
+
+/// A `--send` argument as the path handed on: whole, from the folder this launch was made in, because a running
+/// Relay that receives it has another one.
+fn send_path(arg: String) -> std::path::PathBuf {
+    std::path::absolute(&arg).unwrap_or_else(|_| std::path::PathBuf::from(arg))
+}
+
+#[cfg(test)]
+mod send_path_tests {
+    use super::*;
+
+    /// `Relay.exe --send photo.jpg` did nothing while Relay ran: the running copy looked for the file from its own
+    /// folder. The path is made whole before it is handed over.
+    #[test]
+    fn a_relative_path_is_made_whole_before_it_is_handed_over() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(send_path("photo.jpg".into()), cwd.join("photo.jpg"));
+        let whole = cwd.join("a b").join("c.txt");
+        assert_eq!(send_path(whole.to_string_lossy().into_owned()), whole);
     }
 }
