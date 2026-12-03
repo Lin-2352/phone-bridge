@@ -299,8 +299,10 @@ private fun PairingProgress(startedAt: Long) {
     RelayDialog(
         title = "Pairing with your PC…",
         onDismissRequest = {},
-        confirmText = "Cancel",
-        onConfirm = { PairingFlow.cancel() },
+        // Its only action is to stop waiting: a text button, not the filled main action (C2.3).
+        confirmText = null,
+        dismissText = "Cancel",
+        onDismiss = { PairingFlow.cancel() },
     ) {
         if (animate) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(

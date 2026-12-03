@@ -27,6 +27,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.DropdownMenuItem
+import dev.phonebridge.app.ui.components.RelayMenu
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.ScreenShare
@@ -111,11 +114,10 @@ import dev.phonebridge.app.security.SwitchKey
 import dev.phonebridge.app.security.flipSwitch
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.ui.ThemeChoice
-import dev.phonebridge.app.ui.liteReason
+import dev.phonebridge.app.ui.liteSwitch
 import dev.phonebridge.app.ui.oemGuide
 import dev.phonebridge.app.ui.oemOf
 import dev.phonebridge.app.ui.openMakerSettings
-import dev.phonebridge.app.ui.liteText
 import dev.phonebridge.app.ui.rememberLiteSignals
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.CategoryRow
@@ -503,8 +505,8 @@ private fun groupTint(g: Group): Color = tintColor(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsTab(onDone: () -> Unit) {
-    // The reason lite is on by itself, shown under its switch.
-    val liteNow = liteReason(rememberLiteSignals(forced = ThemeChoice.liteForced.value, slowFrames = false))
+    // What turns lite on besides its switch (battery saver, slow frames ...): the switch shows the state in effect (C10.2).
+    val liteSignals = rememberLiteSignals(forced = ThemeChoice.liteForced.value, slowFrames = dev.phonebridge.app.ui.LocalSlowFrames.current)
     val ctx = LocalContext.current
     val resumed = LocalResumeCount.current
     val prefs = remember { Prefs(ctx) }
@@ -551,22 +553,31 @@ fun SettingsTab(onDone: () -> Unit) {
     var auto by remember(resumed) { mutableStateOf(prefs.autoAcceptAll) }
     var tree by remember { mutableStateOf(prefs.saveTree) }
     val peers = remember(resumed, Bridge.linked.value, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
-    var removing by remember { mutableStateOf<uniffi.pb_ffi.PbPeer?>(null) }
-    var renaming by remember { mutableStateOf<uniffi.pb_ffi.PbPeer?>(null) }
+    // Which PC a dialog is open for, by id so it survives rotation (AND-11); the PC itself is looked up in the list.
+    var removingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
     var pcPrefsTick by remember { mutableStateOf(0) }
-    var permsFor by remember { mutableStateOf<uniffi.pb_ffi.PbPeer?>(null) }
+    var permsForId by rememberSaveable { mutableStateOf<String?>(null) }
+    fun pcById(id: String?) = id?.let { i -> peers.firstOrNull { it.id == i } }
+    // A dialog opened for a PC closes when that PC is gone (C1.5); while Relay is still starting the list is not read yet.
+    androidx.compose.runtime.LaunchedEffect(peers, Bridge.nodeReady.value) {
+        if (Bridge.nodeReady.value) {
+            if (pcById(removingId) == null) removingId = null
+            if (pcById(renamingId) == null) renamingId = null
+            if (pcById(permsForId) == null) permsForId = null
+        }
+    }
     // The name a dialog shows: the nickname or name, with the start of the fingerprint when two PCs share one.
     fun pcLabel(p: uniffi.pb_ffi.PbPeer): String =
         dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })[p.id] ?: p.name
-    permsFor?.let { p ->
+    pcById(permsForId)?.let { p ->
         val kinds = dev.phonebridge.app.devices.ConsentKind.entries
         val shown = pcLabel(p)
         RelayDialog(
             title = "$shown permissions",
-            onDismissRequest = { permsFor = null; pcPrefsTick++ },
+            onDismissRequest = { permsForId = null; pcPrefsTick++ },
             confirmText = "Done",
-            onConfirm = { permsFor = null; pcPrefsTick++ },
-            dismissText = "",
+            onConfirm = { permsForId = null; pcPrefsTick++ },
         ) {
             var tick by remember { mutableStateOf(0) }
             val gateActivity = ctx as? androidx.fragment.app.FragmentActivity
@@ -575,7 +586,7 @@ fun SettingsTab(onDone: () -> Unit) {
             }
             Column {
                 Text(
-                    "Ask each time, always allow, or never ask (refuse without a prompt).",
+                    "Ask asks you each time. Always allows without asking. Never refuses without asking.",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 for (k in kinds) {
@@ -586,33 +597,36 @@ fun SettingsTab(onDone: () -> Unit) {
                         dev.phonebridge.app.devices.ConsentKind.Camera -> "Use the camera"
                         dev.phonebridge.app.devices.ConsentKind.Audio -> "Hear the audio"
                     }
-                    RelayRow(
-                        title = label,
-                        supporting = when (cur) {
-                            dev.phonebridge.app.devices.Allow.Ask -> "Ask each time"
-                            dev.phonebridge.app.devices.Allow.Always -> "Always allow"
-                            dev.phonebridge.app.devices.Allow.Never -> "Never ask, refuse"
-                        },
-                        onClick = {
-                            val next = when (cur) {
-                                dev.phonebridge.app.devices.Allow.Ask -> dev.phonebridge.app.devices.Allow.Always
-                                dev.phonebridge.app.devices.Allow.Always -> dev.phonebridge.app.devices.Allow.Never
-                                dev.phonebridge.app.devices.Allow.Never -> dev.phonebridge.app.devices.Allow.Ask
+                    // The three answers side by side, the one in effect chosen; a tap sets that answer (it used to cycle).
+                    Column(Modifier.padding(vertical = 8.dp)) {
+                        Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                        val choices = permissionChoices(cur)
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            choices.forEachIndexed { i, c ->
+                                SegmentedButton(
+                                    selected = c.selected,
+                                    onClick = {
+                                        val next = permissionAfterTap(cur, c.allow)
+                                        // A screen share already running learns a new Control answer at once (Never = view only).
+                                        // setPcAllow also puts "Let my PC control this phone" (Bridge.allowControl) right (G8).
+                                        fun apply() {
+                                            if (next == null) return
+                                            prefs.setPcAllow(p.id, k, next)
+                                            if (k == dev.phonebridge.app.devices.ConsentKind.Control) dev.phonebridge.app.ScreenShare.controlChanged()
+                                        }
+                                        when (next) {
+                                            null -> {} // already chosen: nothing changes, no unlock asked
+                                            // Always is guarded: the choice moves only once the unlock succeeds (read back by tick).
+                                            dev.phonebridge.app.devices.Allow.Always -> guarded(Guarded.AlwaysAllow, "Always allow: $label") { apply() }
+                                            else -> { apply(); tick++ }
+                                        }
+                                    },
+                                    shape = SegmentedButtonDefaults.itemShape(i, choices.size),
+                                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "$label: ${c.label}" },
+                                ) { Text(c.label, maxLines = 1) }
                             }
-                            // A screen share already running learns a new Control answer at once (Never = view only).
-                            // setPcAllow also puts "Let my PC control this phone" (Bridge.allowControl) right (G8).
-                            fun apply() {
-                                prefs.setPcAllow(p.id, k, next)
-                                if (k == dev.phonebridge.app.devices.ConsentKind.Control) dev.phonebridge.app.ScreenShare.controlChanged()
-                            }
-                            if (next == dev.phonebridge.app.devices.Allow.Always) {
-                                guarded(Guarded.AlwaysAllow, "Always allow: $label") { apply() }
-                            } else {
-                                apply()
-                                tick++
-                            }
-                        },
-                    )
+                        }
+                    }
                 }
                 for ((key, name) in listOf("clipboard_sync" to "Share the clipboard", "notifications" to "Show phone notifications", "auto_accept" to "Accept files automatically")) {
                     val on = remember(tick) { prefs.pcFlag(p.id, key) }
@@ -632,15 +646,16 @@ fun SettingsTab(onDone: () -> Unit) {
             }
         }
     }
-    renaming?.let { p ->
-        var text by remember(p.id) { mutableStateOf(prefs.pcNickname(p.id).orEmpty()) }
+    pcById(renamingId)?.let { p ->
+        // What is typed survives rotation (AND-11).
+        var text by rememberSaveable(p.id) { mutableStateOf(prefs.pcNickname(p.id).orEmpty()) }
         RelayDialog(
             title = "Rename ${pcLabel(p)}",
-            onDismissRequest = { renaming = null },
+            onDismissRequest = { renamingId = null },
             confirmText = "Save",
             onConfirm = {
                 prefs.setPcNickname(p.id, text)
-                renaming = null
+                renamingId = null
                 pcPrefsTick++
                 Bridge.linked.value = Bridge.defaultLabel(ctx)
                 dev.phonebridge.app.PbService.refresh(ctx)
@@ -656,14 +671,14 @@ fun SettingsTab(onDone: () -> Unit) {
             )
         }
     }
-    removing?.let { p ->
+    pcById(removingId)?.let { p ->
         RelayDialog(
             title = "Remove ${pcLabel(p)}?",
-            onDismissRequest = { removing = null },
+            onDismissRequest = { removingId = null },
             confirmText = "Remove",
             destructive = true,
             onConfirm = {
-                removing = null
+                removingId = null
                 val removeIt = {
                     // A failed save keeps the PC paired; the list below is re-read either way.
                     runCatching { Bridge.node?.tryUnpair(p.id) }.exceptionOrNull()?.let {
@@ -786,35 +801,47 @@ fun SettingsTab(onDone: () -> Unit) {
                                 }
                                 peers.forEachIndexed { i, p ->
                                     if (i > 0) RowDivider()
-                                    val status = dev.phonebridge.app.devices.pcStatus(link = links[p.id]?.state, paired = true, pc = names[p.id] ?: p.name)
-                                    RelayRow(
-                                        onClick = { permsFor = p },
-                                        title = names[p.id] ?: p.name,
-                                        supporting = (if (p.id == defaultId) "Default \u00B7 " else "") + status +
-                                            " \u00B7 Fingerprint ${p.fingerprint.take(9)}",
-                                        trailing = {
-                                            Row {
-                                                if (peers.size > 1 && p.id != defaultId) {
-                                                    TextButton(
-                                                        onClick = {
-                                                            prefs.defaultPc = p.id
-                                                            pcPrefsTick++
-                                                            // Every surface names the default PC with its own state.
-                                                            Bridge.linked.value = Bridge.defaultLabel(ctx)
-                                                            dev.phonebridge.app.PbService.refresh(ctx)
-                                                        },
-                                                        modifier = Modifier.heightIn(min = 48.dp),
-                                                    ) { Text("Make default") }
+                                    androidx.compose.runtime.key(p.id) {
+                                        val status = dev.phonebridge.app.devices.pcStatus(link = links[p.id]?.state, paired = true, pc = names[p.id] ?: p.name)
+                                        val shownName = names[p.id] ?: p.name
+                                        // The menu lives in the row, so it closes when the PC goes (C1.5).
+                                        var menu by remember { mutableStateOf(false) }
+                                        RelayRow(
+                                            onClick = { permsForId = p.id },
+                                            // The name gets the room: one line, cut with an ellipsis; the actions sit in the row's menu.
+                                            title = shownName,
+                                            titleMaxLines = 1,
+                                            supporting = (if (p.id == defaultId) "Default \u00B7 " else "") + status +
+                                                " \u00B7 Fingerprint ${p.fingerprint.take(9)}",
+                                            trailing = {
+                                                androidx.compose.foundation.layout.Box {
+                                                    IconButton(onClick = { menu = true }) {
+                                                        Icon(Icons.Filled.MoreVert, "Actions for $shownName")
+                                                    }
+                                                    RelayMenu(expanded = menu, onDismiss = { menu = false }) {
+                                                        if (peers.size > 1 && p.id != defaultId) {
+                                                            DropdownMenuItem(
+                                                                text = { Text("Make default") },
+                                                                onClick = {
+                                                                    menu = false
+                                                                    prefs.defaultPc = p.id
+                                                                    pcPrefsTick++
+                                                                    // Every surface names the default PC with its own state.
+                                                                    Bridge.linked.value = Bridge.defaultLabel(ctx)
+                                                                    dev.phonebridge.app.PbService.refresh(ctx)
+                                                                },
+                                                            )
+                                                        }
+                                                        DropdownMenuItem(text = { Text("Rename") }, onClick = { menu = false; renamingId = p.id })
+                                                        DropdownMenuItem(
+                                                            text = { Text("Remove", color = MaterialTheme.colorScheme.error) },
+                                                            onClick = { menu = false; removingId = p.id },
+                                                        )
+                                                    }
                                                 }
-                                                TextButton(onClick = { renaming = p }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                                    Text("Rename")
-                                                }
-                                                TextButton(onClick = { removing = p }, modifier = Modifier.heightIn(min = 48.dp)) {
-                                                    Text("Remove", color = MaterialTheme.colorScheme.error)
-                                                }
-                                            }
-                                        },
-                                    )
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -921,17 +948,15 @@ fun SettingsTab(onDone: () -> Unit) {
                                         ) { Text(label) }
                                     }
                                 }
-                                RelayRow(
-                                    title = "Reduce transparency",
-                                    supporting = "Solid panels instead of see-through ones",
-                                    checked = ThemeChoice.reduceTransparency.value,
-                                    onChecked = { ThemeChoice.reduceTransparency.value = it; prefs.reduceTransparency = it },
-                                )
+                                // No "Reduce transparency" row: no surface on the phone draws glass (C7.5, C10.1); its stored value is kept.
+                                val lite = liteSwitch(ThemeChoice.liteForced.value, liteSignals)
                                 RelayRow(
                                     title = "Lite mode",
-                                    supporting = "No blur and no idle animation. " + liteText(liteNow),
-                                    checked = ThemeChoice.liteForced.value,
-                                    onChecked = { ThemeChoice.liteForced.value = it; prefs.liteForced = it },
+                                    supporting = lite.supporting,
+                                    checked = lite.checked,
+                                    // While something else forces it the switch is disabled and the manual choice is left as it was.
+                                    onChecked = { if (lite.enabled) { ThemeChoice.liteForced.value = it; prefs.liteForced = it } },
+                                    switchEnabled = lite.enabled,
                                 )
                             }
                         }
@@ -1100,6 +1125,26 @@ fun SettingsTab(onDone: () -> Unit) {
     }
 }
 
+/** An update check's answer as strings ("up" / "found", tag, url / "failed", why); nothing saved means no answer. */
+private val CheckResultSaver = androidx.compose.runtime.saveable.listSaver<CheckResult?, String>(
+    save = { r ->
+        when (r) {
+            null -> emptyList()
+            CheckResult.UpToDate -> listOf("up")
+            is CheckResult.Found -> listOf("found", r.tag, r.url)
+            is CheckResult.Failed -> listOf("failed", r.why)
+        }
+    },
+    restore = { l ->
+        when (l.getOrNull(0)) {
+            "up" -> CheckResult.UpToDate
+            "found" -> CheckResult.Found(l[1], l[2])
+            "failed" -> CheckResult.Failed(l[1])
+            else -> null
+        }
+    },
+)
+
 /** Check for updates: asks GitHub's release list only when tapped; a found release opens its page. */
 @Composable
 private fun UpdateRow() {
@@ -1108,7 +1153,8 @@ private fun UpdateRow() {
     val installed = remember {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: ""
     }
-    var result by remember { mutableStateOf<CheckResult?>(null) }
+    // The answer stays on screen across rotation, saved as plain strings.
+    var result by rememberSaveable(stateSaver = CheckResultSaver) { mutableStateOf<CheckResult?>(null) }
     var checking by remember { mutableStateOf(false) }
     RelayRow(
         title = if (result is CheckResult.Found) "Open the release page" else "Check for updates",
@@ -1160,7 +1206,7 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
     var size by remember { mutableStateOf(AppLog.sizeBytes()) }
     var days by remember { mutableStateOf(AppLog.dayCount()) }
     var confirming by rememberSaveable { mutableStateOf(false) }
-    var note by remember { mutableStateOf<String?>(null) }
+    var note by rememberSaveable { mutableStateOf<String?>(null) }
     fun refresh() {
         note = null // a stale "No logs to export" must not hide the real size
         size = AppLog.sizeBytes()

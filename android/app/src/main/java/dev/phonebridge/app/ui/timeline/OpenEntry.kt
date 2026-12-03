@@ -20,7 +20,7 @@ fun isOpenable(e: TlEntry) = isOpenable(e.kind == TlKind.File, e.uri)
  * so a deleted file says so instead of opening a sheet whose target app then fails.
  */
 suspend fun shareSavedFile(ctx: Context, uri: String): String? {
-    if (!withContext(Dispatchers.IO) { fileState(ctx, uri) }) return "File moved or deleted"
+    if (!withContext(Dispatchers.IO) { fileState(ctx, uri) }) return FILE_GONE_TEXT
     val u = Uri.parse(uri)
     val type = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.getType(u) }.getOrNull() } ?: "*/*"
     val send = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, u).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -37,7 +37,7 @@ suspend fun shareSavedFile(ctx: Context, uri: String): String? {
  * the main thread. Returns the message to show when nothing opened, or null when a viewer was started.
  */
 suspend fun openSavedFile(ctx: Context, uri: String): String? {
-    if (!withContext(Dispatchers.IO) { fileState(ctx, uri) }) return "File moved or deleted"
+    if (!withContext(Dispatchers.IO) { fileState(ctx, uri) }) return FILE_GONE_TEXT
     val u = Uri.parse(uri)
     val type = withContext(Dispatchers.IO) { runCatching { ctx.contentResolver.getType(u) }.getOrNull() } ?: "*/*"
     val view = Intent(Intent.ACTION_VIEW).setDataAndType(u, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

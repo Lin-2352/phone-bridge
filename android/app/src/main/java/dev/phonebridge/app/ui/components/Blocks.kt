@@ -166,7 +166,8 @@ fun IconBadge(icon: ImageVector, tint: Color, modifier: Modifier = Modifier) {
 /**
  * One row inside a [RelayCard]. With [checked] set it is a switch row: the whole row toggles (unless
  * [onClick] is given, then only the Switch does) and TalkBack reads label, text and state as one switch.
- * [danger] paints the label in the error colour.
+ * [danger] paints the label in the error colour. [titleMaxLines] cuts a title that must stay one line (a PC's name)
+ * with an ellipsis; others wrap.
  */
 @Composable
 fun RelayRow(
@@ -180,6 +181,7 @@ fun RelayRow(
     danger: Boolean = false,
     trailing: (@Composable () -> Unit)? = null,
     titleColor: Color = Color.Unspecified,
+    titleMaxLines: Int = Int.MAX_VALUE,
 ) {
     val rowToggles = checked != null && onClick == null && onChecked != null
     var m = modifier.heightIn(min = 56.dp)
@@ -197,6 +199,8 @@ fun RelayRow(
                     titleColor != Color.Unspecified -> titleColor
                     else -> MaterialTheme.colorScheme.onSurface
                 },
+                maxLines = titleMaxLines,
+                overflow = TextOverflow.Ellipsis,
             )
         },
         supportingContent = supporting?.let { { Text(it) } },

@@ -37,11 +37,9 @@ fun groupByDay(entries: List<TlEntry>, now: Long, zone: ZoneId): List<Pair<Strin
     return out.map { it.second to it.third }
 }
 
-/** Local "14:05". */
-fun clockText(at: Long, zone: ZoneId): String {
-    val t = Instant.ofEpochMilli(at).atZone(zone)
-    return "%02d:%02d".format(t.hour, t.minute)
-}
+/** A row's local time, "14:05", or "2:05 PM" when the phone's 12/24-hour setting ([is24]) says 12 (C8.2). */
+fun clockText(at: Long, zone: ZoneId, is24: Boolean, locale: Locale): String =
+    DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", locale).format(Instant.ofEpochMilli(at).atZone(zone))
 
 /**
  * The time of a row with no day heading above it (Home's "Recent"), COMPONENTS C8.2: "14:05" today,
@@ -50,7 +48,7 @@ fun clockText(at: Long, zone: ZoneId): String {
  */
 fun rowTime(at: Instant, now: Instant, zone: ZoneId, is24: Boolean, locale: Locale): String {
     val t = at.atZone(zone)
-    val time = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", locale).format(t)
+    val time = clockText(at.toEpochMilli(), zone, is24, locale)
     return when (now.atZone(zone).toLocalDate().toEpochDay() - t.toLocalDate().toEpochDay()) {
         0L -> time
         1L -> "Yesterday, $time"

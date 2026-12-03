@@ -50,7 +50,7 @@ fun NotifyBlockRow() {
         onClick = { open = true },
     )
     if (open) {
-        var query by remember { mutableStateOf("") }
+        var query by rememberSaveable { mutableStateOf("") }
         val rows = remember(apps) {
             orderAppRows(apps.map { pkg ->
                 val label = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).loadLabel(ctx.packageManager).toString() }.getOrNull()

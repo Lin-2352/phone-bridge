@@ -59,8 +59,8 @@ class TimelineGroupingTest {
     }
 
     @Test fun clock_is_hh_mm_in_the_zone() {
-        assertEquals("15:30", clockText(ms("2026-11-02T10:00:00Z"), ZoneId.of("Asia/Kolkata")))
-        assertEquals("05:07", clockText(ms("2026-11-02T05:07:00Z"), ZoneId.of("UTC")))
+        assertEquals("15:30", clockText(ms("2026-11-02T10:00:00Z"), ZoneId.of("Asia/Kolkata"), true, java.util.Locale.UK))
+        assertEquals("05:07", clockText(ms("2026-11-02T05:07:00Z"), ZoneId.of("UTC"), true, java.util.Locale.UK))
     }
 
     @Test fun empty_history_shows_empty_state_text() {

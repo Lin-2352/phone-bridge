@@ -53,7 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,9 +67,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.repeatOnLifecycle
 import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.AudioShare
@@ -116,7 +113,6 @@ import java.time.ZoneId
 import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.widget.sendPickedFiles
 import dev.phonebridge.app.widget.widgetConnected
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -154,16 +150,8 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val linkUp = homeLink?.state == dev.phonebridge.app.LinkState.Connected
     // "Last seen 5 min ago" moves on, and the node-side needs are re-read, while Home is on screen
     // (stopped with the activity: no polling in the background).
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle) {
-        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-            while (true) {
-                now = System.currentTimeMillis()
-                delay(5_000)
-            }
-        }
-    }
+    // The clock History uses too, so both move on together (midnight included).
+    val now by dev.phonebridge.app.ui.rememberNow()
 
     val list = remember(resumed, now) {
         val node = Bridge.node
@@ -184,7 +172,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             vpnOn = vpnHint(dev.phonebridge.app.LanRoute.fact == dev.phonebridge.app.LanFact.VpnBlocked, paired = pc != null, connected = linkUp) != null,
         )
     }
-    var confirmReset by remember { mutableStateOf(false) }
+    var confirmReset by rememberSaveable { mutableStateOf(false) }
     if (confirmReset) {
         val prompt = identityResetPrompt()
         RelayDialog(
@@ -201,7 +189,13 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Text(prompt.body, style = MaterialTheme.typography.bodyMedium)
         }
     }
-    var forgetNames by remember { mutableStateOf<List<String>?>(null) }
+    // Saved as strings: a marker, then the names (no marker = no dialog), so it survives rotation (AND-11).
+    var forgetNames by rememberSaveable(
+        stateSaver = androidx.compose.runtime.saveable.listSaver<List<String>?, String>(
+            save = { v -> if (v == null) emptyList() else listOf("open") + v },
+            restore = { l -> if (l.isEmpty()) null else l.drop(1) },
+        ),
+    ) { mutableStateOf<List<String>?>(null) }
     forgetNames?.let { names ->
         val prompt = forgetPrompt(names)
         RelayDialog(
@@ -313,7 +307,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             // The History row and tap rule (COMPONENTS C5.1, C5.2); Home's list already has the side inset.
             items(recent, key = { it.first }) { (key, e) ->
                 // No day headings here, so the time says the day too (C8.2).
-                EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, showDay = true)
+                EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, now = now)
             }
         }
     }

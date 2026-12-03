@@ -20,6 +20,24 @@ fun photoDenial(granted: Boolean, canAskAgain: Boolean): PhotoDenial = when {
     else -> PhotoDenial.OpenSettings
 }
 
+/** One of a PC permission row's answers: [label] is what the segment says, [selected] marks the one in effect. */
+data class PermissionChoice(val allow: dev.phonebridge.app.devices.Allow, val label: String, val selected: Boolean)
+
+/** A PC permission row's three answers, Ask / Always / Never, with the one in effect chosen. */
+fun permissionChoices(current: dev.phonebridge.app.devices.Allow): List<PermissionChoice> =
+    dev.phonebridge.app.devices.Allow.entries.map { a ->
+        val label = when (a) {
+            dev.phonebridge.app.devices.Allow.Ask -> "Ask"
+            dev.phonebridge.app.devices.Allow.Always -> "Always"
+            dev.phonebridge.app.devices.Allow.Never -> "Never"
+        }
+        PermissionChoice(a, label, a == current)
+    }
+
+/** What a tap on one answer sets: that answer, or null (nothing to do, no unlock asked) when it is already chosen. */
+fun permissionAfterTap(current: dev.phonebridge.app.devices.Allow, tapped: dev.phonebridge.app.devices.Allow): dev.phonebridge.app.devices.Allow? =
+    tapped.takeIf { it != current }
+
 /** One app in the "Apps on your PC" list; [installed] is false for a package that has since been removed (its label is the package name). */
 data class AppRow(val pkg: String, val label: String, val installed: Boolean)
 

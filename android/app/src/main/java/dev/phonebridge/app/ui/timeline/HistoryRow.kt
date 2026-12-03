@@ -130,7 +130,7 @@ class EntryHandler internal constructor(
                 cm.setPrimaryClip(ClipData.newPlainText("file name", e.name.orEmpty()))
                 say("File name copied")
             }
-            EntryAction.Details -> showDetails(key, e)
+            EntryAction.Details -> checkedDetails(key, e)
             EntryAction.Delete -> if (Timeline.remove(e)) say("Removed from history", "Undo") { Timeline.restore(e) }
         }
     }
@@ -138,6 +138,12 @@ class EntryHandler internal constructor(
     internal fun closeDetails() {
         detailsKey = null
         detailsWhy = null
+    }
+
+    /** Details from the menu: a kept file is looked for first, so one that is gone leads with why, as a tap does. */
+    private fun checkedDetails(key: String, e: TlEntry) {
+        if (!isOpenable(e)) return showDetails(key, e)
+        scope.launch { showDetails(key, e, detailsWhy(e) { fileState(ctx, it) }) }
     }
 
     private fun showDetails(key: String, e: TlEntry, why: String? = cannotOpenText(e)) {
@@ -187,7 +193,8 @@ fun EntryDetails(handler: EntryHandler, rows: List<Pair<String, TlEntry>>, zone:
         return
     }
     val why = handler.detailsWhy
-    val lines = detailsLines(e, zone, why)
+    // The time follows the phone's 12/24-hour setting, as on the row (C8.2).
+    val lines = detailsLines(e, zone, is24 = DateFormat.is24HourFormat(LocalContext.current), locale = Locale.getDefault(), why = why)
     RelayDialog(
         title = "Details",
         onDismissRequest = handler::closeDetails,
@@ -232,8 +239,10 @@ private fun actionLabel(a: EntryAction) = when (a) {
 /**
  * One History row, in History and on Home's "Recent" (COMPONENTS C5.1). A tap does what [tapAction] says; long-press
  * and the "more" button open the same menu (the button is the one TalkBack and switch users can find). The menu's
- * state lives in the row, so it closes when the row leaves the list. [showDay] is for a list with no day headings
- * (Home's "Recent"): the time then says the day too ([rowTime]); under History's day headings it is the time only.
+ * state lives in the row, so it closes when the row leaves the list. [now] is for a list with no day headings
+ * (Home's "Recent"), from the shared clock: the time then says the day too ([rowTime]); under History's day headings it
+ * is the time only. Both follow the phone's 12/24-hour setting (C8.2). The time sits at the end of the detail line, one
+ * line, never wrapped, so the title keeps the row's width.
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -243,14 +252,15 @@ fun EntryRow(
     onTap: () -> Unit,
     onAction: (EntryAction) -> Unit,
     modifier: Modifier = Modifier,
-    showDay: Boolean = false,
+    now: Long? = null,
 ) {
     var menu by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
-    val time = if (showDay) {
-        rowTime(Instant.ofEpochMilli(e.at), Instant.now(), zone, DateFormat.is24HourFormat(ctx), Locale.getDefault())
+    val is24 = DateFormat.is24HourFormat(ctx)
+    val time = if (now != null) {
+        rowTime(Instant.ofEpochMilli(e.at), Instant.ofEpochMilli(now), zone, is24, Locale.getDefault())
     } else {
-        clockText(e.at, zone)
+        clockText(e.at, zone, is24, Locale.getDefault())
     }
     Row(
         modifier.fillMaxWidth()
@@ -282,11 +292,11 @@ fun EntryRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = Spacing.xs),
+                    modifier = Modifier.weight(1f).padding(start = Spacing.xs),
                 )
+                Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = Spacing.sm))
             }
         }
-        Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.MoreVert, "Actions for ${summary(e)}")

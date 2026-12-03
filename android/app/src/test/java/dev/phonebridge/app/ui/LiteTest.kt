@@ -57,6 +57,25 @@ class LiteTest {
         assertEquals(LiteReason.SlowFrames, liteReason(full.copy(slowFrames = true)))
     }
 
+    /** C10.2: the switch shows the state in effect; when something else forces Lite it reads on, is disabled, and says why. */
+    @Test
+    fun the_lite_switch_shows_the_effective_state() {
+        assertEquals(LiteSwitch(checked = false, enabled = true, supporting = "No blur and no idle animation"), liteSwitch(manual = false, signals = full))
+        assertEquals(LiteSwitch(checked = true, enabled = true, supporting = "No blur and no idle animation"), liteSwitch(manual = true, signals = full.copy(forced = true)))
+        val saver = full.copy(powerSave = true)
+        assertEquals(LiteSwitch(checked = true, enabled = false, supporting = "On while battery saver is on"), liteSwitch(manual = false, signals = saver))
+        // Turned on by hand as well: still forced, so still disabled and still says why.
+        assertEquals(LiteSwitch(checked = true, enabled = false, supporting = "On while battery saver is on"), liteSwitch(manual = true, signals = saver.copy(forced = true)))
+        // Every other reason Lite turns on by itself is shown the same way.
+        for (s in listOf(full.copy(lowRam = true), full.copy(totalMemBytes = 2L shl 30), full.copy(sdk = 30), full.copy(animatorScale = 0f), full.copy(slowFrames = true))) {
+            val sw = liteSwitch(manual = false, signals = s)
+            assertEquals("$s", true, sw.checked)
+            assertEquals("$s", false, sw.enabled)
+            assertEquals("$s", true, sw.supporting.startsWith("On ") && !sw.supporting.endsWith("."))
+        }
+        assertEquals("On while animations are off", liteSwitch(false, full.copy(animatorScale = 0f)).supporting)
+    }
+
     @Test
     fun lite_text_names_the_reason() {
         assertEquals("On: battery saver", liteText(LiteReason.BatterySaver))

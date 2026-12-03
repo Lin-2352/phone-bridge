@@ -231,7 +231,26 @@ class SettingsStatusTest {
     fun every_appearance_row_can_be_found_by_search() {
         assertEquals(listOf("Look"), searchSettings("Relay glass").map { it.title })
         assertEquals(listOf("Look"), searchSettings("native glass").map { it.title })
-        assertEquals(listOf("Reduce transparency"), searchSettings("transparency").map { it.title })
         assertEquals(listOf("Lite mode"), searchSettings("lite mode").map { it.title })
+    }
+
+    /** C10.1/C10.3: a row that changes nothing is removed, and search never offers a row that is not drawn. */
+    @Test
+    fun no_search_entry_for_a_row_that_is_not_drawn() {
+        assertEquals(emptyList<SettingEntry>(), searchSettings("transparency"))
+        val root = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+        val drawn = root.walkTopDown().filter { it.isFile && it.extension == "kt" && it.name != "SettingsGroups.kt" }
+            .joinToString("\n") { it.readText() }
+        assertTrue("no sources under $root", drawn.isNotEmpty())
+        // The theme and look are segmented choices with no title of their own; their segments are what is drawn.
+        val segmented = mapOf("Theme" to listOf("\"System\", \"Light\", \"Dark\""), "Look" to listOf("\"Native glass\", \"Relay glass\""))
+        val missing = settingEntries.filter { e ->
+            val shown = segmented[e.title] ?: if (e.title == APP_NAME) listOf("title = APP_NAME") else listOf("\"${e.title}\"")
+            shown.none { it in drawn }
+        }.map { it.title }
+        assertEquals("search entries for rows that are not drawn", emptyList<String>(), missing)
+        // The stored value stays: only the row went.
+        val prefs = java.io.File(root, "dev/phonebridge/app/Prefs.kt").readText()
+        assertTrue("the pref key is kept", "reduceTransparency" in prefs)
     }
 }
