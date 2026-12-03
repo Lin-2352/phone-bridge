@@ -38,6 +38,12 @@ pub fn migrate_steps(old: bool, new: bool, old_starts_this_exe: bool) -> Vec<Run
     }
 }
 
+/// Whether an old "Phone Bridge" entry is this exe's: only then does it count as "Start with Windows"
+/// being on, and only then may this copy delete it (another install's entry is never touched).
+pub fn old_is_mine(old: Option<&str>, exe: &std::path::Path) -> bool {
+    old.is_some_and(|v| starts_exe(v, exe))
+}
+
 /// Whether the Run value's command line `value` starts `exe` (quoted or not, any case).
 pub fn starts_exe(value: &str, exe: &std::path::Path) -> bool {
     let v = value.trim_start();
@@ -76,6 +82,14 @@ mod tests {
     fn an_old_entry_for_another_copy_is_left_alone() {
         assert_eq!(migrate_steps(true, false, false), []);
         assert_eq!(migrate_steps(false, false, true), []);
+    }
+
+    #[test]
+    fn another_copys_old_entry_neither_counts_nor_is_deleted() {
+        let exe = std::path::Path::new(r"C:\Apps\Relay\Relay.exe");
+        assert!(old_is_mine(Some(r#""C:\Apps\Relay\Relay.exe""#), exe));
+        assert!(!old_is_mine(Some(r#""D:\portable\Relay.exe""#), exe));
+        assert!(!old_is_mine(None, exe));
     }
 
     #[test]

@@ -409,7 +409,7 @@ impl Settings {
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
         if self.save_blocked {
             return Err(std::io::Error::other(
-                "settings.txt could not be read at start, so it is not overwritten",
+                "settings.txt couldn't be read at start, so it is not overwritten",
             ));
         }
         let mut text = format!("version={}\n", self.version);
@@ -607,7 +607,7 @@ mod tests {
         );
         assert!(
             s.save(&f).is_err(),
-            "a later save must not overwrite what could not be read"
+            "a later save must not overwrite what couldn't be read"
         );
         assert_eq!(std::fs::read(&f).unwrap(), bytes, "saving rewrote the file");
     }

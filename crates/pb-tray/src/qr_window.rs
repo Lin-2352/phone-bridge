@@ -12,17 +12,18 @@ use std::{
 use windows::{
     core::{w, PCWSTR},
     Win32::{
-        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM},
         Graphics::{
             Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE},
             Gdi::{InvalidateRect, ValidateRect},
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::WindowsAndMessaging::{
-            CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, LoadIconW, RegisterClassW,
-            SetForegroundWindow, SetTimer, ShowWindow, CW_USEDEFAULT, SW_SHOW, WINDOW_EX_STYLE,
-            WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW,
-            WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU,
+            CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, KillTimer, LoadIconW,
+            RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, CW_USEDEFAULT,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE,
+            WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION,
+            WS_OVERLAPPED, WS_SYSMENU,
         },
     },
 };
@@ -65,6 +66,35 @@ fn closes_on_key(vk: usize) -> bool {
 fn sys_scale() -> f32 {
     // SAFETY: plain query.
     (unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96)) as f32 / 96.0
+}
+
+/// The window is made at the system scale (it has no monitor yet); once it has one, its size follows
+/// that monitor's scale, as every later scale change does through `take_dpi_rect`.
+fn fit_to_own_scale(h: HWND) {
+    let (sys, own) = (sys_scale(), fluent::scale(h));
+    if (sys - own).abs() < 0.01 {
+        return;
+    }
+    let mut r = RECT::default();
+    // SAFETY: plain queries and a resize of our own window.
+    unsafe {
+        if GetWindowRect(h, &mut r).is_ok() {
+            let k = own / sys;
+            let (w, hh) = (
+                ((r.right - r.left) as f32 * k) as i32,
+                ((r.bottom - r.top) as f32 * k) as i32,
+            );
+            let _ = SetWindowPos(
+                h,
+                None,
+                0,
+                0,
+                w,
+                hh,
+                SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+        }
+    }
 }
 
 /// Called when the user closes the window (not when we close it).
@@ -199,8 +229,6 @@ fn qr_box(width: i32, height: i32, text_h: i32, modules: usize) -> QrBox {
 fn draw(c: &mut Canvas, client: RectF) {
     let Ok(guard) = CURRENT.lock() else { return };
     let Some(s) = guard.as_ref() else { return };
-    // The window was sized with the system scale; lay out with the same.
-    c.s = sys_scale();
     let width = client.right as i32;
     let text_h = (TEXT_H as f32 * c.s) as i32;
     let QrBox { scale, off_x, side } = qr_box(width, client.bottom as i32, text_h, s.matrix.size);
@@ -266,7 +294,7 @@ pub fn show(code: &str, refresh_in: Duration, closes_in: Duration) -> Result<(),
             let h = CreateWindowExW(
                 WINDOW_EX_STYLE::default(),
                 CLASS,
-                w!("Relay: pair a new device"),
+                w!("Relay: pair a phone"),
                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
                 CW_USEDEFAULT,
                 CW_USEDEFAULT,
@@ -278,6 +306,7 @@ pub fn show(code: &str, refresh_in: Duration, closes_in: Duration) -> Result<(),
                 None,
             )
             .map_err(|e| e.to_string())?;
+            fit_to_own_scale(h);
             SetTimer(Some(h), TIMER_ID, 1000, None);
             fluent::frame(h, false);
             fluent::register_window(h);
@@ -317,6 +346,24 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    /// The window takes Windows' rect on a scale change (`take_dpi_rect`), so it must lay out and size
+    /// itself at its own monitor's scale, never the system's: otherwise the text is cut on a monitor of
+    /// a lower scale and small on a higher one.
+    #[test]
+    fn the_qr_window_lays_out_at_its_own_scale() {
+        let src = include_str!("qr_window.rs").replace("\r\n", "\n");
+        let body = src.split("#[cfg(test)]\nmod tests").next().unwrap();
+        assert!(body.contains("fluent::take_dpi_rect"));
+        assert!(
+            !body.contains(concat!("c.s = ", "sys_scale()")),
+            "draw keeps the canvas's window scale"
+        );
+        assert!(
+            body.contains("fit_to_own_scale(h)"),
+            "made at the system scale, then sized to the monitor it opened on"
+        );
+    }
+
     #[test]
     fn only_esc_closes_the_qr_window_enter_does_not() {
         assert!(super::closes_on_key(0x1B));

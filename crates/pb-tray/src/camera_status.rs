@@ -180,7 +180,7 @@ pub fn rows(i: &Inputs) -> Vec<Row> {
         ),
     });
     if let (Some(msg), false) = (&i.start_error, i.streaming) {
-        out.push(row("Camera could not start", Mark::Bad, msg.as_str()));
+        out.push(row("Camera couldn't start", Mark::Bad, msg.as_str()));
     }
     out
 }
@@ -236,7 +236,7 @@ pub fn summary(i: &Inputs, playback_error: bool) -> Summary {
         "Camera installed",
         "Windows camera access",
         "Phone camera",
-        "Camera could not start",
+        "Camera couldn't start",
     ];
     let all = rows(i);
     let fast: Vec<&Row> = all.iter().filter(|r| FAST.contains(&r.label)).collect();
@@ -271,7 +271,7 @@ pub fn summary(i: &Inputs, playback_error: bool) -> Summary {
         }
     }
     if let Some(r) = bad {
-        let title = if r.label == "Camera could not start" {
+        let title = if r.label == "Camera couldn't start" {
             r.label
         } else {
             "Camera cannot start yet"
@@ -548,7 +548,7 @@ mod tests {
         });
         let e = r
             .iter()
-            .find(|x| x.label == "Camera could not start")
+            .find(|x| x.label == "Camera couldn't start")
             .expect("error row");
         assert_eq!(e.mark, Mark::Bad);
         assert_eq!(e.detail, "the camera is not installed");
@@ -561,7 +561,7 @@ mod tests {
             start_error: Some("old failure".into()),
             ..base()
         });
-        assert!(r.iter().all(|x| x.label != "Camera could not start"));
+        assert!(r.iter().all(|x| x.label != "Camera couldn't start"));
         assert!(all_ok(&r), "{r:?}");
     }
 
@@ -675,7 +675,7 @@ mod tests {
             false,
         );
         assert_eq!(failed.mark, Mark::Bad);
-        assert_eq!(failed.title, "Camera could not start");
+        assert_eq!(failed.title, "Camera couldn't start");
         assert_eq!(failed.detail, "no frames");
         assert!(failed.repair);
 

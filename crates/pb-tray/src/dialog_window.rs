@@ -974,7 +974,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
         ) else {
             crate::applog::emit(crate::applog::error(
                 "dialog",
-                "the window could not be created: the question was answered no",
+                "the window couldn't be created: the question was answered no",
             ));
             done(Answer::No);
             return;

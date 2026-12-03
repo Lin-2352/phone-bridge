@@ -388,7 +388,7 @@ fn main() {
     });
     let log = core::Log::open(opts.dir.join("tray.log"));
     if !protected {
-        log.line("DATA folder permissions could not be restricted");
+        log.line("DATA folder permissions couldn't be restricted");
     }
     // Idle almost always: run on efficient cores at low clock.
     if let Err(e) = pb_platform_win::power::set_eco_qos(true) {
@@ -413,7 +413,7 @@ fn main() {
         settings::Settings::load_and_migrate(&settings_path, &migrate_cx),
     ));
     if settings.lock().map(|s| s.save_blocked).unwrap_or(false) {
-        log.line("SETTINGS could not be read: running on defaults, settings.txt left unchanged");
+        log.line("SETTINGS couldn't be read: running on defaults, settings.txt left unchanged");
     }
     // A note left by a Relay that was killed while it kept this PC quiet: put the speakers back first.
     #[cfg(windows)]
@@ -438,7 +438,7 @@ fn main() {
                 }
                 log.line(&format!("LOGS folder {}", dir.display()));
             }
-            None => log.line("LOGS could not be opened; structured logs are off"),
+            None => log.line("LOGS couldn't be opened; structured logs are off"),
         }
     }
     {
@@ -461,7 +461,7 @@ fn main() {
     ) {
         Ok(h) => h,
         Err(e) => {
-            log.line(&format!("could not create tray icon: {e}"));
+            log.line(&format!("couldn't create tray icon: {e}"));
             return;
         }
     };

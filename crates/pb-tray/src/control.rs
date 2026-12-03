@@ -61,7 +61,7 @@ pub fn end_line(why: &str, via: &str) -> String {
 
 /// The log line for a session the phone accepted but this PC could not drive.
 pub fn start_failed_line() -> &'static str {
-    "CONTROL not started: could not take over this PC's mouse and keyboard (input hooks)"
+    "CONTROL not started: couldn't take over this PC's mouse and keyboard (input hooks)"
 }
 
 pub fn is_active() -> bool {
@@ -401,7 +401,7 @@ mod tests {
         );
         assert_eq!(
             start_failed_line(),
-            "CONTROL not started: could not take over this PC's mouse and keyboard (input hooks)"
+            "CONTROL not started: couldn't take over this PC's mouse and keyboard (input hooks)"
         );
     }
 }

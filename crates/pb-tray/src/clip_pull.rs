@@ -333,7 +333,7 @@ mod tests {
             "The picture is over 10 MB, so it wasn't sent",
             "A picture is copied, but picture sharing is off",
             "That text is marked private; turn on Passwords and codes to send it",
-            "The copied picture could not be read",
+            "The copied picture couldn't be read",
         ] {
             assert!(
                 refusal_is_about_the_clip(about_the_clip),
@@ -346,7 +346,7 @@ mod tests {
             "The phone is locked. Unlock it and try again",
             "The phone's screen is off. Wake it and try again",
             "Share clipboard is off for this PC on the phone",
-            "Relay could not read the clipboard (no window focus)",
+            "Relay couldn't read the clipboard (no window focus)",
         ] {
             assert!(
                 !refusal_is_about_the_clip(about_the_phone),

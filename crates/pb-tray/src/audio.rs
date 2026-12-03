@@ -473,7 +473,7 @@ async fn play_phone_audio(
         match OpusDec::new(sess.accept.sample_rate, sess.accept.channels) {
             Ok(d) => opus = Some(d),
             Err(e) => {
-                log.line(&format!("AUDIO decoder could not start: {e}"));
+                log.line(&format!("AUDIO decoder couldn't start: {e}"));
                 return End::DeviceFailed(st::device_text(Dir::PhoneToPc, &e));
             }
         }
@@ -484,7 +484,7 @@ async fn play_phone_audio(
         match AudioOut::start(sess.accept.sample_rate, sess.accept.channels, rx) {
             Ok(o) => Some(o),
             Err(e) => {
-                log.line(&format!("AUDIO output could not start: {e}"));
+                log.line(&format!("AUDIO output couldn't start: {e}"));
                 return End::DeviceFailed(st::device_text(Dir::PhoneToPc, &e.to_string()));
             }
         }
@@ -691,7 +691,7 @@ async fn capture_pc_audio(
     let cap = match started {
         Ok(Ok(c)) => c,
         Ok(Err(e)) => {
-            log.line(&format!("AUDIO capture could not start: {e}"));
+            log.line(&format!("AUDIO capture couldn't start: {e}"));
             return End::DeviceFailed(st::device_text(Dir::PcToPhone, &e.to_string()));
         }
         Err(_) => return End::DeviceFailed(st::device_text(Dir::PcToPhone, "capture failed")),

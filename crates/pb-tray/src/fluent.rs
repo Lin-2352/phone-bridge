@@ -748,6 +748,63 @@ pub fn take_dpi_rect(
     windows::Win32::Foundation::LRESULT(0)
 }
 
+/// `r` kept inside `work`: no bigger than it, and moved in where it sticks out. Windows' suggested
+/// rect on a scale change scales the whole window, which can outgrow a smaller work area.
+pub fn fit_in(
+    r: windows::Win32::Foundation::RECT,
+    work: windows::Win32::Foundation::RECT,
+) -> windows::Win32::Foundation::RECT {
+    let w = (r.right - r.left).min(work.right - work.left);
+    let h = (r.bottom - r.top).min(work.bottom - work.top);
+    let left = r.left.clamp(work.left, work.right - w);
+    let top = r.top.clamp(work.top, work.bottom - h);
+    windows::Win32::Foundation::RECT {
+        left,
+        top,
+        right: left + w,
+        bottom: top + h,
+    }
+}
+
+/// `take_dpi_rect` for a window that can be as tall as its monitor (the phone screen): the suggested
+/// rect is kept inside that monitor's work area.
+pub fn take_dpi_rect_within_work(
+    hwnd: windows::Win32::Foundation::HWND,
+    lparam: windows::Win32::Foundation::LPARAM,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::{
+        Foundation::RECT,
+        Graphics::Gdi::{
+            GetMonitorInfoW, InvalidateRect, MonitorFromRect, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        },
+        UI::WindowsAndMessaging::{SetWindowPos, SWP_NOACTIVATE, SWP_NOZORDER},
+    };
+    // SAFETY: lParam is the suggested RECT Windows passes with WM_DPICHANGED; plain monitor queries
+    // into locals; the move and the repaint are on our own window.
+    unsafe {
+        let mut r = *(lparam.0 as *const RECT);
+        let mon = MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            r = fit_in(r, mi.rcWork);
+        }
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            r.left,
+            r.top,
+            r.right - r.left,
+            r.bottom - r.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        );
+        let _ = InvalidateRect(Some(hwnd), None, false);
+    }
+    windows::Win32::Foundation::LRESULT(0)
+}
+
 /// The keyboard focus ring: two accent outlines just outside `r` (a card or row, radius 8).
 pub fn focus_ring(c: &Canvas, r: RectF) {
     focus_ring_around(c, r, crate::tokens::RADIUS[1] * c.s);
@@ -1611,6 +1668,33 @@ mod tests",
                 "high contrast: the system background, never the tint"
             );
         }
+    }
+
+    #[test]
+    fn a_scaled_window_is_kept_inside_the_work_area() {
+        use windows::Win32::Foundation::RECT;
+        let r = |l, t, rr, b| RECT {
+            left: l,
+            top: t,
+            right: rr,
+            bottom: b,
+        };
+        // 1080p laptop at 150 %: about 1032 px of work area; the window grew to 1275 px.
+        let work = r(1920, 0, 3840, 1032);
+        assert_eq!(
+            fit_in(r(2000, 40, 2600, 1315), work),
+            r(2000, 0, 2600, 1032)
+        );
+        // Sticks out at the right: moved in, size kept.
+        assert_eq!(
+            fit_in(r(3500, 100, 4100, 600), work),
+            r(3240, 100, 3840, 600)
+        );
+        // Already inside: unchanged.
+        assert_eq!(
+            fit_in(r(2000, 100, 2600, 600), work),
+            r(2000, 100, 2600, 600)
+        );
     }
 
     #[test]
