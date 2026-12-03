@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.MirrorVerdict
+import dev.phonebridge.app.NotifyListener
 import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.blockedByDefault
@@ -96,6 +97,8 @@ fun NotifyBlockRow() {
                                     }
                                     prefs.notifyBlocked = blocked
                                     prefs.notifyAllowed = allowed
+                                    // What the PCs already have of it goes, and no later sync sends it again.
+                                    if (!on) NotifyListener.instance?.withdrawBlocked()
                                 },
                             )
                         }

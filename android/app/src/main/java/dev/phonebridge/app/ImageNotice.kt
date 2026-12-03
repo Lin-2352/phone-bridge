@@ -1,14 +1,27 @@
 package dev.phonebridge.app
 
-/** What to tell the user when sending a picture to the PC failed; [error] is the node's message, if any. */
-fun imageSendNotice(error: String?): String {
+/** Why a picture was not sent. Only a lost link can change by sending the same picture again. */
+enum class PictureFailure { NoLink, TooLarge, NotAPicture, Off, Refused }
+
+/** The kind of a failed send from the node's message: anything not recognised counts as a lost link. */
+fun pictureFailure(error: String?): PictureFailure {
     val e = error.orEmpty().lowercase()
     return when {
-        "declin" in e -> "Your PC didn't take the picture. Turn on Share clipboard and Share images in $APP_NAME on the PC"
-        "too large" in e || "10 mb" in e -> "The picture is over 10 MB, so it wasn't sent"
-        else -> "Couldn't reach your PC to send the picture"
+        "declin" in e -> PictureFailure.Refused
+        "too large" in e || "10 mb" in e -> PictureFailure.TooLarge
+        else -> PictureFailure.NoLink
     }
 }
+
+/** What to tell the user when sending a picture to the PC failed; [error] is the node's message, if any. */
+fun imageSendNotice(error: String?): String = when (pictureFailure(error)) {
+    PictureFailure.Refused -> "Your PC didn't take the picture. Turn on Share clipboard and Share images in $APP_NAME on the PC"
+    PictureFailure.TooLarge -> "The picture is over 10 MB, so it wasn't sent"
+    else -> "Couldn't reach your PC to send the picture"
+}
+
+/** A picture that was not sent: the sentence for the user and why. */
+data class PictureSendFailure(val notice: String, val kind: PictureFailure)
 
 private val PNG_SIGNATURE = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A)
 

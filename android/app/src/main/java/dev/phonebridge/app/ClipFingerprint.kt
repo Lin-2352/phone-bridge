@@ -19,6 +19,18 @@ fun clipFingerprint(text: String, mac: (ByteArray) -> ByteArray): String =
 fun clipUnchanged(text: String, stored: String?, mac: (ByteArray) -> ByteArray): Boolean =
     stored != null && stored.length == 64 && stored == clipFingerprint(text, mac)
 
+/** The most clipboard text the phone reads, fingerprints and sends. */
+const val CLIP_TEXT_MAX = 60 * 1024
+
+/**
+ * Text a PC sent goes on the phone's clipboard: its fingerprint (of what the clipboard watcher reads) is kept first,
+ * so the watcher, which may read at once, finds nothing new and never sends it back.
+ */
+fun pcTextToClipboard(text: String, remember: (String) -> Unit, write: (String) -> Unit) {
+    remember(text.take(CLIP_TEXT_MAX))
+    write(text)
+}
+
 /**
  * A MAC that survives a Keystore key which loads but fails in use (seen after some OEM updates as
  * "invalid key blob"): the first failure switches to [makeFallback] for good and calls [onFallback].

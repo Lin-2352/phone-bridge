@@ -1,6 +1,8 @@
 package dev.phonebridge.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class NotifyBlockTest {
@@ -35,6 +37,24 @@ class NotifyBlockTest {
     @Test fun userCanAllowADefaultBlockedApp() {
         assertEquals(MirrorVerdict.Send, v("com.phonepe.app", allowed = setOf("com.phonepe.app")))
         assertEquals(MirrorVerdict.Send, v("com.phonepe.app", secret = true, allowed = setOf("com.phonepe.app")))
+    }
+
+    @Test fun a_blocked_apps_notification_is_never_sent_again() {
+        val held = listOf(
+            HeldNote("0|com.whatsapp|1|null|10", "com.whatsapp", secret = false),
+            HeldNote("0|com.whatsapp|2|null|10", "com.whatsapp", secret = false),
+            HeldNote("0|com.google.android.gm|3|null|11", "com.google.android.gm", secret = false),
+        )
+        // Blocking WhatsApp withdraws both of its notifications the node holds (so no later sync lists them), not Gmail's.
+        assertEquals(
+            listOf("0|com.whatsapp|1|null|10", "0|com.whatsapp|2|null|10"),
+            notesToWithdraw(held, blocked = setOf("com.whatsapp"), allowed = emptySet()),
+        )
+        assertEquals(emptyList<String>(), notesToWithdraw(held, blocked = emptySet(), allowed = emptySet()))
+        // One the node holds that goes from the phone after its app was blocked: the node is still told.
+        assertTrue(removalReachesNode(wasLive = true, skipped = true))
+        assertTrue(removalReachesNode(wasLive = false, skipped = false))
+        assertFalse(removalReachesNode(wasLive = false, skipped = true))
     }
 
     @Test fun countsAddUp() {

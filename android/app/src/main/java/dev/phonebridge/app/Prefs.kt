@@ -113,6 +113,11 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_pull_sent_ts", 0L)
         set(v) = sp.edit().putLong("last_pull_sent_ts", v).apply()
 
+    /** Received files whose save failed, kept in Relay's received folder (paths): told about once, not at each start. */
+    var keptReceived: Set<String>
+        get() = sp.getStringSet("kept_received", emptySet()).orEmpty().toSet()
+        set(v) = sp.edit().putStringSet("kept_received", v).apply()
+
     var clipboardImages: Boolean
         get() = sp.getBoolean("clipboard_images", false)
         set(v) = sp.edit().putBoolean("clipboard_images", v).apply()

@@ -21,6 +21,28 @@ fun failureTitle(name: String, cancelled: Boolean, outgoing: Boolean): String = 
     else -> "Couldn't receive $name"
 }
 
+/**
+ * What the phone does with a whole received file once its save is over: [rowUri] is the history row to add (null:
+ * none), [notice] a title and a line, [kept] the received files kept after a failed save, from now on.
+ */
+data class AfterSave(val deleteReceived: Boolean, val rowUri: String?, val notice: Pair<String, String>?, val kept: Set<String>)
+
+/**
+ * The PC was told the file arrived, so it is never lost: the received copy goes only once [savedUri] holds it. A
+ * failed save keeps it in Relay's own received folder ([receivedUri]), records it there and says so, once: each start
+ * of Relay offers a kept file again, and a save that fails again stays silent ([kept] holds its [receivedPath]).
+ */
+fun afterSave(name: String, savedUri: String?, receivedPath: String, receivedUri: String, kept: Set<String>): AfterSave = when {
+    savedUri != null -> AfterSave(deleteReceived = true, rowUri = savedUri, notice = null, kept = kept - receivedPath)
+    receivedPath in kept -> AfterSave(deleteReceived = false, rowUri = null, notice = null, kept = kept)
+    else -> AfterSave(
+        deleteReceived = false,
+        rowUri = receivedUri,
+        notice = "Couldn't save $name to Downloads" to "It is kept in $APP_NAME's files.",
+        kept = kept + receivedPath,
+    )
+}
+
 /** Items waiting for a Retry tap, newest [max] kept; [put] returns what it dropped so the caller can release it. */
 class RetryStore<T>(private val max: Int) {
     private val items = java.util.LinkedHashMap<Long, T>()

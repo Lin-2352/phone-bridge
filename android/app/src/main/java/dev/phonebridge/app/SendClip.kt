@@ -124,9 +124,10 @@ class SendClipboardActivity : Activity() {
                 Toast.makeText(this, "Nothing copied to send", Toast.LENGTH_SHORT).show()
             else -> {
                 Toast.makeText(this, if (isImage) "Sending picture to your PC" else "Sending to your PC", Toast.LENGTH_SHORT).show()
-                // The clipboard's picture grant ends with this activity: read it now.
-                val bytes = if (isImage) runCatching { contentResolver.openInputStream(uri!!)?.use { it.readCapped(40L * 1024 * 1024) } }.getOrNull() else null
+                // The clipboard's picture grant ends with this activity: open it now, read it off the main thread.
+                val stream = if (isImage) runCatching { contentResolver.openInputStream(uri!!) }.getOrNull() else null
                 Bridge.scope.launch {
+                    val bytes = stream?.let { ClipImages.readPicture(it) }
                     val problem = when {
                         isImage && bytes == null -> imageSendNotice(null)
                         isImage -> ClipImages.sendBytes(app, bytes!!)

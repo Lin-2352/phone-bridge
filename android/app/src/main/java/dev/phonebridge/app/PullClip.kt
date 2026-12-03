@@ -50,6 +50,52 @@ const val RECEIVED_GUARD_MS = 1_500L
 /** The copy time up to which an automatic pull treats the clipboard as already known to the PC. */
 fun receivedClipGuardTs(deliveredAtMs: Long): Long = deliveredAtMs + RECEIVED_GUARD_MS
 
+/** How many times in all a copied picture that failed on a lost link is sent after touch pauses. */
+const val PICTURE_TRIES = 3
+
+/**
+ * Whether a copied picture that failed [attempts] times (this one counted) is sent again after the next touch pause.
+ * Too large, not a picture, sharing off or refused by the PC: sending it again would fail the same way.
+ */
+fun retryPicture(failure: PictureFailure, attempts: Int): Boolean = failure == PictureFailure.NoLink && attempts < PICTURE_TRIES
+
+/**
+ * One copied picture's push, known by its copy time: how many times it was sent and the PCs that already have it, so
+ * a retry goes only to the PCs that missed it. A new copy starts again at one, for every PC.
+ */
+class PictureTries {
+    private var copyTs = 0L
+    private var count = 0
+    private val got = mutableSetOf<String>()
+
+    @Synchronized
+    fun next(ts: Long): Int {
+        if (ts != copyTs) {
+            copyTs = ts
+            count = 0
+            got.clear()
+        }
+        return ++count
+    }
+
+    /** Of [targets], the PCs that do not have the copy made at [ts] yet. */
+    @Synchronized
+    fun missing(ts: Long, targets: List<String>): List<String> = if (ts == copyTs) targets.filterNot { it in got } else targets
+
+    /** PC [id] got the copy made at [ts] (a report for an older copy is ignored). */
+    @Synchronized
+    fun delivered(ts: Long, id: String) {
+        if (ts == copyTs) got += id
+    }
+}
+
+/**
+ * The automatic push's mark after a failed send is undone: back to [before] only while it still holds the copy time
+ * the send [marked]. A PC's picture put on the clipboard meanwhile raised it, and it stays, so that picture is never
+ * sent back to the PC.
+ */
+fun pullMarkAfterUndo(current: Long, marked: Long, before: Long): Long = if (current == marked) before else current
+
 /** What to send for what is on the clipboard (the PC may only ask; the phone's switches decide). */
 sealed class PullAction {
     object SendText : PullAction()
@@ -67,6 +113,8 @@ fun pullAction(hasText: Boolean, hasImage: Boolean, wantImage: Boolean, imagesOn
 
 /** The PC asked for the clipboard: open [PullClipActivity] (Android lets only the focused app read it) or say why not. */
 object PullClip {
+    private val pictureTries = PictureTries()
+
     fun handle(ctx: Context, peerId: String, wantImage: Boolean, auto: Boolean = false, pcChangedAgoMs: Long = 0) {
         if (!Prefs(ctx).pcFlag(peerId, "clipboard_sync")) return refuse(peerId, "Share clipboard is off for this PC on the phone")
         val power = ctx.getSystemService(PowerManager::class.java)
@@ -111,7 +159,9 @@ object PullClip {
                 // Marked before the send: the next poll comes soon, often before a send is done.
                 val before = prefs.lastPullSentTs
                 prefs.lastPullSentTs = ts
-                answer(app, peerId, wantImage, auto = true, failed = { prefs.lastPullSentTs = before }) { prefs.lastPullSentTs = ts }
+                answer(app, peerId, wantImage, auto = true, failed = { prefs.lastPullSentTs = pullMarkAfterUndo(prefs.lastPullSentTs, ts, before) }) {
+                    prefs.lastPullSentTs = ts
+                }
             }
         }
     }
@@ -134,7 +184,7 @@ object PullClip {
             if (verdict != AutoVerdict.SEND) return@withFocus
             val before = prefs.lastPullSentTs
             prefs.lastPullSentTs = ts
-            val undo = { prefs.lastPullSentTs = before }
+            val undo = { prefs.lastPullSentTs = pullMarkAfterUndo(prefs.lastPullSentTs, ts, before) }
             val clip = cm.primaryClip
             val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
             val uri = item?.uri
@@ -142,11 +192,19 @@ object PullClip {
             val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
             if (isImage) {
                 if (!prefs.clipboardImages) return@withFocus
-                val bytes = runCatching { app.contentResolver.openInputStream(uri!!)?.use { it.readCapped(40L * 1024 * 1024) } }.getOrNull() ?: return@withFocus
+                // The grant on the picture ends with this window: open it now, read it off the main thread.
+                val stream = runCatching { app.contentResolver.openInputStream(uri!!) }.getOrNull() ?: return@withFocus
                 Log.i(PTAG, "PUSH sending a picture")
-                Bridge.scope.launch { if (ClipImages.sendBytes(app, bytes) != null) undo() }
+                Bridge.scope.launch {
+                    val bytes = ClipImages.readPicture(stream) ?: return@launch
+                    val attempt = pictureTries.next(ts)
+                    // A retry goes only to the PCs that missed this copy.
+                    val failed = ClipImages.pushPicture(app, bytes, { pictureTries.missing(ts, it) }) { pictureTries.delivered(ts, it) } ?: return@launch
+                    // Only a lost link is tried again, a few times; anything else stays handled for this copy.
+                    if (retryPicture(failed.kind, attempt)) undo() else Log.i(PTAG, "PUSH picture not sent: ${failed.kind}")
+                }
             } else {
-                val text = item?.text?.toString()?.take(60 * 1024)
+                val text = item?.text?.toString()?.take(CLIP_TEXT_MAX)
                 if (text.isNullOrEmpty() || (sensitive && !prefs.sendSensitive) || ClipFingerprints.unchanged(app, text)) return@withFocus
                 Log.i(PTAG, "PUSH sending text ${text.length} chars")
                 Bridge.scope.launch {
@@ -247,14 +305,15 @@ object PullClip {
                 }
             }
             PullAction.SendImage -> {
-                // The grant on the picture ends with this window: read it now.
-                val bytes = runCatching { app.contentResolver.openInputStream(uri!!)?.use { it.readCapped(40L * 1024 * 1024) } }.getOrNull()
-                if (bytes == null) {
-                    refuse(peerId, "The copied picture couldn't be read")
-                    if (auto) sent?.invoke()
-                } else {
-                    Log.i(PTAG, "PULL answering with a picture")
-                    Bridge.scope.launch {
+                // The grant on the picture ends with this window: open it now, read it off the main thread.
+                val stream = runCatching { app.contentResolver.openInputStream(uri!!) }.getOrNull()
+                Log.i(PTAG, "PULL answering with a picture")
+                Bridge.scope.launch {
+                    val bytes = stream?.let { ClipImages.readPicture(it) }
+                    if (bytes == null) {
+                        refuse(peerId, "The copied picture couldn't be read")
+                        if (auto) sent?.invoke()
+                    } else {
                         val failed = ClipImages.sendBytes(app, bytes, requestedPeerId = peerId)
                         if (failed != null) refuse(peerId, failed).also { if (auto) sent?.invoke() } else sent?.invoke()
                     }

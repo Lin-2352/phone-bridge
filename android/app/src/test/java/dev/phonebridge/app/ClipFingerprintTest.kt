@@ -44,6 +44,23 @@ class ClipFingerprintTest {
         assertFalse(clipUnchanged("123456", "123456".hashCode().toString(), mac))
         assertFalse(clipUnchanged("123456", null, mac))
     }
+
+    @Test
+    fun text_from_the_pc_does_not_bounce_back() {
+        val mac = macWith(1)
+        var stored: String? = null
+        var onClipboard: String? = null
+        for (text in listOf("from the PC", "x".repeat(CLIP_TEXT_MAX + 10))) {
+            pcTextToClipboard(text, remember = { stored = clipFingerprint(it, mac) }) {
+                // Fingerprinted before it lands: the watcher may read the clipboard at once.
+                assertTrue(clipUnchanged(it.take(CLIP_TEXT_MAX), stored, mac))
+                onClipboard = it
+            }
+            // The clipboard watcher reads at most CLIP_TEXT_MAX characters and finds nothing new to send back.
+            assertEquals(text, onClipboard)
+            assertTrue(clipUnchanged(onClipboard!!.take(CLIP_TEXT_MAX), stored, mac))
+        }
+    }
 }
 
 class FallbackMacTest {
