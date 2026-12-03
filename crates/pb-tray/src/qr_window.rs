@@ -21,8 +21,8 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, LoadIconW, RegisterClassW,
             SetForegroundWindow, SetTimer, ShowWindow, CW_USEDEFAULT, SW_SHOW, WINDOW_EX_STYLE,
-            WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION,
-            WS_OVERLAPPED, WS_SYSMENU,
+            WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW,
+            WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU,
         },
     },
 };
@@ -80,6 +80,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         // We paint every pixel ourselves (Direct2D): skipping the
         // background erase is what removes the once-a-second flicker.
+        WM_DPICHANGED => fluent::take_dpi_rect(hwnd, lparam),
         WM_ERASEBKGND => LRESULT(1),
         WM_TIMER => {
             // SAFETY: repaint our own window once a second for the countdown.
