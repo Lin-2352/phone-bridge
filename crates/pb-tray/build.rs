@@ -119,6 +119,44 @@ fn ico(sizes: &[u32]) -> Vec<u8> {
     out
 }
 
+/// The VERSIONINFO block: Explorer's Properties > Details and Task Manager show "Relay" and the crate
+/// version (REL-2). One language, US English, Unicode (040904B0).
+fn version_info(version: &str) -> String {
+    let mut n: Vec<u16> = version
+        .split(['.', '-', '+'])
+        .take(3)
+        .map(|p| p.parse().unwrap_or(0))
+        .collect();
+    n.resize(4, 0);
+    let num = format!("{},{},{},{}", n[0], n[1], n[2], n[3]);
+    format!(
+        "1 VERSIONINFO\n\
+         FILEVERSION {num}\n\
+         PRODUCTVERSION {num}\n\
+         FILEOS 0x40004\n\
+         FILETYPE 0x1\n\
+         BEGIN\n\
+         BLOCK \"StringFileInfo\"\n\
+         BEGIN\n\
+         BLOCK \"040904B0\"\n\
+         BEGIN\n\
+         VALUE \"CompanyName\", \"Relay\"\n\
+         VALUE \"FileDescription\", \"Relay\"\n\
+         VALUE \"FileVersion\", \"{version}\"\n\
+         VALUE \"InternalName\", \"Relay\"\n\
+         VALUE \"OriginalFilename\", \"Relay.exe\"\n\
+         VALUE \"ProductName\", \"Relay\"\n\
+         VALUE \"ProductVersion\", \"{version}\"\n\
+         END\n\
+         END\n\
+         BLOCK \"VarFileInfo\"\n\
+         BEGIN\n\
+         VALUE \"Translation\", 0x409, 1200\n\
+         END\n\
+         END\n"
+    )
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     // Release builds carry the camera DLL inside Relay.exe, so the elevated
@@ -143,8 +181,9 @@ fn main() {
     fs::write(
         &rc,
         format!(
-            "1 ICON \"{}\"\n",
-            ico_path.display().to_string().replace('\\', "\\\\")
+            "1 ICON \"{}\"\n{}",
+            ico_path.display().to_string().replace('\\', "\\\\"),
+            version_info(&env::var("CARGO_PKG_VERSION").unwrap())
         ),
     )
     .unwrap();

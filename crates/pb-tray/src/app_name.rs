@@ -23,6 +23,62 @@ pub const LEGACY_RUN_NAME: &str = "Phone Bridge";
 
 #[cfg(test)]
 mod tests {
+    /// One string from this exe's version resource (`\StringFileInfo\040904B0\<key>`).
+    #[cfg(windows)]
+    #[allow(unsafe_code)]
+    fn version_string(key: &str) -> Option<String> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Storage::FileSystem::{
+            GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW,
+        };
+        let w = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let exe = w(&std::env::current_exe().ok()?.to_string_lossy());
+        let sub = w(&format!(r"\StringFileInfo\040904B0\{key}"));
+        // SAFETY: the buffer is the size Windows asked for; the pointer VerQueryValueW returns points
+        // into it and is read before the buffer is dropped.
+        unsafe {
+            let n = GetFileVersionInfoSizeW(PCWSTR(exe.as_ptr()), None);
+            if n == 0 {
+                return None;
+            }
+            let mut buf = vec![0u8; n as usize];
+            GetFileVersionInfoW(PCWSTR(exe.as_ptr()), None, n, buf.as_mut_ptr() as *mut _).ok()?;
+            let mut p = std::ptr::null_mut();
+            let mut len = 0u32;
+            if !VerQueryValueW(
+                buf.as_ptr() as *const _,
+                PCWSTR(sub.as_ptr()),
+                &mut p,
+                &mut len,
+            )
+            .as_bool()
+            {
+                return None;
+            }
+            let s = std::slice::from_raw_parts(p as *const u16, len as usize);
+            let end = s.iter().position(|&c| c == 0).unwrap_or(s.len());
+            Some(String::from_utf16_lossy(&s[..end]))
+        }
+    }
+
+    /// REL-2: Relay.exe's Properties > Details say Relay and its version.
+    #[cfg(windows)]
+    #[test]
+    fn the_exe_names_itself_relay_in_its_properties() {
+        assert_eq!(
+            version_string("ProductName").as_deref(),
+            Some(super::APP_NAME)
+        );
+        assert_eq!(
+            version_string("FileDescription").as_deref(),
+            Some(super::APP_NAME)
+        );
+        assert_eq!(
+            version_string("ProductVersion").as_deref(),
+            Some(env!("CARGO_PKG_VERSION"))
+        );
+    }
+
     /// Every user-visible string says "Relay". The old name stays only where
     /// it is an identity on disk or in the registry (listed here).
     #[test]
