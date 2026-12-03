@@ -133,6 +133,21 @@ fn paint(hwnd: HWND) {
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     match msg {
         WM_ERASEBKGND => LRESULT(1),
+        // The primary monitor's scale changed: the pill keeps its own place (bottom right of the work area) at
+        // the new size, rather than the rectangle Windows suggests.
+        windows::Win32::UI::WindowsAndMessaging::WM_DPICHANGED => {
+            let text = CURRENT
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|p| p.text.clone()))
+                .unwrap_or_default();
+            // SAFETY: our own window, on the UI thread.
+            unsafe {
+                place(hwnd, lines_needed(&text));
+                let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(hwnd), None, false);
+            }
+            LRESULT(0)
+        }
         WM_PAINT => {
             paint(hwnd);
             LRESULT(0)

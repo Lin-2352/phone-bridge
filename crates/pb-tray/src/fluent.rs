@@ -1614,6 +1614,7 @@ mod tests {
             "transfer_window.rs",
             "camera_window.rs",
             "screen_window.rs",
+            "status.rs",
         ];
         let missing: Vec<&str> = windows
             .into_iter()
@@ -1707,6 +1708,36 @@ mod tests",
         assert_eq!(mix(0x102030, 0x102030, 0.7), 0x102030);
     }
 
+    /// The arguments of a call whose text starts just after its `(`, split at the commas of its own level.
+    fn top_level_args(text: &str) -> Vec<String> {
+        let (mut out, mut cur, mut depth) = (Vec::new(), String::new(), 0i32);
+        for ch in text.chars() {
+            match ch {
+                '(' | '[' | '{' => depth += 1,
+                ')' | ']' | '}' if depth == 0 => break,
+                ')' | ']' | '}' => depth -= 1,
+                ',' if depth == 0 => {
+                    out.push(std::mem::take(&mut cur));
+                    continue;
+                }
+                _ => {}
+            }
+            cur.push(ch);
+        }
+        out.push(cur);
+        out.retain(|a| !a.trim().is_empty());
+        out
+    }
+
+    #[test]
+    fn the_radius_scan_reads_a_call_over_several_lines() {
+        let a = top_level_args(
+            "\n    c,\n    &rectf(0.0, 1.0, 2.0, 3.0),\n    None,\n    6.0 * s,\n    false,\n);",
+        );
+        assert_eq!(a.len(), 5);
+        assert_eq!(a[a.len() - 2].trim(), "6.0 * s");
+    }
+
     #[test]
     fn every_corner_radius_comes_from_the_tokens() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1714,20 +1745,20 @@ mod tests",
         sources(&root, &root, &mut files);
         let mut found = Vec::new();
         for (n, body) in &files {
+            let body = body.replace("\r\n", "\n");
             let body = body.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
-            for (i, l) in body.lines().enumerate() {
-                let Some(at) = l.find("round_rect(") else {
-                    continue;
-                };
-                let args = &l[at..];
-                let literal = args.rsplit(',').nth(1).map(|r| r.trim()).is_some_and(|r| {
-                    r != "0.0"
-                        && r.split('*')
-                            .next()
-                            .is_some_and(|x| x.trim().parse::<f32>().is_ok())
-                });
+            // Whole calls, also those written over several lines (rustfmt splits the long ones).
+            for (at, _) in body.match_indices("round_rect(") {
+                let args = top_level_args(&body[at + "round_rect(".len()..]);
+                let literal = args.len() >= 2
+                    && args[args.len() - 2].trim().ne("0.0")
+                    && args[args.len() - 2]
+                        .split('*')
+                        .next()
+                        .is_some_and(|x| x.trim().parse::<f32>().is_ok());
                 if literal {
-                    found.push(format!("{n}:{}: {}", i + 1, l.trim()));
+                    let line = body[..at].matches('\n').count() + 1;
+                    found.push(format!("{n}:{line}: round_rect({})", args.join(",")));
                 }
             }
         }
