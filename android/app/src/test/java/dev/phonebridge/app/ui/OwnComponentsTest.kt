@@ -64,6 +64,24 @@ class OwnComponentsTest {
         assertEquals("draws RelayTheme without ThemeChoice.loadFrom before its first setContent", emptyList<String>(), missing)
     }
 
+    /** A screen that drops a tap made through another app's overlay must first hide those overlays where Android
+     *  can (12 and later): otherwise a screen dimmer, which covers everything, makes every button dead. The
+     *  popup guard does it for its own window; an activity that filters its taps applies [SecureWindow]. */
+    @Test fun every_screen_that_drops_covered_taps_hides_overlays_first() {
+        val ui = sources.first { it.name == "Ui.kt" }.readText()
+        val guard = ui.substringAfter("fun IgnoreObscuredTouches()").substringBefore("\n}\n")
+        assertTrue("IgnoreObscuredTouches hides overlays on its popup window", "setHideOverlayWindows(true)" in guard)
+        val filtering = Regex("""override fun dispatchTouchEvent[^\n]*\n?[^\n]*isObscured\(""")
+        val missing = sources.filter { f ->
+            val t = f.readText()
+            // ConsentGuard.kt is the filter itself; MainActivity hides overlays only while the pairing code
+            // shows (it cannot hide them for the whole app).
+            f.name !in setOf("ConsentGuard.kt", "MainActivity.kt") &&
+                filtering.containsMatchIn(t) && "SecureWindow.apply(this)" !in t
+        }.map { it.path }
+        assertEquals("filters covered taps without hiding overlays", emptyList<String>(), missing)
+    }
+
     /** A screen that guards a question with ConsentGuard also guards its popup's own window (a tap through
      *  another app's overlay, even partly covering it, never answers): ConsentDialog does it, any other
      *  dialog calls IgnoreObscuredTouches(). */

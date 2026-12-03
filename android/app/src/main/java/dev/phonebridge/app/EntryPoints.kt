@@ -154,7 +154,8 @@ class ShareActivity : FragmentActivity() {
             },
             opened.map { it.name },
         )
-        window.decorView.filterTouchesWhenObscured = true
+        // Covered taps are dropped, so other apps' overlays are hidden first (Android 12+), as on the consent screens.
+        SecureWindow.apply(this)
         picking = savedInstanceState?.getBoolean(KEY_PICKING) ?: false
         showSheet(opened, toSend, preview, uris.size - opened.size, sheetChoice(savedInstanceState?.getString(KEY_CHOSEN_PC), known?.id))
     }
