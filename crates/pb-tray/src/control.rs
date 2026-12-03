@@ -55,8 +55,8 @@ struct Active {
 static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
 
 /// The log line for a control session that ended, whichever way.
-pub fn end_line(why: &str) -> String {
-    format!("CONTROL ended: {why}")
+pub fn end_line(why: &str, via: &str) -> String {
+    format!("CONTROL ended: {why} ({via})")
 }
 
 /// The log line for a session the phone accepted but this PC could not drive.
@@ -387,12 +387,17 @@ mod tests {
     #[test]
     fn every_way_control_ends_leaves_a_log_line_with_its_reason() {
         assert_eq!(
-            end_line("The phone ended control"),
-            "CONTROL ended: The phone ended control"
+            end_line("The phone ended control", "the session closed"),
+            "CONTROL ended: The phone ended control (the session closed)"
+        );
+        // Three paths say "Back to this PC": the line names which one it was.
+        assert_ne!(
+            end_line("Back to this PC", "the Ctrl+Alt+P hotkey"),
+            end_line("Back to this PC", "the Stop command")
         );
         assert_eq!(
-            end_line("Back to this PC"),
-            "CONTROL ended: Back to this PC"
+            end_line("Back to this PC", "Ctrl+Alt+P seen by the keyboard hook"),
+            "CONTROL ended: Back to this PC (Ctrl+Alt+P seen by the keyboard hook)"
         );
         assert_eq!(
             start_failed_line(),

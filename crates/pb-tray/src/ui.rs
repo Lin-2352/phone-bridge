@@ -2374,17 +2374,20 @@ fn check_cleared(hwnd: HWND, st: &State) {
     }
 }
 
-fn toggle_control(hwnd: HWND, st: &State) {
+/// `via`: what asked (the hotkey, or the Control command), for the log.
+fn toggle_control(hwnd: HWND, st: &State, via: &str) {
     if crate::control::is_active() {
-        end_control(hwnd, "Back to this PC");
+        end_control(hwnd, "Back to this PC", via);
     } else {
+        st.log.line(&format!("CONTROL asked for by {via}"));
         let _ = st.cmds.send(Cmd::ControlPhone);
     }
 }
 
-fn end_control(hwnd: HWND, why: &str) {
+/// `via`: which path ended it (three of them tell the person "Back to this PC").
+fn end_control(hwnd: HWND, why: &str, via: &str) {
     if let Some(st) = STATE.get() {
-        st.log.line(&crate::control::end_line(why));
+        st.log.line(&crate::control::end_line(why, via));
     }
     // Control ran until now (every caller ends a session that was set up):
     // that was contact with the phone, whether or not Home is open.
@@ -2494,7 +2497,7 @@ fn set_paused(hwnd: HWND, st: &State, on: bool) {
         let _ = st.cmds.send(crate::core::Cmd::Away(Some(b"paused")));
         crate::core::pause_now();
         if crate::control::is_active() {
-            end_control(hwnd, "Relay is paused");
+            end_control(hwnd, "Relay is paused", "Pause");
         }
         crate::screen_window::close();
         crate::camera_window::close();
@@ -3244,12 +3247,16 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             st,
             crate::settings_rows::Action::Toggle(crate::settings_rows::Key::Control),
         ),
-        ID_CONTROL => toggle_control(hwnd, st),
+        ID_CONTROL => toggle_control(
+            hwnd,
+            st,
+            "the Control command (menu, tile or --control-phone)",
+        ),
         crate::menu_model::ID_AUDIO_PHONE => toggle_audio(st, crate::audio_state::Dir::PhoneToPc),
         crate::menu_model::ID_AUDIO_PC => toggle_audio(st, crate::audio_state::Dir::PcToPhone),
         ID_CONTROL_STOP => {
             if crate::control::is_active() {
-                end_control(hwnd, "Back to this PC");
+                end_control(hwnd, "Back to this PC", "the Stop command");
             }
         }
         ID_SCREEN_SHOW => {
@@ -3657,7 +3664,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_HOTKEY if wparam.0 as i32 == HOTKEY_CONTROL => {
-            toggle_control(hwnd, st);
+            toggle_control(hwnd, st, "the Ctrl+Alt+P hotkey");
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_HOTKEY if wparam.0 as i32 == HOTKEY_PULL => {
@@ -3666,12 +3673,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         crate::control::WM_CONTROL_EXIT => {
-            end_control(hwnd, "Back to this PC");
+            end_control(
+                hwnd,
+                "Back to this PC",
+                "Ctrl+Alt+P seen by the keyboard hook",
+            );
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_CONTROL => {
             if crate::control::session_closed() {
-                end_control(hwnd, "The phone ended control");
+                end_control(
+                    hwnd,
+                    "The phone ended control",
+                    "the phone closed the session, or the link dropped",
+                );
             }
             LRESULT(0)
         }
