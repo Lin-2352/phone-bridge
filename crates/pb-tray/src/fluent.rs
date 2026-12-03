@@ -1412,7 +1412,7 @@ mod tests {
         let mut files = Vec::new();
         sources(&root, &root, &mut files);
         let banned = [
-            concat!("MessageBox", "W("),
+            concat!("Message", "Box"),
             concat!("TrackPopup", "Menu"),
             concat!("CreatePopup", "Menu("),
             concat!("Task", "Dialog"),
