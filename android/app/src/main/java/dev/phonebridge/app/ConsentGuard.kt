@@ -53,17 +53,44 @@ object ConsentGuard {
 fun isObscured(motionFlags: Int): Boolean =
     motionFlags and (MotionEvent.FLAG_WINDOW_IS_OBSCURED or MotionEvent.FLAG_WINDOW_IS_PARTIALLY_OBSCURED) != 0
 
+/** What a button on a question does: [Safe] says no (Cancel, Deny, No), [Grant] sends, allows or picks a PC. */
+enum class TapKind { Safe, Grant }
+
+/**
+ * Whether a tap that went through another app's overlay may still press a [kind] button. From Android 12 Relay's
+ * question windows hide other apps' overlays, so a covered tap is dropped as before. Below Android 12 they cannot be
+ * hidden, and a screen dimmer would leave only Back (AND-2): a covered tap may still say no, never yes.
+ */
+fun honoursCoveredTap(kind: TapKind, sdk: Int): Boolean = kind == TapKind.Safe && sdk < Build.VERSION_CODES.S
+
 /**
  * A popup window's callback with the [isObscured] rule in front: a tap that went through, or next to, another app's
  * window reaches nothing; every other call goes to [original] unchanged. Compose dialogs and sheets draw in windows of
  * their own, which the activity's `dispatchTouchEvent` never sees. [flagsOf] reads the event's flags (a test feeds one).
+ * The one exception ([honoursCoveredTap]): below Android 12 a gesture whose first finger lands on a Safe button
+ * ([kindAt]) goes through, covered or not, until a second finger comes down. [onDropped] hears every dropped tap.
  */
 class ObscuredTouchFilter(
     val original: android.view.Window.Callback,
     private val flagsOf: (MotionEvent?) -> Int = { it?.flags ?: 0 },
+    private val sdk: Int = Build.VERSION.SDK_INT,
+    private val kindAt: (MotionEvent?) -> TapKind = { TapKind.Grant },
+    private val actionOf: (MotionEvent?) -> Int = { it?.actionMasked ?: MotionEvent.ACTION_DOWN },
+    private val onDropped: () -> Unit = {},
 ) : android.view.Window.Callback by original {
-    override fun dispatchTouchEvent(event: MotionEvent?): Boolean =
-        if (isObscured(flagsOf(event))) true else original.dispatchTouchEvent(event)
+    /** The gesture under way began on a Safe button, on a phone that honours that ([honoursCoveredTap]). */
+    private var safeGesture = false
+
+    override fun dispatchTouchEvent(event: MotionEvent?): Boolean {
+        when (actionOf(event)) {
+            MotionEvent.ACTION_DOWN -> safeGesture = honoursCoveredTap(kindAt(event), sdk)
+            // A second finger could press Send while the first holds Cancel.
+            MotionEvent.ACTION_POINTER_DOWN -> safeGesture = false
+        }
+        if (!isObscured(flagsOf(event)) || safeGesture) return original.dispatchTouchEvent(event)
+        onDropped()
+        return true
+    }
 }
 
 /** Protections for a window that asks for consent. */

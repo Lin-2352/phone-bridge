@@ -14,6 +14,8 @@ import dev.phonebridge.app.ui.pairing.PairingFlow
 import dev.phonebridge.app.ui.pairing.pairingProgressText
 import dev.phonebridge.app.ui.Amber
 import dev.phonebridge.app.ui.AmberDark
+import dev.phonebridge.app.security.Guarded
+import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.widget.RelayWidget
 import android.Manifest
 import android.content.Intent
@@ -242,7 +244,10 @@ class MainActivity : FragmentActivity() {
                 title = "Pair with this PC?",
                 onDismissRequest = {},
                 confirmText = "Yes, it matches",
-                onConfirm = { scope.launch { PairingFlow.confirm(applicationContext, true) } },
+                // Pairing adds a trusted PC: it asks for the unlock (THREAT_MODEL). A failed or cancelled unlock leaves
+                // the code on screen, still waiting for "Yes, it matches" or "No", as for every other gated answer. An
+                // unlock answered after this pairing ended (or another began) confirms nothing.
+                onConfirm = { gated(Guarded.ConfirmPairing, "Pair with this PC") { if (sas.value == code) scope.launch { PairingFlow.confirm(applicationContext, true) } } },
                 dismissText = "No",
                 onDismiss = { scope.launch { PairingFlow.confirm(applicationContext, false) } },
             ) {
