@@ -382,7 +382,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, mica: bool) {
             }
         }
         None => (
-            "No device paired".to_owned(),
+            "No phone paired".to_owned(),
             "Pair a phone to start".to_owned(),
             p.text2,
             p.text2,

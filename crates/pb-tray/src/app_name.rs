@@ -79,20 +79,8 @@ mod tests {
                     continue;
                 }
                 let text = std::fs::read_to_string(&p).unwrap();
-                let body = text
-                    .split(
-                        "#[cfg(test)]
-mod tests",
-                    )
-                    .next()
-                    .unwrap_or("");
-                let body = body
-                    .split(
-                        "#[cfg(test)]
-mod tests",
-                    )
-                    .next()
-                    .unwrap_or("");
+                let body = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                let body = body.split("#[cfg(test)]\r\nmod tests").next().unwrap_or("");
                 for (i, l) in body.lines().enumerate() {
                     let code = l.split("//").next().unwrap_or("");
                     let mut parts = code.split('"');
@@ -107,6 +95,45 @@ mod tests",
             }
         }
         assert!(found.is_empty(), "say History: {found:#?}");
+    }
+
+    /// COMPONENTS C9: one word for one thing. Words the glossary replaced never come back on screen.
+    #[test]
+    fn only_glossary_words_on_screen() {
+        let banned = [
+            concat!("Don't ", "allow"),
+            concat!("No device ", "paired"),
+            concat!("Could ", "not "),
+        ];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = Vec::new();
+        let mut stack = vec![dir];
+        while let Some(d) = stack.pop() {
+            for e in std::fs::read_dir(d).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    stack.push(p);
+                    continue;
+                }
+                if p.extension().is_none_or(|x| x != "rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
+                let body = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
+                for (i, l) in body.lines().enumerate() {
+                    let code = l.split("//").next().unwrap_or("");
+                    let mut parts = code.split('"');
+                    parts.next();
+                    let lits: Vec<&str> = parts.step_by(2).collect();
+                    for b in banned {
+                        if lits.iter().any(|lit| lit.contains(b)) {
+                            found.push(format!("{}:{}: {b}", p.display(), i + 1));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(found.is_empty(), "say it the glossary's way: {found:#?}");
     }
 
     /// REL-2: Relay.exe's Properties > Details say Relay and its version.

@@ -599,7 +599,7 @@ fn page_action(a: crate::pages::Action) {
             Ok(()) => st.log.line("CLIPBOARD text written to this PC's clipboard"),
             Err(e) => {
                 st.log.line(&format!("CLIPBOARD text write failed: {e}"));
-                balloon(HWND(raw as *mut _), "Relay", "Could not set the clipboard");
+                balloon(HWND(raw as *mut _), "Relay", "Couldn't set the clipboard");
             }
         },
         // A Timeline delete whose undo window passed: gone for good.
@@ -1503,12 +1503,12 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 );
             } else {
                 st.log.line(crate::control::start_failed_line());
-                crate::status::show("Could not take over this PC's mouse and keyboard", 6);
+                crate::status::show("Couldn't take over this PC's mouse and keyboard", 6);
                 // The session ends (sender dropped) and the phone hides its cursor.
                 balloon(
                     hwnd,
                     "Relay",
-                    "Could not take over this PC's mouse and keyboard. Try again.",
+                    "Couldn't take over this PC's mouse and keyboard. Try again.",
                 );
             }
         }
@@ -1579,7 +1579,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     "It will be able to use this PC's mouse and keyboard. \"Always allow\" stops asking for this phone; Relay settings can take it back.".into(),
                     "Allow once",
                     "Always allow",
-                    "Don't allow",
+                    "Deny",
                 ),
                 move |a| {
                     log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
@@ -1620,7 +1620,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                         crate::transfers::fmt_bytes(size),
                         folder.display()
                     ),
-                    "Save",
+                    "Accept",
                     "Decline",
                 ),
                 move || alive.alive(),
@@ -1920,7 +1920,7 @@ fn copy_shared_text(hwnd: HWND, st: &State, tag: &str) {
         Ok(()) => st.log.line("SHARED text written to this PC's clipboard"),
         Err(e) => {
             st.log.line(&format!("SHARED text write failed: {e}"));
-            balloon(hwnd, "Relay", &format!("Could not set clipboard: {e}"));
+            balloon(hwnd, "Relay", &format!("Couldn't set clipboard: {e}"));
         }
     }
 }
@@ -2930,7 +2930,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         }
         Action::Toggle(Key::Startup) => {
             if let Err(e) = set_startup(!startup_enabled()) {
-                balloon(hwnd, "Relay", &format!("Could not change startup: {e}"));
+                balloon(hwnd, "Relay", &format!("Couldn't change startup: {e}"));
             }
         }
         Action::ChangeFolder => {
@@ -3215,7 +3215,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             }
             Err(e) => {
                 crate::core::clear_next_target();
-                balloon(hwnd, "Relay", &format!("Could not read clipboard: {e}"))
+                balloon(hwnd, "Relay", &format!("Couldn't read clipboard: {e}"))
             }
         },
         ID_SEND_FILES => {
@@ -3235,7 +3235,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             Err(e) => balloon(
                 hwnd,
                 "Relay",
-                &format!("Could not change the Send to menu: {e}"),
+                &format!("Couldn't change the Send to menu: {e}"),
             ),
         },
         ID_OPEN_FOLDER => {
