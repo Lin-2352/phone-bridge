@@ -335,7 +335,7 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
             }
             !ready -> HeroText("Starting…", null)
             pc == null -> {
-                HeroText("No PC paired", "On your PC, open $APP_NAME and choose Pair new device, then tap Pair a PC.")
+                HeroText("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Pair a PC.")
                 Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair a PC") }
             }
             else -> HeroText(pc, status, accent = live)

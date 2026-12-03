@@ -54,6 +54,8 @@ class WordsTest {
             // C9.2: consent answers are Deny / Allow once / Always allow. None of these is in the phone today; the
             // PC had "Don't allow" (ui.rs:1581). Guards, so none comes back.
             Regex("""Don['’]t allow|Allow always|Allow this time|Only this time|Just once""") to "Deny / Allow once / Always allow",
+            // C9 pairing: the PC's control is "Pair a phone" (it said "Pair device"); hints that name it say that.
+            Regex("""Pair new device|Pair device|Pair a new device""") to "Pair a phone (the PC's control)",
         )
         val hits = onScreenLiterals().flatMap { (at, s) ->
             banned.filter { (re, _) -> re.containsMatchIn(s) }.map { (_, say) -> "$at: $s (say $say)" }

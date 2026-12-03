@@ -155,7 +155,7 @@ class ScanActivity : ComponentActivity() {
                     ScrimCard("Point at the QR code shown by $APP_NAME on your PC")
                     if (notRelay) {
                         Box(Modifier.semantics { liveRegion = LiveRegionMode.Polite }) {
-                            ScrimCard("That is not a $APP_NAME code. Use the QR code under Pair new device on your PC.")
+                            ScrimCard("That is not a $APP_NAME code. Use the QR code under Pair a phone on your PC.")
                         }
                     }
                 }
