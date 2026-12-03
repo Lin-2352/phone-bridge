@@ -1681,7 +1681,7 @@ pub async fn run(
                                 PULL.lock().unwrap_or_else(|p| p.into_inner()).answered_from(&id.to_string());
                                 log.line(&format!("PULL could not reach \"{name}\": {e}"));
                                 if !auto {
-                                    ui(UiEvent::Pill(format!("Could not reach {name}"), 6));
+                                    ui(UiEvent::Pill(format!("Couldn't reach {name}"), 6));
                                 }
                             }
                         }
@@ -1974,7 +1974,7 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("SHARE failed: {e}"));
-                                ui(UiEvent::Info(format!("Could not send to {name}: {e}")));
+                                ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
                             }
                         }
                     });
@@ -2018,7 +2018,7 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("SEND failed: {e}"));
-                                ui(UiEvent::Info(format!("Could not send to {name}: {e}")));
+                                ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
                             }
                         }
                     });
@@ -2091,7 +2091,7 @@ fn start_rotation(
                     });
                 }
                 Err(e) => {
-                    ui(UiEvent::Info(format!("Could not start pairing: {e}")));
+                    ui(UiEvent::Info(format!("Couldn't start pairing: {e}")));
                     return;
                 }
             }

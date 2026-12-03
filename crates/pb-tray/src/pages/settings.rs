@@ -737,7 +737,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
         Row::Pair => {
             let b = right_button(card, s, 128.0, 14.0);
             let label = if m.devices.is_empty() {
-                "No device paired yet"
+                "No phone paired"
             } else {
                 "Add another device"
             };

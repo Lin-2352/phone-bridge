@@ -71,7 +71,7 @@ pub(super) fn image(hwnd: HWND, st: &State, peer: String, from: String, png: Vec
         Ok(dib) => dib,
         Err(e) => {
             st.log.line(&format!("CLIPBOARD picture rejected: {e}"));
-            balloon(hwnd, "Relay", "Could not decode the received picture");
+            balloon(hwnd, "Relay", "Couldn't decode the received picture");
             return;
         }
     };
@@ -215,7 +215,7 @@ pub(super) fn retry(hwnd: HWND, st: &State, initial: bool) {
         Err(e) => {
             PENDING.lock().unwrap_or_else(|p| p.into_inner()).clear();
             st.log.line(&format!("CLIPBOARD write failed: {e}"));
-            balloon(hwnd, "Relay", "Could not set the clipboard");
+            balloon(hwnd, "Relay", "Couldn't set the clipboard");
         }
     }
     if PENDING

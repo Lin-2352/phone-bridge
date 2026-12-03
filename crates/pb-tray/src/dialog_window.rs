@@ -1220,7 +1220,7 @@ mod tests {
             String::new(),
             "Allow once",
             "Always allow",
-            "Don't allow",
+            "Deny",
         );
         assert_eq!(d.tertiary.as_deref(), Some("Always allow"));
         assert_eq!(enter_presses(&d), None, "Enter never answers a question");
