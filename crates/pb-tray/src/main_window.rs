@@ -2358,6 +2358,13 @@ struct Timing {
 /// Creates the window (hidden, title bar already dropped) and then its
 /// surface at the final client size, Mica when `for_mica` and available
 /// (`d2d::make_window` remakes it plain, with an opaque surface, otherwise).
+/// The backdrop the main window is made for: glass-capable whatever the transparency setting is when it
+/// opens (the window style is fixed at creation), so switching transparency on later shows glass at once.
+/// While it is off, the surface's live material is Solid (`Surface::sync_material`).
+fn open_backdrop(_transparency_on: bool) -> Backdrop {
+    Backdrop::Mica
+}
+
 fn make_window(rect: SavedRect, for_mica: bool) -> Result<(HWND, Surface, Timing), String> {
     let t0 = Instant::now();
     let want = if for_mica {
@@ -2450,7 +2457,8 @@ fn create(page: Page, opened: Instant) {
     }
     let saved = host.settings.lock().ok().and_then(|s| s.main_window_rect);
     let rect = restore_rect(saved, &monitors()).unwrap_or_else(default_rect);
-    let (hwnd, surface, timing) = match make_window(rect, fluent::transparency_on()) {
+    let glass = open_backdrop(fluent::transparency_on()) == Backdrop::Mica;
+    let (hwnd, surface, timing) = match make_window(rect, glass) {
         Ok(v) => v,
         Err(e) => {
             host.log.line(&format!("UI main window failed: {e}"));
@@ -3029,6 +3037,14 @@ mod tests {
         sc.offset = 100.0;
         let r = scrolled(rectf(0.0, 50.0, 300.0, 450.0), 2.0, &sc);
         assert_eq!((r.top, r.bottom), (50.0 - 200.0, 50.0 - 200.0 + 2000.0));
+    }
+
+    /// Finding PC-6: a window opened with transparency off must still be able to show glass when it is
+    /// switched on (the window style cannot change later); the live material picks solid meanwhile.
+    #[test]
+    fn the_main_window_is_glass_capable_with_transparency_off_at_open() {
+        assert_eq!(open_backdrop(false), Backdrop::Mica);
+        assert_eq!(open_backdrop(true), Backdrop::Mica);
     }
 
     #[test]
