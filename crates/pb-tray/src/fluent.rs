@@ -1000,10 +1000,15 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     let s = scale(hwnd);
     let p = palette();
     // Match the DWM backdrop to the look and the system before the frame; never rebuilds the window.
-    surface.sync_material(look(), sys_cached());
+    // The theme read now, not the cached one, so the tint and the text palette are the same theme.
+    let sys = crate::look::SysState {
+        dark: dark(),
+        ..sys_cached()
+    };
+    surface.sync_material(look(), sys);
     let translucent = surface.translucent();
     let cleartype = crate::look::uses_cleartype(surface.material(), false);
-    let glass = crate::look::surface_glass(surface.kind(), look(), sys_cached());
+    let glass = crate::look::surface_glass(surface.kind(), look(), sys);
     let relay_glass = surface.material() == crate::look::Material::RelayGlass;
     let area = rectf(0.0, 0.0, w as f32, h as f32);
     // A failed frame leaves the old one on screen; device loss is handled
@@ -1014,7 +1019,10 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
             if translucent {
                 dc.Clear(Some(&color(p.bg, 0.0)));
             } else {
-                dc.Clear(Some(&color(solid_fill(look(), &glass, p.bg), 1.0)));
+                dc.Clear(Some(&color(
+                    solid_fill(look(), &glass, p.bg, sys.high_contrast),
+                    1.0,
+                )));
             }
             dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             // ClearType needs an opaque target; over a translucent backdrop it fringes.
@@ -1039,7 +1047,16 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
 /// The colour a solid (no backdrop) surface is cleared with: the Relay look keeps its own tint, the
 /// Native look the system's neutral background (COMPONENTS C7.3). Before this, a solid Relay surface
 /// was the same grey as Native, so with transparency off the two looks could not be told apart.
-pub fn solid_fill(look: crate::look::Look, g: &tokens::Material, bg: u32) -> u32 {
+/// In high contrast the system's own background wins in every look.
+pub fn solid_fill(
+    look: crate::look::Look,
+    g: &tokens::Material,
+    bg: u32,
+    high_contrast: bool,
+) -> u32 {
+    if high_contrast {
+        return bg;
+    }
     match look {
         crate::look::Look::Relay => g.tint,
         crate::look::Look::Native => bg,
@@ -1576,13 +1593,22 @@ mod tests",
             } else {
                 tokens::RELAY_LIGHT.tint
             };
-            assert_eq!(solid_fill(Look::Relay, &relay, bg), want, "dark={dark}");
-            assert_ne!(solid_fill(Look::Relay, &relay, bg), bg);
+            assert_eq!(
+                solid_fill(Look::Relay, &relay, bg, false),
+                want,
+                "dark={dark}"
+            );
+            assert_ne!(solid_fill(Look::Relay, &relay, bg, false), bg);
             let native = surface_glass(SurfaceKind::MainWindow, Look::Native, off);
             assert_eq!(
-                solid_fill(Look::Native, &native, bg),
+                solid_fill(Look::Native, &native, bg, false),
                 bg,
                 "Native stays neutral"
+            );
+            assert_eq!(
+                solid_fill(Look::Relay, &relay, bg, true),
+                bg,
+                "high contrast: the system background, never the tint"
             );
         }
     }

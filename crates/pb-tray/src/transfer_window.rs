@@ -286,7 +286,7 @@ fn run() {
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
         HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
-        place(hwnd);
+        place(hwnd, true);
         let _ = SetTimer(Some(hwnd), TIMER, 250, None);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let mut msg = MSG::default();
@@ -298,9 +298,48 @@ fn run() {
     drop(SURFACE.with(|c| c.borrow_mut().take()));
 }
 
+/// Which monitor the card sits on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Where {
+    /// The monitor under the pointer: where the person just acted.
+    Pointer,
+    /// The monitor the card is already on.
+    Own,
+}
+
+/// The card follows the pointer only when it opens; every later re-size (each tick, a new row, a scale
+/// change) keeps it on its own monitor, so it never hops between screens as the pointer moves.
+fn where_for(opening: bool) -> Where {
+    if opening {
+        Where::Pointer
+    } else {
+        Where::Own
+    }
+}
+
+/// The work area of the monitor `hwnd` is on.
+fn own_work_area(hwnd: HWND) -> RECT {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    // SAFETY: plain queries into locals of the right size.
+    unsafe {
+        let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            crate::dialog_window::pointer_work_area()
+        }
+    }
+}
+
 /// Size to the rows and sit at the bottom right of the work area, without
 /// taking focus.
-fn place(hwnd: HWND) {
+fn place(hwnd: HWND, opening: bool) {
     let s = fluent::scale(hwnd);
     let (_, ch) = layout(s, &shown_rows());
     let mut r = rect(0, 0, px(s, WIDTH), ch.max(px(s, 60)));
@@ -314,8 +353,10 @@ fn place(hwnd: HWND) {
             (s * 96.0).round() as u32,
         );
         let (w, h) = (r.right - r.left, r.bottom - r.top);
-        // The monitor the pointer is on (the person just acted there), not always the primary one.
-        let work = crate::dialog_window::pointer_work_area();
+        let work = match where_for(opening) {
+            Where::Pointer => crate::dialog_window::pointer_work_area(),
+            Where::Own => own_work_area(hwnd),
+        };
         let (x, y) = (work.right - w - px(s, 16), work.bottom - h - px(s, 16));
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
     }
@@ -366,7 +407,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     match msg {
         // Another monitor's scale: size to the rows again at the new scale, in its corner.
         WM_DPICHANGED => {
-            place(hwnd);
+            place(hwnd, false);
             // SAFETY: repaint our own window.
             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             LRESULT(0)
@@ -385,7 +426,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = unsafe { DestroyWindow(hwnd) };
                 return LRESULT(0);
             }
-            place(hwnd);
+            place(hwnd, false);
             if let Some(p) = client_pt(hwnd) {
                 let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
                 UI.with(|u| u.borrow_mut().hover = hit(&l, p.x, p.y));
@@ -643,6 +684,16 @@ mod tests {
             l[1].name.top - b.bottom >= 8,
             "gap {}",
             l[1].name.top - b.bottom
+        );
+    }
+
+    #[test]
+    fn the_card_follows_the_pointer_only_when_it_opens() {
+        assert_eq!(where_for(true), Where::Pointer);
+        assert_eq!(
+            where_for(false),
+            Where::Own,
+            "a tick never moves it to the pointer's screen"
         );
     }
 
