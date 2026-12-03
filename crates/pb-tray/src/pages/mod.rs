@@ -102,6 +102,9 @@ pub enum Action {
     /// Timeline: the row with this key asked for its "..." menu (handled by
     /// the window, which owns the menu).
     TimelineMenu(u32),
+    /// A History row that does not open (not a file, or the file is gone): show its Details, which
+    /// say why (COMPONENTS C5.2).
+    TimelineDetails(u32),
     /// Put this text on the clipboard (a row's path); not shared with the phone.
     CopyText(String),
     /// Timeline: remove the entries with these keys from the history (a
@@ -210,7 +213,7 @@ pub fn draw(page: Page, c: &mut Canvas, r: RectF, view: RectF, m: &Model, hits: 
 pub fn click(page: Page, hit: &Hit, m: &Model) -> Option<Action> {
     match page {
         Page::Home => home::click(hit, &m.home),
-        Page::Timeline => timeline::click(hit, &m.timeline),
+        Page::Timeline => timeline::click_with(hit, &m.timeline, &timeline::files::lookup),
         Page::Devices => devices::click(hit, &m.devices),
         Page::Transfers => transfers::click(hit, &m.transfers),
         Page::Settings => settings::click(hit, &m.settings),

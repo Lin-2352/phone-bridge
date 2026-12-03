@@ -120,6 +120,34 @@ pub fn place(anchor: POINT, w: i32, h: i32, work: RECT, gap: i32) -> (i32, i32) 
     (x, y.clamp(work.top, (work.bottom - h).max(work.top)))
 }
 
+/// Where a menu of `w` x `h` goes when it opens at a point (a right-click, the "..." button): its
+/// top-left corner at `at`, flipped to the left or above where it would leave the work area, and
+/// always inside it.
+pub fn place_context(at: POINT, w: i32, h: i32, work: RECT) -> (i32, i32) {
+    let x = if at.x + w <= work.right {
+        at.x
+    } else {
+        at.x - w
+    };
+    let y = if at.y + h <= work.bottom {
+        at.y
+    } else {
+        at.y - h
+    };
+    (
+        x.clamp(work.left, (work.right - w).max(work.left)),
+        y.clamp(work.top, (work.bottom - h).max(work.top)),
+    )
+}
+
+/// Where a menu opens: at the tray icon (the tray menu), or at a point in screen pixels (a window's
+/// context menu).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Anchor {
+    Tray,
+    At(POINT),
+}
+
 /// What a key does in the menu: move the highlight to the next clickable
 /// row (wrapping), the first or last one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -414,8 +442,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
 }
 
-/// Show the menu above the cursor; choices arrive at `owner` as WM_COMMAND.
+/// Show the tray menu above the tray icon; choices arrive at `owner` as WM_COMMAND.
 pub fn show(owner: HWND, items: Vec<Item>) {
+    show_at(owner, items, Anchor::Tray, false);
+}
+
+/// Show the menu at `anchor`, on that monitor at its scale; choices arrive at `owner` as WM_COMMAND
+/// with the item's id. Opened from the keyboard (`from_keys`), the first choice starts highlighted so
+/// Enter works at once.
+pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
     close();
     // SAFETY: window creation and positioning on the UI thread.
     unsafe {
@@ -456,22 +491,32 @@ pub fn show(owner: HWND, items: Vec<Item>) {
         // The monitor that owns the tray icon (the shell's rect, else the
         // cursor): move there first so the window takes that monitor's DPI.
         let mut pt = POINT::default();
-        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
-        if let Some(r) = crate::ui::tray_icon_rect(owner) {
-            pt = POINT {
-                x: (r.left + r.right) / 2,
-                y: (r.top + r.bottom) / 2,
-            };
+        match anchor {
+            Anchor::At(p) => pt = p,
+            Anchor::Tray => {
+                let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+                if let Some(r) = crate::ui::tray_icon_rect(owner) {
+                    pt = POINT {
+                        x: (r.left + r.right) / 2,
+                        y: (r.top + r.bottom) / 2,
+                    };
+                }
+            }
         }
         let _ = SetWindowPos(hwnd, None, pt.x, pt.y, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
         let s = fluent::scale(hwnd);
         let (w, h) = (px(s, W), height(s, &items));
+        let hover = if from_keys {
+            navigate(&items, None, Nav::First)
+        } else {
+            None
+        };
         if let Ok(mut g) = CURRENT.lock() {
             *g = Some(State {
                 hwnd: hwnd.0 as isize,
                 owner: owner.0 as isize,
                 items,
-                hover: None,
+                hover,
                 tracking: false,
             });
         }
@@ -481,7 +526,10 @@ pub fn show(owner: HWND, items: Vec<Item>) {
             right: GetSystemMetrics(SM_CXSCREEN),
             bottom: GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN),
         });
-        let (x, y) = place(pt, w, h, work, px(s, 8));
+        let (x, y) = match anchor {
+            Anchor::Tray => place(pt, w, h, work, px(s, 8)),
+            Anchor::At(p) => place_context(p, w, h, work),
+        };
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
@@ -513,6 +561,53 @@ mod tests {
             Item::separator(),
             Item::new(fluent::glyph::POWER, "Quit Relay", 2),
         ]
+    }
+
+    /// Review renders of the History row menu and the search field menu, light and dark, without
+    /// capturing any screen: `cargo test -p pb-tray -- --ignored write_menu_review_pngs`.
+    #[test]
+    #[ignore]
+    fn write_menu_review_pngs() {
+        let dir = crate::d2d::eyes_dir();
+        let row = vec![
+            Item::new('\u{E8C8}', "Copy path", 0x5201),
+            Item::new('\u{E946}', "Details", 0x5202),
+            Item::new('\u{E74D}', "Delete from history", 0x5203),
+        ];
+        let field = crate::search_box::field_menu_items(false, true, true);
+        for dark in [false, true] {
+            let p = fluent::palette_for(dark);
+            for (name, items) in [("row-menu", &row), ("field-menu", &field)] {
+                let (w, h) = (W as u32, height(1.0, items) as u32);
+                let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
+                let img = off
+                    .render(|dc| {
+                        // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                        unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                        let mut c = Canvas { dc, s: 1.0, p };
+                        draw(&mut c, items, Some(1));
+                    })
+                    .expect("render");
+                let mode = if dark { "dark" } else { "light" };
+                crate::d2d::write_png(&dir.join(format!("{name}-{mode}.png")), w, h, &img);
+            }
+        }
+    }
+
+    #[test]
+    fn a_context_menu_opens_at_the_point_and_flips_at_the_edges() {
+        let work = RECT {
+            left: 0,
+            top: 0,
+            right: 1000,
+            bottom: 800,
+        };
+        let at = |x, y| place_context(POINT { x, y }, 200, 150, work);
+        assert_eq!(at(100, 100), (100, 100), "top-left corner at the pointer");
+        assert_eq!(at(900, 100), (700, 100), "flips left at the right edge");
+        assert_eq!(at(100, 700), (100, 550), "flips up at the bottom");
+        assert_eq!(at(950, 750), (750, 600));
+        assert_eq!(at(-50, -50), (0, 0), "never outside the work area");
     }
 
     #[test]

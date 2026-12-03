@@ -28,9 +28,9 @@ use windows::{
                 SetTimer, SetWindowLongW, SetWindowTextW, ShowWindow, SystemParametersInfoW,
                 ES_AUTOHSCROLL, GWL_STYLE, HMENU, SPI_GETCARETWIDTH, SW_HIDE, SW_SHOWNA,
                 SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR,
-                WM_CLEAR, WM_CUT, WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_PASTE, WM_SETFOCUS,
-                WM_SETFONT, WM_SETTEXT, WM_TIMER, WM_UNDO, WS_CHILD, WS_CLIPCHILDREN, WS_TABSTOP,
-                WS_VISIBLE,
+                WM_CLEAR, WM_CONTEXTMENU, WM_COPY, WM_CUT, WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY,
+                WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_TIMER, WM_UNDO, WS_CHILD,
+                WS_CLIPCHILDREN, WS_TABSTOP, WS_VISIBLE,
             },
         },
     },
@@ -62,6 +62,8 @@ struct Field {
     prev_sel: Cell<(u32, u32)>,
     /// Where a mouse selection started.
     anchor: Cell<u32>,
+    /// The word a double click picked: a drag then grows by whole words.
+    word: Cell<Option<(u32, u32)>>,
     scroll: Cell<f32>,
     outer: Cell<RectF>,
     scale: Cell<f32>,
@@ -206,6 +208,18 @@ unsafe extern "system" fn subclass(
                 }
                 LRESULT(0)
             }
+            // The edit's own menu is Windows' plain one: the parent shows Relay's instead.
+            WM_CONTEXTMENU => {
+                if let Ok(parent) = GetParent(hwnd) {
+                    SendMessageW(
+                        parent,
+                        WM_CONTEXTMENU,
+                        Some(WPARAM(parent.0 as usize)),
+                        Some(lparam),
+                    );
+                }
+                LRESULT(0)
+            }
             WM_KILLFOCUS => {
                 let r = DefSubclassProc(hwnd, msg, wparam, lparam);
                 let _ = KillTimer(Some(hwnd), BLINK);
@@ -228,7 +242,9 @@ unsafe extern "system" fn subclass(
     }
 }
 
+/// Gives the edit `font` with no inner margins, so its text starts where Relay draws it.
 fn set_font(edit: HWND, font: HFONT) {
+    use windows::Win32::UI::Controls::EM_SETMARGINS;
     // SAFETY: our edit; the font outlives its use (deleted in `place`/`Drop`).
     unsafe {
         SendMessageW(
@@ -237,6 +253,8 @@ fn set_font(edit: HWND, font: HFONT) {
             Some(WPARAM(font.0 as usize)),
             Some(LPARAM(1)),
         );
+        // EC_LEFTMARGIN | EC_RIGHTMARGIN, both 0.
+        SendMessageW(edit, EM_SETMARGINS, Some(WPARAM(3)), Some(LPARAM(0)));
     }
 }
 
@@ -286,6 +304,7 @@ impl SearchBox {
             caret: Cell::new(0),
             prev_sel: Cell::new((0, 0)),
             anchor: Cell::new(0),
+            word: Cell::new(None),
             scroll: Cell::new(0.0),
             outer: Cell::new(rectf(0.0, 0.0, 0.0, 0.0)),
             scale: Cell::new(1.0),
@@ -372,18 +391,35 @@ impl SearchBox {
         fluent::line_layout(Font::Body, self.field.scale.get(), text)
     }
 
-    /// Everything one frame draws, measured; keeps the scroll for the next frame.
+    /// Everything one frame draws, measured; keeps the scroll for the next frame. The text scrolls as
+    /// far as the edit scrolled it (where it has the first character), so the IME window, Narrator and
+    /// Magnifier, which follow the edit's own caret, find it where Relay draws it.
     pub fn snap(&self) -> FieldSnap {
         let view = self.view();
+        let prev = self
+            .edit_scroll(&view.text)
+            .unwrap_or(self.field.scroll.get());
         let f = FieldSnap::measure(
             self.field.outer.get(),
             self.field.scale.get(),
             view,
             &self.field.cue.borrow(),
-            self.field.scroll.get(),
+            prev,
         );
         self.field.scroll.set(f.paint.scroll_x);
         f
+    }
+
+    /// How far the edit scrolled its text, in pixels: minus where it has the first character
+    /// (`EM_POSFROMCHAR` packs a signed x in the low word). None for no text.
+    fn edit_scroll(&self, text: &str) -> Option<f32> {
+        use windows::Win32::UI::Controls::EM_POSFROMCHAR;
+        if text.is_empty() {
+            return None;
+        }
+        // SAFETY: a plain query to our own edit.
+        let r = unsafe { SendMessageW(self.edit, EM_POSFROMCHAR, Some(WPARAM(0)), None) }.0;
+        (r != -1).then(|| (-f32::from(r as u32 as u16 as i16)).max(0.0))
     }
 
     /// Selects from `anchor` to `pos`, the caret at `pos`.
@@ -426,13 +462,22 @@ impl SearchBox {
         } else {
             pos
         };
+        self.field.word.set(None);
         self.select(anchor, pos);
     }
 
-    /// The pointer dragged to `x_in_box` with the button down: the selection follows it.
+    /// The pointer dragged to `x_in_box` with the button down: the selection follows it, by whole
+    /// words after a double click.
     pub fn drag_to(&self, x_in_box: f32) {
         let pos = self.pos_at(x_in_box);
-        self.select(self.field.anchor.get(), pos);
+        match self.field.word.get() {
+            Some(word) => {
+                let (anchor, caret) = search_view::extend_word(&self.text(), word, pos);
+                self.select(anchor, caret);
+                self.field.word.set(Some(word));
+            }
+            None => self.select(self.field.anchor.get(), pos),
+        }
     }
 
     /// A double click at `x_in_box`: selects the word there.
@@ -440,6 +485,7 @@ impl SearchBox {
         let pos = self.pos_at(x_in_box);
         let (a, b) = search_view::word_at(&self.text(), pos);
         self.select(a, b);
+        self.field.word.set(Some((a, b)));
     }
 
     pub fn text(&self) -> String {
@@ -458,10 +504,12 @@ impl SearchBox {
         let _ = unsafe { SetWindowTextW(self.edit, PCWSTR(wide.as_ptr())) };
     }
 
-    /// The grey hint drawn while the field is empty.
+    /// The grey hint drawn while the field is empty; it is also the edit's accessible name (the edit
+    /// has no window text of its own), so Narrator reads the field's purpose.
     pub fn set_cue(&self, t: &str) {
         if *self.field.cue.borrow() != t {
             *self.field.cue.borrow_mut() = t.to_owned();
+            name_for_screen_readers(self.edit, t);
         }
     }
 
@@ -493,6 +541,21 @@ impl SearchBox {
         }
     }
 
+    /// Runs a field menu command on the edit, as its own keys would.
+    pub fn command(&self, c: FieldCmd) {
+        let (msg, w, l) = match c {
+            FieldCmd::Cut => (WM_CUT, 0, 0),
+            FieldCmd::Copy => (WM_COPY, 0, 0),
+            FieldCmd::Paste => (WM_PASTE, 0, 0),
+            FieldCmd::SelectAll => (EM_SETSEL, 0, -1),
+        };
+        self.focus();
+        // SAFETY: a plain message to our own edit.
+        unsafe {
+            SendMessageW(self.edit, msg, Some(WPARAM(w)), Some(LPARAM(l)));
+        }
+    }
+
     /// Whether the edit has the keyboard focus.
     pub fn focused(&self) -> bool {
         // SAFETY: plain query.
@@ -502,12 +565,120 @@ impl SearchBox {
 
 impl Drop for SearchBox {
     fn drop(&mut self) {
+        clear_name(self.edit);
         // SAFETY: handles we created; the edit goes first so nothing uses the font or the field.
         unsafe {
             let _ = DestroyWindow(self.edit);
             let _ = DeleteObject(HGDIOBJ(self.font.get().0));
         }
     }
+}
+
+/// What the field's own context menu can do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldCmd {
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+/// The field menu's WM_COMMAND ids (outside the tray's and the row menu's).
+const FIELD_IDS: [(usize, FieldCmd); 4] = [
+    (0x5211, FieldCmd::Cut),
+    (0x5212, FieldCmd::Copy),
+    (0x5213, FieldCmd::Paste),
+    (0x5214, FieldCmd::SelectAll),
+];
+
+/// The command a field menu id stands for.
+pub fn field_cmd_of(id: usize) -> Option<FieldCmd> {
+    FIELD_IDS.iter().find(|(i, _)| *i == id).map(|(_, c)| *c)
+}
+
+/// The field's context menu (Relay's own, COMPONENTS C1): Cut and Copy need a selection, Paste needs
+/// text on the clipboard, Select all needs text; an item that cannot act says why.
+pub fn field_menu_items(has_sel: bool, has_text: bool, can_paste: bool) -> Vec<crate::menu::Item> {
+    use crate::menu::Item;
+    let item = |glyph, label, cmd: FieldCmd, why: Option<&str>| {
+        let id = FIELD_IDS
+            .iter()
+            .find(|(_, c)| *c == cmd)
+            .map_or(0, |(i, _)| *i);
+        let it = Item::new(glyph, label, id);
+        match why {
+            Some(w) => it.disabled(w),
+            None => it,
+        }
+    };
+    let no_sel = (!has_sel).then_some("Select text first");
+    vec![
+        item('\u{E8C6}', "Cut", FieldCmd::Cut, no_sel),
+        item('\u{E8C8}', "Copy", FieldCmd::Copy, no_sel),
+        item(
+            '\u{E77F}',
+            "Paste",
+            FieldCmd::Paste,
+            (!can_paste).then_some("Nothing to paste"),
+        ),
+        Item::separator(),
+        item(
+            '\u{E8B3}',
+            "Select all",
+            FieldCmd::SelectAll,
+            (!has_text).then_some("Nothing to select"),
+        ),
+    ]
+}
+
+/// Whether the clipboard holds text (its contents are not read).
+pub fn clipboard_has_text() -> bool {
+    use windows::Win32::System::DataExchange::IsClipboardFormatAvailable;
+    // SAFETY: a plain query; CF_UNICODETEXT.
+    unsafe { IsClipboardFormatAvailable(13) }.is_ok()
+}
+
+/// OBJID_CLIENT, CHILDID_SELF: the edit itself.
+const OBJID_CLIENT: u32 = 0xFFFF_FFFC;
+
+fn acc_props() -> Option<windows::Win32::UI::Accessibility::IAccPropServices> {
+    use windows::Win32::{
+        System::Com::{
+            CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED,
+        },
+        UI::Accessibility::CLSID_AccPropServices,
+    };
+    // SAFETY: COM on this UI thread (an STA, as the app's other UI threads are; a thread already in
+    // another mode keeps it), then an in-process object.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        CoCreateInstance(&CLSID_AccPropServices, None, CLSCTX_INPROC_SERVER).ok()
+    }
+}
+
+/// Sets the accessible name of `edit` (Dynamic Annotation, read by Narrator and UI Automation).
+fn name_for_screen_readers(edit: HWND, name: &str) {
+    use windows::Win32::UI::Accessibility::PROPID_ACC_NAME;
+    let Some(svc) = acc_props() else { return };
+    let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+    // SAFETY: our own edit; `wide` is NUL-terminated and outlives the call.
+    let _ = unsafe {
+        svc.SetHwndPropStr(
+            edit,
+            OBJID_CLIENT,
+            0,
+            PROPID_ACC_NAME,
+            PCWSTR(wide.as_ptr()),
+        )
+    };
+}
+
+/// Drops the annotation before the edit goes (the service keeps it per window handle).
+fn clear_name(edit: HWND) {
+    use windows::Win32::UI::Accessibility::PROPID_ACC_NAME;
+    let Some(svc) = acc_props() else { return };
+    // SAFETY: our own edit, still alive here.
+    let _ = unsafe { svc.ClearHwndProps(edit, OBJID_CLIENT, 0, &[PROPID_ACC_NAME]) };
 }
 
 /// The text box inside the frame `outer` (pixels) at scale `s`: after the glyph area, 8 logical px
@@ -658,7 +829,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_the_caret_repaints_the_parent() {
+    fn a_caret_move_asks_for_a_repaint() {
         let parent = crate::d2d::test_window();
         let sb = SearchBox::new(parent, 101).expect("search box");
         sb.place(rectf(10.0, 10.0, 310.0, 42.0), 1.0);
@@ -692,6 +863,163 @@ mod tests {
         assert_eq!(sb.view().sel, (6, 6));
         sb.click(-10.0, true);
         assert_eq!(sb.view().sel, (0, 6), "Shift extends from the caret");
+        drop(sb);
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+    }
+
+    /// The IME window, Narrator and Magnifier follow the edit's own caret: where Relay draws a
+    /// character must be where the edit has it, also once a long query has scrolled.
+    #[test]
+    fn the_drawn_text_sits_where_the_edit_puts_it() {
+        use windows::Win32::UI::Controls::{EM_POSFROMCHAR, EM_SCROLLCARET};
+        let parent = crate::d2d::test_window();
+        let sb = SearchBox::new(parent, 101).expect("search box");
+        sb.limit(200);
+        let outer = rectf(10.0, 10.0, 210.0, 42.0);
+        sb.place(outer, 1.0);
+        let long = "a very long query that does not fit in the field at all, typed to the end";
+        sb.set_text(long);
+        let n = long.encode_utf16().count() as u32;
+        let l = fluent::line_layout(Font::Body, 1.0, long).expect("layout");
+        for at in [n - 1, n / 2, 3] {
+            // SAFETY: messages to our own edit.
+            let edit_x = unsafe {
+                SendMessageW(
+                    sb.edit,
+                    EM_SETSEL,
+                    Some(WPARAM(at as usize)),
+                    Some(LPARAM(at as isize)),
+                );
+                SendMessageW(sb.edit, EM_SCROLLCARET, None, None);
+                let r = SendMessageW(sb.edit, EM_POSFROMCHAR, Some(WPARAM(at as usize)), None);
+                (r.0 as u32 & 0xFFFF) as u16 as i16 as f32
+            };
+            let snap = sb.snap();
+            let drawn = snap.paint.origin_x + l.x_of(at);
+            assert!(
+                (edit_x - drawn).abs() <= 3.0,
+                "char {at}: the edit has it at {edit_x}, Relay draws it at {drawn}"
+            );
+        }
+        drop(sb);
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+    }
+
+    #[test]
+    fn a_double_clicked_word_survives_a_small_drag() {
+        let parent = crate::d2d::test_window();
+        let sb = SearchBox::new(parent, 101).expect("search box");
+        sb.place(rectf(10.0, 10.0, 310.0, 42.0), 1.0);
+        let t = "alpha beta gamma";
+        sb.set_text(t);
+        let l = fluent::line_layout(Font::Body, 1.0, t).expect("layout");
+        let mid = (l.x_of(7) + l.x_of(8)) / 2.0;
+        sb.select_word(mid);
+        assert_eq!(sb.view().sel, (6, 10));
+        sb.drag_to(mid + 2.0);
+        assert_eq!(sb.view().sel, (6, 10), "a jitter keeps the word");
+        sb.drag_to(l.x_of(14));
+        assert_eq!(sb.view().sel, (6, 16), "dragging on picks whole words");
+        sb.click(l.x_of(1), false);
+        sb.drag_to(l.x_of(3));
+        assert_eq!(
+            sb.view().sel,
+            (1, 3),
+            "a plain press drags by characters again"
+        );
+        drop(sb);
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+    }
+
+    /// Narrator reads the field's purpose: the edit has no window text of its own, so its accessible
+    /// name is set from the placeholder.
+    #[test]
+    fn the_field_is_named_for_screen_readers() {
+        use windows::core::{Interface, BSTR};
+        use windows::Win32::{
+            System::{
+                Com::{CoInitializeEx, COINIT_APARTMENTTHREADED},
+                Variant::{VARIANT, VT_I4},
+            },
+            UI::Accessibility::{AccessibleObjectFromWindow, IAccessible},
+        };
+        // SAFETY: COM on this test thread, then queries on our own windows.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        }
+        let parent = crate::d2d::test_window();
+        let sb = SearchBox::new(parent, 101).expect("search box");
+        sb.set_cue("Search settings");
+        // SAFETY: the accessible object of our own edit; the VARIANT is a plain VT_I4 0 (CHILDID_SELF).
+        let name = unsafe {
+            let mut p = std::ptr::null_mut();
+            // OBJID_CLIENT
+            AccessibleObjectFromWindow(sb.edit, 0xFFFF_FFFC, &IAccessible::IID, &mut p)
+                .expect("accessible object");
+            let acc = IAccessible::from_raw(p);
+            let mut v = VARIANT::default();
+            (*v.Anonymous.Anonymous).vt = VT_I4;
+            acc.get_accName(&v).unwrap_or_else(|_| BSTR::new())
+        };
+        assert_eq!(name.to_string(), "Search settings");
+        drop(sb);
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+    }
+
+    #[test]
+    fn the_field_menu_offers_cut_copy_paste_and_select_all() {
+        let labels = |v: Vec<crate::menu::Item>| -> Vec<(String, bool)> {
+            v.into_iter()
+                .filter(|i| i.id != 0)
+                .map(|i| (i.label.clone(), i.clickable()))
+                .collect()
+        };
+        let s = |x: &str| x.to_owned();
+        assert_eq!(
+            labels(field_menu_items(true, true, true)),
+            [
+                (s("Cut"), true),
+                (s("Copy"), true),
+                (s("Paste"), true),
+                (s("Select all"), true)
+            ]
+        );
+        assert_eq!(
+            labels(field_menu_items(false, false, false)),
+            [
+                (s("Cut"), false),
+                (s("Copy"), false),
+                (s("Paste"), false),
+                (s("Select all"), false)
+            ]
+        );
+        assert_eq!(field_cmd_of(0x5214), Some(FieldCmd::SelectAll));
+        assert_eq!(
+            field_cmd_of(0x5202),
+            None,
+            "a row menu id is not a field command"
+        );
+    }
+
+    #[test]
+    fn select_all_from_the_menu_selects_the_text() {
+        let parent = crate::d2d::test_window();
+        let sb = SearchBox::new(parent, 101).expect("search box");
+        sb.set_text("camera");
+        sb.command(FieldCmd::SelectAll);
+        assert_eq!(sb.view().sel, (0, 6));
         drop(sb);
         // SAFETY: our own test window.
         unsafe {

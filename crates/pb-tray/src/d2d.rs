@@ -1123,6 +1123,35 @@ impl Offscreen {
     }
 }
 
+/// Where review renders go: `PB_SNAPSHOT_OUT`, else the git-ignored `local/test-pc/out/eyes/pc`.
+#[cfg(test)]
+pub(crate) fn eyes_dir() -> std::path::PathBuf {
+    let dir = std::env::var_os("PB_SNAPSHOT_OUT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../local/test-pc/out/eyes/pc")
+        });
+    std::fs::create_dir_all(&dir).expect("out dir");
+    dir
+}
+
+/// Writes premultiplied BGRA pixels from [`Offscreen::render`] as an opaque PNG.
+#[cfg(test)]
+pub(crate) fn write_png(path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) {
+    let rgba: Vec<u8> = bgra
+        .chunks(4)
+        .flat_map(|p| [p[2], p[1], p[0], 255])
+        .collect();
+    let file = std::fs::File::create(path).expect("png file");
+    let mut e = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+    e.set_color(png::ColorType::Rgba);
+    e.set_depth(png::BitDepth::Eight);
+    e.write_header()
+        .expect("png header")
+        .write_image_data(&rgba)
+        .expect("png data");
+}
+
 #[cfg(test)]
 mod offscreen_tests {
     use super::*;

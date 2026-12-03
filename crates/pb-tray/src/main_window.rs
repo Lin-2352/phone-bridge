@@ -383,6 +383,8 @@ struct State {
     sub: settings::Page,
     query: String,
     search_focused: bool,
+    /// The History row whose menu is open: its choice acts on this row, if it is still there.
+    menu_row: Option<u32>,
     /// The last press in the search field (when and where), to tell a double click.
     box_click: Option<(Instant, f32, f32)>,
     /// The page last entered (`note_page`).
@@ -411,6 +413,11 @@ enum Drag {
 }
 
 impl State {
+    /// The scroll bar's thumb or track is held (not a text selection in the search field).
+    fn bar_drag(&self) -> bool {
+        matches!(self.drag, Some(Drag::Thumb { .. } | Drag::Track { .. }))
+    }
+
     fn animating(&self, now: Instant) -> bool {
         self.nav_fade.iter().any(|a| a.running(now))
             || self.bar_fade.running(now)
@@ -679,7 +686,7 @@ fn set_nav_hover(st: &mut State, h: Option<Page>, now: Instant) -> bool {
 /// Starts the scrollbar's widen / thin fade when its hover (or drag) changes.
 fn set_bar_hover(st: &mut State, over: bool, now: Instant) {
     st.bar_hover = over;
-    let target = if over || st.drag.is_some() { 1.0 } else { 0.0 };
+    let target = if over || st.bar_drag() { 1.0 } else { 0.0 };
     if st.bar_fade.to != target {
         let from = st.bar_fade.value(now);
         st.bar_fade = Anim::new(from, target, now, motion::FAST_MS);
@@ -690,7 +697,7 @@ fn set_bar_hover(st: &mut State, over: bool, now: Instant) {
 /// then nav and page hits). True when something visible changed.
 fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
     let (f, hits) = layout_now(hwnd, st);
-    let on_bar = st.drag.is_some() || st.bar(&f).part_at(f.pane.right, x, y).is_some();
+    let on_bar = st.bar_drag() || st.bar(&f).part_at(f.pane.right, x, y).is_some();
     if st.bar_hover != on_bar {
         set_bar_hover(st, on_bar, now);
     }
@@ -863,67 +870,110 @@ fn commit_delete(hwnd: HWND) {
     }
 }
 
-/// The Timeline row's "..." / context menu at screen point `at`.
-fn row_menu(hwnd: HWND, key: u32, at: POINT) {
+/// A History row's tooltip: its full title and caption, only when one of them is cut (measured with
+/// the fonts `draw` uses).
+fn history_row_tip(row: &timeline::RowModel, h: &Hit, hits: &[Hit], s: f32) -> Option<String> {
+    let present = hits.iter().any(|x| x.id == timeline::open_id(row.key));
+    let meta = timeline::shown_meta(row, row.file.is_none() || present);
+    let (title_room, meta_room) = timeline::row_text_rooms(h.r, s, row);
+    let width = |font, t: &str| fluent::line_layout(font, s, t).map_or(0.0, |l| l.width());
+    timeline::row_tip(
+        row,
+        &meta,
+        (width(Font::Body, &row.title), title_room),
+        (width(Font::Caption, &meta), meta_room),
+    )
+}
+
+/// The History row menu's choices, as WM_COMMAND ids from Relay's own menu (outside the tray's ids).
+const ROW_COPY: usize = 0x5201;
+const ROW_DETAILS: usize = 0x5202;
+const ROW_DELETE: usize = 0x5203;
+
+fn row_act_id(a: pages::timeline::RowAct) -> usize {
     use pages::timeline::RowAct;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        AppendMenuW, CreatePopupMenu, DestroyMenu, MessageBoxW, TrackPopupMenuEx,
-        MB_ICONINFORMATION, MB_OK, MF_STRING, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    };
-    let row = with(hwnd, |st| {
-        st.model.timeline.items.iter().find_map(|i| match i {
-            timeline::Item::Row(x) if x.key == key => Some(x.clone()),
-            _ => None,
+    match a {
+        RowAct::CopyPath => ROW_COPY,
+        RowAct::Details => ROW_DETAILS,
+        RowAct::Delete => ROW_DELETE,
+    }
+}
+
+/// The row action a menu id stands for.
+fn row_act_of(id: usize) -> Option<pages::timeline::RowAct> {
+    use pages::timeline::RowAct;
+    match id {
+        ROW_COPY => Some(RowAct::CopyPath),
+        ROW_DETAILS => Some(RowAct::Details),
+        ROW_DELETE => Some(RowAct::Delete),
+        _ => None,
+    }
+}
+
+/// The row menu as Relay's own menu items, in `acts` order.
+fn row_menu_items(acts: &[pages::timeline::RowAct]) -> Vec<crate::menu::Item> {
+    use pages::timeline::RowAct;
+    acts.iter()
+        .map(|&a| {
+            let glyph = match a {
+                RowAct::CopyPath => '\u{E8C8}',
+                RowAct::Details => '\u{E946}',
+                RowAct::Delete => '\u{E74D}',
+            };
+            crate::menu::Item::new(glyph, a.label(), row_act_id(a))
         })
+        .collect()
+}
+
+/// The row with `key` in the model now, if it is still there.
+fn row_by_key(m: &timeline::TimelineModel, key: u32) -> Option<timeline::RowModel> {
+    m.items.iter().find_map(|i| match i {
+        timeline::Item::Row(x) if x.key == key => Some(x.clone()),
+        _ => None,
     })
-    .flatten();
+}
+
+/// The History row's "..." / context menu at screen point `at`: Relay's own menu on that monitor.
+/// The choice comes back as WM_COMMAND and acts on the row only if it is still there.
+fn row_menu(hwnd: HWND, key: u32, at: POINT, from_keys: bool) {
+    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
     let Some(row) = row else { return };
-    let acts = timeline::row_actions(&row);
-    // SAFETY: a popup menu made, shown and destroyed here; the commands are
-    // 1-based indexes into `acts`.
-    let chosen = unsafe {
-        let Ok(menu) = CreatePopupMenu() else { return };
-        for (i, a) in acts.iter().enumerate() {
-            let label: Vec<u16> = a.label().encode_utf16().chain(Some(0)).collect();
-            let _ = AppendMenuW(menu, MF_STRING, i + 1, PCWSTR(label.as_ptr()));
-        }
-        let _ = SetForegroundWindow(hwnd);
-        let cmd = TrackPopupMenuEx(
-            menu,
-            (TPM_RETURNCMD | TPM_RIGHTBUTTON).0,
-            at.x,
-            at.y,
-            hwnd,
-            None,
-        );
-        let _ = DestroyMenu(menu);
-        usize::try_from(cmd.0)
-            .ok()
-            .and_then(|n| n.checked_sub(1))
-            .and_then(|n| acts.get(n).copied())
-    };
-    match chosen {
-        Some(RowAct::CopyPath) => {
+    with(hwnd, |st| st.menu_row = Some(key));
+    crate::menu::show_at(
+        hwnd,
+        row_menu_items(&timeline::row_actions(&row)),
+        crate::menu::Anchor::At(at),
+        from_keys,
+    );
+}
+
+/// The Details dialog for the row with `key`: why it cannot open (when it cannot), then its facts.
+fn show_details(hwnd: HWND, key: u32) {
+    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
+    let Some(row) = row else { return };
+    let present = row
+        .file
+        .as_deref()
+        .is_none_or(|p| timeline::files::lookup(p) != timeline::FileState::Missing);
+    crate::dialog_window::info(crate::dialog_window::Dialog::notice(
+        "Details".to_owned(),
+        timeline::details(&row, present),
+    ));
+}
+
+/// A row menu choice `act` for the row with `key`; nothing if the row went away meanwhile.
+fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
+    use pages::timeline::RowAct;
+    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
+    let Some(row) = row else { return };
+    match act {
+        RowAct::CopyPath => {
             if let (Some(p), Some(host)) = (row.file.clone(), HOST.get()) {
                 (host.act)(pages::Action::CopyText(p));
             }
         }
-        Some(RowAct::Details) => {
-            let body: Vec<u16> = timeline::details(&row)
-                .encode_utf16()
-                .chain(Some(0))
-                .collect();
-            // SAFETY: a modal box on our own window; both strings are NUL-terminated.
-            unsafe {
-                MessageBoxW(
-                    Some(hwnd),
-                    PCWSTR(body.as_ptr()),
-                    w!("Details"),
-                    MB_OK | MB_ICONINFORMATION,
-                );
-            }
-        }
-        Some(RowAct::Delete) => {
+        RowAct::Details => show_details(hwnd, key),
+        RowAct::Delete => {
             with(hwnd, |st| {
                 st.hidden.insert(key);
                 let mut keys = st.undo.take().map(|u| u.keys).unwrap_or_default();
@@ -939,7 +989,6 @@ fn row_menu(hwnd: HWND, key: u32, at: POINT) {
             sync_timer(hwnd);
             repaint(hwnd);
         }
-        None => {}
     }
 }
 
@@ -1147,8 +1196,10 @@ fn activate(hwnd: HWND, t: Target) {
             unsafe {
                 let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
             }
-            row_menu(hwnd, key, p);
+            let from_keys = with(hwnd, |st| st.focus.is_some()).unwrap_or(false);
+            row_menu(hwnd, key, p, from_keys);
         }
+        Some(pages::Action::TimelineDetails(key)) => show_details(hwnd, key),
         Some(pages::Action::SettingsPage(p)) => {
             with(hwnd, |st| {
                 st.sub = p;
@@ -1214,7 +1265,7 @@ fn paint(hwnd: HWND) {
         focus: st.focus,
         scroll: st.scroll[st.page.index()].clone(),
         bar_t: st.bar_fade.value(now),
-        bar_look: if st.drag.is_some() {
+        bar_look: if st.bar_drag() {
             Look::Pressed
         } else if st.bar_hover {
             Look::Hover
@@ -1521,6 +1572,54 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_CONTEXTMENU => {
             let (sx, sy) = (lo(lparam.0), hi(lparam.0));
             let from_key = lparam.0 == -1;
+            // The search field: Relay's own Cut / Copy / Paste / Select all, at the pointer (or under
+            // the field from the keyboard).
+            let field_at = with(hwnd, |st| {
+                let (w, h) = client_size(hwnd);
+                let f = frame(w, h, st.scale);
+                let r = search_now(st, &f)?;
+                let mut p = POINT { x: sx, y: sy };
+                if from_key {
+                    if !st.search_focused {
+                        return None;
+                    }
+                    p = POINT {
+                        x: r.left as i32,
+                        y: r.bottom as i32,
+                    };
+                } else {
+                    // SAFETY: screen to client for our window.
+                    unsafe {
+                        let _ = ScreenToClient(hwnd, &mut p);
+                    }
+                    if !(within(&r, p.x as f32, p.y as f32)
+                        && within(&f.pane, p.x as f32, p.y as f32))
+                    {
+                        return None;
+                    }
+                }
+                Some(p)
+            })
+            .flatten();
+            if let Some(mut p) = field_at {
+                let items = with_search(|sb| {
+                    sb.focus();
+                    let v = sb.view();
+                    search_box::field_menu_items(
+                        v.sel.0 != v.sel.1,
+                        !v.text.is_empty(),
+                        search_box::clipboard_has_text(),
+                    )
+                });
+                if let Some(items) = items {
+                    // SAFETY: client to screen for our window.
+                    unsafe {
+                        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
+                    }
+                    crate::menu::show_at(hwnd, items, crate::menu::Anchor::At(p), from_key);
+                }
+                return LRESULT(0);
+            }
             let found = with(hwnd, |st| {
                 if st.page != Page::Timeline {
                     return None;
@@ -1559,7 +1658,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 unsafe {
                     let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
                 }
-                row_menu(hwnd, key, p);
+                // Shift+F10 or the menu key: lparam is -1.
+                row_menu(hwnd, key, p, lparam.0 == -1);
             }
             LRESULT(0)
         }
@@ -1710,6 +1810,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     Target::Nav(p) => p.label().to_owned(),
                     Target::Hit(id) => {
                         let h = hits.iter().find(|h| h.id == id)?;
+                        if st.page == Page::Timeline {
+                            if let Some(row) = timeline::row_at(h, &st.model.timeline) {
+                                return history_row_tip(row, h, &hits, st.scale);
+                            }
+                        }
                         pages::describe(st.page, h, &st.model)?.name
                     }
                 };
@@ -2097,6 +2202,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             LRESULT(0)
         }
+        // A choice in the search field's own menu (posted with lparam 0).
+        WM_COMMAND if lparam.0 == 0 && search_box::field_cmd_of(wparam.0 & 0xFFFF).is_some() => {
+            if let Some(c) = search_box::field_cmd_of(wparam.0 & 0xFFFF) {
+                with_search(|sb| sb.command(c));
+            }
+            LRESULT(0)
+        }
+        // A choice in Relay's own row menu (posted with lparam 0).
+        WM_COMMAND if lparam.0 == 0 && row_act_of(wparam.0 & 0xFFFF).is_some() => {
+            let key = with(hwnd, |st| st.menu_row.take()).flatten();
+            if let (Some(key), Some(act)) = (key, row_act_of(wparam.0 & 0xFFFF)) {
+                row_act(hwnd, key, act);
+            }
+            LRESULT(0)
+        }
         WM_COMMAND if lo(wparam.0 as isize) as u16 == ID_SEARCH && lparam.0 != 0 => {
             on_search(hwnd, hi(wparam.0 as isize) as u16 as u32);
             LRESULT(0)
@@ -2372,6 +2492,7 @@ fn create(page: Page, opened: Instant) {
             sub: settings::Page::Devices,
             query: String::new(),
             search_focused: false,
+            menu_row: None,
             box_click: None,
             entered: None,
         })
@@ -2691,34 +2812,13 @@ mod tests {
         }
     }
 
-    fn write_png(path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) {
-        let rgba: Vec<u8> = bgra
-            .chunks(4)
-            .flat_map(|p| [p[2], p[1], p[0], 255])
-            .collect();
-        let file = std::fs::File::create(path).expect("png file");
-        let mut e = png::Encoder::new(std::io::BufWriter::new(file), w, h);
-        e.set_color(png::ColorType::Rgba);
-        e.set_depth(png::BitDepth::Eight);
-        e.write_header()
-            .expect("png header")
-            .write_image_data(&rgba)
-            .expect("png data");
-    }
-
     /// Review renders of the search field for a person (and Claude) to look at, without capturing any
     /// screen: `cargo test -p pb-tray -- --ignored write_search_review_pngs`. Written to
     /// `PB_SNAPSHOT_OUT` or `local/test-pc/out/eyes/pc`. The backdrop is the page colour, not real glass.
     #[test]
     #[ignore]
     fn write_search_review_pngs() {
-        let dir = std::env::var_os("PB_SNAPSHOT_OUT")
-            .map(std::path::PathBuf::from)
-            .unwrap_or_else(|| {
-                std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join("../../local/test-pc/out/eyes/pc")
-            });
-        std::fs::create_dir_all(&dir).expect("out dir");
+        let dir = crate::d2d::eyes_dir();
         let (w, h) = (900u32, 520u32);
         let f = frame(w as f32, h as f32, 1.0);
         let outer = settings::search_rect(f.content, f.pane, 1.0);
@@ -2734,9 +2834,51 @@ mod tests {
                 ("long", field_with(outer, long, (n, n), true)),
             ] {
                 let img = render_main(w, h, Page::Settings, Some(field), p);
-                write_png(&dir.join(format!("search-{name}-{mode}.png")), w, h, &img);
+                crate::d2d::write_png(&dir.join(format!("search-{name}-{mode}.png")), w, h, &img);
             }
         }
+    }
+
+    #[test]
+    fn the_row_menu_is_relays_own_with_fixed_ids() {
+        use pages::timeline::RowAct;
+        let ids = |acts: &[RowAct]| -> Vec<(String, usize)> {
+            row_menu_items(acts)
+                .into_iter()
+                .map(|i| (i.label, i.id))
+                .collect()
+        };
+        assert_eq!(
+            ids(&[RowAct::CopyPath, RowAct::Details, RowAct::Delete]),
+            [
+                ("Copy path".to_owned(), 0x5201),
+                ("Details".to_owned(), 0x5202),
+                ("Delete from history".to_owned(), 0x5203),
+            ]
+        );
+        assert_eq!(row_act_of(0x5202), Some(RowAct::Details));
+        assert_eq!(row_act_of(0x5204), None);
+        assert_eq!(row_act_of(24), None, "a tray id is not a row action");
+    }
+
+    #[test]
+    fn a_choice_for_a_row_that_went_away_does_nothing() {
+        let entries = [crate::timeline::clip_text_entry(
+            "Pixel 8",
+            crate::timeline::Dir::ToPc,
+            "hello",
+            false,
+        )];
+        let m = timeline::build(&entries, true, 1_799_971_200, 0);
+        let key = match m.items.iter().find(|i| matches!(i, timeline::Item::Row(_))) {
+            Some(timeline::Item::Row(x)) => x.key,
+            _ => panic!("a row"),
+        };
+        assert!(row_by_key(&m, key).is_some());
+        assert!(
+            row_by_key(&m, key ^ 1).is_none(),
+            "gone: the choice acts on nothing"
+        );
     }
 
     #[test]
