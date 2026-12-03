@@ -4,6 +4,9 @@ import dev.phonebridge.app.TlEntry
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
+import java.util.Locale
 
 private val WEEK = arrayOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 private val MONTH = arrayOf("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
@@ -38,6 +41,22 @@ fun groupByDay(entries: List<TlEntry>, now: Long, zone: ZoneId): List<Pair<Strin
 fun clockText(at: Long, zone: ZoneId): String {
     val t = Instant.ofEpochMilli(at).atZone(zone)
     return "%02d:%02d".format(t.hour, t.minute)
+}
+
+/**
+ * The time of a row with no day heading above it (Home's "Recent"), COMPONENTS C8.2: "14:05" today,
+ * "Yesterday, 14:05", otherwise the date in [locale]'s short format and the time ("20/11/2026, 14:05").
+ * [is24] is the device's 12/24-hour setting ("2:05 PM" when false).
+ */
+fun rowTime(at: Instant, now: Instant, zone: ZoneId, is24: Boolean, locale: Locale): String {
+    val t = at.atZone(zone)
+    val time = DateTimeFormatter.ofPattern(if (is24) "HH:mm" else "h:mm a", locale).format(t)
+    return when (now.atZone(zone).toLocalDate().toEpochDay() - t.toLocalDate().toEpochDay()) {
+        0L -> time
+        1L -> "Yesterday, $time"
+        // Older, or ahead of a clock that went back: the date says which day.
+        else -> "${DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT).withLocale(locale).format(t)}, $time"
+    }
 }
 
 /** What the tab says when there is nothing to list. */
