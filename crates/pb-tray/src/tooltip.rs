@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn only_long_names_get_a_tooltip() {
         assert_eq!(text_for("Open"), None);
-        assert_eq!(text_for("Pair device"), None);
+        assert_eq!(text_for("Pair a phone"), None);
         assert!(text_for("report-final-v2.pdf, 1.2 MB, From Pixel 8").is_some());
         assert!(text_for("More actions for report.pdf").is_some());
     }

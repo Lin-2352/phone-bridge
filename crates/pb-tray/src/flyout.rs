@@ -1,7 +1,7 @@
 //! Fluent-style flyout opened by left-clicking the tray icon: a header with
 //! the phone's name and status (the Home hero card's builder), a drop zone
 //! for files, Quick Settings style toggle tiles (Camera, Phone screen,
-//! Phone audio, Clipboard, Send files, Control phone or Pair device) under small group
+//! Phone audio, Clipboard, Send files, Control phone or Pair a phone) under small group
 //! captions, a status line with "Open Relay", plus settings and close.
 //! Drawn with Direct2D over Mica (opaque token surface when Mica is
 //! unavailable). Hover and press fade in and out (`ease`). It stays open

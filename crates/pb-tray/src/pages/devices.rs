@@ -1,5 +1,5 @@
 //! Devices: the paired devices, each with its fingerprint (or the
-//! "Reinstalled or reset" note) and Remove, and "Pair a device". Remove and
+//! "Reinstalled or reset" note) and Remove, and "Pair a phone". Remove and
 //! Pair take the same paths as the tray (Remove asks first).
 
 use crate::{
@@ -280,7 +280,7 @@ mod tests {
     fn remove_and_pair_use_the_tray_actions() {
         let m = model();
         let hits = layout(page(), 1.0, &m);
-        // Remove per device, Make default for the one that is not the default, then Pair a device.
+        // Remove per device, Make default for the one that is not the default, then Pair a phone.
         assert_eq!(hits.len(), 4);
         assert_eq!(click(&hits[0], &m), Some(Action::Unpair(0)));
         assert_eq!(click(&hits[1], &m), Some(Action::Unpair(1)));

@@ -85,7 +85,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
             "Cancel phone camera request",
             ids.camera,
         )),
-        Camera::Running => items.push(Item::new(glyph::PHONE, "Stop phone camera", ids.camera)),
+        Camera::Running => items.push(Item::new(glyph::PHONE, "Stop camera", ids.camera)),
         Camera::Idle => {}
     }
     for (d, id, asking, running) in [
@@ -279,7 +279,7 @@ mod tests {
             labels(&items)[..4],
             [
                 "Hide phone screen",
-                "Stop phone camera",
+                "Stop camera",
                 "Stop phone audio on this PC",
                 "Cancel PC audio request",
             ]
@@ -354,7 +354,7 @@ mod tests {
         i.camera = Camera::Running;
         let items = build(&i, &IDS);
         assert_eq!(find(&items, "Hide phone screen").disabled, None);
-        assert_eq!(find(&items, "Stop phone camera").disabled, None);
+        assert_eq!(find(&items, "Stop camera").disabled, None);
         assert_eq!(
             find(&items, "Send files\u{2026}").disabled.as_deref(),
             Some("Relay is paused")

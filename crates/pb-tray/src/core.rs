@@ -1957,7 +1957,7 @@ pub async fn run(
                     let target = default_target(&peers, &settings, None);
                     tokio::spawn(async move {
                         let Some((id, name)) = target else {
-                            ui(UiEvent::Info("Pair a device first".into()));
+                            ui(UiEvent::Info("Pair a phone first".into()));
                             return;
                         };
                         match dial(&node, &id, node.send_text(&id, &text, link)).await {
@@ -1985,7 +1985,7 @@ pub async fn run(
                     let target = default_target(&peers, &settings, Some(SendKind::Clipboard));
                     tokio::spawn(async move {
                         let Some((id, name)) = target else {
-                            ui(UiEvent::Info("Pair a device first".into()));
+                            ui(UiEvent::Info("Pair a phone first".into()));
                             return;
                         };
                         if !clipboard_allowed(&settings, &id.to_string(), true, false) {
