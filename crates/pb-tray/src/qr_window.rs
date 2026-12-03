@@ -57,6 +57,11 @@ thread_local! {
     static SURFACE: RefCell<Option<(isize, Surface)>> = const { RefCell::new(None) };
 }
 
+/// The keys that close the QR window (and revoke its code): Esc only.
+fn closes_on_key(vk: usize) -> bool {
+    vk == 0x1B
+}
+
 fn sys_scale() -> f32 {
     // SAFETY: plain query.
     (unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96)) as f32 / 96.0
@@ -81,10 +86,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             LRESULT(0)
         }
-        // Esc (or Enter) closes it, like the X: the code is revoked.
-        windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN
-            if wparam.0 == 0x1B || wparam.0 == 0x0D =>
-        {
+        // Esc closes it, like the X: the code is revoked. Enter does nothing (C2: Enter never ends
+        // something by accident; a stray Enter used to cancel the pairing).
+        windows::Win32::UI::WindowsAndMessaging::WM_KEYDOWN if closes_on_key(wparam.0) => {
             // SAFETY: a message to our own window.
             let _ = unsafe {
                 windows::Win32::UI::WindowsAndMessaging::PostMessageW(
@@ -312,6 +316,15 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn only_esc_closes_the_qr_window_enter_does_not() {
+        assert!(super::closes_on_key(0x1B));
+        assert!(
+            !super::closes_on_key(0x0D),
+            "a stray Enter must not cancel the pairing"
+        );
+    }
+
     use super::*;
     use crate::d2d::test_window;
 

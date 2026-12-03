@@ -338,6 +338,46 @@ fn hit(l: &Layout, x: i32, y: i32) -> Option<Button> {
 
 /// Where a dialog of outer size `size` goes after a DPI change: centred on
 /// the rect Windows suggests (x, y, width, height).
+/// Where a dialog of `size` goes in the work area `work`: centred, the `nth` open one 32 px lower and to
+/// the right so several never hide each other, and always inside the work area.
+fn place_on(work: RECT, size: (i32, i32), nth: usize) -> (i32, i32) {
+    let step = (nth % 6) as i32 * 32;
+    let x = work.left + (work.right - work.left - size.0) / 2 + step;
+    let y = work.top + (work.bottom - work.top - size.1) / 2 + step;
+    (
+        x.clamp(work.left, (work.right - size.0).max(work.left)),
+        y.clamp(work.top, (work.bottom - size.1).max(work.top)),
+    )
+}
+
+/// The work area of the monitor under the pointer: a dialog opens where the person is looking (the
+/// window they clicked in), not always on the primary monitor.
+fn pointer_work_area() -> RECT {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+    };
+    // SAFETY: plain queries into locals of the right size.
+    unsafe {
+        let mut pt = POINT::default();
+        let _ = windows::Win32::UI::WindowsAndMessaging::GetCursorPos(&mut pt);
+        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTOPRIMARY);
+        let mut mi = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if GetMonitorInfoW(mon, &mut mi).as_bool() {
+            mi.rcWork
+        } else {
+            rect(
+                0,
+                0,
+                GetSystemMetrics(SM_CXSCREEN),
+                GetSystemMetrics(SM_CYSCREEN),
+            )
+        }
+    }
+}
+
 fn dpi_rect(suggested: RECT, size: (i32, i32)) -> (i32, i32, i32, i32) {
     let cx = (suggested.left + suggested.right) / 2;
     let cy = (suggested.top + suggested.bottom) / 2;
@@ -919,13 +959,15 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU;
         let ex = WS_EX_APPWINDOW | WS_EX_TOPMOST;
         let title: Vec<u16> = d.title.encode_utf16().chain(Some(0)).collect();
+        // Made on the pointer's monitor first, so its scale is that monitor's.
+        let work = pointer_work_area();
         let Ok(hwnd) = CreateWindowExW(
             ex,
             CLASS,
             PCWSTR(title.as_ptr()),
             style,
-            0,
-            0,
+            work.left,
+            work.top,
             WIDTH,
             200,
             None,
@@ -968,16 +1010,8 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
             });
         });
         let (w, h) = frame_size(s, lay.height);
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let _ = SetWindowPos(
-            hwnd,
-            Some(HWND_TOPMOST),
-            ((sw - w) / 2 + (open.0 % 6) as i32 * 32).min((sw - w).max(0)),
-            (((sh - h) / 2) + (open.0 % 6) as i32 * 32).clamp(0, (sh - h).max(0)),
-            w,
-            h,
-            SWP_NOACTIVATE,
-        );
+        let (x, y) = place_on(work, (w, h), open.0);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
         // One frame loop to settle the first hover; it stops itself. The alive check is a slow timer.
@@ -1358,6 +1392,23 @@ mod tests {
             let mode = if dark { "dark" } else { "light" };
             crate::d2d::write_png(&dir.join(format!("details-{mode}.png")), w, h, &img);
         }
+    }
+
+    #[test]
+    fn a_dialog_opens_centred_on_the_monitor_it_is_asked_from() {
+        // A second monitor to the right of a 1920 px primary.
+        let second = rect(1920, 0, 3840, 1040);
+        assert_eq!(place_on(second, (400, 200), 0), (2680, 420));
+        assert_eq!(
+            place_on(second, (400, 200), 1),
+            (2712, 452),
+            "the next one steps down"
+        );
+        // A monitor left of the primary, with negative coordinates.
+        let left = rect(-1280, 0, 0, 1024);
+        assert_eq!(place_on(left, (400, 200), 0), (-840, 412));
+        // Too big for the work area: its top-left corner stays inside.
+        assert_eq!(place_on(rect(0, 0, 300, 100), (400, 200), 3), (0, 0));
     }
 
     #[test]
