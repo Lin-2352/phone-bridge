@@ -23,6 +23,14 @@ class MotionTest {
         assertEquals(Tokens.Motion.FAST_MS, (spec as TweenSpec<Float>).durationMillis)
     }
 
+    /** Android's "Animation duration scale" (Settings.Global.ANIMATOR_DURATION_SCALE): 0 is animations off. */
+    @Test
+    fun reduced_motion_follows_the_system_animation_scale() {
+        assertTrue("animations off", reducedMotionFrom(0f))
+        org.junit.Assert.assertFalse("normal speed", reducedMotionFrom(1f))
+        org.junit.Assert.assertFalse("faster, still animated", reducedMotionFrom(0.5f))
+    }
+
     @Test
     fun lite_gives_a_fast_tween() {
         val spec = tokenSpec<Float>(spring, Modes(lite = true))

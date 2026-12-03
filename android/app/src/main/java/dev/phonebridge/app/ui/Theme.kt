@@ -170,6 +170,8 @@ fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Uni
     val signals = rememberLiteSignals(forced = choice.liteForced.value, slowFrames = slowFrames)
     val modes = Modes(
         reducedTransparency = choice.reduceTransparency.value,
+        // Read on every composition, not remembered: the system setting can change while the app runs.
+        reducedMotion = reducedMotionFrom(dev.phonebridge.app.ui.components.animatorScale(context)),
         lite = liteReason(signals) != null,
     )
     val glass = resolve(materialFor(look, dark), modes)

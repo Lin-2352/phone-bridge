@@ -49,9 +49,12 @@ import dev.phonebridge.app.Radius
 import dev.phonebridge.app.ui.Tokens
 import dev.phonebridge.app.ui.isDark
 
+/** Android's animation duration scale (Developer options, or "Remove animations"); 1 when it cannot be read. */
+fun animatorScale(ctx: Context): Float =
+    runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) }.getOrDefault(1f)
+
 /** True unless the system "remove animations" setting (animator scale 0) is on. */
-fun animationsEnabled(ctx: Context): Boolean =
-    runCatching { Settings.Global.getFloat(ctx.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }.getOrDefault(true)
+fun animationsEnabled(ctx: Context): Boolean = !dev.phonebridge.app.ui.reducedMotionFrom(animatorScale(ctx))
 
 /*
  * Shared building blocks: every tab and sub-page is built from these so the app reads as one design.
