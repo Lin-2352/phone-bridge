@@ -51,6 +51,7 @@ class CameraConsentActivity : FragmentActivity() {
             a.main.post {
                 if (a.ask?.id == id && !a.answered) {
                     a.answered = true
+                    a.settled = true
                     a.asking = false
                     android.widget.Toast.makeText(a, "${a.ask?.peer ?: "Your PC"} cancelled the request", android.widget.Toast.LENGTH_SHORT).show()
                     a.finish()
@@ -62,6 +63,9 @@ class CameraConsentActivity : FragmentActivity() {
     private var ask: CameraAsk? = null
     private var peerId = ""
     private var answered = false
+
+    /** The PC's answer is no longer this window's to give: declined here, handed to the camera share, or withdrawn by the PC. */
+    private var settled = false
     /** "Always allow" was chosen: stored once Android's camera permission is granted, never before. */
     private var alwaysChosen = false
     private var asking by mutableStateOf(false)
@@ -166,6 +170,8 @@ class CameraConsentActivity : FragmentActivity() {
             decline()
             return
         }
+        // From here the camera share answers the PC.
+        settled = true
         if (!CameraShare.start(this, a)) {
             PbService.instance?.leaveCamera()
             finish()
@@ -185,6 +191,7 @@ class CameraConsentActivity : FragmentActivity() {
 
     private fun decline() {
         answered = true
+        settled = true
         asking = false
         main.removeCallbacksAndMessages(null)
         ask?.let { Bridge.node?.answerCamera(it.id, null) }
@@ -196,10 +203,11 @@ class CameraConsentActivity : FragmentActivity() {
         if (current === this) current = null
         if (showing === this) showing = null
         main.removeCallbacksAndMessages(null)
-        // Closed by the system before an answer: the PC must not wait out its 40 s (ruling R10.1).
+        // Closed before the PC had its answer, also while Android's camera permission prompt was up: tell it now
+        // (ruling R10.1).
         ask?.let { a ->
-            if (declineOnClose(answered, true, isChangingConfigurations)) {
-                answered = true
+            if (declineOnClose(settled, true, isChangingConfigurations)) {
+                settled = true
                 Bridge.node?.answerCamera(a.id, null)
                 Log.i(TAG, "CAMERA request closed without an answer: declined")
             }

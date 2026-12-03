@@ -63,18 +63,18 @@ class ConsentTest {
 
     // Part 10 ruling R10.1: Back denies, and so does any close without an answer (the PC must not wait its timeout).
     @Test fun aWindowClosedWithoutAnAnswerDeclinesForThePc() {
-        assertTrue(declineOnClose(answered = false, haveRequest = true, changingConfig = false))
+        assertTrue(declineOnClose(settled = false, haveRequest = true, changingConfig = false))
     }
 
     @Test fun anAnsweredRequestIsNotDeclinedAgainWhenTheWindowCloses() {
-        assertFalse(declineOnClose(answered = true, haveRequest = true, changingConfig = false))
+        assertFalse(declineOnClose(settled = true, haveRequest = true, changingConfig = false))
     }
 
     @Test fun aRotationOrThemeChangeIsNotAnAnswer() {
-        assertFalse(declineOnClose(answered = false, haveRequest = true, changingConfig = true))
+        assertFalse(declineOnClose(settled = false, haveRequest = true, changingConfig = true))
     }
 
     @Test fun nothingToDeclineWithoutARequest() {
-        assertFalse(declineOnClose(answered = false, haveRequest = false, changingConfig = false))
+        assertFalse(declineOnClose(settled = false, haveRequest = false, changingConfig = false))
     }
 }
