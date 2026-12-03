@@ -1,6 +1,7 @@
 package dev.phonebridge.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsGroupsTest {
@@ -29,6 +30,34 @@ class SettingsGroupsTest {
     @Test
     fun an_unknown_section_falls_back_to_settings() {
         assertEquals(Group.Settings, groupFor("Something new"))
+    }
+
+    /** AND-4: one tap on Disconnect everything ends every connection and every "always allow": it asks first. */
+    @Test
+    fun disconnect_everything_asks_first() {
+        val a = rowAction(RowId.DisconnectEverything)
+        assertTrue("$a", a is RowAction.Confirm)
+        a as RowAction.Confirm
+        assertEquals("Disconnect everything?", a.title)
+        assertEquals("Disconnect", a.confirmText)
+        assertTrue("it is shown in the error colour", a.destructive)
+        assertTrue("one line saying what it does: ${a.body}", a.body.isNotBlank() && '\n' !in a.body && "always allow" in a.body)
+    }
+
+    @Test
+    fun clear_all_logs_asks_first() {
+        val a = rowAction(RowId.ClearAllLogs, logSize = "1.2 MB")
+        assertTrue("$a", a is RowAction.Confirm)
+        a as RowAction.Confirm
+        assertEquals("Clear all logs?", a.title)
+        assertEquals("Clear", a.confirmText)
+        assertTrue(a.destructive)
+        assertTrue(a.body, "1.2 MB" in a.body)
+    }
+
+    @Test
+    fun export_logs_runs_at_once() {
+        assertEquals(RowAction.Run, rowAction(RowId.ExportLogs))
     }
 
     @Test

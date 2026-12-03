@@ -88,6 +88,9 @@ import dev.phonebridge.app.PhoneSpeaker
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.RelayDialog
+import dev.phonebridge.app.RowAction
+import dev.phonebridge.app.RowId
+import dev.phonebridge.app.rowAction
 import dev.phonebridge.app.ScanActivity
 import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.ScreenshotWatcher
@@ -104,6 +107,8 @@ import dev.phonebridge.app.treeLabel
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.home.openSettings
 import dev.phonebridge.app.security.Guarded
+import dev.phonebridge.app.security.SwitchKey
+import dev.phonebridge.app.security.flipSwitch
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.liteReason
@@ -196,7 +201,8 @@ private fun ControlFromPc() {
         checked = allow,
         onChecked = { on ->
             // Relay control not running: the switch can't be on yet, so this only leads there and grants nothing.
-            if (on && !serviceOn) opener(SpecialAccess.Control) else Bridge.setAllowControl(ctx, on)
+            // On makes every paired PC Always for control: the unlock first (gateFor); off never asks.
+            if (on && !serviceOn) opener(SpecialAccess.Control) else ctx.flipSwitch(SwitchKey.LetPcControl, on) { Bridge.setAllowControl(ctx, on) }
         },
         onClick = when {
             !serviceOn && restricted && !serviceStuck -> ({ openAppInfo(ctx) })
@@ -253,9 +259,8 @@ private fun AudioToPc() {
         onChecked = { v ->
             // Read back: the switch shows what every paired PC now has, not only what was tapped.
             val apply = { prefs.audioSkipConfirmPhoneToPc = v; skip = prefs.audioSkipConfirmPhoneToPc }
-            val a = (ctx as? androidx.fragment.app.FragmentActivity)
-            // Skipping the question lets a PC start listening without asking: turning it on is guarded; off only removes access.
-            if (v && a != null) a.gated(Guarded.AlwaysAllow, "Share audio without asking") { apply() } else apply()
+            // Skipping the question lets a PC start listening without asking: turning it on is guarded (gateFor); off only removes access.
+            ctx.flipSwitch(SwitchKey.ShareAudioWithoutAsking, v) { apply() }
         },
     )
     if (dev.phonebridge.app.audio.HELPER_OFFERED) HelperRow()
@@ -380,14 +385,11 @@ private fun ScreenToPc() {
         },
         checked = always,
         onChecked = { v ->
-            prefs.allowScreen = v
-            // Read back: the switch shows what every paired PC now has, not only what was tapped.
-            always = prefs.allowScreen
-            // Without Instant screen Android's own prompt still shows on every share, so asking for "no prompt" turns it on.
-            if (v && !instant) {
-                instant = true
-                prefs.instantScreen = true
-            }
+            // On makes every paired PC Always for screen: the unlock first (gateFor); a cancel changes nothing.
+            // Read back: the switch shows what every paired PC now has, not only what was tapped. Without Instant
+            // screen Android's own prompt still shows on every share, so asking for "no prompt" turns it on too.
+            val apply = { prefs.allowScreen = v; always = prefs.allowScreen; if (v && !instant) { instant = true; prefs.instantScreen = true } }
+            ctx.flipSwitch(SwitchKey.ShowScreenWithoutAsking, v) { apply() }
         },
     )
 }
@@ -518,6 +520,7 @@ fun SettingsTab(onDone: () -> Unit) {
         }
     }
     var clipOn by remember(resumed) { mutableStateOf(prefs.clipboardSyncAll) }
+    var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
     var sens by remember(resumed) { mutableStateOf(prefs.sendSensitive) }
     var images by remember(resumed) { mutableStateOf(prefs.clipboardImages) }
     var touchPush by remember(resumed) { mutableStateOf(prefs.clipboardTouchPush) }
@@ -618,8 +621,10 @@ fun SettingsTab(onDone: () -> Unit) {
                         supporting = if (key == "clipboard_sync" && !on) "Off for this PC. Enable here and in Relay on the PC to share copies" else null,
                         trailing = {
                             androidx.compose.material3.Switch(checked = on, onCheckedChange = { v ->
-                                val apply = { prefs.setPcFlag(p.id, key, v); Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
-                                if (v && key == "auto_accept") guarded(Guarded.AutoAccept, "Accept files automatically") { apply() } else { apply(); tick++ }
+                                val apply = { prefs.setPcFlag(p.id, key, v); Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v); tick++ }
+                                // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
+                                val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }
+                                if (gate != null) ctx.flipSwitch(gate, v) { apply() } else apply()
                             })
                         },
                     )
@@ -679,6 +684,11 @@ fun SettingsTab(onDone: () -> Unit) {
             dismissText = "Cancel",
         ) {
             Text("It will no longer be able to connect. You can pair again later by scanning its QR code.", style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+    if (confirmDisconnect) {
+        ConfirmRow(rowAction(RowId.DisconnectEverything), onDone = { confirmDisconnect = false }) {
+            dev.phonebridge.app.disconnectEverything(ctx)
         }
     }
     val pickFolder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
@@ -860,9 +870,8 @@ fun SettingsTab(onDone: () -> Unit) {
                                     checked = auto,
                                     onChecked = { on ->
                                         val apply = { auto = on; prefs.autoAccept = on; Bridge.node?.setAutoAccept(on) }
-                                        val a = (ctx as? androidx.fragment.app.FragmentActivity)
-                                        // Turning it on lets devices send without asking, so it is guarded; off only removes access.
-                                        if (on && a != null) a.gated(Guarded.AutoAccept, "Accept from my devices automatically") { apply() } else apply()
+                                        // Turning it on lets devices send without asking, so it is guarded (gateFor); off only removes access.
+                                        ctx.flipSwitch(SwitchKey.AcceptAutomatically, on) { apply() }
                                     },
                                 )
                                 RowDivider()
@@ -948,8 +957,13 @@ fun SettingsTab(onDone: () -> Unit) {
                                 RowDivider()
                                 RelayRow(
                                     title = "Disconnect everything",
-                                    supporting = "Closes every connection, stops every share, turns every \"always allow\" off and pauses Relay until you turn it on again",
-                                    onClick = { dev.phonebridge.app.disconnectEverything(ctx) },
+                                    supporting = "Closes every connection, stops every share, turns every \"always allow\" off and pauses $APP_NAME until you turn it on again",
+                                    danger = true,
+                                    // It ends every connection and every "always allow" at once, so it asks first (C2.4, rowAction).
+                                    onClick = {
+                                        if (rowAction(RowId.DisconnectEverything) is RowAction.Confirm) confirmDisconnect = true
+                                        else dev.phonebridge.app.disconnectEverything(ctx)
+                                    },
                                 )
                             }
                         }
@@ -962,9 +976,8 @@ fun SettingsTab(onDone: () -> Unit) {
                                     checked = clipOn,
                                     onChecked = { on ->
                                         val apply = { clipOn = on; prefs.clipboardSync = on; Bridge.node?.setClipboardSync(on); dev.phonebridge.app.requestClipboardOverlay(ctx, on); dev.phonebridge.app.syncTouchWatch(ctx) }
-                                        val a = (ctx as? androidx.fragment.app.FragmentActivity)
-                                        // Turning it on sends what you copy to a PC without asking: guarded; off only removes access.
-                                        if (on && a != null) a.gated(Guarded.AlwaysAllow, "Share clipboard") { apply() } else apply()
+                                        // Turning it on sends what you copy to a PC without asking: guarded (gateFor); off only removes access.
+                                        ctx.flipSwitch(SwitchKey.ShareClipboard, on) { apply() }
                                     },
                                 )
                                 RowDivider()
@@ -987,7 +1000,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                     title = "Passwords and codes",
                                     supporting = (if (!clipOn) "Turn on Share clipboard first. " else "") + "Off: text an app marks sensitive never leaves this phone. On: it is sent, kept out of clipboard history and hidden in notifications on the PC",
                                     checked = sens,
-                                    onChecked = { sens = it; prefs.sendSensitive = it },
+                                    onChecked = { v -> ctx.flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } },
                                     switchEnabled = clipOn,
                                 )
                                 RowDivider()
@@ -1115,6 +1128,28 @@ private fun UpdateRow() {
     )
 }
 
+/**
+ * The question a row asks before it acts ([rowAction]): the action on the right (red when destructive), Cancel on its
+ * left (C2). [onDone] closes it either way; [run] only on the confirm. A row that runs at once never shows it.
+ */
+@Composable
+private fun ConfirmRow(action: RowAction, onDone: () -> Unit, run: () -> Unit) {
+    // Only a row that asks first opens it; the row runs a RowAction.Run itself.
+    val ask = action as? RowAction.Confirm ?: return
+    RelayDialog(
+        title = ask.title,
+        onDismissRequest = onDone,
+        confirmText = ask.confirmText,
+        destructive = ask.destructive,
+        onConfirm = { onDone(); run() },
+        dismissText = "Cancel",
+    ) {
+        // A tap through another app's overlay never confirms it.
+        dev.phonebridge.app.IgnoreObscuredTouches()
+        Text(ask.body, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 /** Keep logs, Log size, Export logs and Clear all logs: the day-by-day log on this phone. */
 @Composable
 private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
@@ -1132,20 +1167,10 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
         days = AppLog.dayCount()
     }
     if (confirming) {
-        RelayDialog(
-            title = "Clear all logs?",
-            onDismissRequest = { confirming = false },
-            confirmText = "Clear",
-            destructive = true,
-            onConfirm = {
-                confirming = false
-                val cleared = AppLog.clearAll()
-                refresh()
-                if (!cleared) note = "Could not clear the logs"
-            },
-            dismissText = "Cancel",
-        ) {
-            Text("This deletes ${LogFields.mb(size)} of logs from this phone. Nothing else is affected.", style = MaterialTheme.typography.bodyMedium)
+        ConfirmRow(rowAction(RowId.ClearAllLogs, logSize = LogFields.mb(size)), onDone = { confirming = false }) {
+            val cleared = AppLog.clearAll()
+            refresh()
+            if (!cleared) note = "Couldn't clear the logs"
         }
     }
     RelayRow(
@@ -1178,6 +1203,10 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
         title = "Clear all logs",
         supporting = "Delete every daily log on this phone",
         danger = true,
-        onClick = { refresh(); confirming = true },
+        onClick = {
+            refresh()
+            if (rowAction(RowId.ClearAllLogs) is RowAction.Confirm) confirming = true
+            else if (!AppLog.clearAll()) note = "Couldn't clear the logs" else refresh()
+        },
     )
 }

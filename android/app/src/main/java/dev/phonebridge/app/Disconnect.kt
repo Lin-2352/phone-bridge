@@ -30,7 +30,8 @@ fun afterResume(all: Map<String, Any?>): Map<String, Any?> = all + ("enabled" to
 
 /**
  * "Disconnect everything" (tile, notification action, Home): closes every connection, removes every always-allow
- * answer, and stops Relay until the person turns it on again. It only takes access away, so it asks nothing.
+ * answer, and stops Relay until the person turns it on again. It only takes access away, so it needs no unlock; the
+ * Settings row confirms it first ([rowAction]), because one stray tap would undo every "always allow".
  */
 fun disconnectEverything(ctx: Context) {
     val prefs = Prefs(ctx)
