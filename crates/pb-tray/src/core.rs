@@ -1063,19 +1063,144 @@ fn default_target(
 /// Paired devices, readable by the UI to build its menu.
 pub type Peers = Arc<Mutex<Vec<(PeerId, String)>>>;
 
+/// Whether a queued file whose send failed with `e` waits for the phone instead of failing: the phone was never
+/// reached (off, away, another network) or asked for a moment. Not a timeout: an unanswered prompt also ends in one.
+fn keeps_its_place(e: &pb_transport::Error) -> bool {
+    matches!(
+        e,
+        pb_transport::Error::Unreachable | pb_transport::Error::Busy
+    )
+}
+
+/// The phone a retried send goes to: the one it was meant for, by name, or none.
+fn retry_target(peers: &[(PeerId, String)], name: &str) -> Option<(PeerId, String)> {
+    peers.iter().find(|(_, n)| n == name).cloned()
+}
+
+#[cfg(test)]
+mod log_rotation_tests {
+    use super::*;
+
+    /// tray.log was appended to for ever (Part 12, B4). At start a log over the limit becomes tray.old.log, the
+    /// one before it goes, and a new log starts.
+    #[test]
+    fn a_large_tray_log_is_rotated_at_start() {
+        let d = std::env::temp_dir().join(format!("pb-log-rot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let log = d.join("tray.log");
+        std::fs::write(d.join("tray.old.log"), b"older").unwrap();
+        std::fs::write(&log, vec![b'x'; 100]).unwrap();
+        assert!(!rotate_if_large(&log, 1000), "small: kept");
+        assert!(rotate_if_large(&log, 50));
+        assert!(!log.exists());
+        assert_eq!(std::fs::read(d.join("tray.old.log")).unwrap().len(), 100);
+        assert!(!rotate_if_large(&d.join("missing.log"), 50));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod queue_file_tests {
+    use super::*;
+
+    /// A queue.txt that could not be read was replaced by an empty queue at the next save: the waiting files and
+    /// their resume tokens were gone (Part 12, B1). It is kept beside as queue.bad.txt; a missing one is no error.
+    #[test]
+    fn a_queue_that_cannot_be_read_is_not_overwritten() {
+        let d = std::env::temp_dir().join(format!("pb-queue-bad-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let f = d.join("queue.txt");
+        std::fs::write(&f, [0xFF, 0xFE, 0x00, 0x80]).unwrap();
+        let (q, note) = load_queue_file(&f);
+        assert!(q.peers_with_waiting().is_empty());
+        assert!(note.is_some_and(|n| n.contains("queue.bad.txt")));
+        assert_eq!(
+            std::fs::read(d.join("queue.bad.txt")).unwrap(),
+            [0xFF, 0xFE, 0x00, 0x80]
+        );
+        assert!(!f.exists());
+        let (_, none) = load_queue_file(&d.join("missing.txt"));
+        assert!(none.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+}
+
+#[cfg(test)]
+mod retry_target_tests {
+    use super::*;
+
+    /// The phone went away (off, out of range): the rest of the queue failed within seconds and queue.txt was
+    /// emptied (Part 12, T2). A file the phone was never reached for keeps its place; a refusal still fails.
+    #[test]
+    fn a_file_for_a_phone_that_is_not_there_keeps_its_place() {
+        use pb_transport::Error;
+        assert!(keeps_its_place(&Error::Unreachable));
+        assert!(keeps_its_place(&Error::Busy));
+        assert!(!keeps_its_place(&Error::Declined));
+        assert!(!keeps_its_place(&Error::TooLarge));
+        assert!(
+            !keeps_its_place(&Error::Timeout),
+            "an unanswered prompt is not re-offered"
+        );
+    }
+
+    fn peer(n: u8) -> PeerId {
+        pb_identity::Identity::from_seed([n; 32]).peer_id()
+    }
+
+    /// A retried file goes to the phone it was meant for or nowhere: the first paired phone stood in when the name
+    /// was not found (removed, renamed), and got a file meant for another (Part 12, T3).
+    #[test]
+    fn a_retry_never_goes_to_another_phone() {
+        let peers = vec![
+            (peer(1), "Pixel".to_owned()),
+            (peer(2), "Galaxy".to_owned()),
+        ];
+        assert_eq!(
+            retry_target(&peers, "Galaxy").map(|(i, _)| i),
+            Some(peer(2))
+        );
+        assert_eq!(retry_target(&peers, "RMX3561"), None);
+        assert_eq!(retry_target(&[], "Pixel"), None);
+    }
+}
+
 /// Append-only log for diagnosis. Never receives clipboard content that was
 /// marked sensitive.
 #[derive(Clone)]
 pub struct Log(Arc<Mutex<Option<std::fs::File>>>, Instant);
 
+/// tray.log over this size is set aside at start (as tray.old.log, one kept).
+pub const MAX_TRAY_LOG: u64 = 5 * 1024 * 1024;
+
+/// Renames `path` to `<stem>.old.<ext>` (replacing the one there) when it is over `max` bytes. True when it did.
+fn rotate_if_large(path: &std::path::Path, max: u64) -> bool {
+    let big = std::fs::metadata(path).is_ok_and(|m| m.len() > max);
+    if !big {
+        return false;
+    }
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("log");
+    let ext = path.extension().and_then(|s| s.to_str()).unwrap_or("log");
+    let old = path.with_file_name(format!("{stem}.old.{ext}"));
+    let _ = std::fs::remove_file(&old);
+    std::fs::rename(path, &old).is_ok()
+}
+
 impl Log {
     pub fn open(path: PathBuf) -> Self {
+        let rotated = rotate_if_large(&path, MAX_TRAY_LOG);
         let f = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(path)
             .ok();
-        Self(Arc::new(Mutex::new(f)), Instant::now())
+        let log = Self(Arc::new(Mutex::new(f)), Instant::now());
+        if rotated {
+            log.line("LOG the previous log was over 5 MB: it is kept as tray.old.log");
+        }
+        log
     }
 
     pub fn line(&self, msg: &str) {
@@ -1119,10 +1244,12 @@ pub async fn run(
     std::fs::create_dir_all(&opts.dir)?;
     // Files that were waiting when Relay last closed come back paused; the user resumes them.
     let qfile = opts.dir.join("queue.txt");
-    if let Ok(text) = std::fs::read_to_string(&qfile) {
-        if let Ok(mut q) = queues().lock() {
-            *q = crate::queue::Queues::load(&text, |p| p.exists());
-        }
+    let (loaded, note) = load_queue_file(&qfile);
+    if let Ok(mut q) = queues().lock() {
+        *q = loaded;
+    }
+    if let Some(n) = note {
+        log.line(&n);
     }
     let _ = QUEUE_FILE.set(qfile);
     // Kept partial files live in the data folder (private to this account), never in the save folder.
@@ -1223,15 +1350,13 @@ pub async fn run(
                 ui(UiEvent::Info("Relay is paused".into()));
                 return;
             }
-            let target = peers.lock().ok().and_then(|g| {
-                g.iter()
-                    .find(|(_, n)| *n == info.peer)
-                    .or_else(|| g.first())
-                    .cloned()
-            });
+            let target = peers.lock().ok().and_then(|g| retry_target(&g, &info.peer));
             let Some((id, name)) = target else {
                 tr::cancel(row, tr::CancelBy::User);
-                ui(UiEvent::Info("Pair a phone first".into()));
+                ui(UiEvent::Info(format!(
+                    "{} is no longer paired with this PC: send the file again from Home",
+                    info.peer
+                )));
                 return;
             };
             // Retried by hand: a place it still holds in the queue goes, so it is not sent twice.
@@ -2237,6 +2362,15 @@ async fn drain_queue(
                     q.of(&key).cancel(item.id);
                 }
                 SendOutcome::Failed => q.of(&key).fail(item.id),
+                // The phone is not there: this file and the rest wait for it, until Resume queue.
+                SendOutcome::NotThere => {
+                    q.of(&key).retry(item.id);
+                    q.of(&key).pause();
+                    stop = true;
+                    ui(UiEvent::Info(format!(
+                        "{name} can't be reached: its files wait. Choose Resume queue on the Transfers page when it is back"
+                    )));
+                }
             }
         }
         if outcome == SendOutcome::Done {
@@ -2264,6 +2398,8 @@ enum SendOutcome {
     /// Why: "user" (Cancel), "peer" (the other device), "pause" or "quit" (Relay itself stopped it).
     Cancelled(&'static str),
     Failed,
+    /// The phone was not there ([`keeps_its_place`]): the file waits in the queue, which pauses.
+    NotThere,
 }
 
 /// Bytes this attempt moved, from the row's progress before and after it. Progress carries over from an
@@ -2343,10 +2479,47 @@ static PULL_SKIP_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::Atom
 
 /// Writes `queue.txt` (unfinished items, tokens included) next to the other private state.
 fn save_queues() {
-    let (Some(path), Ok(q)) = (QUEUE_FILE.get(), queues().lock()) else {
+    let text = {
+        let Ok(q) = queues().lock() else {
+            return;
+        };
+        q.save()
+    };
+    let Some(path) = QUEUE_FILE.get() else {
         return;
     };
-    let _ = std::fs::write(path, q.save());
+    // Written outside the lock, swapped in whole: a crash or a full disk leaves the last good queue.
+    if let Err(e) = crate::timeline::write_atomic(path, text.as_bytes()) {
+        if !QUEUE_SAVE_FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+            crate::applog::emit(crate::applog::error(
+                "queue",
+                &format!("the waiting files were not saved: {e}"),
+            ));
+        }
+    }
+}
+
+/// A failed queue.txt save was reported (once per run).
+static QUEUE_SAVE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Reads queue.txt. One that exists but cannot be read is kept as queue.bad.txt (never overwritten by the next
+/// save), with a line saying so; a missing one is simply an empty queue.
+fn load_queue_file(path: &std::path::Path) -> (crate::queue::Queues, Option<String>) {
+    match std::fs::read_to_string(path) {
+        Ok(text) => (crate::queue::Queues::load(&text, |p| p.exists()), None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None),
+        Err(e) => {
+            let bad = path.with_file_name("queue.bad.txt");
+            let _ = std::fs::remove_file(&bad);
+            let kept = std::fs::rename(path, &bad).is_ok();
+            let note = if kept {
+                format!("QUEUE queue.txt could not be read ({e}): kept as queue.bad.txt, starting empty")
+            } else {
+                format!("QUEUE queue.txt could not be read ({e}) nor set aside as queue.bad.txt")
+            };
+            (Default::default(), Some(note))
+        }
+    }
 }
 
 fn file_name_of(path: &std::path::Path) -> String {
@@ -2492,7 +2665,11 @@ async fn send_one_file(
                     }
                 }
                 e => {
-                    outcome = SendOutcome::Failed;
+                    outcome = if keeps_its_place(&e) {
+                        SendOutcome::NotThere
+                    } else {
+                        SendOutcome::Failed
+                    };
                     log.line(&format!("FILE send \"{file_name}\" failed: {e}"));
                     let f = tr::describe(
                         tr::Dir::Send,
