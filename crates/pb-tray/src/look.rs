@@ -60,15 +60,11 @@ pub fn material_for(kind: SurfaceKind, look: Look, sys: SysState) -> Material {
     if !sys.transparency_on || sys.high_contrast || !sys.dwm_backdrop_ok {
         return Material::Solid;
     }
+    // Menus and dialogs are drawn on an opaque surface (ruling R11.12), so they are Solid in every look.
     match (kind, look) {
         (SurfaceKind::MainWindow, Look::Native) => Material::Mica,
-        (SurfaceKind::Flyout | SurfaceKind::Menu | SurfaceKind::Dialog, Look::Native) => {
-            Material::Acrylic
-        }
-        (
-            SurfaceKind::MainWindow | SurfaceKind::Flyout | SurfaceKind::Menu | SurfaceKind::Dialog,
-            Look::Relay,
-        ) => Material::RelayGlass,
+        (SurfaceKind::Flyout, Look::Native) => Material::Acrylic,
+        (SurfaceKind::MainWindow | SurfaceKind::Flyout, Look::Relay) => Material::RelayGlass,
         _ => Material::Solid,
     }
 }
@@ -213,20 +209,31 @@ mod tests {
     }
 
     #[test]
-    fn native_flyout_menu_dialog_are_acrylic() {
-        for k in [SurfaceKind::Flyout, SurfaceKind::Menu, SurfaceKind::Dialog] {
-            assert_eq!(material_for(k, Look::Native, normal()), Material::Acrylic);
+    fn native_flyout_is_acrylic() {
+        assert_eq!(
+            material_for(SurfaceKind::Flyout, Look::Native, normal()),
+            Material::Acrylic
+        );
+    }
+
+    /// COMPONENTS C7.1 (ruling R11.12): menus and dialogs are drawn on an opaque HWND surface, so the
+    /// rules say Solid for them in every look; the rules promise only what is built.
+    #[test]
+    fn menus_and_dialogs_are_solid_as_built() {
+        for look in [Look::Native, Look::Relay] {
+            for k in [SurfaceKind::Menu, SurfaceKind::Dialog] {
+                assert_eq!(
+                    material_for(k, look, normal()),
+                    Material::Solid,
+                    "{k:?} {look:?}"
+                );
+            }
         }
     }
 
     #[test]
     fn relay_layers_are_relay_glass() {
-        for k in [
-            SurfaceKind::MainWindow,
-            SurfaceKind::Flyout,
-            SurfaceKind::Menu,
-            SurfaceKind::Dialog,
-        ] {
+        for k in [SurfaceKind::MainWindow, SurfaceKind::Flyout] {
             assert_eq!(material_for(k, Look::Relay, normal()), Material::RelayGlass);
         }
         for k in [
@@ -340,7 +347,8 @@ mod tests {
                     SurfaceKind::Dialog,
                 ] {
                     let m = material_for(k, look, sys);
-                    let alpha = glass(look, sys.dark, sys).opacity;
+                    // What the surface draws with (a Solid surface is made opaque by surface_glass).
+                    let alpha = surface_glass(k, look, sys).opacity;
                     if m == Material::Solid {
                         assert_eq!(alpha, 1.0, "{k:?} {look:?} {sys:?}");
                     } else {

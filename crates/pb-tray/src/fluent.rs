@@ -1001,7 +1001,11 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     let _ = surface.draw(|dc| {
         // SAFETY: state calls inside the surface's BeginDraw/EndDraw.
         unsafe {
-            dc.Clear(Some(&color(p.bg, if translucent { 0.0 } else { 1.0 })));
+            if translucent {
+                dc.Clear(Some(&color(p.bg, 0.0)));
+            } else {
+                dc.Clear(Some(&color(solid_fill(look(), &glass, p.bg), 1.0)));
+            }
             dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
             // ClearType needs an opaque target; over a translucent backdrop it fringes.
             dc.SetTextAntialiasMode(if cleartype {
@@ -1019,6 +1023,16 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     // SAFETY: ends the paint begun above.
     unsafe {
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+/// The colour a solid (no backdrop) surface is cleared with: the Relay look keeps its own tint, the
+/// Native look the system's neutral background (COMPONENTS C7.3). Before this, a solid Relay surface
+/// was the same grey as Native, so with transparency off the two looks could not be told apart.
+pub fn solid_fill(look: crate::look::Look, g: &tokens::Material, bg: u32) -> u32 {
+    match look {
+        crate::look::Look::Relay => g.tint,
+        crate::look::Look::Native => bg,
     }
 }
 
@@ -1532,6 +1546,35 @@ mod tests",
             })
             .collect();
         assert!(missing.is_empty(), "no WM_DPICHANGED handler: {missing:?}");
+    }
+
+    #[test]
+    fn relay_solid_is_the_tint_not_neutral_grey() {
+        use crate::look::{surface_glass, Look, SurfaceKind, SysState};
+        for dark in [false, true] {
+            let off = SysState {
+                dark,
+                transparency_on: false,
+                high_contrast: false,
+                animations_on: true,
+                dwm_backdrop_ok: true,
+            };
+            let bg = if dark { 0x202020 } else { 0xF3F3F3 };
+            let relay = surface_glass(SurfaceKind::MainWindow, Look::Relay, off);
+            let want = if dark {
+                tokens::RELAY_DARK.tint
+            } else {
+                tokens::RELAY_LIGHT.tint
+            };
+            assert_eq!(solid_fill(Look::Relay, &relay, bg), want, "dark={dark}");
+            assert_ne!(solid_fill(Look::Relay, &relay, bg), bg);
+            let native = surface_glass(SurfaceKind::MainWindow, Look::Native, off);
+            assert_eq!(
+                solid_fill(Look::Native, &native, bg),
+                bg,
+                "Native stays neutral"
+            );
+        }
     }
 
     #[test]
