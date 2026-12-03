@@ -542,6 +542,15 @@ impl Node {
         opts: TransferOpts,
         resume: Option<ResumeSource<'_, R>>,
     ) -> Result<[u8; 32], Error> {
+        // A large batch waits for a slot rather than having its 31st file in a minute refused by the receiver; it
+        // waits before it connects, so no session sits open with nothing said on it.
+        if kind == OfferKind::File {
+            or_cancel(&opts.cancel, async {
+                crate::quota::outgoing_offer_slot(*peer).await;
+                Ok(())
+            })
+            .await?;
+        }
         let mut s = or_cancel(&opts.cancel, self.connect(peer)).await?;
         match send_on(&mut s, kind, name, size, mime, reader, &opts, resume).await {
             Err(Error::Cancelled) => {
@@ -625,14 +634,6 @@ async fn send_on<R: AsyncRead + Unpin>(
         .any(|c| c == pb_protocol::CAP_RESUME);
     if !(peer_resumes && kind == OfferKind::File) {
         resume = None;
-    }
-    // A large batch waits for a slot rather than having its 31st file in a minute refused by the receiver.
-    if kind == OfferKind::File {
-        or_cancel(cancel, async {
-            crate::quota::outgoing_offer_slot(s.peer).await;
-            Ok(())
-        })
-        .await?;
     }
     or_cancel(
         cancel,

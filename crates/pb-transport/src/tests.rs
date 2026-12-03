@@ -884,6 +884,54 @@ mod transfers {
         (pc, pc_ev, phone, phone_ev)
     }
 
+    /// Part 12, T1: a file waiting for its offer slot holds no session open on the receiver (it waited up to a
+    /// minute inside one, with nothing said on it). Seeds of its own: the slots are counted per receiving device.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_send_waiting_for_an_offer_slot_opens_no_session() {
+        let (pc, mut pc_ev, _) = node(241, "PC").await;
+        let (phone, _phone_ev, _) = node(242, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        let pcid = pc.peer_id();
+        crate::quota::fill_outgoing(pcid);
+        let cancel = crate::files::Cancel::new();
+        let send = phone.send_file_with(
+            &pcid,
+            "waiting.bin",
+            3,
+            "",
+            std::io::Cursor::new(vec![1u8, 2, 3]),
+            TransferOpts::new(None, Some(cancel.clone())),
+        );
+        let watch = async {
+            let session =
+                tokio::time::timeout(Duration::from_millis(700), pc_ev.sessions.recv()).await;
+            cancel.cancel();
+            session.is_ok()
+        };
+        let (sent, opened) = tokio::join!(send, watch);
+        assert!(
+            !opened,
+            "a session was opened before there was a slot to offer in"
+        );
+        assert!(matches!(sent, Err(Error::Cancelled)), "{sent:?}");
+    }
+
+    /// Part 12, T2: a dial that fails at once (nothing to dial, no network) means the device was not reached, like
+    /// one that times out; it came back as a transport error, so a queued file failed instead of waiting.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_dial_that_fails_at_once_reads_unreachable() {
+        let (pc, _pc_ev, store) = node(243, "PC").await;
+        let phone = pb_identity::Identity::from_seed([244; 32]).peer_id();
+        store.lock().unwrap().pin(pb_identity::PairedPeer {
+            id: phone,
+            name: "Phone".into(),
+            addrs: Vec::new(),
+        });
+        let got = pc.connect(&phone).await.map(|_| ());
+        assert!(matches!(got, Err(Error::Unreachable)), "{got:?}");
+    }
+
     /// Receiver side: take the next session, wait for its offer, handle it.
     async fn receive_one(
         ev: &mut NodeEvents,

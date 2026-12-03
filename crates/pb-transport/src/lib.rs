@@ -860,9 +860,12 @@ impl Node {
                 );
             }
             Err(e) => {
-                // It was not reached: a screen should say so until the peer is heard again.
+                // It was not reached: a screen should say so until the peer is heard again. However the dial
+                // failed (a timeout, nothing to dial, no network), the caller is told that, so a queued file
+                // waits for the device instead of failing.
                 if matches!(e, Error::Unreachable | Error::Timeout | Error::Transport(_)) {
                     self.note_presence(|p, _| p.dial_failed(*peer));
+                    return (Err(Error::Unreachable), None);
                 }
                 return (Err(e), None);
             }

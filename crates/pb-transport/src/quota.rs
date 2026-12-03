@@ -61,6 +61,16 @@ pub async fn outgoing_offer_slot(peer: PeerId) {
     }
 }
 
+/// As if this process had just made all its offers to `peer`.
+#[cfg(test)]
+pub(crate) fn fill_outgoing(peer: PeerId) {
+    let mut g = OUTGOING.lock().unwrap_or_else(|p| p.into_inner());
+    g.get_or_insert_with(HashMap::new).insert(
+        peer,
+        std::iter::repeat_n(Instant::now(), MAX_OUTGOING_OFFERS_PER_MIN).collect(),
+    );
+}
+
 /// Why a request was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuotaRefusal {
