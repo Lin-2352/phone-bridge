@@ -316,6 +316,19 @@ mod tests {
         }
     }
 
+    /// The alpha that is drawn, not only the token, meets the floor (finding PC-5).
+    #[test]
+    fn the_drawn_relay_glass_tint_meets_the_text_floor() {
+        for sys in all_states() {
+            for k in [SurfaceKind::MainWindow, SurfaceKind::Flyout] {
+                if material_for(k, Look::Relay, sys) == Material::RelayGlass {
+                    let a = crate::fluent::glass_tint_alpha(&surface_glass(k, Look::Relay, sys));
+                    assert!(a >= TEXT_GLASS_MIN_ALPHA, "{k:?} {sys:?}: drawn {a}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn text_layers_meet_the_glass_floor() {
         for look in [Look::Native, Look::Relay] {

@@ -983,6 +983,12 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     }
 }
 
+/// The alpha the Relay glass tint is drawn with. Text sits on it, so it must meet the text-bearing glass
+/// floor (PRINCIPLES: 0.70) by itself, whatever DWM's own Acrylic layer adds (finding PC-5).
+pub fn glass_tint_alpha(g: &tokens::Material) -> f32 {
+    g.opacity
+}
+
 /// What Relay glass adds over the DWM Acrylic base: a tint wash, the cached grain tile and a 1 px top
 /// highlight. Inside the surface's BeginDraw/EndDraw.
 fn glass_extras(dc: &ID2D1DeviceContext, w: f32, h: f32, g: &tokens::Material) {
@@ -998,7 +1004,7 @@ fn glass_extras(dc: &ID2D1DeviceContext, w: f32, h: f32, g: &tokens::Material) {
     };
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; brushes are created and dropped here.
     unsafe {
-        if let Ok(brush) = dc.CreateSolidColorBrush(&color(g.tint, g.opacity * 0.5), None) {
+        if let Ok(brush) = dc.CreateSolidColorBrush(&color(g.tint, glass_tint_alpha(g)), None) {
             dc.FillRectangle(&whole, &brush);
         }
         if g.grain > 0.0 {
