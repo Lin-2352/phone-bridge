@@ -340,7 +340,7 @@ fn hit(l: &Layout, x: i32, y: i32) -> Option<Button> {
 /// the rect Windows suggests (x, y, width, height).
 /// Where a dialog of `size` goes in the work area `work`: centred, the `nth` open one 32 px lower and to
 /// the right so several never hide each other, and always inside the work area.
-fn place_on(work: RECT, size: (i32, i32), nth: usize) -> (i32, i32) {
+pub(crate) fn place_on(work: RECT, size: (i32, i32), nth: usize) -> (i32, i32) {
     let step = (nth % 6) as i32 * 32;
     let x = work.left + (work.right - work.left - size.0) / 2 + step;
     let y = work.top + (work.bottom - work.top - size.1) / 2 + step;
@@ -352,7 +352,7 @@ fn place_on(work: RECT, size: (i32, i32), nth: usize) -> (i32, i32) {
 
 /// The work area of the monitor under the pointer: a dialog opens where the person is looking (the
 /// window they clicked in), not always on the primary monitor.
-fn pointer_work_area() -> RECT {
+pub(crate) fn pointer_work_area() -> RECT {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
     };
