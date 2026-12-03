@@ -48,13 +48,13 @@ use windows::{
                 IDC_ARROW, IDC_HAND, IDC_IBEAM, MINMAXINFO, NCCALCSIZE_PARAMS, SC_CLOSE,
                 SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-                SW_SHOW, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED,
-                WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL,
-                WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN,
-                WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NOTIFY, WM_PAINT, WM_SETCURSOR,
-                WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN, WS_EX_APPWINDOW,
-                WS_OVERLAPPEDWINDOW,
+                SW_SHOW, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+                WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
+                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
+                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NOTIFY,
+                WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW,
+                WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -385,6 +385,8 @@ struct State {
     search_focused: bool,
     /// The History row whose menu is open: its choice acts on this row, if it is still there.
     menu_row: Option<u32>,
+    /// The search field had the focus when the window last went inactive.
+    field_focus_saved: bool,
     /// The last press in the search field (when and where), to tell a double click.
     box_click: Option<(Instant, f32, f32)>,
     /// The page last entered (`note_page`).
@@ -947,18 +949,96 @@ fn row_menu(hwnd: HWND, key: u32, at: POINT, from_keys: bool) {
     );
 }
 
+/// Whether the History still holds the row with `key` (deleted rows are in `hidden`; a filtered or
+/// collapsed row is still there).
+fn history_has(
+    base: &timeline::TimelineModel,
+    hidden: &std::collections::HashSet<u32>,
+    key: u32,
+) -> bool {
+    !hidden.contains(&key)
+        && base
+            .groups
+            .iter()
+            .any(|g| g.rows.iter().any(|r| r.key == key))
+}
+
+/// At most one Details dialog, for one row: the row's key plus one, 0 when none is open. A second
+/// click on the same row (a double-click) opens nothing more; Details for another row replaces it; a
+/// Details whose row went away closes itself.
+struct DetailsSlot(std::sync::atomic::AtomicU64);
+
+impl DetailsSlot {
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU64::new(0))
+    }
+    fn tag(key: u32) -> u64 {
+        u64::from(key) + 1
+    }
+    /// Claims the slot for `key`; false when Details for that row is already open.
+    fn open(&self, key: u32) -> bool {
+        self.0
+            .swap(Self::tag(key), std::sync::atomic::Ordering::SeqCst)
+            != Self::tag(key)
+    }
+    /// Whether the Details for `key` is the one that may stay open.
+    fn shows(&self, key: u32) -> bool {
+        self.0.load(std::sync::atomic::Ordering::SeqCst) == Self::tag(key)
+    }
+    /// The Details for `key` was closed.
+    fn closed(&self, key: u32) {
+        let _ = self.0.compare_exchange(
+            Self::tag(key),
+            0,
+            std::sync::atomic::Ordering::SeqCst,
+            std::sync::atomic::Ordering::SeqCst,
+        );
+    }
+    /// Closes the open Details unless `present` still finds its row.
+    fn drop_unless(&self, present: impl Fn(u32) -> bool) {
+        let v = self.0.load(std::sync::atomic::Ordering::SeqCst);
+        if v != 0 && !present((v - 1) as u32) {
+            self.closed((v - 1) as u32);
+        }
+    }
+    fn clear(&self) {
+        self.0.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+static DETAILS: DetailsSlot = DetailsSlot::new();
+
+/// Whether the row menu that is open (for `menu_row`) lost its row from what is shown.
+fn menu_row_gone(menu_row: Option<u32>, shown: impl Fn(u32) -> bool) -> bool {
+    menu_row.is_some_and(|k| !shown(k))
+}
+
+/// Where keyboard focus goes when the main window is active again: back into the search field when it
+/// had it when the window went inactive (a menu or dialog took the activation), else the window.
+fn focus_on_activate(field_had_focus: bool) -> bool {
+    field_had_focus
+}
+
 /// The Details dialog for the row with `key`: why it cannot open (when it cannot), then its facts.
+/// One at a time; it closes itself when its row is deleted or the window closes.
 fn show_details(hwnd: HWND, key: u32) {
     let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
     let Some(row) = row else { return };
+    if !DETAILS.open(key) {
+        return;
+    }
     let present = row
         .file
         .as_deref()
         .is_none_or(|p| timeline::files::lookup(p) != timeline::FileState::Missing);
-    crate::dialog_window::info(crate::dialog_window::Dialog::notice(
-        "Details".to_owned(),
-        timeline::details(&row, present),
-    ));
+    crate::dialog_window::ask_while(
+        crate::dialog_window::Dialog::notice(
+            "Details".to_owned(),
+            timeline::details(&row, present),
+        ),
+        move || DETAILS.shows(key),
+        move |_| DETAILS.closed(key),
+    );
 }
 
 /// A row menu choice `act` for the row with `key`; nothing if the row went away meanwhile.
@@ -1101,6 +1181,15 @@ fn switch(st: &mut State, page: Page) {
 fn rebuild_timeline(st: &mut State, exp: &pages::timeline_view::Expansion) {
     let base = st.tl_base.with_expansion(exp);
     st.model.timeline = Arc::new(base.filtered(&st.tquery, &st.hidden));
+    // A popup whose row went away goes too (review focus 2): Details when the row is deleted, the
+    // row menu when its row is no longer drawn. Closing is posted: this runs inside a borrow.
+    let (all, hidden) = (st.tl_base.clone(), &st.hidden);
+    DETAILS.drop_unless(|k| history_has(&all, hidden, k));
+    let shown = st.model.timeline.clone();
+    if menu_row_gone(st.menu_row, |k| row_by_key(&shown, k).is_some()) {
+        st.menu_row = None;
+        crate::menu::close_later(HWND(st.hwnd as *mut _));
+    }
 }
 
 /// Remembers the open and closed days across restarts (only days still in
@@ -1602,6 +1691,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             })
             .flatten();
             if let Some(mut p) = field_at {
+                with(hwnd, |st| st.menu_row = None);
                 let items = with_search(|sb| {
                     sb.focus();
                     let v = sb.view();
@@ -1762,6 +1852,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_NCLBUTTONDBLCLK if caption_button(wparam.0 as u32) => LRESULT(0),
+        WM_ACTIVATE => {
+            // SAFETY: default activation first (it focuses the window), then the field again if it
+            // had the focus when a menu or dialog took the activation.
+            let r = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
+            let active = (wparam.0 & 0xFFFF) != 0;
+            if active {
+                let back =
+                    with(hwnd, |st| focus_on_activate(st.field_focus_saved)).unwrap_or(false);
+                if back {
+                    with_search(|sb| sb.focus());
+                }
+            } else {
+                with(hwnd, |st| st.field_focus_saved = st.search_focused);
+            }
+            r
+        }
         WM_NCACTIVATE => {
             with(hwnd, |st| st.active = wparam.0 != 0);
             repaint(hwnd);
@@ -2244,6 +2350,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            // An open Details closes with the window.
+            DETAILS.clear();
             // A delete still waiting for its undo is final now.
             commit_delete(hwnd);
             TIP.with(|t| t.borrow_mut().take());
@@ -2501,6 +2609,7 @@ fn create(page: Page, opened: Instant) {
             query: String::new(),
             search_focused: false,
             menu_row: None,
+            field_focus_saved: false,
             box_click: None,
             entered: None,
         })
@@ -2867,6 +2976,65 @@ mod tests {
         assert_eq!(row_act_of(0x5202), Some(RowAct::Details));
         assert_eq!(row_act_of(0x5204), None);
         assert_eq!(row_act_of(24), None, "a tray id is not a row action");
+    }
+
+    #[test]
+    fn a_double_click_opens_one_details_and_another_row_replaces_it() {
+        let slot = DetailsSlot::new();
+        assert!(slot.open(7));
+        assert!(
+            !slot.open(7),
+            "the second click of a double-click opens nothing"
+        );
+        assert!(slot.shows(7));
+        assert!(slot.open(9), "another row's Details replaces it");
+        assert!(!slot.shows(7), "so the first one closes itself");
+        slot.closed(7);
+        assert!(slot.shows(9), "a late close of the old one changes nothing");
+        slot.closed(9);
+        assert!(slot.open(9), "after it closed it opens again");
+    }
+
+    #[test]
+    fn details_close_when_their_row_is_deleted_but_not_when_filtered() {
+        let entries = [crate::timeline::clip_text_entry(
+            "Pixel 8",
+            crate::timeline::Dir::ToPc,
+            "hello",
+            false,
+        )];
+        let m = timeline::build(&entries, true, 1_799_971_200, 0);
+        let key = m.groups[0].rows[0].key;
+        let mut hidden = std::collections::HashSet::new();
+        let filtered = m.filtered("no such words", &hidden);
+        assert!(row_by_key(&filtered, key).is_none());
+        assert!(
+            history_has(&m, &hidden, key),
+            "filtered out is still in the History"
+        );
+        let slot = DetailsSlot::new();
+        assert!(slot.open(key));
+        slot.drop_unless(|k| history_has(&m, &hidden, k));
+        assert!(slot.shows(key));
+        hidden.insert(key);
+        slot.drop_unless(|k| history_has(&m, &hidden, k));
+        assert!(!slot.shows(key), "deleted: its Details closes");
+    }
+
+    #[test]
+    fn the_row_menu_closes_when_its_row_is_no_longer_drawn() {
+        assert!(menu_row_gone(Some(3), |_| false));
+        assert!(!menu_row_gone(Some(3), |k| k == 3));
+        assert!(
+            !menu_row_gone(None, |_| false),
+            "no row menu open: nothing to close"
+        );
+    }
+
+    #[test]
+    fn closing_a_menu_gives_the_field_its_focus_back() {
+        assert!(focus_on_activate(true));
+        assert!(!focus_on_activate(false));
     }
 
     #[test]

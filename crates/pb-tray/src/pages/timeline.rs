@@ -235,7 +235,7 @@ pub fn why_not(x: &RowModel, present: bool) -> Option<String> {
         (_, Some(_)) if present => return None,
         (_, Some(_)) => FILE_GONE.to_owned(),
         (Kind::File, None) => {
-            format!("{APP_NAME} did not keep this file, so it cannot be opened from here.")
+            "Sent files are not kept here, so they cannot be reopened.".to_owned()
         }
         (Kind::ClipText, None) => keeps("the length of copied text, never the text itself."),
         (Kind::ClipImage, None) => keeps("the size of a picture, never the picture."),

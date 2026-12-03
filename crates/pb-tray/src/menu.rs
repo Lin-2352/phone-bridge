@@ -538,6 +538,27 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
     }
 }
 
+/// Closes the open menu later (posted, safe inside a borrow), only if `owner` opened it: a tray menu
+/// is never closed by the main window.
+pub fn close_later(owner: HWND) {
+    let h = CURRENT.lock().ok().and_then(|g| {
+        g.as_ref()
+            .filter(|s| s.owner == owner.0 as isize)
+            .map(|s| s.hwnd)
+    });
+    if let Some(h) = h {
+        // SAFETY: a posted close to our own window.
+        let _ = unsafe {
+            windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                Some(HWND(h as *mut _)),
+                windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    }
+}
+
 pub fn close() {
     let h = CURRENT.lock().ok().and_then(|g| g.as_ref().map(|s| s.hwnd));
     if let Some(h) = h {
