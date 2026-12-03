@@ -1,0 +1,90 @@
+//! The "Start with Windows" entry: one per-user Run value named after the app. Older builds wrote it as
+//! "Phone Bridge" (shown that way in Task Manager's Startup tab); these rules turn that into one entry
+//! named "Relay" without losing the setting and without ever leaving two.
+
+/// One registry change, done in the order given (a new entry is written before the old one is removed,
+/// so a failed write never loses the setting).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStep {
+    /// Write the new value for this exe.
+    WriteNew,
+    /// Copy the old value's command line to the new name, unchanged.
+    CopyOldToNew,
+    DeleteNew,
+    DeleteOld,
+}
+
+/// The steps for the switch set to `wanted`, with `old` and `new` saying which values exist now.
+pub fn set_steps(old: bool, new: bool, wanted: bool) -> Vec<RunStep> {
+    let mut v = Vec::new();
+    if wanted {
+        v.push(RunStep::WriteNew);
+    } else if new {
+        v.push(RunStep::DeleteNew);
+    }
+    if old {
+        v.push(RunStep::DeleteOld);
+    }
+    v
+}
+
+/// The steps at start: an old entry that starts this exe becomes the new one; an old entry for another
+/// copy (a test instance, another install) is left alone.
+pub fn migrate_steps(old: bool, new: bool, old_starts_this_exe: bool) -> Vec<RunStep> {
+    match (old, old_starts_this_exe) {
+        (true, true) if new => vec![RunStep::DeleteOld],
+        (true, true) => vec![RunStep::CopyOldToNew, RunStep::DeleteOld],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether the Run value's command line `value` starts `exe` (quoted or not, any case).
+pub fn starts_exe(value: &str, exe: &std::path::Path) -> bool {
+    let v = value.trim_start();
+    let path = match v.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => v.split(' ').next().unwrap_or(""),
+    };
+    let exe = exe.to_string_lossy();
+    !path.is_empty() && path.eq_ignore_ascii_case(&exe)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use RunStep::*;
+
+    #[test]
+    fn an_old_entry_becomes_one_new_entry() {
+        assert_eq!(migrate_steps(true, false, true), [CopyOldToNew, DeleteOld]);
+        assert_eq!(
+            migrate_steps(true, true, true),
+            [DeleteOld],
+            "never two entries"
+        );
+        assert_eq!(set_steps(true, false, true), [WriteNew, DeleteOld]);
+    }
+
+    #[test]
+    fn off_removes_both() {
+        assert_eq!(set_steps(true, true, false), [DeleteNew, DeleteOld]);
+        assert_eq!(set_steps(false, true, false), [DeleteNew]);
+        assert_eq!(set_steps(false, false, false), []);
+    }
+
+    #[test]
+    fn an_old_entry_for_another_copy_is_left_alone() {
+        assert_eq!(migrate_steps(true, false, false), []);
+        assert_eq!(migrate_steps(false, false, true), []);
+    }
+
+    #[test]
+    fn the_old_entry_is_matched_to_its_exe() {
+        let exe = std::path::Path::new(r"C:\Apps\Relay\Relay.exe");
+        assert!(starts_exe(r#""C:\Apps\Relay\Relay.exe" --minimized"#, exe));
+        assert!(starts_exe(r#""c:\apps\relay\relay.exe""#, exe));
+        assert!(starts_exe(r"C:\Apps\Relay\Relay.exe --minimized", exe));
+        assert!(!starts_exe(r#""D:\test\Relay.exe""#, exe));
+        assert!(!starts_exe("", exe));
+    }
+}

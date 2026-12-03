@@ -18,6 +18,9 @@ pub const LINK_NAME: &str = "Relay.lnk";
 /// What older builds called those shortcuts; removed when the new one is made.
 pub const LEGACY_LINK_NAME: &str = "Phone Bridge.lnk";
 
+/// The "Start with Windows" Run value older builds wrote (renamed to [`APP_NAME`] at start).
+pub const LEGACY_RUN_NAME: &str = "Phone Bridge";
+
 #[cfg(test)]
 mod tests {
     /// Every user-visible string says "Relay". The old name stays only where

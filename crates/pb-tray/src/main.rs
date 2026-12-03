@@ -108,6 +108,7 @@ mod queue;
 mod receive_batch;
 #[cfg(windows)]
 mod relaunch;
+mod run_entry;
 #[cfg(windows)]
 mod screen_decode;
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -417,6 +418,11 @@ fn main() {
     // A note left by a Relay that was killed while it kept this PC quiet: put the speakers back first.
     #[cfg(windows)]
     pc_mute::init(&opts.dir);
+    // An old "Phone Bridge" Start-with-Windows entry for this exe is renamed to Relay.
+    #[cfg(windows)]
+    if let Some(l) = ui::migrate_startup_entry() {
+        log.line(&l);
+    }
     fluent::set_theme(settings.lock().map(|s| s.theme).unwrap_or(0));
     fluent::set_look(settings.lock().map(|s| s.look).unwrap_or(0));
     {
