@@ -66,6 +66,9 @@ enum Rest {
 #[derive(Default, Clone, Copy)]
 struct Entry {
     open: u32,
+    /// When the newest connection finished its Hello. One opened after a lost one shows the peer answering
+    /// since (a phone restarted without a clean close dials again before its old connection is lost).
+    newest_open_ms: Option<u64>,
     dialing: u32,
     rest: Rest,
     last_contact_ms: Option<u64>,
@@ -115,6 +118,7 @@ impl Presence {
     pub fn opened(&mut self, peer: PeerId, now: u64) -> bool {
         self.change(peer, |e| {
             e.open += 1;
+            e.newest_open_ms = Some(now);
             e.alive(now);
         })
     }
@@ -122,6 +126,19 @@ impl Presence {
     /// A connection ended. `was_open` says whether [`Self::opened`] was called for it (one that never finished its
     /// Hello was not). Never creates an entry: a close that arrives after [`Self::forget`] is dropped.
     pub fn closed(&mut self, peer: PeerId, end: End, was_open: bool, now: u64) -> bool {
+        self.closed_since(peer, end, was_open, None, now)
+    }
+
+    /// [`Self::closed`] for a connection whose Hello finished at `opened_ms`: a loss of it says nothing when a
+    /// newer connection to the same peer opened after it.
+    pub fn closed_since(
+        &mut self,
+        peer: PeerId,
+        end: End,
+        was_open: bool,
+        opened_ms: Option<u64>,
+        now: u64,
+    ) -> bool {
         if !self.peers.contains_key(&peer) {
             return false;
         }
@@ -149,7 +166,16 @@ impl Presence {
                     }
                 }
                 End::Lost => {
-                    e.rest = Rest::CantReach;
+                    // Another connection still open shows the peer answering. So does one opened after this one
+                    // that was heard from within the watchdog's time (it went silent no earlier than that): the
+                    // loss then changes nothing shown.
+                    let newer = opened_ms.is_some_and(|o| e.newest_open_ms.is_some_and(|n| n > o));
+                    let heard_lately = e
+                        .last_contact_ms
+                        .is_some_and(|t| t > now.saturating_sub(SILENT_MS));
+                    if e.open == 0 && !(newer && heard_lately) {
+                        e.rest = Rest::CantReach;
+                    }
                     if was_open {
                         e.heard_until(now.saturating_sub(SILENT_MS));
                     }
@@ -232,6 +258,42 @@ mod tests {
         s.closed(p(1), End::Lost, true, 9_000_000);
         assert_eq!(s.info(p(1)).last_contact_ms, Some(9_000_000 - 15_000));
         assert_eq!(s.link(&p(1)), Link::CantReach);
+    }
+
+    /// A phone restarted without a clean close: its new connection opens before the old one is declared lost. The
+    /// late loss says nothing about a peer that is answering on the other one (Part 12, link review L1).
+    #[test]
+    fn a_lost_connection_while_a_newer_one_is_open_leaves_no_cant_reach() {
+        let mut s = Presence::default();
+        s.opened(p(1), 10_000);
+        s.opened(p(1), 20_000);
+        s.closed_since(p(1), End::Lost, true, Some(10_000), 30_000);
+        assert_eq!(s.link(&p(1)), Link::Connected);
+        // This PC then closes the newer one itself (pause, quit): no loss of its own.
+        s.closed(p(1), End::Local, true, 40_000);
+        assert_ne!(s.link(&p(1)), Link::CantReach);
+    }
+
+    /// A held link that once overlapped a short transfer and is lost much later is a real loss.
+    #[test]
+    fn a_real_loss_long_after_an_overlap_reads_cant_reach() {
+        let mut s = Presence::default();
+        s.opened(p(1), 10_000);
+        s.opened(p(1), 20_000);
+        s.closed(p(1), End::PeerDone, true, 25_000);
+        s.closed_since(p(1), End::Lost, true, Some(10_000), 600_000);
+        assert_eq!(s.link(&p(1)), Link::CantReach);
+    }
+
+    /// Same restart, but the newer connection ends idle (the phone's screen went off) before the old one is lost.
+    #[test]
+    fn a_loss_older_than_the_last_contact_leaves_no_cant_reach() {
+        let mut s = Presence::default();
+        s.opened(p(1), 10_000);
+        s.opened(p(1), 20_000);
+        s.closed(p(1), End::PeerIdle, true, 22_000);
+        s.closed_since(p(1), End::Lost, true, Some(10_000), 30_000);
+        assert_eq!(s.link(&p(1)), Link::Ready);
     }
 
     #[test]
