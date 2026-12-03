@@ -801,7 +801,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
         Row::ClearHistory => {
             let b = right_button(card, s, 100.0, 18.0);
             let right = left_of(il, b.left, s);
-            let sub = "Delete everything in the Timeline";
+            let sub = "Delete everything in History";
             two_lines(c, card, il, right, "Clear history", sub, p.text);
             fluent::button(c, b, "Clear", false);
         }

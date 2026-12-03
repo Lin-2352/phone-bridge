@@ -131,7 +131,7 @@ impl Page {
             Page::Home => "Home",
             Page::Devices => "Devices",
             Page::Transfers => "Transfers",
-            Page::Timeline => "Timeline",
+            Page::Timeline => "History",
             Page::Settings => "Settings",
         }
     }
@@ -3174,7 +3174,7 @@ mod tests {
     fn rail_has_five_pages_in_order() {
         assert_eq!(
             Page::ALL.map(Page::label),
-            ["Home", "Devices", "Transfers", "Timeline", "Settings"]
+            ["Home", "Devices", "Transfers", "History", "Settings"]
         );
         // The rail's ids and the scroll and fade arrays line up with the pages.
         for (i, p) in Page::ALL.into_iter().enumerate() {
