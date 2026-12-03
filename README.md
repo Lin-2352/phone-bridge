@@ -53,6 +53,7 @@ Each release is also on the [Packages page](https://github.com/Lin-2352/phone-br
 - **No account, no server.** Devices talk directly, so they must be able to reach each other, such as on the same Wi-Fi or over USB tethering. Traffic is encrypted over QUIC and TLS 1.3, with each device's key pinned at pairing.
 - **Pairing needs both screens.** A QR code carries the key, and you compare a six-digit code to catch anyone in the middle.
 - **Sensitive features ask first.** Screen, control, camera and phone audio each ask on the phone: *Allow once*, *Always allow* (for that PC only) or *Deny*. The microphone always asks. Every *Always allow* can be set back to asking in Settings, per PC.
+- **Lowering protection needs the unlock.** With the unlock gate on, turning on a switch that lowers protection (sharing the clipboard, accepting files automatically, any "without asking" or *Always allow*) asks for your fingerprint, PIN or Windows Hello first, wherever you flip it. Turning things off never asks.
 - **You can see what's running.** Every live share shows on the phone's notification and Home screen, with a Stop button.
 
 Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
