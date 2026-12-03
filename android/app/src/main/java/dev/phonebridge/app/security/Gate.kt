@@ -63,7 +63,7 @@ suspend fun FragmentActivity.unlock(reason: String): GateResult =
             },
         )
         val info = BiometricPrompt.PromptInfo.Builder()
-            .setTitle("Unlock Relay")
+            .setTitle("Unlock ${dev.phonebridge.app.APP_NAME}")
             .setSubtitle(reason)
             .setAllowedAuthenticators(authenticators(Build.VERSION.SDK_INT))
             .build()
@@ -115,9 +115,57 @@ class Grace(private val windowMs: Long = 60_000, private val clock: () -> Long =
     }
 }
 
+/** At most one unlock prompt at a time, so an answer can only ever apply to the action that asked. */
+class OnePrompt {
+    private var busy = false
+
+    /** True when no prompt was pending: this caller now holds it until [end]. */
+    @Synchronized
+    fun tryBegin(): Boolean {
+        if (busy) return false
+        busy = true
+        return true
+    }
+
+    @Synchronized
+    fun end() {
+        busy = false
+    }
+
+    /**
+     * Runs [block] unless another prompt is pending (then null, and nothing runs). The hold ends however [block] ends:
+     * an answer, a failed or cancelled unlock, an error, or the window going away (a cancelled coroutine).
+     */
+    suspend fun <T> exclusive(block: suspend () -> T): T? {
+        if (!tryBegin()) return null
+        try {
+            return block()
+        } finally {
+            end()
+        }
+    }
+}
+
+/**
+ * How long an unlock prompt may wait for its answer before it counts as "no". A prompt can fail to answer at all
+ * (androidx.biometric shows nothing once the window's state is saved; some phones dismiss it without a callback), and
+ * the one-prompt guard must not be held for good.
+ */
+const val PROMPT_TIMEOUT_MS = 120_000L
+
+/** Whether a window in [state] may show an unlock prompt: only while it is started (on screen, state not saved). */
+fun mayPrompt(state: androidx.lifecycle.Lifecycle.State): Boolean = state.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+
+/** The unlock's answer, or "no" when none comes within [timeoutMs] (the wait is cancelled, and with it the prompt). */
+suspend fun answerWithin(timeoutMs: Long, ask: suspend () -> Boolean): Boolean =
+    kotlinx.coroutines.withTimeoutOrNull(timeoutMs) { ask() } ?: false
+
 /** The process-wide grace, and the receiver that resets it when the screen locks. */
 object GateState {
     val grace = Grace()
+
+    /** Two gated taps in quick succession: the second is ignored while the first one's prompt is up. */
+    val onePrompt = OnePrompt()
     private var receiverRegistered = false
 
     fun ensureLockReceiver(app: android.content.Context) {
@@ -135,6 +183,22 @@ object GateState {
 }
 
 /**
+ * The line under "Unlock Relay": what the person is about to do, in the words of the button or switch they tapped.
+ * [what] only words the line when no reason was given; its name is code, never something to show (AND-5).
+ */
+fun promptSubtitle(what: Guarded, reason: String): String = reason.trim().ifEmpty {
+    when (what) {
+        Guarded.AllowDecision -> "Allow this request"
+        Guarded.AlwaysAllow -> "Always allow"
+        Guarded.AllowListChange -> "Change who is always allowed"
+        Guarded.AutoAccept -> "Accept files automatically"
+        Guarded.ConfirmPairing -> "Pair a new PC"
+        Guarded.Unpair -> "Remove a PC"
+        Guarded.GateOff -> "Turn off the unlock gate"
+    }
+}
+
+/**
  * Runs the gate for a guarded action: true when the action may go ahead (the gate is off or cannot run, the
  * grace holds, or the person just unlocked), false when they did not unlock. A failed or cancelled unlock leaves
  * the action undone.
@@ -145,7 +209,7 @@ suspend fun FragmentActivity.requireUnlock(what: Guarded, reason: String): Boole
     val prefs = dev.phonebridge.app.Prefs(this)
     return when (gateStep(prefs.unlockGate, secure, !GateState.grace.needsUnlock())) {
         GateStep.Proceed, GateStep.ProceedNoGate -> true
-        GateStep.Prompt -> when (unlock("$reason (${what.name})")) {
+        GateStep.Prompt -> when (unlock(promptSubtitle(what, reason))) {
             GateResult.Passed -> {
                 GateState.grace.passed()
                 true
@@ -158,6 +222,11 @@ suspend fun FragmentActivity.requireUnlock(what: Guarded, reason: String): Boole
 /** Runs [block] once the gate lets the guarded action through; a failed or cancelled unlock leaves it undone. */
 fun FragmentActivity.gated(what: Guarded, reason: String, block: () -> Unit) {
     lifecycleScope.launch {
-        if (requireUnlock(what, reason)) block()
+        // Taken inside the coroutine (on the main thread, before its first suspension), so a launch that never runs
+        // holds nothing; a second gated tap while this prompt is up gets null and does nothing. flipSwitch comes here too.
+        // A window that is not started cannot show the prompt: the change is refused (switch and setting stay as they
+        // were). An unlock with no answer in PROMPT_TIMEOUT_MS is a "no", its prompt is cancelled and the guard freed.
+        if (!mayPrompt(lifecycle.currentState)) return@launch
+        if (GateState.onePrompt.exclusive { answerWithin(PROMPT_TIMEOUT_MS) { requireUnlock(what, reason) } } == true) block()
     }
 }

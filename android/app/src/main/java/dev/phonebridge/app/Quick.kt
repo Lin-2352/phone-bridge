@@ -3,6 +3,8 @@ package dev.phonebridge.app
 import dev.phonebridge.app.ui.RelayTheme
 import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.loadFrom
+import dev.phonebridge.app.security.SwitchKey
+import dev.phonebridge.app.security.flipSwitch
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipDescription
@@ -261,7 +263,12 @@ class QuickPanelActivity : FragmentActivity() {
                 colors = itemColors,
                 headlineContent = { Text("Share clipboard") },
                 supportingContent = { Text("Copy on one device, paste on the other") },
-                trailingContent = { Switch(clipboard.checked, { clip = it; prefs.clipboardSync = it; Bridge.node?.setClipboardSync(it); requestClipboardOverlay(this@QuickPanelActivity, it) }, enabled = on) },
+                trailingContent = {
+                    Switch(clipboard.checked, { v ->
+                        // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
+                        flipSwitch(SwitchKey.ShareClipboard, v) { clip = v; prefs.clipboardSync = v; Bridge.node?.setClipboardSync(v); requestClipboardOverlay(this@QuickPanelActivity, v) }
+                    }, enabled = on)
+                },
             )
             ListItem(
                 headlineContent = { Text("Send clipboard now") },
@@ -272,13 +279,13 @@ class QuickPanelActivity : FragmentActivity() {
                 colors = itemColors,
                 headlineContent = { Text("Passwords and codes") },
                 supportingContent = { Text("Share them too. Kept out of clipboard history") },
-                trailingContent = { Switch(sens, { sens = it; prefs.sendSensitive = it }, enabled = on && clip) },
+                trailingContent = { Switch(sens, { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } }, enabled = on && clip) },
             )
             ListItem(
                 colors = itemColors,
                 headlineContent = { Text("Accept files automatically") },
                 supportingContent = { Text("From your paired PC only") },
-                trailingContent = { Switch(auto, { auto = it; prefs.autoAccept = it; Bridge.node?.setAutoAccept(it) }, enabled = on) },
+                trailingContent = { Switch(auto, { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } }, enabled = on) },
             )
             ListItem(
                 colors = itemColors,

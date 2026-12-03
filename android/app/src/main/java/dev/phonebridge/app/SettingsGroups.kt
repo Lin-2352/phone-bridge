@@ -125,3 +125,30 @@ fun statusLine(g: Group, s: StatusInput): String = when (g) {
     Group.Files -> "Saving to ${s.saveLabel}"
     Group.Settings -> "Theme ${s.themeName.lowercase()}, " + if (s.keepLogs) "logs ${s.logSize}" else "logs off"
 }
+
+/** Settings rows that act on a tap (no switch): each one either runs at once or asks first. */
+enum class RowId { DisconnectEverything, ClearAllLogs, ExportLogs }
+
+/** What a tap on a row does: run it, or ask first in a dialog (C2.4: a destructive action is always confirmed). */
+sealed interface RowAction {
+    data object Run : RowAction
+
+    data class Confirm(val title: String, val body: String, val confirmText: String, val destructive: Boolean) : RowAction
+}
+
+/** The one rule for those rows. [logSize] is the size Clear all logs names (e.g. "1.2 MB"). */
+fun rowAction(id: RowId, logSize: String = ""): RowAction = when (id) {
+    RowId.DisconnectEverything -> RowAction.Confirm(
+        title = "Disconnect everything?",
+        body = "Every PC is disconnected, every share stops, every \"always allow\" is turned off and $APP_NAME stays off until you turn it on again.",
+        confirmText = "Disconnect",
+        destructive = true,
+    )
+    RowId.ClearAllLogs -> RowAction.Confirm(
+        title = "Clear all logs?",
+        body = "This deletes $logSize of logs from this phone. Nothing else is affected.",
+        confirmText = "Clear",
+        destructive = true,
+    )
+    RowId.ExportLogs -> RowAction.Run
+}

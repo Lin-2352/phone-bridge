@@ -76,17 +76,19 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("enabled", true)
         set(v) = sp.edit().putBoolean("enabled", v).apply()
 
-    /** The Settings display of a per-PC switch: on only when every paired PC has it on (the stored value while Relay is off). */
-    private fun allPc(key: String, stored: Boolean): Boolean {
-        val ids = Bridge.node?.peers()?.map { it.id }.orEmpty()
-        return dev.phonebridge.app.devices.allPcsSwitch(ids.map { pcFlag(it, key) }, stored)
-    }
+    /**
+     * The Settings display of a per-PC switch: on only when every paired PC has it on. While Relay is off the PCs come
+     * from the list stored when it last ran (BOTH-1 #1); with no PC paired the global value stands.
+     */
+    private fun allPc(key: String, stored: Boolean): Boolean =
+        dev.phonebridge.app.devices.allPcsSwitch(dev.phonebridge.app.devices.pcSwitchFlags(sp.all, key, livePcs(), pairedPcs), stored)
 
-    /** What a gate reads: live when any paired PC has the switch on. */
-    private fun anyPc(key: String, stored: Boolean): Boolean {
-        val ids = Bridge.node?.peers()?.map { it.id }.orEmpty()
-        return dev.phonebridge.app.devices.anyPcSwitch(ids.map { pcFlag(it, key) }, stored)
-    }
+    /** What a gate reads: live when any paired PC has the switch on (the stored PC list while Relay is off). */
+    private fun anyPc(key: String, stored: Boolean): Boolean =
+        dev.phonebridge.app.devices.anyPcSwitch(dev.phonebridge.app.devices.pcSwitchFlags(sp.all, key, livePcs(), pairedPcs), stored)
+
+    /** The node's PC list, or null while Relay is off (no node). */
+    private fun livePcs(): List<String>? = Bridge.node?.peers()?.map { it.id }
 
     /** The Settings switch (all PCs). */
     val clipboardSyncAll: Boolean get() = allPc("clipboard_sync", sp.getBoolean("clipboard_sync", false))
@@ -517,9 +519,9 @@ class Prefs(context: Context) {
 
     /** The all-PCs switches in Settings speak for every paired PC; each PC's own switch follows them. */
     private fun setForAllPcs(key: String, on: Boolean) {
-        val ids = Bridge.node?.peers()?.map { it.id }.orEmpty()
-        if (ids.isEmpty()) return
-        sp.edit().apply { ids.forEach { putBoolean("$it/$key", on) } }.apply()
+        // While Relay is off the stored list stands in for the node's, or the next start would put the old value back.
+        val before = sp.all
+        writeAll(before, dev.phonebridge.app.devices.withPcSwitch(before, key, livePcs(), pairedPcs, on))
         Bridge.applyPeerSwitches(appCtx)
     }
 

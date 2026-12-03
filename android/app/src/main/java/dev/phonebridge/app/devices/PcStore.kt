@@ -114,6 +114,21 @@ fun allPcsSwitch(flags: List<Boolean>, stored: Boolean): Boolean = if (flags.isE
  */
 fun anyPcSwitch(flags: List<Boolean>, stored: Boolean): Boolean = if (flags.isEmpty()) stored else flags.any { it }
 
+/**
+ * The PCs a per-PC switch ("clipboard_sync", "notifications", "auto_accept") speaks for: the node's list while Relay
+ * runs, the one stored when it last ran while it is off (BOTH-1 #1: with no list a change only reached the global key,
+ * and the next start put each PC's old flag back).
+ */
+fun pcSwitchIds(live: List<String>?, stored: Collection<String>): List<String> = pairedNowOrStored(live, stored)
+
+/** Each of those PCs' own value for [key] (off for a PC that never had it set). */
+fun pcSwitchFlags(all: Map<String, Any?>, key: String, live: List<String>?, stored: Collection<String>): List<Boolean> =
+    pcSwitchIds(live, stored).map { all["$it/$key"] == true }
+
+/** An all-PCs switch set to [on]: every PC it speaks for follows (the global key is the caller's). */
+fun withPcSwitch(all: Map<String, Any?>, key: String, live: List<String>?, stored: Collection<String>, on: Boolean): Map<String, Any?> =
+    all + pcSwitchIds(live, stored).associate { "$it/$key" to on }
+
 /** The preference key of each kind's "Always allow" list (PC ids). */
 fun allowListKey(kind: ConsentKind): String = "allow_${kind.key}_pcs"
 

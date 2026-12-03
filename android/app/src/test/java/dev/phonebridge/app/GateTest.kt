@@ -9,6 +9,8 @@ import dev.phonebridge.app.security.canEnableGate
 import dev.phonebridge.app.security.classifyBiometricError
 import dev.phonebridge.app.security.gateAvailability
 import dev.phonebridge.app.security.gateDefault
+import dev.phonebridge.app.security.Guarded
+import dev.phonebridge.app.security.promptSubtitle
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -56,5 +58,20 @@ class GateTest {
         assertEquals(GateResult.Failed, classifyBiometricError(BiometricPrompt.ERROR_LOCKOUT_PERMANENT))
         assertEquals(GateResult.Cancelled, classifyBiometricError(BiometricPrompt.ERROR_USER_CANCELED))
         assertEquals(GateResult.Unavailable, classifyBiometricError(BiometricPrompt.ERROR_NO_BIOMETRICS))
+    }
+
+    /** AND-5: the line under "Unlock Relay" says what is about to happen, never a name from the code. */
+    @Test
+    fun the_unlock_prompt_never_shows_an_internal_name() {
+        val reasons = listOf("Share clipboard", "Always allow: See the screen", "Accept files automatically", "Turn off the unlock gate")
+        val camel = Regex("""\b[a-z]+[A-Z]\w*|\b[A-Z][a-z]+[A-Z]\w*""")
+        for (g in Guarded.entries) for (r in reasons + "") {
+            val s = promptSubtitle(g, r)
+            assertFalse("$g: \"$s\" names ${g.name}", s.contains(g.name))
+            assertFalse("$g: \"$s\" has a parenthesised name", Regex("""\(\w+\)""").containsMatchIn(s))
+            assertFalse("$g: \"$s\" has a CamelCase identifier", camel.containsMatchIn(s))
+            if (r.isEmpty()) assertTrue("$g: a missing reason still says something", s.isNotBlank())
+            else assertEquals("$g keeps the reason as it is", r, s)
+        }
     }
 }
