@@ -39,6 +39,15 @@ class EntryActionsTest {
         assertTrue(tapHint(oldReceived)!!.contains("cannot be reopened"))
     }
 
+    /** A file whose save failed is kept in the app's private folder, which no Files app shows (Part 12, B5). */
+    @Test fun a_file_whose_save_failed_does_not_send_people_to_the_files_app() {
+        val kept = fileEntry("PC", TlDir.ToPhone, "d.pdf", 10, "file:///data/user/0/dev.phonebridge.app/files/incoming/d.pdf", at)
+        val why = tapHint(kept)!!
+        assertTrue(why, why.contains("Saving this file failed"))
+        assertTrue(why, why.contains("tries again"))
+        assertTrue(why, !why.contains("Files app"))
+    }
+
     @Test fun text_links_pictures_and_notifications_keep_no_content_so_only_details_and_delete() {
         val kept = listOf(
             clipTextEntry("PC", "hello", at = at) to "text",

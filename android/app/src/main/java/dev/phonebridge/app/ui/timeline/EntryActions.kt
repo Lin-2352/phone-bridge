@@ -25,12 +25,19 @@ fun entryActions(e: TlEntry): List<EntryAction> = buildList {
     add(EntryAction.Delete)
 }
 
+/** A received file still in the app's private incoming folder: its save to the person's storage failed. */
+private fun isUnsaved(uri: String?) = uri != null && uri.startsWith("file://") && "/files/incoming/" in uri
+
 /** The message for tapping a row that cannot open, or null when a tap opens it. */
 fun tapHint(e: TlEntry): String? = when {
     isOpenable(e) -> null
-    e.kind == TlKind.File ->
-        if (e.dir == TlDir.ToPc) "Sent files are not kept here, so they cannot be reopened."
-        else "This file cannot be reopened from here. Find it in your Files app."
+    e.kind == TlKind.File -> when {
+        e.dir == TlDir.ToPc -> "Sent files are not kept here, so they cannot be reopened."
+        // The row of a failed save points into the app's own incoming folder, which no other app can see. The
+        // line stays true after a later start saves it (that adds a row of its own).
+        isUnsaved(e.uri) -> "Saving this file failed. $APP_NAME tries again each time it starts, and adds a new row once it is saved."
+        else -> "This file cannot be reopened from here. Find it in your Files app."
+    }
     e.kind == TlKind.ClipText -> "$APP_KEEPS the length of copied text, never the text itself."
     e.kind == TlKind.Link -> "$APP_KEEPS the length of a link, never the address."
     e.kind == TlKind.ClipImage -> "$APP_KEEPS the size of a picture, never the picture."
