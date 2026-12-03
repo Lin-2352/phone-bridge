@@ -11,11 +11,11 @@ import dev.phonebridge.app.lanBlame
 
 private const val SCAN_AGAIN = "scan again"
 
-private const val EXPIRED = "That code has expired. On your PC choose Pair new device to get a new code, then scan it."
-private const val REJECTED = "Your PC did not accept that code. On your PC choose Pair new device to show a new one, then scan it."
-private const val NOT_RELAY = "That is not a $APP_NAME pairing code. Scan the QR code your PC shows under Pair new device."
+private const val EXPIRED = "That code has expired. On your PC choose Pair a phone to get a new code, then scan it."
+private const val REJECTED = "Your PC did not accept that code. On your PC choose Pair a phone to show a new one, then scan it."
+private const val NOT_RELAY = "That is not a $APP_NAME pairing code. Scan the QR code your PC shows under Pair a phone."
 private const val UNREACHABLE = "Couldn't reach your PC. Check that it is on the same Wi-Fi and that $APP_NAME is open there, then scan again."
-private const val UNKNOWN = "Pairing did not work. On your PC choose Pair new device to show a new code, then $SCAN_AGAIN."
+private const val UNKNOWN = "Pairing did not work. On your PC choose Pair a phone to show a new code, then $SCAN_AGAIN."
 
 /** Why the first step (joining with the scanned code) failed, in a sentence with a next step. */
 fun joinErrorText(reason: String?, net: LanFact = LanFact.Ok): String {
@@ -46,7 +46,7 @@ fun confirmErrorText(accepted: Boolean, reason: String?): String {
         "no pairing in progress" in r -> "Pairing was cancelled before it finished. Scan the code again."
         "declined" in r || "refused" in r -> "Your PC did not confirm. Check that its pairing window is still open, then scan again."
         "timed out" in r || "could not be reached" in r || "connection closed" in r || "transport error" in r -> "Lost contact with your PC before pairing finished. Check the Wi-Fi and scan again."
-        else -> "Pairing was not completed. On your PC choose Pair new device, then scan again."
+        else -> "Pairing was not completed. On your PC choose Pair a phone, then scan again."
     }
 }
 

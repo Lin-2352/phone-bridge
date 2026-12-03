@@ -34,7 +34,7 @@ class PairingTextTest {
     @Test fun expired_or_used_code_says_get_a_new_one() {
         val t = join("pairing refused: the code expired or was already used, or the other device declined")
         assertTrue(t, t.startsWith("That code has expired"))
-        assertTrue(t, "Pair new device" in t)
+        assertTrue(t, "Pair a phone" in t)
         assertTrue(join("pairing failed: pairing code expired").startsWith("That code has expired"))
         assertTrue(join("pairing failed: no pairing code is active").startsWith("That code has expired"))
     }

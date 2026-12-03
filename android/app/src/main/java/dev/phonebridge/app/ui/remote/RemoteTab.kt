@@ -56,7 +56,7 @@ fun RemoteTab() {
                         Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
                     }
                     RemoteState.Starting -> EmptyState("Starting\u2026")
-                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair new device, then tap Scan code.") {
+                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.") {
                         Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
                     }
                 }
