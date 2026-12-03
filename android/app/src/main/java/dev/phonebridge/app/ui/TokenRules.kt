@@ -21,5 +21,8 @@ fun resolve(m: GlassMaterial, modes: Modes): GlassMaterial =
         m
     }
 
+/** Reduced motion from Android's animation duration scale (`Settings.Global.ANIMATOR_DURATION_SCALE`): 0 is animations off. */
+fun reducedMotionFrom(animatorScale: Float): Boolean = animatorScale == 0f
+
 /** The spring to animate with, or null to cut: reduced motion replaces travel with a short cross-fade. */
 fun springOrCut(s: TokenSpring, modes: Modes): TokenSpring? = if (modes.reducedMotion) null else s
