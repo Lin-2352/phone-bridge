@@ -49,7 +49,7 @@ Each rule is checked by a test where a test can see it; the test is named in bra
 5. Every window opens on the monitor of the window or the click that opened it, at that monitor's scale, and follows a scale change (`WM_DPICHANGED`).
 
 ## C7 Glass
-1. Glass only where it solves layering (PRINCIPLES rule 10). On the PC: the tray flyout, menus, and the main window's title bar and navigation rail. Dialogs, the QR window, the transfers card, the camera and screen windows, and the main window's content pane are solid.
+1. Glass only where it solves layering (PRINCIPLES rule 10). On the PC: the tray flyout and the main window's title bar and navigation rail. Menus, dialogs, the QR window, the transfers card, the camera and screen windows, and the main window's content pane are solid (menus: ruling R11.12, they are drawn on an opaque surface).
 2. Text on glass sits on a tint drawn at 0.70 opacity or more (the alpha drawn, not the token's: test `chrome_tint_alpha`), over any backdrop.
 3. Solid surfaces use the look's own colour: Relay look keeps its tint when transparency is off, Native look its neutral grey (test `relay_solid_is_the_tint_not_neutral_grey`).
 4. The main window follows the Windows transparency switch while it is open, as the flyout does.
