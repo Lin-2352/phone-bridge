@@ -1585,6 +1585,30 @@ mod transfers {
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
     }
 
+    /// An offer whose kind this build does not know is refused, even when the person said yes beforehand (automatic
+    /// accept): treating it as a plain file skipped the risky-type check and the quota on the PC (Part 12, S1).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_offer_of_an_unknown_kind_is_refused_and_nothing_is_saved() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("unknown-kind");
+        let s = phone.connect(&pcid).await.unwrap();
+        s.send(ControlMsg::Offer(Offer {
+            id: 7,
+            kind: 99,
+            name: "setup.exe".into(),
+            size: 10,
+            mime: String::new(),
+            text: String::new(),
+            ..Default::default()
+        }))
+        .await
+        .unwrap();
+        let got = receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE).await;
+        assert!(matches!(got, Err(Error::Protocol(_))), "{got:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn declined_and_oversized_offers_save_nothing() {
         let (pc, mut pc_ev, phone, _pev) = paired().await;

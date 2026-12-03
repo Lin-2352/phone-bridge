@@ -816,7 +816,22 @@ pub async fn receive_offer_with(
     let progress = opts.progress.clone();
     let cancel = opts.cancel.clone();
     let id = offer.id;
-    let kind = OfferKind::try_from(offer.kind).unwrap_or(OfferKind::File);
+    // A kind this build does not know is refused, whatever the person or a setting answered: read as a plain file it
+    // would skip the checks each side makes per kind (risky file types, the quota).
+    let Ok(kind) = OfferKind::try_from(offer.kind) else {
+        session
+            .send(ControlMsg::OfferReply(OfferReply {
+                id,
+                accept: false,
+                ..Default::default()
+            }))
+            .await?;
+        wait_for_close(session).await;
+        return Err(Error::Protocol(format!(
+            "unknown offer kind {}",
+            offer.kind
+        )));
+    };
     // Too big for the cap, or for the disk: the file is written once here and
     // may be copied once more by the app (Android moves it into MediaStore),
     // and the device must keep some room to stay usable.
