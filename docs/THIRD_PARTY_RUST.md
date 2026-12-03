@@ -115,7 +115,7 @@ by `scripts/gen-notice.py` from `cargo metadata`; do not edit by hand. The Andro
 | find-msvc-tools | 0.1.14 | MIT OR Apache-2.0 |
 | flate2 | 1.1.10 | MIT OR Apache-2.0 |
 | foldhash | 0.2.0 | Zlib |
-| form_urlencoded | 1.2.2 | MIT OR Apache-2.0 |
+| form_urlencoded | 1.2.3 | MIT OR Apache-2.0 |
 | fs-err | 3.3.2 | MIT OR Apache-2.0 |
 | fs4 | 0.13.1 | MIT OR Apache-2.0 |
 | futures | 0.3.34 | MIT OR Apache-2.0 |
@@ -407,7 +407,7 @@ by `scripts/gen-notice.py` from `cargo metadata`; do not edit by hand. The Andro
 | universal-hash | 0.5.1 | MIT OR Apache-2.0 |
 | unsafe-libopus | 0.2.0 | BSD-3-Clause |
 | untrusted | 0.9.0 | ISC |
-| url | 2.5.8 | MIT OR Apache-2.0 |
+| url | 2.5.9 | MIT OR Apache-2.0 |
 | utf8_iter | 1.0.4 | Apache-2.0 OR MIT |
 | valuable | 0.1.1 | MIT |
 | version_check | 0.9.5 | MIT/Apache-2.0 |

@@ -4,6 +4,8 @@
 //! says nothing reliable (a USB tether can hand out 10.x addresses), so the
 //! PC's route decides. `classify` is pure; the lookup is a thin Win32 call.
 #![allow(unsafe_code)]
+// Its callers are the Windows tray; elsewhere the module is built for its tests only.
+#![cfg_attr(not(windows), allow(dead_code))]
 
 /// The kind of link the phone was reached over.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
