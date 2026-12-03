@@ -1368,13 +1368,27 @@ mod tests {
         );
         let l = measure(1.0, &d);
         let (w, h) = (px(1.0, WIDTH) as u32, l.height as u32);
-        for dark in [false, true] {
+        for (look, dark) in [
+            (crate::look::Look::Native, false),
+            (crate::look::Look::Native, true),
+            (crate::look::Look::Relay, false),
+            (crate::look::Look::Relay, true),
+        ] {
             let p = fluent::palette_for(dark);
+            let sys = crate::look::SysState {
+                dark,
+                transparency_on: true,
+                high_contrast: false,
+                animations_on: true,
+                dwm_backdrop_ok: true,
+            };
+            let g = crate::look::surface_glass(crate::look::SurfaceKind::Dialog, look, sys);
+            let fill = fluent::solid_fill(look, &g, p.bg, false);
             let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
             let img = off
                 .render(|dc| {
                     // SAFETY: a clear inside the render's BeginDraw/EndDraw.
-                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    unsafe { dc.Clear(Some(&crate::d2d::color(fill, 1.0))) };
                     let mut c = fluent::Canvas { dc, s: 1.0, p };
                     let v = View {
                         dialog: &d,
@@ -1387,7 +1401,12 @@ mod tests {
                 })
                 .expect("render");
             let mode = if dark { "dark" } else { "light" };
-            crate::d2d::write_png(&dir.join(format!("details-{mode}.png")), w, h, &img);
+            let lk = if look == crate::look::Look::Relay {
+                "relay"
+            } else {
+                "native"
+            };
+            crate::d2d::write_png(&dir.join(format!("details-{lk}-{mode}.png")), w, h, &img);
         }
     }
 
