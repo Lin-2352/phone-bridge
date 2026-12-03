@@ -33,12 +33,11 @@ use windows::{
         UI::{
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
-                AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
-                GetSystemMetrics, LoadCursorW, LoadIconW, PostMessageW, RegisterClassW,
-                SetForegroundWindow, SetWindowPos, ShowWindow, IDC_ARROW, SM_CXSCREEN, SM_CYSCREEN,
-                SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_CAPTION,
-                WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW,
+                LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos,
+                ShowWindow, IDC_ARROW, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP,
+                WM_CLOSE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -584,13 +583,15 @@ pub fn open(
         };
         RegisterClassW(&wc);
         let style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+        // Made on the pointer's monitor (where the person asked for it), at that monitor's scale.
+        let work = crate::dialog_window::pointer_work_area();
         let Ok(hwnd) = CreateWindowExW(
             WS_EX_APPWINDOW,
             CLASS,
             w!("Relay camera"),
             style,
-            0,
-            0,
+            work.left,
+            work.top,
             W,
             H,
             None,
@@ -624,16 +625,8 @@ pub fn open(
         };
         let _ = AdjustWindowRectEx(&mut r, style, false, WS_EX_APPWINDOW);
         let (w, h) = (r.right - r.left, r.bottom - r.top);
-        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
-        let _ = SetWindowPos(
-            hwnd,
-            None,
-            (sw - w) / 2,
-            ((sh - h) / 2).max(0),
-            w,
-            h,
-            SWP_NOZORDER,
-        );
+        let (x, y) = crate::dialog_window::place_on(work, (w, h), 0);
+        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER);
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
