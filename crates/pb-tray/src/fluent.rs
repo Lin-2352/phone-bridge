@@ -137,7 +137,7 @@ pub fn dark() -> bool {
 pub struct Palette {
     pub bg: u32,
     pub card: u32,
-    /// Hover fill; not a token, a grey step between `card` and `stroke`.
+    /// Hover fill: the text colour at 0.06 over `card` (COMPONENTS C6.2).
     pub hover: u32,
     /// A divider.
     pub stroke: u32,
@@ -199,14 +199,24 @@ pub fn palette() -> Palette {
     palette_for(dark())
 }
 
+/// `over` laid on `base` at `alpha` (0xRRGGBB, straight per channel).
+pub fn mix(base: u32, over: u32, alpha: f32) -> u32 {
+    let ch = |c: u32, sh: u32| ((c >> sh) & 0xFF) as f32;
+    let one = |sh: u32| {
+        let v = ch(base, sh) + (ch(over, sh) - ch(base, sh)) * alpha;
+        (v.round().clamp(0.0, 255.0) as u32) << sh
+    };
+    one(16) | one(8) | one(0)
+}
+
+/// COMPONENTS C6.2: hover is the text colour at this alpha over the control's fill.
+pub const HOVER_ALPHA: f32 = 0.06;
+
 /// The token palette for light or dark, whatever the system and the setting say (also what tests use, so
 /// they never touch the global theme).
 pub fn palette_for(dark: bool) -> Palette {
-    let (t, hover) = if dark {
-        (&tokens::DARK, 0x383838)
-    } else {
-        (&tokens::LIGHT, 0xF0F0F0)
-    };
+    let t = if dark { &tokens::DARK } else { &tokens::LIGHT };
+    let hover = mix(t.surface_variant, t.text, HOVER_ALPHA);
     Palette {
         bg: t.surface,
         card: t.surface_variant,
@@ -1575,6 +1585,16 @@ mod tests",
                 "Native stays neutral"
             );
         }
+    }
+
+    #[test]
+    fn hover_is_the_text_at_six_percent_over_the_card() {
+        for dark in [false, true] {
+            let p = palette_for(dark);
+            assert_eq!(p.hover, mix(p.card, p.text, HOVER_ALPHA), "dark={dark}");
+        }
+        assert_eq!(mix(0x000000, 0xFFFFFF, 0.5), 0x808080);
+        assert_eq!(mix(0x102030, 0x102030, 0.7), 0x102030);
     }
 
     #[test]
