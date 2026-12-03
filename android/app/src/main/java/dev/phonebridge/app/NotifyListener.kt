@@ -79,6 +79,10 @@ class NotifyListener : NotificationListenerService() {
         Prefs(this).specialAccessConnected = true
         connected.value = true
         Log.i(TAG, "NOTIFY listener connected")
+        // Android brings this listener back within a second or two of a kill (seen on a realme 2026-12-03: its cleaner
+        // killed Relay four times in ten seconds and each time only this listener came back). If Relay is meant to be
+        // on, start its service now instead of leaving it to the 15-minute recovery job; a stop by the person is kept.
+        ensureRunning(this, "listener")
         seedAll()
     }
 

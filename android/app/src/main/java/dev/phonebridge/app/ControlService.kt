@@ -85,6 +85,16 @@ class ControlService : AccessibilityService(), InputListener {
         // Android may have stopped Phone Bridge (low memory); try to bring it
         // back. If refused, the "not running" notice tells the user.
         ensureRunning(this, "control")
+        // On and never used (or put back by Android after a session): off again after two minutes.
+        main.postDelayed({ switchOffIfIdle() }, CONTROL_IDLE_OFF_MS)
+    }
+
+    private fun switchOffIfIdle() {
+        if (instance !== this) return
+        if (!shouldSwitchOffIdle(Prefs(this).keepControlOn, sessionSeen, Bridge.controlledBy.value, ScreenShare.sharingWith.value, PcVolumeKeys.running)) return
+        Log.i(TAG, "CONTROL switching the accessibility service off: no PC used it for 2 minutes")
+        Toast.makeText(this, "$APP_NAME control switched off: no PC used it for 2 minutes. Turn it on again when you start control from the PC", Toast.LENGTH_LONG).show()
+        disableSelf()
     }
 
     /** Input is paused for now: the phone is locked, or one of Relay's own prompts is showing. */

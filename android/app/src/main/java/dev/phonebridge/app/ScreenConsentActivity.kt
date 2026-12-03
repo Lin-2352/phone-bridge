@@ -44,6 +44,7 @@ class ScreenConsentActivity : FragmentActivity() {
             a.main.post {
                 if (a.ask?.id == id && !a.answered) {
                     a.answered = true
+                    a.settled = true
                     a.asking = false
                     android.widget.Toast.makeText(a, "${a.ask?.peer ?: "Your PC"} cancelled the request", android.widget.Toast.LENGTH_SHORT).show()
                     a.finish()
@@ -55,6 +56,9 @@ class ScreenConsentActivity : FragmentActivity() {
     private var ask: ScreenAsk? = null
     private var peerId = ""
     private var answered = false
+
+    /** The PC's answer is no longer this window's to give: declined here, handed to the share, or withdrawn by the PC. */
+    private var settled = false
     /** "Always allow" was chosen: stored once Android's capture prompt said yes (G7), never before. */
     private var alwaysChosen = false
     private var asking by mutableStateOf(false)
@@ -135,6 +139,7 @@ class ScreenConsentActivity : FragmentActivity() {
         ask?.let { a ->
             if (ScreenShare.armed != null) {
                 // Android's grant is already held (Instant screen): no prompt of its own, the share starting is the yes.
+                settled = true
                 val started = ScreenShare.startArmed(a)
                 storeAlways(androidPromptOk = started)
                 if (!started) Bridge.node?.answerScreen(a.id, null)
@@ -181,6 +186,8 @@ class ScreenConsentActivity : FragmentActivity() {
             decline()
             return
         }
+        // From here the share answers the PC (or the lines below do).
+        settled = true
         val projection = getSystemService(MediaProjectionManager::class.java).getMediaProjection(resultCode, data)
         if (projection == null || !ScreenShare.start(this, projection, a)) {
             PbService.instance?.leaveProjection()
@@ -193,6 +200,7 @@ class ScreenConsentActivity : FragmentActivity() {
 
     private fun decline() {
         answered = true
+        settled = true
         asking = false
         main.removeCallbacksAndMessages(null)
         ask?.let { Bridge.node?.answerScreen(it.id, null) }
@@ -203,10 +211,11 @@ class ScreenConsentActivity : FragmentActivity() {
     override fun onDestroy() {
         if (showing === this) showing = null
         main.removeCallbacksAndMessages(null)
-        // Closed by the system before an answer: the PC must not wait out its 40 s (ruling R10.1).
+        // Closed before the PC had its answer, also while Android's own capture prompt was up (seen on the device: the PC
+        // waited out its 40 s): tell it now (ruling R10.1).
         ask?.let { a ->
-            if (declineOnClose(answered, true, isChangingConfigurations)) {
-                answered = true
+            if (declineOnClose(settled, true, isChangingConfigurations)) {
+                settled = true
                 Bridge.node?.answerScreen(a.id, null)
                 Log.i(TAG, "SCREEN request closed without an answer: declined")
             }
