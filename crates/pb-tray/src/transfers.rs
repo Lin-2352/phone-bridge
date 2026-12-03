@@ -170,27 +170,36 @@ impl Meter {
     }
 }
 
+/// The one size format (COMPONENTS C8.1, same as the phone's `sizeText`): decimal units, one decimal
+/// under 10, none above; a value that rounds up to 1000 moves to the next unit ("1.0 MB", not "1000 KB").
 pub fn fmt_bytes(n: u64) -> String {
-    const K: f64 = 1024.0;
-    let f = n as f64;
-    let (v, unit) = if n < 1024 {
+    if n < 1000 {
         return format!("{n} B");
-    } else if f < K * K {
-        (f / K, "KB")
-    } else if f < K * K * K {
-        (f / (K * K), "MB")
-    } else {
-        (f / (K * K * K), "GB")
-    };
-    if v >= 10.0 {
-        format!("{v:.0} {unit}")
-    } else {
-        format!("{v:.1} {unit}")
+    }
+    const UNITS: [&str; 3] = ["KB", "MB", "GB"];
+    let mut v = n as f64 / 1000.0;
+    let mut i = 0;
+    loop {
+        let r = if v < 10.0 {
+            (v * 10.0).round() / 10.0
+        } else {
+            v.round()
+        };
+        if r >= 1000.0 && i < UNITS.len() - 1 {
+            v /= 1000.0;
+            i += 1;
+            continue;
+        }
+        return if r < 10.0 {
+            format!("{r:.1} {}", UNITS[i])
+        } else {
+            format!("{r:.0} {}", UNITS[i])
+        };
     }
 }
 
 pub fn fmt_speed(bps: f64) -> String {
-    if bps < 1024.0 {
+    if bps < 1000.0 {
         format!("{bps:.0} B/s")
     } else {
         format!("{}/s", fmt_bytes(bps as u64))

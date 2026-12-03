@@ -190,7 +190,7 @@ pub fn order(mut rows: Vec<TransferRow>) -> Vec<TransferRow> {
     rows
 }
 
-/// "42% \u{b7} 12 MB / 30 MB": the percentage, then done of total, always in this order.
+/// "42% \u{b7} 13 MB / 31 MB": the percentage, then done of total, always in this order.
 pub fn progress_text(r: &TransferRow) -> String {
     format!(
         "{}% \u{b7} {} / {}",
@@ -868,7 +868,7 @@ mod tests {
     #[test]
     fn transfer_progress_format_has_stable_field_order() {
         let r = row(1, Kind::Running, 13_002_342, 30_932_992);
-        assert_eq!(progress_text(&r), "42% \u{b7} 12 MB / 30 MB");
+        assert_eq!(progress_text(&r), "42% \u{b7} 13 MB / 31 MB");
     }
 
     #[test]

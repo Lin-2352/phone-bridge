@@ -373,9 +373,9 @@ pub fn rows(m: &Model) -> Vec<Row> {
     v
 }
 
-/// "12.3 MB" for a byte count.
+/// The logs' size, in the one size format ("12 MB", "820 KB").
 pub fn log_size_text(bytes: u64) -> String {
-    format!("{:.1} MB", bytes as f64 / 1_048_576.0)
+    crate::transfers::fmt_bytes(bytes)
 }
 
 /// The small line under a paired device: its fingerprint, or why it is no
@@ -496,8 +496,8 @@ mod log_rows_tests {
 
     #[test]
     fn log_size_reads_in_megabytes() {
-        assert_eq!(log_size_text(0), "0.0 MB");
-        assert_eq!(log_size_text(1_572_864), "1.5 MB");
-        assert_eq!(log_size_text(200), "0.0 MB");
+        assert_eq!(log_size_text(0), "0 B");
+        assert_eq!(log_size_text(1_572_864), "1.6 MB");
+        assert_eq!(log_size_text(200), "200 B");
     }
 }
