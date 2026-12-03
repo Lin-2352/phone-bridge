@@ -1137,6 +1137,13 @@ fn show_full_text(tag: &str) -> bool {
         .map(|(t, x)| (t.to_owned(), x.to_owned()));
     match kept {
         Some((title, text)) => {
+            if let Some(st) = STATE.get() {
+                // The length only, never the text.
+                st.log.line(&format!(
+                    "TOAST full text opened ({} characters)",
+                    text.chars().count()
+                ));
+            }
             crate::dialog_window::info(Dialog::notice(title, text));
             true
         }
@@ -1549,6 +1556,11 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 .lock()
                 .map(|s| s.announce_received)
                 .unwrap_or(true);
+            // The count only: the file's name is already in the FILE line.
+            st.log.line(&format!(
+                "RECEIVED announcement count={} shown={announce}",
+                a.count
+            ));
             if announce {
                 // A later file of the batch replaces the toast of the one before instead of stacking another.
                 balloon_with(hwnd, &a.title, &a.text, a.count > 1);
