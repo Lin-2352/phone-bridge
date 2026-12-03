@@ -641,6 +641,7 @@ impl Node {
         let mark = Arc::new(ConnMark {
             peer,
             state: std::sync::atomic::AtomicU8::new(MARK_PENDING),
+            opened_ms: std::sync::atomic::AtomicU64::new(0),
             inner: Arc::downgrade(&self.inner),
         });
         // The watcher keeps neither the connection nor the node alive. It registers now, while the connection is
@@ -1303,6 +1304,8 @@ const MARK_ENDED: u8 = 2;
 pub struct ConnMark {
     peer: PeerId,
     state: std::sync::atomic::AtomicU8,
+    /// When it counted as open (presence clock), so a later loss can tell whether a newer one opened since.
+    opened_ms: std::sync::atomic::AtomicU64,
     inner: std::sync::Weak<Inner>,
 }
 
@@ -1314,10 +1317,14 @@ impl ConnMark {
             return;
         };
         note_presence_in(&inner, |p, now| {
-            self.state
+            let first = self
+                .state
                 .compare_exchange(MARK_PENDING, MARK_OPEN, SeqCst, SeqCst)
-                .is_ok()
-                && p.opened(self.peer, now)
+                .is_ok();
+            if first {
+                self.opened_ms.store(now, SeqCst);
+            }
+            first && p.opened(self.peer, now)
         });
     }
 
@@ -1328,7 +1335,11 @@ impl ConnMark {
         };
         note_presence_in(&inner, |p, now| match self.state.swap(MARK_ENDED, SeqCst) {
             MARK_ENDED => false,
-            was => p.closed(self.peer, end, was == MARK_OPEN, now),
+            was => {
+                let open = was == MARK_OPEN;
+                let since = open.then(|| self.opened_ms.load(SeqCst));
+                p.closed_since(self.peer, end, open, since, now)
+            }
         });
     }
 
