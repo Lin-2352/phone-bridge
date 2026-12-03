@@ -969,6 +969,11 @@ type ScreenAnswer = Option<(PbScreenAccept, Arc<PbScreen>)>;
 type CameraAnswer = Option<(PbCameraAccept, Arc<PbScreen>)>;
 
 /// How long a control request waits for the user on the phone.
+/// How long the phone waits for its own question and Android's prompt for a screen or camera share.
+/// Shorter than the PC's wait ([`pb_transport::screen::ACCEPT_TIMEOUT`], counted from its send), so a
+/// late yes never starts a share the PC already gave up on (finding BOTH-1 #7).
+const SHARE_ANSWER_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(35);
+
 const CONTROL_ASK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long a control request waits while the user turns "Relay control" back on.
 const CONTROL_SETUP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(40);
@@ -1916,7 +1921,7 @@ async fn camera_session(
     );
     // Our ask, then the camera permission and opening the camera.
     let answer = tokio::select! {
-        r = tokio::time::timeout(std::time::Duration::from_secs(40), rx) => {
+        r = tokio::time::timeout(SHARE_ANSWER_TIMEOUT, rx) => {
             r.ok().and_then(|r| r.ok()).flatten()
         }
         () = s.closed() => None,
@@ -2070,7 +2075,7 @@ async fn screen_session(
     );
     // Our ask, then Android's capture prompt.
     let answer = tokio::select! {
-        r = tokio::time::timeout(std::time::Duration::from_secs(40), rx) => {
+        r = tokio::time::timeout(SHARE_ANSWER_TIMEOUT, rx) => {
             r.ok().and_then(|r| r.ok()).flatten()
         }
         () = s.closed() => None,
@@ -3115,6 +3120,15 @@ mod android_init {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_phone_gives_up_on_a_share_before_the_pc_does() {
+        assert!(
+            super::SHARE_ANSWER_TIMEOUT + std::time::Duration::from_secs(3)
+                <= pb_transport::screen::ACCEPT_TIMEOUT,
+            "the phone's wait must end a few seconds before the PC's"
+        );
+    }
+
     /// Seals fine; unsealing fails once `broken` is set (the keystore was reset).
     struct BrokenKeystore(std::sync::atomic::AtomicBool);
     impl pb_identity::vault::SeedWrapper for BrokenKeystore {

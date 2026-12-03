@@ -30,7 +30,7 @@ use crate::{
 };
 
 /// The phone may take this long: our ask, then Android's capture prompt.
-pub(crate) const ACCEPT_TIMEOUT: Duration = Duration::from_secs(40);
+pub const ACCEPT_TIMEOUT: Duration = Duration::from_secs(40);
 
 /// Largest video side a phone may announce.
 const MAX_VIDEO_SIDE: u32 = 8192;

@@ -210,13 +210,28 @@ fn seed_control() -> u32 {
     LAST_CONTROL.load(Ordering::SeqCst)
 }
 
+/// Whether the window must send its state again when the phone's control report goes from `prev` to
+/// `next`: the phone drops a dim it cannot act on, so once it can act again it must hear the dim (and
+/// focus) the window shows (finding BOTH-1 #6).
+fn resend_after_control(prev: u32, next: u32) -> bool {
+    control_blocks(prev) && !control_blocks(next)
+}
+
 /// The phone said whether it can act on touch: remember it and redraw the buttons and the status line.
 fn set_control(control: u32) {
     LAST_CONTROL.store(control, Ordering::SeqCst);
-    if let Some(h) = with(|s| {
+    let changed = with(|s| {
+        let resend = resend_after_control(s.control, control);
         s.control = control;
-        s.hwnd
-    }) {
+        if resend {
+            s.sent = None;
+        }
+        (s.hwnd, resend)
+    });
+    if let Some((h, resend)) = changed {
+        if resend {
+            push_state();
+        }
         // SAFETY: posting to our own window.
         let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_REDRAW, WPARAM(0), LPARAM(0)) };
     }
@@ -812,6 +827,28 @@ fn control_blocks(control: u32) -> bool {
         control,
         SCREEN_CONTROL_SERVICE_OFF | SCREEN_CONTROL_NOT_ALLOWED
     )
+}
+
+#[cfg(test)]
+#[test]
+fn control_coming_back_sends_the_dim_again() {
+    use pb_protocol::control::*;
+    assert!(resend_after_control(
+        SCREEN_CONTROL_SERVICE_OFF,
+        SCREEN_CONTROL_AVAILABLE
+    ));
+    assert!(resend_after_control(
+        SCREEN_CONTROL_NOT_ALLOWED,
+        SCREEN_CONTROL_AVAILABLE
+    ));
+    assert!(!resend_after_control(
+        SCREEN_CONTROL_AVAILABLE,
+        SCREEN_CONTROL_AVAILABLE
+    ));
+    assert!(!resend_after_control(
+        SCREEN_CONTROL_AVAILABLE,
+        SCREEN_CONTROL_SERVICE_OFF
+    ));
 }
 
 /// The Touch button's words: never "Touch" when the phone would ignore it.
