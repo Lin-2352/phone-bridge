@@ -76,4 +76,31 @@ class TimelineGroupingTest {
         // A time zone change moves the same instant to another day.
         assertEquals(listOf("Today"), labels(groupByDay(list, ms("2026-11-02T18:30:00Z"), ZoneId.of("America/New_York"))))
     }
+
+    // COMPONENTS C8.2: a row with no day heading above it (Home's "Recent") says which day it is from.
+    private val kolkata = ZoneId.of("Asia/Kolkata") // +05:30
+    private val now = Instant.parse("2026-11-28T10:00:00Z") // 15:30 on Sat 28 Nov
+
+    @Test fun a_row_from_today_shows_only_the_time() {
+        assertEquals("14:05", rowTime(Instant.parse("2026-11-28T08:35:00Z"), now, kolkata, true, java.util.Locale.UK))
+        // 00:10 local is still today, though it is the day before in UTC.
+        assertEquals("00:10", rowTime(Instant.parse("2026-11-27T18:40:00Z"), now, kolkata, true, java.util.Locale.UK))
+    }
+
+    @Test fun a_row_from_yesterday_says_yesterday() {
+        assertEquals("Yesterday, 14:05", rowTime(Instant.parse("2026-11-27T08:35:00Z"), now, kolkata, true, java.util.Locale.UK))
+    }
+
+    @Test fun an_older_row_shows_its_date() {
+        val at = Instant.parse("2026-11-20T08:35:00Z")
+        assertEquals("20/11/2026, 14:05", rowTime(at, now, kolkata, true, java.util.Locale.UK))
+        // The date follows the device's format, not one fixed order.
+        assertEquals("11/20/26, 14:05", rowTime(at, now, kolkata, true, java.util.Locale.US))
+    }
+
+    @Test fun twelve_hour_setting_is_followed() {
+        assertEquals("2:05 PM", rowTime(Instant.parse("2026-11-28T08:35:00Z"), now, kolkata, false, java.util.Locale.US))
+        assertEquals("Yesterday, 12:10 AM", rowTime(Instant.parse("2026-11-26T18:40:00Z"), now, kolkata, false, java.util.Locale.US))
+        assertEquals("11/20/26, 9:05 AM", rowTime(Instant.parse("2026-11-20T03:35:00Z"), now, kolkata, false, java.util.Locale.US))
+    }
 }

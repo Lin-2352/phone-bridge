@@ -112,6 +112,7 @@ import dev.phonebridge.app.ui.oemOf
 import dev.phonebridge.app.ui.openMakerSettings
 import dev.phonebridge.app.ui.liteText
 import dev.phonebridge.app.ui.rememberLiteSignals
+import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.CategoryRow
 import dev.phonebridge.app.ui.components.PillSearch
 import dev.phonebridge.app.ui.components.RelayCard
@@ -713,7 +714,7 @@ fun SettingsTab(onDone: () -> Unit) {
     val fadeMs = if (animationsEnabled(ctx)) 160 else 0
     Scaffold(
         containerColor = MaterialTheme.colorScheme.surface,
-        snackbarHost = { androidx.compose.material3.SnackbarHost(snack) },
+        snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
             RelayTopBar(
                 title = nav.page?.let(::groupTitle) ?: "Settings",

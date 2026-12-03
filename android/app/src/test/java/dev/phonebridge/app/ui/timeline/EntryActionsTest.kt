@@ -6,6 +6,7 @@ import dev.phonebridge.app.clipTextEntry
 import dev.phonebridge.app.fileEntry
 import dev.phonebridge.app.linkEntry
 import dev.phonebridge.app.notificationEntry
+import java.io.File
 import java.time.ZoneId
 import java.time.ZoneOffset
 import org.junit.Assert.assertEquals
@@ -64,6 +65,58 @@ class EntryActionsTest {
         assertEquals("5", t["Characters"])
         assertEquals("Sent to PC", t["Direction"])
         assertTrue(t.keys.none { it == "Name" || it == "Text" })
+    }
+
+    // COMPONENTS C5.2: a tap opens a file Relay kept that is still there; anything else opens Details.
+    private val notKept = listOf(
+        clipTextEntry("PC", "hello", at = at),
+        linkEntry("PC", "https://x.y", at = at),
+        clipImageEntry("PC", TlDir.ToPc, 100, 2 to 2, at),
+        notificationEntry("PC", "Mail", at),
+        sent,
+        oldReceived,
+    )
+
+    @Test fun a_row_that_cannot_open_asks_for_details() {
+        for (e in notKept) assertEquals("$e", TapAction.Details, tapAction(e))
+        // A kept file that was moved or deleted since cannot open either.
+        assertEquals(TapAction.Details, tapAction(received) { false })
+    }
+
+    @Test fun a_received_file_opens() {
+        assertEquals(TapAction.Open, tapAction(received))
+        assertEquals(TapAction.Open, tapAction(received) { it == "content://x/1" })
+    }
+
+    @Test fun details_say_why_it_cannot_open() {
+        for (e in notKept) {
+            val hint = tapHint(e)!!
+            assertTrue("$e: ${detailsLines(e)}", hint in detailsLines(e))
+        }
+        assertTrue(cannotOpenText(received, fileExists = { false })!! in detailsLines(received, why = cannotOpenText(received) { false }))
+        assertTrue(cannotOpenText(received) { false }!!.contains("moved or deleted"))
+        // A row that opens has no "why" line, only its facts.
+        assertEquals(null, cannotOpenText(received))
+        assertEquals(detailLines(received, ZoneOffset.UTC).map { (k, v) -> "$k: $v" }, detailsLines(received, ZoneOffset.UTC))
+        assertTrue(detailsLines(sent, ZoneOffset.UTC).containsAll(detailLines(sent, ZoneOffset.UTC).map { (k, v) -> "$k: $v" }))
+    }
+
+    @Test fun home_recent_and_history_decide_a_tap_the_same_way() {
+        // One rule: what tapAction says is what both lists do, and the "why" line follows from it.
+        for (e in notKept + received) {
+            assertEquals("$e", tapAction(e) == TapAction.Details, cannotOpenText(e) != null)
+        }
+        // Both screens hand a tap to the one shared handler, which decides with tapAction; neither decides alone.
+        val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.isDirectory }
+        val dir = File(root, "dev/phonebridge/app/ui")
+        val shared = File(dir, "timeline/HistoryRow.kt").readText()
+        assertTrue("the shared handler decides with tapAction", Regex("""\btapAction\(""").containsMatchIn(shared))
+        for (screen in listOf("home/HomeTab.kt", "timeline/TimelineTab.kt")) {
+            val text = File(dir, screen).readText()
+            assertTrue("$screen uses the shared row", Regex("""\bEntryRow\(""").containsMatchIn(text))
+            assertTrue("$screen uses the shared tap handler", text.contains("rememberEntryHandler("))
+            assertTrue("$screen decides a tap on its own", !text.contains("isOpenable(") && !Regex("""\btapHint\(""").containsMatchIn(text))
+        }
     }
 
     @Test fun a_day_key_changes_at_midnight_not_with_the_label() {

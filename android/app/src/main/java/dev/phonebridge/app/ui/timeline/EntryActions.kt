@@ -38,6 +38,40 @@ fun tapHint(e: TlEntry): String? = when {
     else -> "$APP_KEEPS the app name of a notification, never its content."
 }
 
+/** What a tap on a row does (COMPONENTS C5.2), the same in History and on Home's "Recent". */
+enum class TapAction { Open, Details }
+
+/**
+ * A tap opens the row only if it is a file Relay kept and [fileExists] still finds it; anything else opens the
+ * row's Details. [fileExists] touches storage, so a caller on the main thread runs it off that thread; the default
+ * answers from the stored facts alone.
+ */
+fun tapAction(e: TlEntry, fileExists: (String) -> Boolean = { true }): TapAction {
+    val uri = e.uri
+    return if (isOpenable(e) && uri != null && fileExists(uri)) TapAction.Open else TapAction.Details
+}
+
+/** The Details line for a kept file that is no longer where Relay saved it. */
+const val FILE_GONE_TEXT = "This file was moved or deleted, so it cannot be opened."
+
+/** The one line Details shows on why a tap does not open the row, or null when a tap opens it. */
+fun cannotOpenText(e: TlEntry, fileExists: (String) -> Boolean = { true }): String? = when {
+    tapAction(e, fileExists) == TapAction.Open -> null
+    isOpenable(e) -> FILE_GONE_TEXT
+    else -> tapHint(e)
+}
+
+/**
+ * What the Details dialog shows, in order: [why] the row cannot open (when it cannot), then each stored fact as
+ * "Label: value". [why] defaults to the rule from the stored facts; a caller that found the file gone or no viewer
+ * for it passes that line instead.
+ */
+fun detailsLines(e: TlEntry, zone: ZoneId = ZoneId.systemDefault(), why: String? = cannotOpenText(e)): List<String> =
+    listOfNotNull(why) + detailLines(e, zone).map { (label, value) -> "$label$DETAIL_SEPARATOR$value" }
+
+/** Between a fact's label and its value in [detailsLines]; labels never contain it. */
+const val DETAIL_SEPARATOR = ": "
+
 private fun kindName(k: TlKind) = when (k) {
     TlKind.File -> "File"
     TlKind.ClipText -> "Copied text"

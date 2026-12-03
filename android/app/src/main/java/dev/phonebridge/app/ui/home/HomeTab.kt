@@ -11,7 +11,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -23,8 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ContentPaste
@@ -45,18 +42,12 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
-import androidx.compose.material.icons.filled.Link
-import androidx.compose.material3.ListItemDefaults
-import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -116,11 +107,13 @@ import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.cardColor
 import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.components.LinkIndicator
+import dev.phonebridge.app.ui.components.RelaySnackbarHost
+import dev.phonebridge.app.ui.timeline.EntryDetails
+import dev.phonebridge.app.ui.timeline.EntryRow
+import dev.phonebridge.app.ui.timeline.keyedEntries
+import dev.phonebridge.app.ui.timeline.rememberEntryHandler
+import java.time.ZoneId
 import dev.phonebridge.app.RelayDialog
-import dev.phonebridge.app.ui.timeline.RecentItem
-import dev.phonebridge.app.ui.timeline.isOpenable
-import dev.phonebridge.app.ui.timeline.openSavedFile
-import dev.phonebridge.app.ui.timeline.recentItem
 import dev.phonebridge.app.widget.sendPickedFiles
 import dev.phonebridge.app.widget.widgetConnected
 import kotlinx.coroutines.delay
@@ -229,7 +222,6 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     }
     val snack = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    var opening by remember { mutableStateOf(false) }
     val accessOpener = dev.phonebridge.app.ui.settings.rememberAccessOpener()
     val askPhotos = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
         ScreenshotWatcher.sync(ctx)
@@ -251,9 +243,13 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
 
     val timeline by Timeline.entries.collectAsState()
     val historyOn by Timeline.historyOn.collectAsState()
-    val recent = remember(timeline) { timeline.take(3).map(::recentItem) }
+    // Keyed as in History, so an open menu or Details stays with its entry when a new one arrives (C1.5).
+    val keyed = remember(timeline) { keyedEntries(timeline) }
+    val recent = keyed.take(3)
+    val handler = rememberEntryHandler(snack)
+    val zone = ZoneId.systemDefault()
     Scaffold(
-        snackbarHost = { SnackbarHost(snack) },
+        snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
             // No Settings button here: the bottom bar's Settings tab is the one way in.
             RelayTopBar(title = APP_NAME)
@@ -314,37 +310,14 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             if (recent.isEmpty()) {
                 item(key = "recent-empty") { Text(if (historyOn) "Nothing yet. Share a photo or file to $APP_NAME from any app." else "History is off, so nothing is listed here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.sm)) }
             }
-            items(recent) { r ->
-                ListItem(
-                    headlineContent = { Text(r.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    supportingContent = { Text(r.subtitle) },
-                    leadingContent = {
-                        when (r.kind) {
-                            RecentItem.Kind.File -> IconBadge(Icons.AutoMirrored.Filled.InsertDriveFile, tintColor(RelayTint.Primary))
-                            RecentItem.Kind.Clipboard -> IconBadge(Icons.Filled.ContentPaste, tintColor(RelayTint.Attention))
-                            RecentItem.Kind.Link -> IconBadge(Icons.Filled.Link, tintColor(RelayTint.Primary))
-                            RecentItem.Kind.Picture -> IconBadge(Icons.Filled.Image, tintColor(RelayTint.Success))
-                            RecentItem.Kind.Notification -> IconBadge(Icons.Filled.Notifications, tintColor(RelayTint.Warning))
-                            RecentItem.Kind.Audio -> IconBadge(Icons.AutoMirrored.Filled.VolumeUp, tintColor(RelayTint.Attention))
-                        }
-                    },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clip(RoundedCornerShape(Radius.card)).background(cardColor()).clickable(onClickLabel = if (r.hint == null) "Open" else "Why this cannot be opened") {
-                        val uri = r.uri
-                        if (!isOpenable(r.kind == RecentItem.Kind.File, uri)) {
-                            r.hint?.let { h -> scope.launch { snack.showSnackbar(h) } }
-                        } else if (uri != null && !opening) {
-                            opening = true // one tap, one viewer or one message, as in Timeline
-                            scope.launch {
-                                val msg = try { openSavedFile(ctx, uri) } finally { opening = false }
-                                msg?.let { snack.showSnackbar(it) }
-                            }
-                        }
-                    },
-                )
+            // The History row and tap rule (COMPONENTS C5.1, C5.2); Home's list already has the side inset.
+            items(recent, key = { it.first }) { (key, e) ->
+                // No day headings here, so the time says the day too (C8.2).
+                EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, showDay = true)
             }
         }
     }
+    EntryDetails(handler, keyed, zone)
 }
 
 /** The PC hero card: both devices joined by the link line, the PC's name and Connected / Last seen. */
