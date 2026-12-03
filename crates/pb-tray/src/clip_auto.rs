@@ -12,6 +12,25 @@ pub const AWAY: Duration = Duration::from_secs(4);
 /// a new away, and with no checks while the PC sits idle a longer gap would miss "back, copy on the phone, back".
 pub const MIN_GAP: Duration = Duration::from_secs(4);
 
+/// How long after the phone's screen went off (its link closed as idle) a return to the PC still asks it.
+pub const LOCKED_GRACE_MS: u64 = 60_000;
+
+/// Whether an automatic request may go to the phone: someone may have copied there only while its screen is on
+/// (its link reads Connected) or went off a moment ago. Anything else would wake a phone nobody is using
+/// (measured 2026-12-04: about two requests a minute with nobody at either device).
+/// `last_contact_ago_ms` is how long ago the phone was last heard.
+pub fn phone_in_use(
+    link: Option<pb_transport::presence::Link>,
+    last_contact_ago_ms: Option<u64>,
+) -> bool {
+    use pb_transport::presence::Link;
+    match link {
+        Some(Link::Connected) => true,
+        Some(Link::Ready) => last_contact_ago_ms.is_some_and(|ago| ago <= LOCKED_GRACE_MS),
+        _ => false,
+    }
+}
+
 /// Whether the idle-time timer needs to run: a return to the PC can only pull a clipboard while sharing is on and Relay
 /// is not paused (the core refuses every request when paused). Otherwise the 250 ms timer would wake the PC for nothing.
 pub fn away_timer_wanted(sharing: bool, paused: bool) -> bool {
@@ -117,6 +136,37 @@ pub fn changed_ago_ms(last_change: Option<Instant>, now: Instant) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod phone_in_use {
+        use super::super::phone_in_use;
+        use pb_transport::presence::Link;
+
+        /// The phone holds its link while its screen is on: someone may have just copied there.
+        #[test]
+        fn a_phone_with_its_screen_on_is_asked() {
+            assert!(phone_in_use(Some(Link::Connected), None));
+        }
+
+        /// Copy, lock the phone, sit down at the PC: still asked for a minute after the screen went off.
+        #[test]
+        fn a_phone_that_just_locked_is_still_asked() {
+            assert!(phone_in_use(Some(Link::Ready), Some(20_000)));
+        }
+
+        /// Measured 2026-12-04: about two automatic pulls a minute with nobody there, each a connection that woke
+        /// the phone. A phone whose screen has been off for over a minute cannot have just copied anything.
+        #[test]
+        fn a_phone_whose_screen_went_off_a_while_ago_is_not_asked() {
+            assert!(!phone_in_use(Some(Link::Ready), Some(61_000)));
+        }
+
+        #[test]
+        fn a_phone_that_cannot_be_reached_is_not_asked() {
+            assert!(!phone_in_use(Some(Link::CantReach), Some(1_000)));
+            assert!(!phone_in_use(Some(Link::Away), Some(1_000)));
+            assert!(!phone_in_use(None, None));
+        }
+    }
 
     fn secs(n: u64) -> Duration {
         Duration::from_secs(n)

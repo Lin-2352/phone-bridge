@@ -15,6 +15,8 @@ pub enum Key {
     ToastShowText,
     /// Announce received files with a toast that carries their count.
     AnnounceReceived,
+    /// Ask the phone for its screen at full resolution instead of at most 1920 px.
+    ScreenSharp,
     Auto,
     SendTo,
     Startup,
@@ -61,6 +63,7 @@ pub struct Model {
     pub auto_copy_text: bool,
     pub toast_show_text: bool,
     pub announce_received: bool,
+    pub screen_sharp: bool,
     pub auto: bool,
     pub save_dir: String,
     pub sendto: bool,
@@ -120,6 +123,7 @@ impl Model {
             Key::AutoCopyText => self.auto_copy_text,
             Key::ToastShowText => self.toast_show_text,
             Key::AnnounceReceived => self.announce_received,
+            Key::ScreenSharp => self.screen_sharp,
             Key::Auto => self.auto,
             Key::SendTo => self.sendto,
             Key::Startup => self.startup,
@@ -288,6 +292,14 @@ pub fn rows(m: &Model) -> Vec<Row> {
             "Toasts still go to the notification centre",
         ),
     ];
+    v.extend([
+        Row::Header("Phone screen"),
+        Row::Toggle(
+            Key::ScreenSharp,
+            "Sharp phone screen",
+            "Full resolution; uses more Wi-Fi and the phone's battery",
+        ),
+    ]);
     v.extend([Row::Header("Camera"), Row::CameraStatus, Row::CameraWindow]);
     if !m.apps.is_empty() {
         v.push(Row::Header("Apps"));
@@ -415,6 +427,29 @@ mod tests {
         }
     }
 
+    /// `screen_sharp` (full resolution instead of 1920 px) was saved and sent to the phone, but no row could change
+    /// it (Part 12, 2.4).
+    #[test]
+    fn the_phone_screen_section_has_the_sharp_switch() {
+        let m = Model {
+            screen_sharp: true,
+            ..Model::default()
+        };
+        let r = rows(&m);
+        let at = r
+            .iter()
+            .position(|x| matches!(x, Row::Toggle(Key::ScreenSharp, _, _)))
+            .expect("a Sharp row");
+        assert_eq!(r[at - 1], Row::Header("Phone screen"));
+        assert!(m.get(Key::ScreenSharp));
+        assert!(!Model::default().get(Key::ScreenSharp));
+        assert_eq!(
+            crate::settings_groups::page_title_of(&r[at]),
+            "Camera",
+            "beside the other phone video setting"
+        );
+    }
+
     #[test]
     fn rows_include_notification_section_in_order() {
         let m = Model {
@@ -438,6 +473,8 @@ mod tests {
                 "Clicking opens it on the phone",
                 "Copy one-time codes automatically",
                 "Quiet while the phone screen is open",
+                "# Phone screen",
+                "Sharp phone screen",
                 "# Camera",
                 "?",
                 "?",

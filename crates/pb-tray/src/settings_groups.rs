@@ -38,6 +38,7 @@ pub const OPTIONS: &[&str] = &[
     "Quiet while the phone screen is open",
     "Camera status",
     "Camera window",
+    "Sharp phone screen",
     "Phone app",
     "Accept files automatically",
     "Announce received files",
@@ -119,7 +120,8 @@ pub fn page_of(option: &str) -> Page {
         | "Copy one-time codes automatically"
         | "Quiet while the phone screen is open" => Page::Notifications,
         "Theme" | "Look" => Page::Appearance,
-        "Camera status" | "Camera window" => Page::Camera,
+        // The phone's video on this PC: its camera, and how sharp its screen is.
+        "Camera status" | "Camera window" | "Sharp phone screen" => Page::Camera,
         "Phone app" => Page::Apps,
         "Accept files automatically"
         | "Announce received files"

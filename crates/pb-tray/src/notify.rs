@@ -96,6 +96,14 @@ pub fn posted_log_line(_package: &str, key: &str) -> String {
     format!("NOTIFY posted key={}", key_hash(key))
 }
 
+/// The log line for a toast cleared on this PC: the key's hash only, like [`posted_log_line`].
+pub fn cleared_log_line(key: &str) -> String {
+    format!(
+        "NOTIFY cleared on this PC key={} (listed, then gone before its expiry): dismissing it on the phone",
+        key_hash(key)
+    )
+}
+
 pub fn tag(peer: &PeerId, key: &str) -> String {
     key_hash(&format!("{peer}|{key}"))
 }
@@ -311,6 +319,17 @@ pub fn otp_should_clear(set_seq: u32, now_seq: u32, now_text: Option<&str>, code
 
 #[cfg(test)]
 mod tests {
+
+    /// A notification key names its app and often its conversation (Part 12, C4): tray.log gets its hash only.
+    #[test]
+    fn cleared_log_line_has_no_raw_key() {
+        let line = cleared_log_line("0|com.example.chat|7|alice|10123");
+        assert!(
+            !line.contains("com.example") && !line.contains("alice"),
+            "{line}"
+        );
+        assert!(line.starts_with("NOTIFY cleared on this PC key="));
+    }
 
     #[test]
     fn posted_log_line_has_no_package() {
