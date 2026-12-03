@@ -71,7 +71,4 @@ object LogFields {
         root.listFiles { f -> f.isDirectory && DAY.matches(f.name) }.orEmpty().sortedBy { it.name }.flatMap { day ->
             day.listFiles { f -> f.isFile }.orEmpty().sortedBy { it.name }.map { "${day.name}/${it.name}" to it }
         }
-
-    /** MB with one decimal, for the Settings row. */
-    fun mb(bytes: Long): String = "%.1f MB".format(java.util.Locale.US, bytes / 1_048_576.0)
 }

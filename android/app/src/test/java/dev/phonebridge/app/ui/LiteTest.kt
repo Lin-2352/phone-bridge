@@ -75,12 +75,4 @@ class LiteTest {
         }
         assertEquals("On while animations are off", liteSwitch(false, full.copy(animatorScale = 0f)).supporting)
     }
-
-    @Test
-    fun lite_text_names_the_reason() {
-        assertEquals("On: battery saver", liteText(LiteReason.BatterySaver))
-        assertEquals("On: animations are off", liteText(LiteReason.AnimationsOff))
-        assertEquals("On: this phone has little memory", liteText(LiteReason.SmallMemory))
-        assertEquals("Off", liteText(null))
-    }
 }

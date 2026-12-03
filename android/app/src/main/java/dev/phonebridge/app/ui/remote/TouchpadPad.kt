@@ -148,7 +148,7 @@ private class TouchpadSession(private val appContext: android.content.Context) {
             val node = Bridge.awaitNode()
             val peer = if (node == null) null else Bridge.defaultPeer(appContext)
             if (node == null || peer == null) {
-                fail(if (node == null) "$APP_NAME did not start. Try again" else "Pair with your PC first")
+                fail(if (node == null) "$APP_NAME did not start. Try again" else "No PC paired")
                 return@launch
             }
             try {

@@ -26,6 +26,13 @@ internal fun isOwnAuthority(authority: String?, pkg: String): Boolean =
 
 private const val TAG = "PhoneBridge"
 
+/** The share sheet's saved state: the PC picked with "Change PC", and whether the PC list is open. */
+private const val KEY_CHOSEN_PC = "chosen_pc"
+private const val KEY_PICKING = "picking"
+
+/** The PC the sheet names: the one picked before a rotation ([saved]), else the [default]. */
+internal fun sheetChoice(saved: String?, default: String?): String? = saved ?: default
+
 /**
  * Share target: "Phone Bridge" in Android's share sheet. Any app in front can
  * share, so nothing leaves the phone before the user confirms on a small sheet
@@ -47,6 +54,13 @@ class ShareActivity : FragmentActivity() {
     /** A tap that went through another app's overlay is not a decision. */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
         if (isObscured(ev.flags)) true else super.dispatchTouchEvent(ev)
+
+    /** A rotation creates the activity again: the pick and the open PC list come back with it. */
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(KEY_CHOSEN_PC, chosenId)
+        outState.putBoolean(KEY_PICKING, picking)
+    }
 
     override fun onDestroy() {
         unsent.forEach { runCatching { android.os.ParcelFileDescriptor.adoptFd(it.fd).close() }; runCatching { it.keep?.close() } }
@@ -73,13 +87,13 @@ class ShareActivity : FragmentActivity() {
         // now; then the node (and the peer list) comes a moment later.
         val known = Bridge.defaultPeer(this)
         if (Bridge.node != null && known == null) {
-            Toast.makeText(this, "Pair $APP_NAME with your PC first", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "No PC paired. Pair a PC in $APP_NAME first", Toast.LENGTH_LONG).show()
             finish()
             return
         }
         val uris = sharedUris(intent)
         if (uris == null) {
-            Toast.makeText(this, "Could not read the shared files", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Couldn't read the shared files", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -121,7 +135,7 @@ class ShareActivity : FragmentActivity() {
             }
         }
         if (uris.isNotEmpty() && opened.isEmpty()) {
-            Toast.makeText(this, "Could not read the shared files", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, "Couldn't read the shared files", Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -141,7 +155,8 @@ class ShareActivity : FragmentActivity() {
             opened.map { it.name },
         )
         window.decorView.filterTouchesWhenObscured = true
-        showSheet(opened, toSend, preview, uris.size - opened.size, known?.id)
+        picking = savedInstanceState?.getBoolean(KEY_PICKING) ?: false
+        showSheet(opened, toSend, preview, uris.size - opened.size, sheetChoice(savedInstanceState?.getString(KEY_CHOSEN_PC), known?.id))
     }
 
     /**
@@ -210,7 +225,7 @@ class ShareActivity : FragmentActivity() {
                 AppLog.event("events", "share_dropped", "why" to if (node == null) "no_node" else "not_paired")
                 Log.e(TAG, "SHARE dropped: ${if (node == null) "$APP_NAME did not start" else "not paired"}")
                 android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    Toast.makeText(app, if (node == null) "$APP_NAME could not start. Try again" else "Pair $APP_NAME with your PC first", Toast.LENGTH_LONG).show()
+                    Toast.makeText(app, if (node == null) "$APP_NAME couldn't start. Try again" else "No PC paired. Pair a PC in $APP_NAME first", Toast.LENGTH_LONG).show()
                 }
                 return@launch
             }
@@ -241,7 +256,7 @@ class ShareActivity : FragmentActivity() {
                     Bridge.attemptDone(app, reached = false)
                     AppLog.event("events", "share_failed", "kind" to if (isLink) "link" else "text", "type" to t.javaClass.simpleName)
                     notifyInfo(
-                        app, if (isLink) "Could not send the link" else "Could not send the text",
+                        app, if (isLink) "Couldn't send the link" else "Couldn't send the text",
                         outdatedText(t.message, peer.name) ?: "${peer.name} did not receive it",
                     )
                 }
@@ -370,7 +385,7 @@ object OutgoingShare {
         if (!Prefs(app).enabled) {
             // Turned off since the send failed: say so at once instead of waiting for a start that is not coming.
             runCatching { p.keep.close() }
-            notifyInfo(app, "Could not send ${p.name}", "$APP_NAME is off. Turn it on, then share the file again")
+            notifyInfo(app, "Couldn't send ${p.name}", "$APP_NAME is off. Turn it on, then share the file again")
             return
         }
         cancelRequested = false
@@ -385,7 +400,7 @@ object OutgoingShare {
             } == true
             if (!ok) {
                 runCatching { p.keep.close() }
-                notifyInfo(app, "Could not send ${p.name}", "$APP_NAME could not start. Share the file again")
+                notifyInfo(app, "Couldn't send ${p.name}", "$APP_NAME couldn't start. Share the file again")
             }
         }
     }

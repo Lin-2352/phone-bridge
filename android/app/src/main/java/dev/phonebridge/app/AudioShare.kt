@@ -596,7 +596,7 @@ object AudioShare {
         }
         if (!p.start()) {
             sessions.end(AudioDirection.PC_TO_PHONE)
-            notice(ctx, "PC audio did not start", "Relay could not open this phone's audio output. Close other apps that use it, then ask again from the PC.")
+            notice(ctx, "PC audio did not start", "Relay couldn't open this phone's audio output. Close other apps that use it, then ask again from the PC.")
             Bridge.node?.stopAudio(AudioDirection.PC_TO_PHONE.wire.toUByte())
             return
         }

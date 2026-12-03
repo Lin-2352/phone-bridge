@@ -14,7 +14,7 @@ class TransferTextTest {
     }
 
     @Test fun progressLineHasSizesSpeedAndEta() {
-        assertEquals("46 MB of 400 MB \u00b7 11 MB/s \u00b7 30 s left", transferLine(46_000_000, 400_000_000, 4_000))
+        assertEquals("46 MB of 400 MB \u00b7 12 MB/s \u00b7 30 s left", transferLine(46_000_000, 400_000_000, 4_000))
     }
 
     @Test fun progressLineWithoutSpeedYet() {
@@ -23,7 +23,7 @@ class TransferTextTest {
 
     @Test fun failureWordingOffersRetryOnlyWhenPossible() {
         assertEquals("Sending cancelled", failureTitle("a.zip", cancelled = true, outgoing = true))
-        assertEquals("Could not send a.zip", failureTitle("a.zip", cancelled = false, outgoing = true))
+        assertEquals("Couldn't send a.zip", failureTitle("a.zip", cancelled = false, outgoing = true))
         assertEquals("Receiving a.zip cancelled", failureTitle("a.zip", cancelled = true, outgoing = false))
     }
 

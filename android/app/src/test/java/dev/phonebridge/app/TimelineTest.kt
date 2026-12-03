@@ -90,7 +90,7 @@ class TimelineTest {
         assertEquals("Link, 1 character", summary(linkEntry("p", "x")))
     }
 
-    @Test fun sizes_round_like_the_pc() {
+    @Test fun sizes_use_the_one_formatter() {
         fun f(n: Long) = summary(fileEntry("p", TlDir.ToPc, "a", n, null)).removePrefix("a, ")
         assertEquals("0 B", f(0))
         assertEquals("999 B", f(999))
@@ -100,7 +100,9 @@ class TimelineTest {
         assertEquals("1.4 KB", f(1350))
         assertEquals("1.1 KB", f(1050))
         assertEquals("1.2 MB", f(1_234_567))
-        assertEquals("1000.0 KB", f(999_950))
+        assertEquals("1.0 MB", f(999_950))
+        assertEquals("20 KB", f(20_000))
+        assertEquals("820 B", f(820))
         assertEquals("2.5 MB", f(2_500_000))
         assertEquals("5.0 GB", f(5_000_000_000))
     }

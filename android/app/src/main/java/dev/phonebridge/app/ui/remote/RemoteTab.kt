@@ -43,7 +43,7 @@ fun RemoteTab() {
     val running = Bridge.running.value
     val ready = Bridge.nodeReady.value
     val linked = Bridge.linked.value
-    // null until read: the tab says Starting, never a flash of "Pair your PC first".
+    // null until read: the tab says Starting, never a flash of "No PC paired".
     val peers by produceState<Int?>(null, ready, linked) { value = if (ready) withContext(Dispatchers.IO) { Bridge.node?.peers()?.size ?: 0 } else null }
     val state = remoteState(running, ready, peers)
     Scaffold(topBar = { RelayTopBar("Remote", "Use this phone as your PC's touchpad and keyboard.") }) { pad ->
@@ -56,7 +56,7 @@ fun RemoteTab() {
                         Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
                     }
                     RemoteState.Starting -> EmptyState("Starting\u2026")
-                    else -> EmptyState("Pair your PC first", "On your PC, open $APP_NAME and choose Pair new device, then tap Pair.") {
+                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair new device, then tap Scan code.") {
                         Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
                     }
                 }

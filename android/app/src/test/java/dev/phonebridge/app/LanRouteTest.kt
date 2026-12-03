@@ -142,7 +142,7 @@ class LanRouteTest {
 
     @Test fun theOfferNotificationSaysWhereTheAnswerIs() {
         val t = offerNotificationText(300_000UL)
-        assertTrue(t, "0.3 MB" in t && "Accept" in t && "Decline" in t)
+        assertTrue(t, "300 KB" in t && "Accept" in t && "Decline" in t)
     }
 
     @Test fun aFailedSendStaysPlainWithoutAVpn() =

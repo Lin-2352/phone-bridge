@@ -14,7 +14,7 @@ private const val SCAN_AGAIN = "scan again"
 private const val EXPIRED = "That code has expired. On your PC choose Pair new device to get a new code, then scan it."
 private const val REJECTED = "Your PC did not accept that code. On your PC choose Pair new device to show a new one, then scan it."
 private const val NOT_RELAY = "That is not a $APP_NAME pairing code. Scan the QR code your PC shows under Pair new device."
-private const val UNREACHABLE = "Could not reach your PC. Check that it is on the same Wi-Fi and that $APP_NAME is open there, then scan again."
+private const val UNREACHABLE = "Couldn't reach your PC. Check that it is on the same Wi-Fi and that $APP_NAME is open there, then scan again."
 private const val UNKNOWN = "Pairing did not work. On your PC choose Pair new device to show a new code, then $SCAN_AGAIN."
 
 /** Why the first step (joining with the scanned code) failed, in a sentence with a next step. */

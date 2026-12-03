@@ -67,9 +67,4 @@ class LogFieldsTest {
             LogFields.exportFiles(root).map { it.first },
         )
     }
-
-    @Test fun mb_has_one_decimal() {
-        assertEquals("1.5 MB", LogFields.mb(1_572_864))
-        assertEquals("0.0 MB", LogFields.mb(0))
-    }
 }

@@ -20,6 +20,27 @@ class LinkTextTest {
         assertEquals(null, linkReason(LinkState.Ready))
     }
 
+    /** C9.5: where the PC is already named (Home's card) the link is the same word without the name. */
+    @Test fun the_word_is_the_title_without_the_name() {
+        assertEquals("Connected", linkWord(LinkState.Connected))
+        assertEquals("Connecting…", linkWord(LinkState.Connecting))
+        for (s in LinkState.entries + listOf(null)) {
+            val expected = if (s == LinkState.Connecting) "Connecting to DESK…" else "${linkWord(s)} to DESK"
+            assertEquals("$s", expected, linkTitle(s, "DESK"))
+        }
+    }
+
+    /** Home's line: the word, the last-seen time while not connected, and the reason under it. */
+    @Test fun the_home_line_is_the_word_then_the_reason() {
+        assertEquals("Connected", linkStatus(LinkState.Connected, seenAgo = "5 min ago"))
+        assertEquals("Connecting…", linkStatus(LinkState.Connecting, LanFact.NoLan, "5 min ago"))
+        assertEquals("Not connected", linkStatus(LinkState.Ready))
+        assertEquals("Not connected · last seen 5 min ago", linkStatus(LinkState.Unknown, seenAgo = "5 min ago"))
+        assertEquals("Not connected · last seen 5 min ago\nRelay on the PC is paused or closed", linkStatus(LinkState.Away, seenAgo = "5 min ago"))
+        assertEquals("Not connected\nA VPN on this phone is blocking Relay", linkStatus(LinkState.CantReach, LanFact.VpnBlocked))
+        assertEquals("Not connected\nThis phone isn't on Wi-Fi", linkStatus(null, LanFact.NoLan))
+    }
+
     /** Audit d5: Home's "last seen" is that PC's own, not the last contact with any PC. */
     /** Ruling P17 (2026-12-01): what this phone knows itself comes first; nothing is said that it does not know. */
     @Test fun the_reason_is_what_this_phone_knows_first() {

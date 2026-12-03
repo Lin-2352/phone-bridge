@@ -167,7 +167,7 @@ class SettingsStatusTest {
 
     @Test
     fun connection_names_the_pc() {
-        assertEquals("No PC paired yet", statusLine(Group.Connection, base))
+        assertEquals("No PC paired", statusLine(Group.Connection, base))
         assertEquals("Paired with DeskTray", statusLine(Group.Connection, base.copy(pairedNames = listOf("DeskTray"))))
         assertEquals("Paired with A and 2 more", statusLine(Group.Connection, base.copy(pairedNames = listOf("A", "B", "C"))))
     }
@@ -229,9 +229,61 @@ class SettingsStatusTest {
 
     @Test
     fun every_appearance_row_can_be_found_by_search() {
-        assertEquals(listOf("Look"), searchSettings("Relay glass").map { it.title })
-        assertEquals(listOf("Look"), searchSettings("native glass").map { it.title })
+        assertEquals(listOf("Look"), searchSettings("wallpaper").map { it.title })
+        assertEquals(listOf("Look"), searchSettings("Relay colours").map { it.title })
         assertEquals(listOf("Lite mode"), searchSettings("lite mode").map { it.title })
+    }
+
+    /** C7.5: Android ships no glass, so no setting may promise it; the Look choice picks the colours. */
+    @Test
+    fun no_setting_promises_glass() {
+        assertEquals(emptyList<SettingEntry>(), settingEntries.filter { "glass" in "${it.title} ${it.subtitle}".lowercase() })
+        val tab = settingsSources().joinToString("\n") { it.readText() }
+        val shown = Regex(""""(?:[^"\\\n]|\\.)*"""").findAll(tab).map { it.value }.filter { "glass" in it.lowercase() }.toList()
+        assertEquals("a drawn setting says glass", emptyList<String>(), shown)
+    }
+
+    private fun mainRoot() = listOf("src/main/java", "app/src/main/java").map { java.io.File(it) }.first { it.isDirectory }
+
+    /** The files that draw the Settings pages (main source set: what every build draws). */
+    private fun settingsSources() = java.io.File(mainRoot(), "dev/phonebridge/app/ui/settings").listFiles()!!.filter { it.extension == "kt" }
+
+    /**
+     * The title of every RelayRow drawn on a Settings page: its `title =` argument, or a first positional string.
+     * Titles held in a variable (a PC's name, an app's label, the per-PC dialog's rows) are not settings and are left out.
+     */
+    private fun drawnRowTitles(): Set<String> {
+        val lit = Regex(""""((?:[^"\\\n]|\\.)*)"""")
+        return settingsSources().flatMap { f ->
+            val text = f.readText()
+            Regex("""RelayRow\(""").findAll(text).mapNotNull { m ->
+                val call = text.substring(m.range.last + 1, minOf(text.length, m.range.last + 800))
+                val expr = when {
+                    call.trimStart().startsWith("\"") -> lit.find(call)!!.value
+                    else -> Regex("""(?m)^\s*title\s*=\s*(.+?),?\s*$""").find(call)?.groupValues?.get(1) ?: return@mapNotNull null
+                }
+                if (expr.trim() == "APP_NAME") return@mapNotNull listOf(APP_NAME)
+                lit.findAll(expr).map { it.groupValues[1].replace("\$APP_NAME", APP_NAME) }.toList().ifEmpty { null }
+            }.flatten().toList()
+        }.toSet()
+    }
+
+    /**
+     * C10.3 (AND-15): every row drawn on a Settings page can be found by search. The pages and `settingEntries` are
+     * two lists kept by hand; this compares them (ruling 5A-3).
+     */
+    @Test
+    fun every_drawn_row_is_searchable() {
+        val drawn = drawnRowTitles()
+        assertTrue("found the rows: $drawn", "Keep logs" in drawn && "Let my PC control this phone" in drawn && APP_NAME in drawn)
+        // Drawn but not a setting of its own: the fact above the pair row, what Check for updates turns into once a
+        // release is found, and a shortcut shown only while "Volume keys in every app" waits for Relay control.
+        val notSettings = setOf("No PC paired", "Open the release page", "Open $APP_NAME control settings")
+        val searchable = settingEntries.map { it.title }.toSet()
+        assertEquals("drawn rows search cannot find", emptyList<String>(), drawn.filter { it !in searchable && it !in notSettings }.sorted())
+        for (q in listOf("Disconnect everything", "Ask for unlock before sensitive actions")) {
+            assertTrue(q, searchSettings(q).any { it.title == q && it.group == Group.Settings })
+        }
     }
 
     /** C10.1/C10.3: a row that changes nothing is removed, and search never offers a row that is not drawn. */
@@ -243,7 +295,7 @@ class SettingsStatusTest {
             .joinToString("\n") { it.readText() }
         assertTrue("no sources under $root", drawn.isNotEmpty())
         // The theme and look are segmented choices with no title of their own; their segments are what is drawn.
-        val segmented = mapOf("Theme" to listOf("\"System\", \"Light\", \"Dark\""), "Look" to listOf("\"Native glass\", \"Relay glass\""))
+        val segmented = mapOf("Theme" to listOf("\"System\", \"Light\", \"Dark\""), "Look" to listOf("\"Wallpaper colours\", \"Relay colours\""))
         val missing = settingEntries.filter { e ->
             val shown = segmented[e.title] ?: if (e.title == APP_NAME) listOf("title = APP_NAME") else listOf("\"${e.title}\"")
             shown.none { it in drawn }

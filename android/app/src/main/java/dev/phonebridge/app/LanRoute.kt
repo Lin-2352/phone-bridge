@@ -34,7 +34,7 @@ fun lanNetworkToBind(nets: List<NetSnapshot>): Long? {
 
 /** The text of the "wants to send" question: tapping the body does not answer it, so it says where the answer is. */
 fun offerNotificationText(sizeBytes: ULong): String =
-    "%.1f MB. Swipe down for Accept or Decline".format(sizeBytes.toDouble() / 1_048_576)
+    "${sizeText(sizeBytes.toLong())}. Swipe down for Accept or Decline"
 
 /**
  * What this phone itself knows about why a PC cannot be reached ([LanFact], measured), as one sentence every

@@ -44,23 +44,12 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
     } else null
 
 /**
- * The hero card's status line, worded as on the PC: "Connected" only while a session is live,
- * else "Last seen 5 min ago". With no contact stamp ([lastSeenMs] 0): "Paired" when a PC is [paired]
- * (an upgrade from a version that kept no stamp: the PC has reached this phone before), else "Not seen yet".
+ * The hero card's status line under the PC's name. The link is worded only by LinkText.kt (C9.5), as on the
+ * notification, tile, widget and PC; this adds only how long ago the PC was last in contact ([lastSeenMs] 0: never
+ * known, so nothing is said about it).
  */
-fun pcStatus(link: dev.phonebridge.app.LinkState?, lastSeenMs: Long, nowMs: Long, paired: Boolean): String {
-    val seen = if (lastSeenMs > 0L) "last seen ${ago(lastSeenMs, nowMs)}" else null
-    return when (link) {
-        dev.phonebridge.app.LinkState.Connected -> "Connected"
-        dev.phonebridge.app.LinkState.Connecting -> "Connecting\u2026"
-        dev.phonebridge.app.LinkState.Away -> listOfNotNull("Away", seen).joinToString(" \u00b7 ")
-        dev.phonebridge.app.LinkState.CantReach -> listOfNotNull("Can't reach it", seen).joinToString(" \u00b7 ")
-        else -> when {
-            lastSeenMs <= 0L -> if (paired) "Paired" else "Not seen yet"
-            else -> "Last seen ${ago(lastSeenMs, nowMs)}"
-        }
-    }
-}
+fun pcStatus(link: dev.phonebridge.app.LinkState?, lastSeenMs: Long, nowMs: Long, net: dev.phonebridge.app.LanFact = dev.phonebridge.app.LanFact.Ok): String =
+    dev.phonebridge.app.linkStatus(link, net, if (lastSeenMs > 0L) ago(lastSeenMs, nowMs) else null)
 
 private fun ago(atMs: Long, nowMs: Long): String {
     val d = (nowMs - atMs).coerceAtLeast(0L) / 1000

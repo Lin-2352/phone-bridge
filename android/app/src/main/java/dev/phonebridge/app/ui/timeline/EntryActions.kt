@@ -5,7 +5,7 @@ import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.TlKind
 import dev.phonebridge.app.durationText
-import dev.phonebridge.app.humanSize
+import dev.phonebridge.app.sizeText
 import java.time.Instant
 import java.time.ZoneId
 
@@ -106,7 +106,7 @@ fun detailLines(e: TlEntry, zone: ZoneId, is24: Boolean, locale: java.util.Local
     add("When" to "%04d-%02d-%02d %s".format(t.year, t.monthValue, t.dayOfMonth, clockText(e.at, zone, is24, locale)))
     e.name?.let { add("Name" to it) }
     e.app?.let { add("App" to it) }
-    e.size?.let { add("Size" to humanSize(it)) }
+    e.size?.let { add("Size" to sizeText(it)) }
     if (e.width != null && e.height != null) add("Dimensions" to "${e.width} \u00d7 ${e.height}")
     if (e.kind == TlKind.Audio) e.chars?.let { add("Length" to durationText(it.toLong())) }
     else e.chars?.let { add("Characters" to it.toString()) }

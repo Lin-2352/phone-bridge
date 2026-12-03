@@ -82,7 +82,7 @@ object PullClip {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION or Intent.FLAG_ACTIVITY_NO_HISTORY),
             )
         }.onFailure { Log.w(PTAG, "PULL could not open its window: $it") }.isSuccess
-        if (!ok) refuse(peerId, "Relay could not open a window on the phone")
+        if (!ok) refuse(peerId, "Relay couldn't open a window on the phone")
     }
 
     /**
@@ -93,8 +93,8 @@ object PullClip {
      */
     private fun readByOverlay(app: Context, peerId: String, wantImage: Boolean, pcChangedAgoMs: Long) = withFocus(
         app,
-        onNoFocus = { refuse(peerId, "Relay could not read the clipboard (no window focus)") },
-        onNoWindow = { refuse(peerId, "Relay could not open a window on the phone") },
+        onNoFocus = { refuse(peerId, "Relay couldn't read the clipboard (no window focus)") },
+        onNoWindow = { refuse(peerId, "Relay couldn't open a window on the phone") },
     ) { cm ->
         val desc = cm.primaryClipDescription
         val ts = desc?.timestamp ?: 0L
@@ -250,7 +250,7 @@ object PullClip {
                 // The grant on the picture ends with this window: read it now.
                 val bytes = runCatching { app.contentResolver.openInputStream(uri!!)?.use { it.readCapped(40L * 1024 * 1024) } }.getOrNull()
                 if (bytes == null) {
-                    refuse(peerId, "The copied picture could not be read")
+                    refuse(peerId, "The copied picture couldn't be read")
                     if (auto) sent?.invoke()
                 } else {
                     Log.i(PTAG, "PULL answering with a picture")
@@ -281,7 +281,7 @@ class PullClipActivity : Activity() {
         main.postDelayed({
             if (!done) {
                 done = true
-                PullClip.refuse(intent.getStringExtra("peer").orEmpty(), "Relay could not read the clipboard (no window focus)")
+                PullClip.refuse(intent.getStringExtra("peer").orEmpty(), "Relay couldn't read the clipboard (no window focus)")
                 finish()
             }
         }, 2500)

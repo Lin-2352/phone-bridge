@@ -27,7 +27,7 @@ class ShareTextTest {
         assertEquals("Sending to DESK", shareToast("DESK", files = 0, hasText = true, dropped = 0))
         assertEquals("Sending to your PC", shareToast(null, files = 0, hasText = true, dropped = 0))
         assertEquals("Nothing to send", shareToast("DESK", files = 0, hasText = false, dropped = 0))
-        assertEquals("Sending 2 files to DESK. 1 file could not be read", shareToast("DESK", files = 2, hasText = false, dropped = 1))
-        assertEquals("Sending to DESK. 1 file could not be read", shareToast("DESK", files = 1, hasText = false, dropped = 1))
+        assertEquals("Sending 2 files to DESK. 1 file couldn't be read", shareToast("DESK", files = 2, hasText = false, dropped = 1))
+        assertEquals("Sending to DESK. 1 file couldn't be read", shareToast("DESK", files = 1, hasText = false, dropped = 1))
     }
 }

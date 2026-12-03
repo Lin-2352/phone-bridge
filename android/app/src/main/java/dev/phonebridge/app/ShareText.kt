@@ -9,8 +9,8 @@ fun shareToast(peerName: String?, files: Int, hasText: Boolean, dropped: Int): S
     if (files == 0 && !hasText) return "Nothing to send"
     val skipped = when (dropped) {
         0 -> ""
-        1 -> " 1 file could not be read"
-        else -> " $dropped files could not be read"
+        1 -> " 1 file couldn't be read"
+        else -> " $dropped files couldn't be read"
     }
     return when {
         dropped > 0 && files > 1 -> "Sending $files files to $to.$skipped"
