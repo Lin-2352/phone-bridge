@@ -182,11 +182,14 @@ const CLEAR_HISTORY: u32 = 56;
 const OPEN_LOGS: u32 = 57;
 const CLEAR_LOGS: u32 = 58;
 const CHECK_UPDATES: u32 = 59;
+/// Toggles past the 24th in `KEYS` (TOGGLE..CHOICE is full).
+const TOGGLE_MORE: u32 = 100;
+const TOGGLE_MORE_END: u32 = 200;
 const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
-const KEYS: [Key; 24] = [
+const KEYS: [Key; 25] = [
     Key::Share,
     Key::ShareImages,
     Key::Passwords,
@@ -211,13 +214,21 @@ const KEYS: [Key; 24] = [
     Key::KeepHistory,
     Key::KeepLogs,
     Key::AudioSkipConfirm,
+    // From here on the ids come from TOGGLE_MORE (TOGGLE..CHOICE holds 24).
+    Key::ScreenSharp,
 ];
 
 /// Every key is in `KEYS` (a test checks), so this never falls back.
 fn toggle_id(k: Key) -> u32 {
     let i = KEYS.iter().position(|x| *x == k);
     debug_assert!(i.is_some(), "{k:?} missing from KEYS");
-    TOGGLE + i.unwrap_or(KEYS.len()) as u32
+    let i = i.unwrap_or(KEYS.len()) as u32;
+    let first = CHOICE - TOGGLE;
+    if i < first {
+        TOGGLE + i
+    } else {
+        TOGGLE_MORE + (i - first)
+    }
 }
 
 fn choice_id(k: ChoiceKey, i: u8) -> u32 {
@@ -615,6 +626,9 @@ pub fn click(hit: &Hit, m: &SettingsModel) -> Option<Action> {
         OPEN_LOGS => SAction::OpenLogs,
         CLEAR_LOGS => SAction::ClearLogs,
         CHECK_UPDATES => SAction::CheckUpdates,
+        TOGGLE_MORE..TOGGLE_MORE_END => {
+            SAction::Toggle(*KEYS.get((CHOICE - TOGGLE + id - TOGGLE_MORE) as usize)?)
+        }
         _ => return None,
     };
     Some(Action::Settings(a))
@@ -1130,6 +1144,7 @@ mod tests {
             Key::AutoCopyText,
             Key::ToastShowText,
             Key::AnnounceReceived,
+            Key::ScreenSharp,
             Key::Auto,
             Key::SendTo,
             Key::Startup,
@@ -1379,6 +1394,7 @@ mod tests {
             | Key::AutoCopyText
             | Key::ToastShowText
             | Key::AnnounceReceived
+            | Key::ScreenSharp
             | Key::Auto
             | Key::SendTo
             | Key::Startup
@@ -1407,7 +1423,7 @@ mod tests {
             };
             assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
         }
-        assert_eq!(KEYS.len(), 24);
+        assert_eq!(KEYS.len(), 25);
         for r in rows(&model()) {
             if let Row::Toggle(k, ..) = r {
                 assert!(KEYS.contains(&k), "{k:?} missing from KEYS");

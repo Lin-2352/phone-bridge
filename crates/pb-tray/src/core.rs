@@ -1634,6 +1634,24 @@ pub async fn run(
                         }
                         continue;
                     }
+                    if auto {
+                        let link = link_of(&id);
+                        let ago = link.and_then(|l| l.last_contact_ms).map(|at| {
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .map(|d| d.as_millis() as u64)
+                                .unwrap_or(0);
+                            now.saturating_sub(at)
+                        });
+                        if !crate::clip_auto::phone_in_use(link.map(|l| l.link), ago) {
+                            // Once per quiet spell: this can come every few seconds while nobody is there.
+                            if !PULL_SKIP_LOGGED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                                log.line("PULL auto skipped: the phone's screen is off (not in use); said once until the next request");
+                            }
+                            continue;
+                        }
+                        PULL_SKIP_LOGGED.store(false, std::sync::atomic::Ordering::Relaxed);
+                    }
                     let started = {
                         let mut g = PULL.lock().unwrap_or_else(|p| p.into_inner());
                         let now = std::time::Instant::now();
@@ -2320,6 +2338,9 @@ pub fn queue_paused() -> bool {
 
 static QUEUE_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
+/// An automatic pull skipped for a phone not in use was logged once since the last request went out.
+static PULL_SKIP_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Writes `queue.txt` (unfinished items, tokens included) next to the other private state.
 fn save_queues() {
     let (Some(path), Ok(q)) = (QUEUE_FILE.get(), queues().lock()) else {
@@ -2545,13 +2566,14 @@ fn pull_result(
         log.line("PULL ignored an unsolicited clipboard result");
         return;
     };
-    log.line(&format!("PULL answer from \"{peer_name}\": {}", r.reason));
+    let said = crate::clip_pull::shown_reason(&r.reason);
+    log.line(&format!("PULL answer from \"{peer_name}\": {said}"));
     // A request the PC made by itself ends quietly: there was nothing new, or the phone could not read.
     if !was_auto || (!r.ok && crate::clip_pull::refusal_is_about_the_clip(&r.reason)) {
-        let reason = if r.reason.is_empty() {
+        let reason = if said.is_empty() {
             "The phone sent nothing".to_owned()
         } else {
-            r.reason
+            said
         };
         ui(UiEvent::Pill(reason, 6));
     }
@@ -2788,7 +2810,15 @@ async fn pump_session(
                 let over_quota = permit.as_ref().and_then(|r| r.as_ref().err().copied());
                 let _permit = permit.and_then(|r| r.ok());
                 let mut expired = false;
-                let accept = if let Some(why) = over_quota {
+                let known_kind = pb_protocol::control::OfferKind::try_from(offer.kind).is_ok();
+                let accept = if !known_kind {
+                    // The transport refuses it whatever is answered here: never ask the person about it.
+                    log.line(&format!(
+                        "FILE refused: an offer of unknown kind {} from \"{}\"",
+                        offer.kind, s.peer_name
+                    ));
+                    false
+                } else if let Some(why) = over_quota {
                     log.line(&format!(
                         "FILE refused: over quota ({why:?}) from \"{}\"",
                         s.peer_name

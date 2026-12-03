@@ -177,11 +177,41 @@ pub fn refusal_is_about_the_clip(reason: &str) -> bool {
     r.contains("picture") || r.contains("marked private")
 }
 
+/// The longest reason the PC shows or logs.
+pub const MAX_REASON_CHARS: usize = 160;
+
+/// A reason the other device sent, as one short line: no line breaks or control characters (it is written to
+/// tray.log and shown in the pill), at most [`MAX_REASON_CHARS`].
+pub fn shown_reason(raw: &str) -> String {
+    raw.chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_REASON_CHARS)
+        .collect()
+}
+
 pub const NO_ANSWER: &str = "The phone did not answer. It must be awake with Relay on";
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The reason comes from the other device: tray.log and the pill get one short line of it (Part 12, S7).
+    #[test]
+    fn a_pull_reason_is_one_short_line() {
+        let r = shown_reason("line one\r\nPULL forged entry\u{1b}[31m");
+        assert!(
+            !r.contains('\n') && !r.contains('\r') && !r.contains('\u{1b}'),
+            "{r:?}"
+        );
+        assert!(r.starts_with("line one"));
+        assert!(shown_reason(&"x".repeat(5000)).chars().count() <= MAX_REASON_CHARS);
+        assert_eq!(shown_reason("Nothing copied"), "Nothing copied");
+    }
 
     #[test]
     fn a_request_is_pending_until_it_is_answered() {

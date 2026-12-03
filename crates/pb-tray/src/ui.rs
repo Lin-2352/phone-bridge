@@ -2361,10 +2361,7 @@ fn check_cleared(hwnd: HWND, st: &State) {
         return;
     }
     for e in gone {
-        st.log.line(&format!(
-            "NOTIFY cleared on this PC key={} (listed, then gone before its expiry): dismissing it on the phone",
-            e.key
-        ));
+        st.log.line(&crate::notify::cleared_log_line(&e.key));
         let _ = st.cmds.send(Cmd::NotifyAction {
             peer: e.peer,
             key: e.key,
@@ -2554,6 +2551,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         auto_copy_text: n.auto_copy_shared_text,
         toast_show_text: n.toast_show_text,
         announce_received: n.announce_received,
+        screen_sharp: n.screen_sharp,
         auto,
         save_dir,
         sendto: sendto_enabled(),
@@ -2804,6 +2802,13 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 .settings
                 .lock()
                 .map(|mut s| s.toast_show_text = !s.toast_show_text);
+            save_settings(st);
+        }
+        Action::Toggle(Key::ScreenSharp) => {
+            let _ = st
+                .settings
+                .lock()
+                .map(|mut s| s.screen_sharp = !s.screen_sharp);
             save_settings(st);
         }
         Action::Toggle(Key::AnnounceReceived) => {
