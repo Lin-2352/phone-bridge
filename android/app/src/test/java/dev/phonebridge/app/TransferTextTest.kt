@@ -27,6 +27,35 @@ class TransferTextTest {
         assertEquals("Receiving a.zip cancelled", failureTitle("a.zip", cancelled = true, outgoing = false))
     }
 
+    private val path = "/data/user/0/app/files/incoming/report.pdf"
+    private val fileUri = "file://$path"
+
+    @Test fun a_file_that_could_not_be_saved_is_kept_not_deleted() {
+        val kept = afterSave("report.pdf", savedUri = null, receivedPath = path, receivedUri = fileUri, kept = emptySet())
+        assertFalse(kept.deleteReceived)
+        assertEquals(fileUri, kept.rowUri)
+        assertEquals("Couldn't save report.pdf to Downloads" to "It is kept in Relay's files.", kept.notice)
+        assertEquals(setOf(path), kept.kept)
+        // Saved: the received copy goes, the row points at the saved file, and the usual "sent" note tells the person.
+        val saved = afterSave("report.pdf", savedUri = "content://media/downloads/7", receivedPath = path, receivedUri = fileUri, kept = emptySet())
+        assertTrue(saved.deleteReceived)
+        assertEquals("content://media/downloads/7", saved.rowUri)
+        assertNull(saved.notice)
+    }
+
+    @Test fun a_kept_file_offered_again_at_start_adds_no_second_row_or_notice() {
+        // Relay starts again and the node offers the kept file once more; the save fails again: silent, still kept.
+        val again = afterSave("report.pdf", savedUri = null, receivedPath = path, receivedUri = fileUri, kept = setOf(path, "/other"))
+        assertFalse(again.deleteReceived)
+        assertNull(again.rowUri)
+        assertNull(again.notice)
+        assertEquals(setOf(path, "/other"), again.kept)
+        // This time it saves: it leaves the kept list and the received copy goes.
+        val saved = afterSave("report.pdf", savedUri = "content://media/downloads/8", receivedPath = path, receivedUri = fileUri, kept = setOf(path, "/other"))
+        assertTrue(saved.deleteReceived)
+        assertEquals(setOf("/other"), saved.kept)
+    }
+
     @Test fun retryStoreKeepsTheNewestAndReturnsEvicted() {
         val s = RetryStore<String>(2)
         assertTrue(s.put(1, "a").isEmpty())

@@ -154,11 +154,32 @@ class NotifyListener : NotificationListenerService() {
         }
     }
 
+    /**
+     * The person just blocked an app: its notifications the node holds are withdrawn, from the PCs and from every
+     * later sync (the node keeps a notification until it is told it is gone).
+     */
+    fun withdrawBlocked() {
+        val node = Bridge.node ?: return
+        val active = try { activeNotifications } catch (_: Throwable) { null } ?: return
+        val held = active.filter { live.get(it.key) != null }
+            .map { HeldNote(it.key, it.packageName, it.notification.visibility == Notification.VISIBILITY_SECRET) }
+        val prefs = Prefs(this)
+        val keys = notesToWithdraw(held, prefs.notifyBlocked, prefs.notifyAllowed)
+        if (keys.isEmpty()) return
+        bg.execute {
+            for (key in keys) {
+                live.remove(key)
+                runCatching { node.notifyRemoved(key) }.onFailure { Log.e(TAG, "NOTIFY withdraw failed: $it") }
+            }
+            Log.i(TAG, "NOTIFY withdrew ${keys.size} of a blocked app")
+        }
+    }
+
     override fun onNotificationRemoved(sbn: StatusBarNotification, rankingMap: RankingMap?) {
-        live.remove(sbn.key)
+        val wasLive = live.remove(sbn.key) != null
         // Not Relay's own "wants to control this phone" notice (it is a CATEGORY_CALL): that is not a call ending.
         if (sbn.packageName != packageName && sbn.notification.category == Notification.CATEGORY_CALL) restoreRinger(this)
-        if (skip(sbn)) return
+        if (!removalReachesNode(wasLive, skip(sbn))) return
         val node = Bridge.node ?: return
         bg.execute {
             try {

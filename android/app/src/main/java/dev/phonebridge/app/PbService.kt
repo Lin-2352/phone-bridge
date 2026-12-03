@@ -749,7 +749,6 @@ class PbService : Service() {
             is PbEvent.ClipboardPull -> PullClip.handle(this, e.peerId, e.wantImage, e.auto, e.pcChangedAgoMs.toLong())
             is PbEvent.RemoteClipboard -> {
                 // Share clipboard: writing the clipboard is allowed in the background.
-                ClipFingerprints.remember(this, e.text)
                 writeClipboard(e.text, e.sensitive)
                 Log.i(TAG, "CLIPSYNC received from ${e.peerName}${if (e.sensitive) " (sensitive)" else ""}")
                 Timeline.add(clipTextEntry(e.peerName, e.text, TlDir.ToPhone))
@@ -815,8 +814,9 @@ class PbService : Service() {
         Bridge.listeners.forEach { it(e) }
     }
 
-    private fun writeClipboard(text: String, sensitive: Boolean) {
-        val clip = ClipData.newPlainText("$APP_NAME", text)
+    /** Text from a PC onto the clipboard, fingerprinted first so the clipboard watcher never sends it back. */
+    private fun writeClipboard(text: String, sensitive: Boolean) = pcTextToClipboard(text, { ClipFingerprints.remember(this, it) }) {
+        val clip = ClipData.newPlainText("$APP_NAME", it)
         if (sensitive) {
             clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
         }
@@ -835,7 +835,8 @@ class PbService : Service() {
                 val uri = DocumentsContract.createDocument(contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
                 created = uri
                 contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
-                src.delete()
+                // A file kept after an earlier failed save leaves the kept list now that it is saved.
+                if (afterSaveOf(e, src, uri.toString()).deleteReceived) src.delete()
                 val label = treeLabel(tree)
                 Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
                 Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), uri.toString()))
@@ -864,23 +865,42 @@ class PbService : Service() {
         } catch (t: Throwable) {
             null
         }
-        if (uri == null) {
-            src.delete()
-            notifySimple("Couldn't save ${e.name}", "Storage is not available")
-            return
-        }
+        if (uri == null) return keepReceived(e, src, "storage is not available")
         try {
             contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
             contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-            src.delete()
-            Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
-            Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), uri.toString()))
-            notifyFile(e.peerName, e.name, e.size, uri, mime, "Downloads/$APP_NAME")
         } catch (t: Throwable) {
+            // No half-written copy in Downloads; the received file itself stays.
             runCatching { contentResolver.delete(uri, null, null) }
-            src.delete()
-            notifySimple("Couldn't save ${e.name}", t.message ?: "")
+            return keepReceived(e, src, t.javaClass.simpleName)
         }
+        // Saved: only now does the received copy go (nothing after this can undo the save).
+        val after = afterSaveOf(e, src, uri.toString())
+        if (after.deleteReceived) src.delete()
+        Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
+        Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), after.rowUri))
+        notifyFile(e.peerName, e.name, e.size, uri, mime, "Downloads/$APP_NAME")
+    }
+
+    /**
+     * Saving failed after the PC was told the file arrived: it stays in Relay's received folder, never deleted. A
+     * later start of Relay offers it again, so the save is tried once more then.
+     */
+    private fun keepReceived(e: PbEvent.FileReceived, src: File, why: String) {
+        val after = afterSaveOf(e, src, null)
+        if (after.deleteReceived) src.delete()
+        Log.e(TAG, "FILE save to Downloads failed ($why), kept ext=${LogFields.extOnly(e.name)}")
+        // Offered again at a later start and still not saved: no second row or notice.
+        after.rowUri?.let { Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), it)) }
+        after.notice?.let { (title, text) -> notifySimple(title, text) }
+    }
+
+    /** [afterSave] for this file, with the kept list updated (a saved file leaves it, a newly kept one joins it). */
+    private fun afterSaveOf(e: PbEvent.FileReceived, src: File, savedUri: String?): AfterSave {
+        val prefs = Prefs(this)
+        val after = afterSave(e.name, savedUri, src.absolutePath, Uri.fromFile(src).toString(), prefs.keptReceived)
+        if (after.kept != prefs.keptReceived) prefs.keptReceived = after.kept
+        return after
     }
 
     private fun notifyFile(from: String, name: String, size: ULong, uri: Uri, mime: String, folder: String) {
@@ -1442,11 +1462,14 @@ class CopyReceiver : BroadcastReceiver() {
             android.widget.Toast.makeText(context, "That clip is no longer available", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
-        val clip = ClipData.newPlainText("$APP_NAME", text)
-        if (sensitive) {
-            clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+        // Fingerprinted first, like every text from a PC, so the clipboard watcher never sends it back.
+        pcTextToClipboard(text, { ClipFingerprints.remember(context, it) }) {
+            val clip = ClipData.newPlainText("$APP_NAME", it)
+            if (sensitive) {
+                clip.description.extras = PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+            }
+            context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         }
-        context.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
         context.getSystemService(NotificationManager::class.java).cancel(id)
         Log.i(TAG, "COPIED clip $id to clipboard")
     }

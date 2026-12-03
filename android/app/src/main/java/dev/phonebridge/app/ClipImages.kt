@@ -11,6 +11,8 @@ import android.util.Log
 import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val TAG = "PhoneBridge"
 
@@ -19,6 +21,16 @@ private const val MAX_SOURCE_BYTES = 40L * 1024 * 1024
 
 /** Destination policy shared by manual image sends and PC-requested clipboard answers. */
 internal fun clipboardImagePeerId(requestedPeerId: String?, defaultPeerId: String?): String? = requestedPeerId ?: defaultPeerId
+
+/**
+ * The PCs a copied picture is pushed to: of the paired [pcs], those in [allowed], the list copied text goes to (each
+ * PC's own Share clipboard switch). A PC whose switch is off never gets one, the default PC included.
+ */
+fun pictureTargets(pcs: List<String>, allowed: Collection<String>): List<String> = pcs.filter { it in allowed }
+
+/** A push to several PCs: a PC that was away is the reason to try again; otherwise the first reason stands. */
+fun pushFailure(failures: List<PictureSendFailure>): PictureSendFailure? =
+    failures.firstOrNull { it.kind == PictureFailure.NoLink } ?: failures.firstOrNull()
 
 /** Pictures between the PC's clipboard and this phone: receiving one onto the clipboard, and sending one to the PC. */
 object ClipImages {
@@ -74,13 +86,27 @@ object ClipImages {
 
     /** Send the picture at [uri] (any format Android can decode). Returns null when sent, else a sentence for the user. */
     suspend fun send(ctx: Context, uri: Uri): String? {
-        val bytes = try {
-            ctx.contentResolver.openInputStream(uri)?.use { it.readCapped(MAX_SOURCE_BYTES) }
+        val stream = try {
+            ctx.contentResolver.openInputStream(uri)
         } catch (t: Throwable) {
             Log.e(TAG, "CLIPIMG could not read $uri: $t")
             null
         } ?: return imageSendNotice(null)
+        val bytes = readPicture(stream) ?: return imageSendNotice(null)
         return sendBytes(ctx, bytes)
+    }
+
+    /**
+     * The bytes of a picture already opened (the clipboard's grant is used while Relay's window has focus), read on
+     * the IO threads: a copied picture can be 40 MB, never read on the main thread. Null when unreadable or too big.
+     */
+    suspend fun readPicture(stream: java.io.InputStream): ByteArray? = withContext(Dispatchers.IO) {
+        try {
+            stream.use { it.readCapped(MAX_SOURCE_BYTES) }
+        } catch (t: Throwable) {
+            Log.e(TAG, "CLIPIMG could not read the picture: $t")
+            null
+        }
     }
 
     /**
@@ -88,32 +114,78 @@ object ClipImages {
      * that is not a PNG is converted first (the PC reads PNG). Returns null when
      * sent, else a sentence for the user.
      */
-    suspend fun sendBytes(ctx: Context, bytes: ByteArray, requestedPeerId: String? = null): String? {
-        val node = Bridge.awaitNode() ?: return "$APP_NAME is not running"
+    suspend fun sendBytes(ctx: Context, bytes: ByteArray, requestedPeerId: String? = null): String? =
+        sendPicture(ctx, bytes, requestedPeerId)?.notice
+
+    /** Like [sendBytes], and says why a picture was not sent. */
+    suspend fun sendPicture(ctx: Context, bytes: ByteArray, requestedPeerId: String? = null): PictureSendFailure? {
+        val node = Bridge.awaitNode() ?: return PictureSendFailure("$APP_NAME is not running", PictureFailure.NoLink)
         val peerId = clipboardImagePeerId(requestedPeerId, Bridge.defaultPeer(ctx)?.id)
         val peer = node.peers().firstOrNull { it.id == peerId }
-            ?: return if (requestedPeerId != null) "The requesting PC is no longer paired" else "No PC paired. Pair a PC in $APP_NAME first"
+            ?: return PictureSendFailure(
+                if (requestedPeerId != null) "The requesting PC is no longer paired" else "No PC paired. Pair a PC in $APP_NAME first",
+                PictureFailure.Off,
+            )
         if (requestedPeerId != null) {
             val prefs = Prefs(ctx)
             if (!prefs.pcFlag(requestedPeerId, "clipboard_sync") || !prefs.clipboardImages) {
-                return "Share clipboard or Share copied images is off for the requesting PC on the phone"
+                return PictureSendFailure("Share clipboard or Share copied images is off for the requesting PC on the phone", PictureFailure.Off)
             }
         }
-        val png = toPng(bytes) ?: return imageSendNotice("not a picture")
-        if (png.size > MAX_IMAGE_BYTES) return imageSendNotice("too large")
+        val png = toPng(bytes) ?: return PictureSendFailure(imageSendNotice("not a picture"), PictureFailure.NotAPicture)
+        if (png.size > MAX_IMAGE_BYTES) return PictureSendFailure(imageSendNotice("too large"), PictureFailure.TooLarge)
+        return sendPng(ctx, node, peer, png)
+    }
+
+    /**
+     * The touch-pause push of a copied picture: to every PC whose own Share clipboard switch is on (the PCs copied
+     * text goes to), never to one whose switch is off. [missing] picks the PCs still to send to (a retry skips those
+     * that have it) and [delivered] hears of each PC that got it. Null when every one got it.
+     */
+    suspend fun pushPicture(
+        ctx: Context,
+        bytes: ByteArray,
+        missing: (List<String>) -> List<String> = { it },
+        delivered: (String) -> Unit = {},
+    ): PictureSendFailure? {
+        val node = Bridge.awaitNode() ?: return PictureSendFailure("$APP_NAME is not running", PictureFailure.NoLink)
+        val prefs = Prefs(ctx)
+        val peers = node.peers()
+        val ids = peers.map { it.id }
+        val targets = pictureTargets(ids, prefs.pcsWithFlag("clipboard_sync", ids))
+        if (targets.isEmpty() || !prefs.clipboardImages) {
+            return PictureSendFailure("Share clipboard or Share copied images is off on the phone", PictureFailure.Off)
+        }
+        // A retry: only the PCs that missed this copy, never one that has it already.
+        val toSend = missing(targets)
+        if (toSend.isEmpty()) return null
+        val png = toPng(bytes) ?: return PictureSendFailure(imageSendNotice("not a picture"), PictureFailure.NotAPicture)
+        if (png.size > MAX_IMAGE_BYTES) return PictureSendFailure(imageSendNotice("too large"), PictureFailure.TooLarge)
+        // Only the default PC's outcome feeds the status line: another PC that is away must not mark the link failed.
+        val default = Bridge.defaultPeer(ctx)?.id
+        return pushFailure(
+            toSend.mapNotNull { id ->
+                peers.firstOrNull { it.id == id }?.let { peer ->
+                    sendPng(ctx, node, peer, png, report = id == default).also { if (it == null) delivered(id) }
+                }
+            },
+        )
+    }
+
+    private suspend fun sendPng(ctx: Context, node: uniffi.pb_ffi.PbNode, peer: uniffi.pb_ffi.PbPeer, png: ByteArray, report: Boolean = true): PictureSendFailure? {
         val tmp = File(ctx.cacheDir, "send-${System.nanoTime()}.png")
         return try {
             tmp.writeBytes(png)
             val fd = ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY).detachFd()
             node.sendClipboardImageFd(peer.id, fd)
             Log.i(TAG, "CLIPIMG sent ${png.size} bytes to ${peer.name}")
-            Bridge.attemptDone(ctx, reached = true)
+            if (report) Bridge.attemptDone(ctx, reached = true)
             Timeline.add(clipImageEntry(peer.name, TlDir.ToPc, png.size.toLong(), pngDims(png)))
             null
         } catch (t: Throwable) {
             Log.e(TAG, "CLIPIMG send failed: $t")
-            Bridge.attemptDone(ctx, reached = false)
-            imageSendNotice(t.message)
+            if (report) Bridge.attemptDone(ctx, reached = false)
+            PictureSendFailure(imageSendNotice(t.message), pictureFailure(t.message))
         } finally {
             tmp.delete()
         }

@@ -1,7 +1,9 @@
 package dev.phonebridge.app
 
+import java.io.File
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PullClipTest {
@@ -46,5 +48,95 @@ class PullClipTest {
     @Test
     fun nothing_copied_says_so() {
         assertEquals(PullAction.Refuse("Nothing is copied on the phone"), pullAction(false, false, true, true, false, false))
+    }
+
+    /** The touch-pause push as PullClip.pushIfNew runs it: how many times one copied picture is sent over [pauses]. */
+    private fun sendsOfOnePicture(failure: PictureFailure, pauses: Int = 10): Int {
+        val ts = 1_000L
+        val tries = PictureTries()
+        var lastSent = 0L
+        var sends = 0
+        repeat(pauses) {
+            if (autoPullVerdict(ts, ts + 500, lastSent, 0) != AutoVerdict.SEND) return@repeat
+            val before = lastSent
+            lastSent = ts
+            sends++
+            if (retryPicture(failure, tries.next(ts))) lastSent = before
+        }
+        return sends
+    }
+
+    @Test
+    fun a_picture_refused_for_its_size_is_not_sent_again() {
+        assertEquals(1, sendsOfOnePicture(PictureFailure.TooLarge))
+        assertEquals(1, sendsOfOnePicture(PictureFailure.Refused))
+        assertEquals(1, sendsOfOnePicture(PictureFailure.Off))
+        assertEquals(1, sendsOfOnePicture(PictureFailure.NotAPicture))
+        assertEquals(PictureFailure.TooLarge, pictureFailure("picture too large"))
+        assertEquals(PictureFailure.Refused, pictureFailure("the PC declined"))
+    }
+
+    @Test
+    fun a_picture_that_failed_on_a_lost_link_is_retried_a_few_times_only() {
+        assertEquals(PICTURE_TRIES, sendsOfOnePicture(PictureFailure.NoLink))
+        // Anything not recognised counts as a lost link: retried, but never without end.
+        assertEquals(PictureFailure.NoLink, pictureFailure("connection reset"))
+        assertEquals(PictureFailure.NoLink, pictureFailure(null))
+        // A new copy starts counting again.
+        val tries = PictureTries()
+        assertEquals(1, tries.next(1))
+        assertEquals(2, tries.next(1))
+        assertEquals(1, tries.next(2))
+    }
+
+    @Test
+    fun a_retry_sends_the_picture_only_to_the_pcs_that_missed_it() {
+        val tries = PictureTries()
+        val pcs = listOf("desk", "laptop")
+        // First push: both PCs; the desk gets it, the laptop is away.
+        assertEquals(1, tries.next(5))
+        assertEquals(pcs, tries.missing(5, pcs))
+        tries.delivered(5, "desk")
+        // The retry goes to the laptop only: the desk never gets the same picture twice.
+        assertEquals(2, tries.next(5))
+        assertEquals(listOf("laptop"), tries.missing(5, pcs))
+        tries.delivered(5, "laptop")
+        assertEquals(emptyList<String>(), tries.missing(5, pcs))
+        // A new copy goes to every PC again.
+        assertEquals(1, tries.next(6))
+        assertEquals(pcs, tries.missing(6, pcs))
+        // A late report for an older copy changes nothing.
+        tries.delivered(5, "desk")
+        assertEquals(pcs, tries.missing(6, pcs))
+    }
+
+    @Test
+    fun an_undo_never_brings_back_an_older_mark_over_a_pcs_picture() {
+        // Nothing changed meanwhile: the mark goes back, so a lost-link send is tried again.
+        assertEquals(100L, pullMarkAfterUndo(current = 500, marked = 500, before = 100))
+        // A picture from the PC raised the mark meanwhile: it stays, so the PC's own picture is never sent back.
+        assertEquals(2_000L, pullMarkAfterUndo(current = 2_000, marked = 500, before = 100))
+    }
+
+    /** A copied picture can be 40 MB: its bytes are read only in ClipImages.readPicture, which runs on the IO threads. */
+    @Test
+    fun the_picture_is_never_read_on_the_main_thread() {
+        val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.isDirectory }
+        val sources = root.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        val call = Regex("(?<![A-Za-z0-9_])readCapped\\(")
+        val calls = sources.flatMap { f ->
+            f.readLines().mapIndexedNotNull { i, line ->
+                val code = line.substringBefore("//")
+                if (call.containsMatchIn(code) && "fun java.io.InputStream.readCapped(" !in code) f to i else null
+            }
+        }
+        assertTrue("no readCapped( call found under $root", calls.isNotEmpty())
+        val images = sources.first { it.name == "ClipImages.kt" }.readLines()
+        val start = images.indexOfFirst { "suspend fun readPicture(" in it }
+        assertTrue("ClipImages.readPicture is missing", start >= 0)
+        val end = (start + 1 until images.size).first { images[it] == "    }" }
+        assertTrue("readPicture switches to the IO threads", images.subList(start, end).any { "withContext(Dispatchers.IO)" in it })
+        val outside = calls.filterNot { (f, i) -> f.name == "ClipImages.kt" && i in start..end }.map { (f, i) -> "${f.name}:${i + 1}" }
+        assertEquals("picture read outside ClipImages.readPicture", emptyList<String>(), outside)
     }
 }

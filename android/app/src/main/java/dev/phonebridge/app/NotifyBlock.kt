@@ -32,6 +32,19 @@ fun mirrorVerdict(pkg: String, secret: Boolean, blocked: Set<String>, allowed: S
     else -> MirrorVerdict.Send
 }
 
+/** A notification the node holds (it was sent or seeded): its key, its app, and whether the app marks it secret. */
+data class HeldNote(val key: String, val pkg: String, val secret: Boolean)
+
+/**
+ * The held notifications the block list no longer lets through: withdrawn from the PCs and from the node, so no
+ * later sync lists them or sends their content again.
+ */
+fun notesToWithdraw(held: List<HeldNote>, blocked: Set<String>, allowed: Set<String>): List<String> =
+    held.filter { mirrorVerdict(it.pkg, it.secret, blocked, allowed) != MirrorVerdict.Send }.map { it.key }
+
+/** A notification gone from the phone is withdrawn when the node holds it ([wasLive]), even if its app is now blocked. */
+fun removalReachesNode(wasLive: Boolean, skipped: Boolean): Boolean = wasLive || !skipped
+
 data class MirrorCounts(val sent: Int = 0, val blocked: Int = 0) {
     fun after(v: MirrorVerdict) = if (v == MirrorVerdict.Send) copy(sent = sent + 1) else copy(blocked = blocked + 1)
     fun summary() = "Mirrored $sent, blocked $blocked"
