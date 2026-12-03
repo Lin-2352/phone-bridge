@@ -11,6 +11,9 @@ Everything below needs the owner, his ears, or hardware nobody has here. The dat
 - **His eyes on the PC (M5.1):** Mica, Acrylic and Relay glass on his wallpaper; the transparency switch flipped with the main window open; high contrast; 100, 125 and 150 % scaling; the search field's text on glass (Part 11); the update check's wording.
 - **Hardware nobody has here:** a second phone, a second PC, an Android 14+ phone, an ARM PC, a tablet, a clean Windows account for the installer.
 - **Before a tag:** the minified release APK run on a phone (DECISIONS: a minified build must run on a device before release).
+- **Added by Part 11 (the December UI audit), none seen on a device yet:**
+  - Phone (it was not attached at close-out): the unlock prompt from the Quick panel and from Settings for every guarded switch, cancelled and timed out (switch and stored value unchanged); *Disconnect everything* asks first; History tap opens Details, long-press opens Relay's menu; "Send to PC?" and "Change PC" in Relay's style, and a tap through another app's overlay does nothing; per-PC permission segments (Ask, Always, Never) at the largest font; History times with the 12-hour setting; a dialog and typed text through a rotation; Home's link line and the hints that now say "Pair a phone"; sizes such as "20 KB".
+  - PC: the search field's text, caret and selection on real glass in Native and Relay looks; Relay glass now at its token opacity (more solid than before) and the Relay look's solid tint with transparency off; menus and dialogs solid; a dialog, the camera window and the transfers card on a second monitor, and every window dragged to a monitor with another scale; the Startup entry renamed from "Phone Bridge" to "Relay" on the real install (log line `STARTUP entry renamed`); Relay.exe's Properties > Details naming Relay; "Pair a phone" in the tray menu and quick panel.
 
 ## PC (Windows 11 22H2 or later, transparency effects on)
 
