@@ -626,6 +626,14 @@ async fn send_on<R: AsyncRead + Unpin>(
     if !(peer_resumes && kind == OfferKind::File) {
         resume = None;
     }
+    // A large batch waits for a slot rather than having its 31st file in a minute refused by the receiver.
+    if kind == OfferKind::File {
+        or_cancel(cancel, async {
+            crate::quota::outgoing_offer_slot(s.peer).await;
+            Ok(())
+        })
+        .await?;
+    }
     or_cancel(
         cancel,
         s.send(ControlMsg::Offer(Offer {

@@ -21,6 +21,46 @@ pub const OFFER_WINDOW: Duration = Duration::from_secs(60);
 /// Free space always left on the disk (the same margin as an incoming file's own check).
 pub const KEEP_FREE_BYTES: u64 = 256 * 1024 * 1024;
 
+/// File offers this device makes to one peer in a minute: a little under what the peer accepts
+/// ([`MAX_OFFERS_PER_PEER_PER_MIN`], counted when they arrive), so a large batch waits instead of being refused.
+pub const MAX_OUTGOING_OFFERS_PER_MIN: usize = 28;
+
+/// How long to wait before the next file offer to a peer, given when the recent ones went (`sent`, oldest first).
+/// Zero means it may go now, and its time is recorded; otherwise nothing is recorded.
+pub fn slot_wait(sent: &mut VecDeque<Instant>, now: Instant) -> Duration {
+    while sent
+        .front()
+        .is_some_and(|t| now.saturating_duration_since(*t) >= OFFER_WINDOW)
+    {
+        sent.pop_front();
+    }
+    if sent.len() < MAX_OUTGOING_OFFERS_PER_MIN {
+        sent.push_back(now);
+        return Duration::ZERO;
+    }
+    sent.front().map_or(Duration::ZERO, |t| {
+        (*t + OFFER_WINDOW).saturating_duration_since(now)
+    })
+}
+
+/// The recent file offers this process made, per peer.
+static OUTGOING: Mutex<Option<HashMap<PeerId, VecDeque<Instant>>>> = Mutex::new(None);
+
+/// Waits until a file offer to `peer` stays under its per-minute limit, then takes the slot.
+pub async fn outgoing_offer_slot(peer: PeerId) {
+    loop {
+        let wait = {
+            let mut g = OUTGOING.lock().unwrap_or_else(|p| p.into_inner());
+            let map = g.get_or_insert_with(HashMap::new);
+            slot_wait(map.entry(peer).or_default(), Instant::now())
+        };
+        if wait.is_zero() {
+            return;
+        }
+        tokio::time::sleep(wait).await;
+    }
+}
+
 /// Why a request was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QuotaRefusal {
@@ -147,6 +187,34 @@ mod tests {
     use pb_identity::Identity;
 
     use super::*;
+
+    /// A batch of 40 photos: the receiver refuses the 31st offer in a minute, and the sender used to show it as
+    /// declined and drop it (Part 12, T1). The sender waits for a slot instead, a little under the limit.
+    #[test]
+    fn a_sender_waits_for_a_slot_instead_of_going_over_the_limit() {
+        let t0 = Instant::now();
+        let mut sent = VecDeque::new();
+        for i in 0..MAX_OUTGOING_OFFERS_PER_MIN {
+            assert_eq!(
+                slot_wait(&mut sent, t0 + Duration::from_millis(i as u64)),
+                Duration::ZERO
+            );
+        }
+        const { assert!(MAX_OUTGOING_OFFERS_PER_MIN < MAX_OFFERS_PER_PEER_PER_MIN) };
+        let now = t0 + Duration::from_secs(1);
+        let wait = slot_wait(&mut sent, now);
+        assert_eq!(wait, OFFER_WINDOW - Duration::from_secs(1));
+        assert_eq!(
+            sent.len(),
+            MAX_OUTGOING_OFFERS_PER_MIN,
+            "a refused slot is not taken"
+        );
+        // Once the oldest has left the window, the next one goes at once.
+        assert_eq!(
+            slot_wait(&mut sent, t0 + OFFER_WINDOW + Duration::from_millis(1)),
+            Duration::ZERO
+        );
+    }
 
     fn peer(n: u8) -> PeerId {
         Identity::from_seed([n; 32]).peer_id()
