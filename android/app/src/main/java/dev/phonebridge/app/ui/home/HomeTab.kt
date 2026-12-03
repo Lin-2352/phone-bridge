@@ -104,6 +104,8 @@ import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.cardColor
 import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.components.LinkIndicator
+import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.linkFlows
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.timeline.EntryDetails
 import dev.phonebridge.app.ui.timeline.EntryRow
@@ -253,7 +255,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem()) { need ->
@@ -316,7 +318,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
 
 /** The PC hero card: both devices joined by the link line, the PC's name and Connected / Last seen. */
 @Composable
-private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, status: String) {
+private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, sharing: Boolean, status: String) {
     val ctx = LocalContext.current
     Column(
         Modifier
@@ -327,7 +329,8 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        LinkIndicator(Build.MODEL ?: "Phone", pc, live && running, pcDim)
+        val connected = live && running
+        LinkIndicator(Build.MODEL ?: "Phone", pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion), pcDim)
         when {
             !running -> {
                 HeroText("$APP_NAME is off", "Your PC cannot reach this phone.")
