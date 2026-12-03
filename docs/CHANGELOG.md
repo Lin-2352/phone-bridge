@@ -28,7 +28,7 @@
 ### Fixed (December UI audit)
 - **The PC's search field shows what you type**, also on glass: Relay draws the text, caret, selection and placeholder itself. History's field scrolls with its page.
 - **History rows use Relay's own menu and Details** on both apps instead of the plain Windows menu, the Windows message box or the stock Android bar. A row that is not a file opens its Details, which say first why it cannot open.
-- **"Send to PC?", "Change PC" and the widget's PC list** on the phone are Relay's own dialog and sheet, in the theme you chose, and ignore taps made through another app's overlay.
+- **"Send to PC?", "Change PC" and the widget's PC list** on the phone are Relay's own dialog and sheet, in the theme you chose, and ignore taps made through another app's overlay. On Android 12 and later they hide other apps' overlays while open, so a screen dimmer does not make their buttons dead.
 - **One look on the PC:** one focus ring, corner radii and hover from the design tokens, 32 px buttons, Relay glass at its full tint, and with transparency off the Relay look keeps its own colour.
 - **Windows open where you are:** dialogs, the camera window and the transfers card open on the monitor under the pointer, and every window follows a move to a monitor with another scale. Enter no longer cancels pairing in the QR window.
 - **One word for one thing:** History (not Timeline), Deny, No phone paired on the PC and No PC paired on the phone, Accept for a file offer, Pair a phone for the PC's pairing control (the phone's hints name it the same) and Stop camera; the phone's Home words the link the same way as its notification. Sizes read the same on both apps ("820 B", "20 KB", "9.5 MB").
