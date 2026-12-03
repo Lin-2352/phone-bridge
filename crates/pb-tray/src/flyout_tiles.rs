@@ -93,7 +93,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
             label: if phone {
                 "Control phone"
             } else {
-                "Pair device"
+                "Pair a phone"
             }
             .to_owned(),
             on: false,

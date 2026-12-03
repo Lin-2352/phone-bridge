@@ -104,6 +104,10 @@ mod tests {
             concat!("Don't ", "allow"),
             concat!("No device ", "paired"),
             concat!("Could ", "not "),
+            concat!("Pair ", "device"),
+            concat!("Pair a ", "device"),
+            concat!("Pair a new ", "device"),
+            concat!("Stop phone ", "camera"),
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();

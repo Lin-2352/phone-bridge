@@ -57,7 +57,7 @@ pub const OPTIONS: &[&str] = &[
     "Clear all logs",
     "Check for updates",
     "Paired device",
-    "Pair device",
+    "Pair a phone",
     "About",
 ];
 
@@ -70,7 +70,7 @@ pub fn label_of(row: &Row) -> Option<&'static str> {
         Row::App(_) => "Phone app",
         Row::Folder => "Save received files to",
         Row::Device(_) => "Paired device",
-        Row::Pair => "Pair device",
+        Row::Pair => "Pair a phone",
         Row::About => "About",
         Row::CameraStatus => "Camera status",
         Row::CameraWindow => "Camera window",
@@ -100,7 +100,7 @@ pub fn pages() -> [(Page, &'static str); 8] {
 pub fn page_of(option: &str) -> Page {
     match option {
         "Paired device"
-        | "Pair device"
+        | "Pair a phone"
         | "Play PC audio without asking"
         | "Hello for audio sharing"
         | "Hello for phone control" => Page::Devices,
@@ -152,7 +152,7 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
             .map(|(n, _, _)| n.clone())
             .into_iter()
             .collect(),
-        Row::Pair => vec!["Pair device".into(), "Add another device".into()],
+        Row::Pair => vec!["Pair a phone".into(), "Add another device".into()],
         Row::About => vec![format!(
             "{} {}",
             crate::app_name::APP_NAME,
@@ -336,7 +336,7 @@ mod tests {
 
     #[test]
     fn options_land_on_the_page_a_person_would_look_for() {
-        assert_eq!(page_of("Pair device"), Page::Devices);
+        assert_eq!(page_of("Pair a phone"), Page::Devices);
         assert_eq!(page_of("Share clipboard"), Page::Clipboard);
         assert_eq!(page_of("Share images"), Page::Clipboard);
         assert_eq!(

@@ -1365,7 +1365,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         } => {
             if let Err(e) = crate::qr_window::show(&code, refresh_in, closes_in) {
                 show_info(Dialog::notice(
-                    "Pair a new device".into(),
+                    "Pair a phone".into(),
                     format!(
                         "Pairing code (valid 30 seconds):
 
