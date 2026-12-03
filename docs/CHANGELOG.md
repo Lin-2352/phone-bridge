@@ -37,6 +37,18 @@
 - **Phone dialogs and History:** a lone Cancel is drawn as text, per-PC permissions show Ask, Always and Never, open dialogs and typed text survive rotation, History times follow the 12/24-hour setting, and the settings that changed nothing (*Reduce transparency*) are gone.
 - The screen window sends Dim again when Relay control comes back on the phone; a share question on the phone gives up before the PC does.
 
+### Fixed (found on the phone and by review, Part 12)
+- **The PC no longer asks an idle phone for its clipboard:** an automatic request goes only to a phone whose screen is on, or was a moment ago.
+- **A large batch is no longer refused part-way:** the sender waits for a free slot instead of having the 31st file in a minute declined.
+- **Files for a phone that went away wait** in the queue, which pauses, instead of all failing within seconds; Retry sends only to the phone the file was meant for; a queue file that cannot be read is set aside, not overwritten.
+- **A copied picture that cannot be sent is not retried after every touch**, goes only to PCs whose clipboard sharing is on, and a retry goes only to the PCs that missed it.
+- **A received file that cannot be saved to Downloads is kept** in Relay's own files, announced once and tried again at the next start.
+- **Text a PC sent to the phone is no longer sent back to it**, and blocking an app also withdraws its notifications from the PC.
+- **A late answer starts nothing:** answering Android's capture or permission question after the PC gave up no longer starts a share or saves *Always allow*. Confirming a pairing on the phone asks for the unlock.
+- **Home stops redrawing at full speed** while connected; reduced motion follows Android's animation setting.
+- **A new setting, *Sharp phone screen*,** shows the phone's screen at full resolution.
+- A link that was lost and replaced no longer reads *Can't reach*; the status pill follows a change of display scale; the PC's text log is capped.
+
 ### Not done yet
 - Clipboard history is built (encrypted, opt-in, seven days) but has no switch or list on screen.
 - The update check does not verify a signature: the signed release manifest needs the owner's public key, which is not added yet.
