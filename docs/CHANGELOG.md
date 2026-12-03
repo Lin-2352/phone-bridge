@@ -31,7 +31,7 @@
 - **"Send to PC?", "Change PC" and the widget's PC list** on the phone are Relay's own dialog and sheet, in the theme you chose, and ignore taps made through another app's overlay.
 - **One look on the PC:** one focus ring, corner radii and hover from the design tokens, 32 px buttons, Relay glass at its full tint, and with transparency off the Relay look keeps its own colour.
 - **Windows open where you are:** dialogs, the camera window and the transfers card open on the monitor under the pointer, and every window follows a move to a monitor with another scale. Enter no longer cancels pairing in the QR window.
-- **One word for one thing:** History (not Timeline), Deny, No phone paired, Accept for a file offer.
+- **One word for one thing:** History (not Timeline), Deny, No phone paired on the PC and No PC paired on the phone, Accept for a file offer; the phone's Home words the link the same way as its notification. Sizes read the same on both apps ("820 B", "20 KB", "9.5 MB").
 - **Relay.exe names itself Relay** in Explorer and Task Manager, and the Start with Windows entry is called Relay (an old "Phone Bridge" entry is moved over, never doubled).
 - **The phone asks for the unlock wherever protection is lowered:** the Quick panel and Settings follow one rule (Share clipboard, Passwords and codes, Accept files automatically, control, screen and audio without asking); *Disconnect everything* asks first; a switch changed while Relay is off keeps its value.
 - **Phone dialogs and History:** a lone Cancel is drawn as text, per-PC permissions show Ask, Always and Never, open dialogs and typed text survive rotation, History times follow the 12/24-hour setting, and the settings that changed nothing (*Reduce transparency*) are gone.
