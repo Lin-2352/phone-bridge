@@ -2,6 +2,16 @@
 
 Each line says what to look at, on which setup, and which task added it. Tests prove the code paths and the fallbacks; these checks prove how it looks and feels on a real screen. Tick a line with the date and the Windows or Android build you used.
 
+## Owed, needs hands (one list, 2026-12-03)
+Everything below needs the owner, his ears, or hardware nobody has here. The dated sections further down keep the detail; this list replaces the "owed" lines scattered through them.
+- **PC, once:** start the camera on the new exe and answer Windows' one-time administrator prompt (until then the webcam cannot start).
+- **By ear or hand:** real touch in the screen window; PC audio heard on the phone; a long Relay toast clicked to open in full; a mirrored notification from a real app.
+- **Network:** the two hotspot cases with Proton (PC hosts, phone hosts); a large file across a link broken with the Wi-Fi switch; audio resume after a real dropped link (50 to 100 s).
+- **Phone:** Google Pay with the cable unplugged and Relay control on; "Clear all" in recents with Relay on; the fingerprint prompt for the guarded switches (M7.1) and Windows Hello on the PC (M7.2); the locked-phone cases (M8.4); share sheet, tile and widget taps (M8.1, M8.3); rotation with a dialog open.
+- **His eyes on the PC (M5.1):** Mica, Acrylic and Relay glass on his wallpaper; the transparency switch flipped with the main window open; high contrast; 100, 125 and 150 % scaling; the search field's text on glass (Part 11); the update check's wording.
+- **Hardware nobody has here:** a second phone, a second PC, an Android 14+ phone, an ARM PC, a tablet, a clean Windows account for the installer.
+- **Before a tag:** the minified release APK run on a phone (DECISIONS: a minified build must run on a device before release).
+
 ## PC (Windows 11 22H2 or later, transparency effects on)
 
 - [ ] **M5.1 Mica (Native look).** Settings → Appearance → Look → Native glass. The main window's title bar and navigation rail show the desktop wallpaper through, softly blurred. Text on the rail stays readable over a white wallpaper and over a black one.
