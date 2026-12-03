@@ -407,7 +407,7 @@ impl DeviceStore {
         use std::io::Write;
         if self.save_blocked {
             return Err(std::io::Error::other(
-                "devices.txt could not be read at start, so it is not overwritten",
+                "devices.txt couldn't be read at start, so it is not overwritten",
             ));
         }
         let tmp = path.with_extension("tmp");
@@ -496,7 +496,7 @@ mod tests {
         );
         assert!(
             s.save(&f).is_err(),
-            "never written over what could not be read"
+            "never written over what couldn't be read"
         );
         assert_eq!(std::fs::read(&f).unwrap(), damaged);
     }

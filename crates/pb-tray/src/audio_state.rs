@@ -309,7 +309,7 @@ pub fn keep_retrying(a: &Attempt) -> bool {
 /// The retries after a dead link ran out.
 pub fn gave_up_text(d: Dir, phone: &str) -> String {
     format!(
-        "{} could not reconnect to {phone}. Start it again when it is back.",
+        "{} couldn't reconnect to {phone}. Start it again when it is back.",
         d.title()
     )
 }

@@ -157,7 +157,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
             c,
             top,
             fluent::glyph::PHONE,
-            "No devices paired",
+            "No phone paired",
             "Pair your phone to send files, share the clipboard and more.",
         );
     }

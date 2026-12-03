@@ -462,9 +462,9 @@ mod tests {
     fn the_error_and_its_kind_are_set_together() {
         set_last_error_kind(Some("decoder: device removed".into()), true);
         assert!(playback_error());
-        set_last_error(Some("could not install".into()));
+        set_last_error(Some("couldn't install".into()));
         assert!(!playback_error(), "a setup error replaces the kind too");
-        assert_eq!(last_error().as_deref(), Some("could not install"));
+        assert_eq!(last_error().as_deref(), Some("couldn't install"));
         set_last_error(None);
     }
 

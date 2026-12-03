@@ -739,7 +739,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
             let label = if m.devices.is_empty() {
                 "No phone paired"
             } else {
-                "Add another device"
+                "Add another phone"
             };
             let tr = rectf(il, card.top, left_of(il, b.left, s), card.bottom);
             text(c, Font::Body, label, tr, p.text, Align::Left);

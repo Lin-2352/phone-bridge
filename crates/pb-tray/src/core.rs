@@ -1161,7 +1161,7 @@ pub async fn run(
     let devices_path = opts.dir.join("devices.txt");
     let loaded = crate::devices::DeviceStore::load(&devices_path);
     if loaded.save_blocked() {
-        log.line("DEVICES could not be read: every phone is treated as closed this run, devices.txt left unchanged");
+        log.line("DEVICES couldn't be read: every phone is treated as closed this run, devices.txt left unchanged");
     }
     let devices = Arc::new(Mutex::new(loaded));
     let _ = DEVICES.set((devices.clone(), devices_path.clone()));
@@ -1679,7 +1679,7 @@ pub async fn run(
                             }
                             Err(e) => {
                                 PULL.lock().unwrap_or_else(|p| p.into_inner()).answered_from(&id.to_string());
-                                log.line(&format!("PULL could not reach \"{name}\": {e}"));
+                                log.line(&format!("PULL couldn't reach \"{name}\": {e}"));
                                 if !auto {
                                     ui(UiEvent::Pill(format!("Couldn't reach {name}"), 6));
                                 }
@@ -2969,7 +2969,7 @@ async fn pump_session(
                                 .image_finished(generation)
                             {
                                 ui(UiEvent::Pill(
-                                    "The phone's picture could not be received. Try again".into(),
+                                    "The phone's picture couldn't be received. Try again".into(),
                                     6,
                                 ));
                             }

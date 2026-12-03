@@ -1088,7 +1088,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     // SAFETY: standard window procedure for our own window.
     unsafe {
         match msg {
-            WM_DPICHANGED => fluent::take_dpi_rect(hwnd, lparam),
+            WM_DPICHANGED => {
+                let done = fluent::take_dpi_rect_within_work(hwnd, lparam);
+                // The title bar and borders changed size with the scale: measure them again, so
+                // the video keeps fitting when the window is resized.
+                let (mut wr, mut cr) = (RECT::default(), RECT::default());
+                if GetWindowRect(hwnd, &mut wr).is_ok() && GetClientRect(hwnd, &mut cr).is_ok() {
+                    let frame = (
+                        (wr.right - wr.left) - cr.right,
+                        (wr.bottom - wr.top) - cr.bottom,
+                    );
+                    with(|s| s.frame = frame);
+                }
+                done
+            }
             WM_SIZE => {
                 let active = wparam.0 as u32 != SIZE_MINIMIZED;
                 // Minimised: the phone pauses its capture. Resizes send nothing.

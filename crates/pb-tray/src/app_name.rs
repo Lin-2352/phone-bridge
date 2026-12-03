@@ -108,6 +108,9 @@ mod tests {
             concat!("Pair a ", "device"),
             concat!("Pair a new ", "device"),
             concat!("Stop phone ", "camera"),
+            concat!("No devices ", "paired"),
+            concat!("Add another ", "device"),
+            concat!("pair a new ", "device"),
         ];
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut found = Vec::new();
@@ -119,18 +122,26 @@ mod tests {
                     stack.push(p);
                     continue;
                 }
-                if p.extension().is_none_or(|x| x != "rs") {
+                if p.extension().is_none_or(|x| x != "rs")
+                    || p.to_string_lossy().ends_with("_tests.rs")
+                {
                     continue;
                 }
                 let text = std::fs::read_to_string(&p).unwrap().replace("\r\n", "\n");
                 let body = text.split("#[cfg(test)]\nmod tests").next().unwrap_or("");
                 for (i, l) in body.lines().enumerate() {
                     let code = l.split("//").next().unwrap_or("");
+                    // Matching another crate's error text is not screen text.
+                    if code.contains(".contains(") {
+                        continue;
+                    }
                     let mut parts = code.split('"');
                     parts.next();
                     let lits: Vec<&str> = parts.step_by(2).collect();
+                    // Any case: "could not" inside a sentence is the same word as "Could not".
                     for b in banned {
-                        if lits.iter().any(|lit| lit.contains(b)) {
+                        let b_low = b.to_lowercase();
+                        if lits.iter().any(|lit| lit.to_lowercase().contains(&b_low)) {
                             found.push(format!("{}:{}: {b}", p.display(), i + 1));
                         }
                     }

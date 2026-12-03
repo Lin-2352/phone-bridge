@@ -3052,8 +3052,14 @@ fn run_steps(steps: &[crate::run_entry::RunStep]) -> Result<(), String> {
     Ok(())
 }
 
+/// Whether the old "Phone Bridge" entry exists and starts this exe (another copy's is not ours).
+fn old_startup_is_mine() -> bool {
+    let old = run_value(crate::app_name::LEGACY_RUN_NAME);
+    std::env::current_exe().is_ok_and(|e| crate::run_entry::old_is_mine(old.as_deref(), &e))
+}
+
 fn startup_enabled() -> bool {
-    run_value(RUN_NAME).is_some() || run_value(crate::app_name::LEGACY_RUN_NAME).is_some()
+    run_value(RUN_NAME).is_some() || old_startup_is_mine()
 }
 
 /// At start: an old "Phone Bridge" Run entry that starts this exe becomes one entry named Relay (Task
@@ -3074,7 +3080,7 @@ pub fn migrate_startup_entry() -> Option<String> {
 
 /// "Start with Windows": a per-user Run entry for this exe (no admin, removable).
 fn set_startup(on: bool) -> Result<(), String> {
-    let old = run_value(crate::app_name::LEGACY_RUN_NAME).is_some();
+    let old = old_startup_is_mine();
     let new = run_value(RUN_NAME).is_some();
     run_steps(&crate::run_entry::set_steps(old, new, on))
 }
@@ -3706,7 +3712,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     other => {
                         if let Err(e) = &other {
                             st.log.line(&format!(
-                                "CLIPSYNC skipped: clipboard could not be read ({e})"
+                                "CLIPSYNC skipped: clipboard couldn't be read ({e})"
                             ));
                         }
                         if crate::clip_image::enabled(on, images) {

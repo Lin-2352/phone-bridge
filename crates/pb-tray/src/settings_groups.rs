@@ -152,7 +152,7 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
             .map(|(n, _, _)| n.clone())
             .into_iter()
             .collect(),
-        Row::Pair => vec!["Pair a phone".into(), "Add another device".into()],
+        Row::Pair => vec!["Pair a phone".into(), "Add another phone".into()],
         Row::About => vec![format!(
             "{} {}",
             crate::app_name::APP_NAME,
