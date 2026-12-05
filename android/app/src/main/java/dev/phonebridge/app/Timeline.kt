@@ -235,10 +235,12 @@ interface TlFile {
     /** Replaces the file atomically: on any failure the previous file stays. */
     fun write(b: ByteArray)
     fun delete()
+    /** Moves a file that cannot be read to `<name>.bad` (one kept), so it can be looked at; false if it stays. */
+    fun setAside(): Boolean
 }
 
 /** [TlFile] over `androidx.core.util.AtomicFile`. */
-private class AtomicTlFile(private val af: AtomicFile) : TlFile {
+internal class AtomicTlFile(private val af: AtomicFile) : TlFile {
     override fun read(): ByteArray = af.readFully()
     override fun write(b: ByteArray) {
         val out = af.startWrite()
@@ -250,7 +252,13 @@ private class AtomicTlFile(private val af: AtomicFile) : TlFile {
             throw t
         }
     }
-    override fun delete() = af.delete()
+    private val bad get() = File(af.baseFile.path + ".bad")
+    /** Also the copy [setAside] kept: an unreadable history is history too, and "Clear history" means all of it. */
+    override fun delete() {
+        af.delete()
+        bad.delete()
+    }
+    override fun setAside(): Boolean = af.baseFile.renameTo(bad)
 }
 
 /**
@@ -260,7 +268,7 @@ private class AtomicTlFile(private val af: AtomicFile) : TlFile {
  * goes through them, in order.
  *
  * Read errors: a missing file is empty; unparsable content (bad JSON, an
- * unknown version, kind or direction) is logged and replaced, as on the PC;
+ * unknown version, kind or direction) is logged, set aside as `.bad` and replaced, as on the PC;
  * any other read failure keeps the file untouched for this session
  * (recording continues in memory only), as on the PC.
  */
@@ -352,8 +360,8 @@ class TimelineStore(
     private fun load(f: TlFile, gen: Int) {
         val loaded = try {
             decodeOrNull(f.read().toString(Charsets.UTF_8)) ?: run {
-                log("TIMELINE unreadable, starting empty")
-                f.delete()
+                // Kept, as on the PC: the next write replaces whatever could not be moved.
+                log("TIMELINE unreadable, starting empty" + if (f.setAside()) " (kept as .bad)" else "")
                 emptyList()
             }
         } catch (e: FileNotFoundException) {
