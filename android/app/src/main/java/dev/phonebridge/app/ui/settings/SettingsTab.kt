@@ -551,6 +551,7 @@ fun SettingsTab(onDone: () -> Unit) {
     }
     var auto by remember(resumed) { mutableStateOf(prefs.autoAcceptAll) }
     var tree by remember { mutableStateOf(prefs.saveTree) }
+    var sendNow by remember(resumed) { mutableStateOf(prefs.sendWithoutConfirm) }
     val peers = remember(resumed, Bridge.linked.value, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
     // Which PC a dialog is open for, by id so it survives rotation (AND-11); the PC itself is looked up in the list.
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -657,6 +658,7 @@ fun SettingsTab(onDone: () -> Unit) {
                 renamingId = null
                 pcPrefsTick++
                 Bridge.linked.value = Bridge.defaultLabel(ctx)
+                dev.phonebridge.app.publishShareTargets(ctx)
                 dev.phonebridge.app.PbService.refresh(ctx)
             },
             dismissText = "Cancel",
@@ -688,6 +690,7 @@ fun SettingsTab(onDone: () -> Unit) {
                     Prefs(ctx).dropAllowancesExcept(Bridge.node?.peers()?.map { q -> q.id }.orEmpty())
                     Prefs(ctx).forgetPc(p.id, Bridge.node?.peers().orEmpty())
                     Bridge.linked.value = Bridge.defaultLabel(ctx)
+                    dev.phonebridge.app.publishShareTargets(ctx)
                     PbService.refresh(ctx)
                     onDone()
                 }
@@ -898,6 +901,16 @@ fun SettingsTab(onDone: () -> Unit) {
                                         val apply = { auto = on; prefs.autoAccept = on; Bridge.node?.setAutoAccept(on) }
                                         // Turning it on lets devices send without asking, so it is guarded (gateFor); off only removes access.
                                         ctx.flipSwitch(SwitchKey.AcceptAutomatically, on) { apply() }
+                                    },
+                                )
+                                RowDivider()
+                                RelayRow(
+                                    title = "Send without confirming",
+                                    supporting = "Files and text you share to a PC go straight there. Turning this on asks for your unlock.",
+                                    checked = sendNow,
+                                    onChecked = { on ->
+                                        // On skips the "Send to PC?" question, so it is guarded (gateFor); off only removes access.
+                                        ctx.flipSwitch(SwitchKey.SendWithoutConfirm, on) { sendNow = on; prefs.sendWithoutConfirm = on }
                                     },
                                 )
                                 RowDivider()

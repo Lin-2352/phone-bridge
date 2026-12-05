@@ -13,6 +13,8 @@ fun alwaysAllowKeysToClear(): List<String> = listOf(
     "allow_camera_pcs",
     "allow_audio_pcs",
     "audio_skip_confirm_phone_to_pc",
+    // Sharing without the "Send to PC?" question is a standing answer too.
+    SEND_WITHOUT_CONFIRM_KEY,
     // Pending global answers (set while Relay was off) that the next start would fold into every PC.
     "allow_control",
     "allow_screen",

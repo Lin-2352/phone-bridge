@@ -14,7 +14,8 @@ class LauncherShortcutsTest {
         val manifest = File(main, "AndroidManifest.xml").readText()
         val xml = File(main, "res/xml/shortcuts.xml").readText()
         val declared = Regex("""<activity[^>]*?android:name="([^"]+)"""").findAll(manifest).map { it.groupValues[1] }.toSet()
-        val targets = Regex("""android:targetClass="([^"]+)"""").findAll(xml).map { it.groupValues[1] }.toList()
+        // The share-target (ShareTargetsTest) names ShareActivity the same way; these are the icon's own shortcuts.
+        val targets = Regex("""android:targetClass="([^"]+)"""").findAll(xml.substringBefore("<share-target")).map { it.groupValues[1] }.toList()
         assertEquals(listOf(
             "dev.phonebridge.app.SendClipboardActivity", "dev.phonebridge.app.widget.PickFileActivity",
             "dev.phonebridge.app.TouchpadActivity", "dev.phonebridge.app.ScanActivity",

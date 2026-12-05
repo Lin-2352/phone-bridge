@@ -157,7 +157,24 @@ class ShareActivity : FragmentActivity() {
         // Covered taps are dropped, so other apps' overlays are hidden first (Android 12+), as on the consent screens.
         SecureWindow.apply(this)
         picking = savedInstanceState?.getBoolean(KEY_PICKING) ?: false
-        showSheet(opened, toSend, preview, uris.size - opened.size, sheetChoice(savedInstanceState?.getString(KEY_CHOSEN_PC), known?.id))
+        // The pick made before a rotation, else a PC chosen from the share sheet (its id is untrusted: only a paired PC counts),
+        // else the one picked last, else the default.
+        val prefs = Prefs(this)
+        val peers = Bridge.node?.peers().orEmpty()
+        val pairedIds = peers.map { it.id }
+        val initial = sheetChoice(
+            savedInstanceState?.getString(KEY_CHOSEN_PC),
+            shareInitialPc(sharedPcFromShortcutId(intent?.getStringExtra(Intent.EXTRA_SHORTCUT_ID), pairedIds), prefs.lastSharePc, known?.id, pairedIds),
+        )
+        // "Send without confirming": no question when it is on, the phone is unlocked and the target is a paired PC.
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        val locked = km == null || km.isKeyguardLocked || km.isDeviceLocked
+        if (savedInstanceState == null && !shareNeedsConfirm(prefs.sendWithoutConfirm, locked, initial != null && initial in pairedIds)) {
+            val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
+            send(opened, toSend, initial?.let { names[it] }, uris.size - opened.size, initial)
+            return
+        }
+        showSheet(opened, toSend, preview, uris.size - opened.size, initial)
     }
 
     /**
@@ -183,7 +200,7 @@ class ShareActivity : FragmentActivity() {
                 if (picking) {
                     DevicePickerSheet(
                         m.rows,
-                        onPick = { id -> chosenId = id; picking = false },
+                        onPick = { id -> prefs.lastSharePc = id; chosenId = id; picking = false },
                         onDismiss = { picking = false },
                     )
                 } else {

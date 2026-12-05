@@ -11,6 +11,7 @@ class DisconnectTest {
         "allow_screen_pcs" to setOf("pc1", "pc2"),
         "allow_camera_pcs" to setOf("pc2"),
         "audio_skip_confirm_phone_to_pc" to true,
+        "send_without_confirm" to true,
         "enabled" to true,
         "theme" to 2,
         "clipboard_sync" to true,
@@ -22,7 +23,8 @@ class DisconnectTest {
         for (key in alwaysAllowKeysToClear()) {
             assertFalse("$key is gone", after.containsKey(key))
         }
-        assertEquals(7, alwaysAllowKeysToClear().size)
+        assertEquals(8, alwaysAllowKeysToClear().size)
+        assertTrue("send without confirming goes off too", SEND_WITHOUT_CONFIRM_KEY in alwaysAllowKeysToClear())
         assertEquals("the global automatic accept shows off too", false, after["auto_accept"])
         // Other settings are left alone.
         assertEquals(2, after["theme"])
