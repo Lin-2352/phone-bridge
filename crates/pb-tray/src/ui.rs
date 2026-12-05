@@ -287,8 +287,53 @@ fn now_ms() -> i64 {
 static OWN_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Last received file, opened when the user clicks the notification.
 static LAST_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// Decides whether a received link opens by itself; holds the last time one did.
+static LINK_GATE: Mutex<crate::link_open::AutoOpen> = Mutex::new(crate::link_open::AutoOpen::new());
 /// Last received link; when set, a notification click opens it instead.
 static LAST_LINK: Mutex<Option<String>> = Mutex::new(None);
+
+/// `SessionFlags` of this session (0 locked, 1 unlocked), or None when Windows does not say.
+fn session_lock_flags() -> Option<i32> {
+    use windows::{
+        core::PWSTR,
+        Win32::System::RemoteDesktop::{
+            WTSFreeMemory, WTSQuerySessionInformationW, WTSSessionInfoEx, WTSINFOEXW,
+            WTS_CURRENT_SERVER_HANDLE, WTS_CURRENT_SESSION,
+        },
+    };
+    let mut buf = PWSTR::null();
+    let mut len = 0u32;
+    // SAFETY: the out parameters are valid for the call; the returned buffer is freed below.
+    unsafe {
+        WTSQuerySessionInformationW(
+            Some(WTS_CURRENT_SERVER_HANDLE),
+            WTS_CURRENT_SESSION,
+            WTSSessionInfoEx,
+            &mut buf,
+            &mut len,
+        )
+        .ok()?;
+        let flags = (!buf.is_null() && len as usize >= std::mem::size_of::<WTSINFOEXW>())
+            .then(|| {
+                let info = std::ptr::read_unaligned(buf.0 as *const WTSINFOEXW);
+                if info.Level == 1 {
+                    Some(info.Data.WTSInfoExLevel1.SessionFlags)
+                } else {
+                    None
+                }
+            })
+            .flatten();
+        WTSFreeMemory(buf.0 as *mut _);
+        flags
+    }
+}
+
+/// Milliseconds on the monotonic tick clock, for rate limits that must not jump with the wall clock.
+fn tick_ms() -> u64 {
+    use windows::Win32::System::SystemInformation::GetTickCount64;
+    // SAFETY: no arguments.
+    unsafe { GetTickCount64() }
+}
 
 /// Open a received link in the default browser. Web links only: anything else
 /// (file:, ms-settings:, custom schemes) could launch arbitrary handlers.
@@ -1519,16 +1564,40 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 *l = Some(url.clone());
             }
             note_activity(&format!("Last: link from {from}"));
-            let show = st
+            let (show, switch_on) = st
                 .settings
                 .lock()
-                .map(|s| s.toast_show_text)
-                .unwrap_or(false);
-            balloon(
-                hwnd,
-                &format!("Link from {from}"),
-                &crate::shared_text::link_toast_body(show, &url),
-            );
+                .map(|s| (s.toast_show_text, s.open_links_now))
+                .unwrap_or((false, false));
+            // The one place a received link can reach the browser by itself; every rule is in `link_open`.
+            let cx = crate::link_open::Context {
+                switch_on,
+                locked: notify_ui().locked
+                    || crate::link_open::locked_from_flags(session_lock_flags()),
+                idle: idle_time(),
+                now_ms: tick_ms(),
+            };
+            match LINK_GATE
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .decide(cx, &url)
+            {
+                crate::link_open::LinkAction::Open(u) => {
+                    st.log
+                        .line(&format!("LINK opened from \"{from}\" (switch on)"));
+                    open_link(&u);
+                    balloon(
+                        hwnd,
+                        &format!("Opened a link from {from}"),
+                        "In your browser",
+                    );
+                }
+                crate::link_open::LinkAction::Toast => balloon(
+                    hwnd,
+                    &format!("Link from {from}"),
+                    &crate::shared_text::link_toast_body(show, &url),
+                ),
+            }
         }
         UiEvent::FileReceived { from, path, size } => {
             let name = path
@@ -2589,6 +2658,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         auto_copy_text: n.auto_copy_shared_text,
         toast_show_text: n.toast_show_text,
         announce_received: n.announce_received,
+        open_links: n.open_links_now,
         screen_sharp: n.screen_sharp,
         auto,
         save_dir,
@@ -2681,6 +2751,9 @@ fn gated_setting(
     match a {
         Action::Toggle(Key::Control) if !s.allow_control => {
             Some((Guarded::AlwaysAllow, "Let my phone control this PC"))
+        }
+        Action::Toggle(Key::OpenLinks) if !s.open_links_now => {
+            Some((Guarded::AlwaysAllow, "Open links from my phone right away"))
         }
         Action::Toggle(Key::Auto) if !s.auto_accept => {
             Some((Guarded::AutoAccept, "Accept files automatically"))
@@ -2854,6 +2927,13 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 .settings
                 .lock()
                 .map(|mut s| s.announce_received = !s.announce_received);
+            save_settings(st);
+        }
+        Action::Toggle(Key::OpenLinks) => {
+            let _ = st
+                .settings
+                .lock()
+                .map(|mut s| s.open_links_now = !s.open_links_now);
             save_settings(st);
         }
         Action::Toggle(Key::AutoCopyText) => {

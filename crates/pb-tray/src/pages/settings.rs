@@ -189,7 +189,7 @@ const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
-const KEYS: [Key; 25] = [
+const KEYS: [Key; 26] = [
     Key::Share,
     Key::ShareImages,
     Key::Passwords,
@@ -216,6 +216,7 @@ const KEYS: [Key; 25] = [
     Key::AudioSkipConfirm,
     // From here on the ids come from TOGGLE_MORE (TOGGLE..CHOICE holds 24).
     Key::ScreenSharp,
+    Key::OpenLinks,
 ];
 
 /// Every key is in `KEYS` (a test checks), so this never falls back.
@@ -1144,6 +1145,7 @@ mod tests {
             Key::AutoCopyText,
             Key::ToastShowText,
             Key::AnnounceReceived,
+            Key::OpenLinks,
             Key::ScreenSharp,
             Key::Auto,
             Key::SendTo,
@@ -1394,6 +1396,7 @@ mod tests {
             | Key::AutoCopyText
             | Key::ToastShowText
             | Key::AnnounceReceived
+            | Key::OpenLinks
             | Key::ScreenSharp
             | Key::Auto
             | Key::SendTo
@@ -1423,7 +1426,7 @@ mod tests {
             };
             assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
         }
-        assert_eq!(KEYS.len(), 25);
+        assert_eq!(KEYS.len(), 26);
         for r in rows(&model()) {
             if let Row::Toggle(k, ..) = r {
                 assert!(KEYS.contains(&k), "{k:?} missing from KEYS");

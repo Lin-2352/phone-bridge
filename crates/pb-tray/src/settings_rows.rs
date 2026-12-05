@@ -15,6 +15,8 @@ pub enum Key {
     ToastShowText,
     /// Announce received files with a toast that carries their count.
     AnnounceReceived,
+    /// Open a link from the phone in the browser at once (Hello to turn on).
+    OpenLinks,
     /// Ask the phone for its screen at full resolution instead of at most 1920 px.
     ScreenSharp,
     Auto,
@@ -63,6 +65,7 @@ pub struct Model {
     pub auto_copy_text: bool,
     pub toast_show_text: bool,
     pub announce_received: bool,
+    pub open_links: bool,
     pub screen_sharp: bool,
     pub auto: bool,
     pub save_dir: String,
@@ -123,6 +126,7 @@ impl Model {
             Key::AutoCopyText => self.auto_copy_text,
             Key::ToastShowText => self.toast_show_text,
             Key::AnnounceReceived => self.announce_received,
+            Key::OpenLinks => self.open_links,
             Key::ScreenSharp => self.screen_sharp,
             Key::Auto => self.auto,
             Key::SendTo => self.sendto,
@@ -244,6 +248,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
             Key::AutoCopyText,
             "Copy shared text automatically",
             "Text you share from the phone goes straight to the clipboard",
+        ),
+        Row::Toggle(
+            Key::OpenLinks,
+            "Open links from the phone right away",
+            "Only web links, only while you are at an unlocked PC; asks for Windows Hello to turn on",
         ),
         Row::Toggle(
             Key::ToastShowText,
