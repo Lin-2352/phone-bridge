@@ -1070,34 +1070,66 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     let area = rectf(0.0, 0.0, w as f32, h as f32);
     // A failed frame leaves the old one on screen; device loss is handled
     // (and the window invalidated) by the surface itself.
+    let start = FrameStart {
+        w: w as f32,
+        h: h as f32,
+        translucent,
+        cleartype,
+        relay_glass,
+        look: look(),
+        high_contrast: sys.high_contrast,
+        bg: p.bg,
+        glass: &glass,
+    };
     let _ = surface.draw(|dc| {
-        // SAFETY: state calls inside the surface's BeginDraw/EndDraw.
-        unsafe {
-            if translucent {
-                dc.Clear(Some(&color(p.bg, 0.0)));
-            } else {
-                dc.Clear(Some(&color(
-                    solid_fill(look(), &glass, p.bg, sys.high_contrast),
-                    1.0,
-                )));
-            }
-            dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            // ClearType needs an opaque target; over a translucent backdrop it fringes.
-            dc.SetTextAntialiasMode(if cleartype {
-                D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
-            } else {
-                D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
-            });
-            if relay_glass {
-                glass_extras(dc, w as f32, h as f32, &glass);
-            }
-        }
+        begin_frame(dc, &start);
         let mut canvas = Canvas { dc, s, p };
         draw(&mut canvas, area);
     });
     // SAFETY: ends the paint begun above.
     unsafe {
         let _ = EndPaint(hwnd, &ps);
+    }
+}
+
+/// What a frame needs before its screen's own painter runs.
+pub(crate) struct FrameStart<'a> {
+    pub w: f32,
+    pub h: f32,
+    /// Over a backdrop (Mica, Acrylic): the frame starts transparent.
+    pub translucent: bool,
+    pub cleartype: bool,
+    pub relay_glass: bool,
+    pub look: crate::look::Look,
+    pub high_contrast: bool,
+    pub bg: u32,
+    pub glass: &'a tokens::Material,
+}
+
+/// The start of every frame, on a window and in an offscreen review render alike: the clear (transparent over
+/// a backdrop, the look's solid fill otherwise), the antialiasing modes and the Relay glass wash. Inside the
+/// surface's BeginDraw/EndDraw.
+pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
+    // SAFETY: state calls inside the caller's BeginDraw/EndDraw.
+    unsafe {
+        if f.translucent {
+            dc.Clear(Some(&color(f.bg, 0.0)));
+        } else {
+            dc.Clear(Some(&color(
+                solid_fill(f.look, f.glass, f.bg, f.high_contrast),
+                1.0,
+            )));
+        }
+        dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        // ClearType needs an opaque target; over a translucent backdrop it fringes.
+        dc.SetTextAntialiasMode(if f.cleartype {
+            D2D1_TEXT_ANTIALIAS_MODE_DEFAULT
+        } else {
+            D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
+        });
+        if f.relay_glass {
+            glass_extras(dc, f.w, f.h, f.glass);
+        }
     }
 }
 

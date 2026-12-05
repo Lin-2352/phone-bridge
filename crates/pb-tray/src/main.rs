@@ -157,6 +157,8 @@ mod update_check;
 mod update_http;
 // Generated; some tokens (spacing, other durations) are used by the widgets (pages use them from Task 8 on).
 mod look;
+#[cfg(all(test, windows))]
+mod review_samples;
 #[cfg(windows)]
 mod search_box;
 #[cfg_attr(not(windows), allow(dead_code))]

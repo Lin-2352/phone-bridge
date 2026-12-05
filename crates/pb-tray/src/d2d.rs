@@ -1152,6 +1152,192 @@ pub(crate) fn write_png(path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) {
         .expect("png data");
 }
 
+/// One review render's conditions: the look, the theme, high contrast and the scale.
+#[cfg(test)]
+#[derive(Clone, Copy)]
+pub(crate) struct Shot {
+    pub look: crate::look::Look,
+    pub dark: bool,
+    pub high_contrast: bool,
+    pub s: f32,
+}
+
+/// A stand-in for the wallpaper under a translucent window.
+#[cfg(test)]
+const WALLPAPER: u32 = 0x5B6B82;
+
+/// Renders one surface the way its window starts a frame (`fluent::begin_frame`), then runs `paint`. A
+/// translucent surface is laid over a simulated backdrop afterwards, so the picture shows what the
+/// material would look like on a wallpaper. Premultiplied BGRA, every pixel opaque. Nothing here reads the
+/// screen or a window.
+#[cfg(test)]
+pub(crate) fn render_surface(
+    kind: crate::look::SurfaceKind,
+    shot: Shot,
+    w: u32,
+    h: u32,
+    paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
+) -> Vec<u8> {
+    let sys = crate::look::SysState {
+        dark: shot.dark,
+        transparency_on: true,
+        high_contrast: shot.high_contrast,
+        animations_on: true,
+        dwm_backdrop_ok: true,
+    };
+    let p = fluent::palette_for(shot.dark);
+    let material = crate::look::material_for(kind, shot.look, sys);
+    let glass = crate::look::surface_glass(kind, shot.look, sys);
+    let start = fluent::FrameStart {
+        w: w as f32,
+        h: h as f32,
+        translucent: material != crate::look::Material::Solid,
+        cleartype: crate::look::uses_cleartype(material, false),
+        relay_glass: material == crate::look::Material::RelayGlass,
+        look: shot.look,
+        high_contrast: shot.high_contrast,
+        bg: p.bg,
+        glass: &glass,
+    };
+    // The grain tile belongs to the device that made it; this render has a device of its own.
+    GRAIN.with(|g| *g.borrow_mut() = None);
+    let mut off = Offscreen::new(w, h).expect("offscreen");
+    let mut px = off
+        .render(|dc| {
+            fluent::begin_frame(dc, &start);
+            let mut c = fluent::Canvas { dc, s: shot.s, p };
+            paint(&mut c, fluent::rectf(0.0, 0.0, w as f32, h as f32));
+        })
+        .expect("render");
+    if start.translucent {
+        let (tint, opacity) = crate::snapshot::simulated_backdrop(material, shot.dark);
+        let mix = |a: u32, b: u32, t: f32, sh: u32| {
+            let (a, b) = (((a >> sh) & 0xFF) as f32, ((b >> sh) & 0xFF) as f32);
+            a + (b - a) * t
+        };
+        // What the material shows through to: the wallpaper pulled toward its tint.
+        let under = [
+            mix(WALLPAPER, tint, opacity, 0),
+            mix(WALLPAPER, tint, opacity, 8),
+            mix(WALLPAPER, tint, opacity, 16),
+        ];
+        for q in px.chunks_mut(4) {
+            let k = 1.0 - q[3] as f32 / 255.0;
+            for i in 0..3 {
+                q[i] = (q[i] as f32 + under[i] * k).round().min(255.0) as u8;
+            }
+            q[3] = 255;
+        }
+    }
+    px
+}
+
+/// Writes `{stem}-{look}-{mode}.png` for both looks and both themes, at each scale in `PB_SNAPSHOT_SCALES`
+/// (comma separated, default 1.0; a scale other than 1.0 is added to the name). `size` gives the pixel size
+/// at a scale.
+#[cfg(test)]
+pub(crate) fn write_review(
+    kind: crate::look::SurfaceKind,
+    stem: &str,
+    size: impl Fn(f32) -> (u32, u32),
+    paint: impl Fn(&mut fluent::Canvas, fluent::RectF, Shot),
+) {
+    let dir = eyes_dir();
+    let scales: Vec<f32> = std::env::var("PB_SNAPSHOT_SCALES")
+        .ok()
+        .map(|v| v.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+        .filter(|v: &Vec<f32>| !v.is_empty())
+        .unwrap_or_else(|| vec![1.0]);
+    for s in scales {
+        let (w, h) = size(s);
+        for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+            for dark in [false, true] {
+                let shot = Shot {
+                    look,
+                    dark,
+                    high_contrast: false,
+                    s,
+                };
+                let img = render_surface(kind, shot, w, h, |c, area| paint(c, area, shot));
+                let lk = if look == crate::look::Look::Relay {
+                    "relay"
+                } else {
+                    "native"
+                };
+                let mode = if dark { "dark" } else { "light" };
+                let at = if s == 1.0 {
+                    String::new()
+                } else {
+                    format!("-x{s}")
+                };
+                write_png(&dir.join(format!("{stem}-{lk}-{mode}{at}.png")), w, h, &img);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod review_tests {
+    use super::*;
+    use crate::look::{Look, SurfaceKind};
+
+    fn shot(look: Look, dark: bool) -> Shot {
+        Shot {
+            look,
+            dark,
+            high_contrast: false,
+            s: 1.0,
+        }
+    }
+
+    #[test]
+    fn native_and_relay_differ_on_a_glass_surface() {
+        for dark in [false, true] {
+            let n = render_surface(
+                SurfaceKind::MainWindow,
+                shot(Look::Native, dark),
+                64,
+                48,
+                |_, _| {},
+            );
+            let r = render_surface(
+                SurfaceKind::MainWindow,
+                shot(Look::Relay, dark),
+                64,
+                48,
+                |_, _| {},
+            );
+            assert_eq!(n.len(), 64 * 48 * 4);
+            assert_ne!(n, r, "dark {dark}");
+        }
+    }
+
+    #[test]
+    fn two_renders_of_one_shot_are_byte_equal() {
+        for look in [Look::Native, Look::Relay] {
+            let a = render_surface(SurfaceKind::Flyout, shot(look, true), 64, 48, |_, _| {});
+            let b = render_surface(SurfaceKind::Flyout, shot(look, true), 64, 48, |_, _| {});
+            assert_eq!(a, b);
+        }
+    }
+
+    #[test]
+    fn a_solid_surface_starts_as_the_looks_own_fill() {
+        let px = render_surface(
+            SurfaceKind::Dialog,
+            shot(Look::Native, false),
+            8,
+            8,
+            |_, _| {},
+        );
+        let bg = fluent::palette_for(false).bg;
+        assert_eq!(
+            [px[2], px[1], px[0], px[3]],
+            [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]
+        );
+    }
+}
+
 #[cfg(test)]
 mod offscreen_tests {
     use super::*;

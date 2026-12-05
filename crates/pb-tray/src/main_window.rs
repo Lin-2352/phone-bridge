@@ -2950,6 +2950,41 @@ mod tests {
         }
     }
 
+    /// Review renders of every main-window page, both looks, light and dark, over the simulated backdrop:
+    /// `cargo test -p pb-tray -- --ignored review_pngs`. Nothing reads the screen or the real install.
+    #[test]
+    #[ignore]
+    fn write_main_review_pngs() {
+        for page in Page::ALL {
+            let stem = format!("main-{}", format!("{page:?}").to_lowercase());
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::MainWindow,
+                &stem,
+                |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
+                |c, area, _shot| {
+                    let snap = Snapshot {
+                        page,
+                        model: crate::review_samples::main_model(),
+                        active: true,
+                        maximized: false,
+                        cap_hover: None,
+                        cap_pressed: None,
+                        nav_t: [0.0; 5],
+                        focus: None,
+                        scroll: Scroll::new(0.0, 0.0),
+                        bar_t: 0.0,
+                        bar_look: Look::Idle,
+                        hover: None,
+                        pressed: None,
+                        undo: 0,
+                        search: None,
+                    };
+                    draw(c, area, &snap);
+                },
+            );
+        }
+    }
+
     #[test]
     fn the_row_menu_is_relays_own_with_fixed_ids() {
         use pages::timeline::RowAct;
