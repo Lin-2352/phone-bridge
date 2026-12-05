@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="send_clipboard"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_send_clipboard"
+        android:shortcutLongLabel="@string/shortcut_send_clipboard_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.phonebridge.app"
+            android:targetClass="dev.phonebridge.app.SendClipboardActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="send_file"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_send_file"
+        android:shortcutLongLabel="@string/shortcut_send_file_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.phonebridge.app"
+            android:targetClass="dev.phonebridge.app.widget.PickFileActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="touchpad"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_touchpad"
+        android:shortcutLongLabel="@string/shortcut_touchpad_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.phonebridge.app"
+            android:targetClass="dev.phonebridge.app.TouchpadActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="pair"
+        android:enabled="true"
+        android:shortcutShortLabel="@string/shortcut_pair"
+        android:shortcutLongLabel="@string/shortcut_pair_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="dev.phonebridge.app"
+            android:targetClass="dev.phonebridge.app.ScanActivity" />
+    </shortcut>
+</shortcuts>

@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Relay</string>
+    <string name="shortcut_send_clipboard">Send clipboard</string>
+    <string name="shortcut_send_clipboard_long">Send clipboard to your PC</string>
+    <string name="shortcut_send_file">Send file</string>
+    <string name="shortcut_send_file_long">Send a file to your PC</string>
+    <string name="shortcut_touchpad">Touchpad</string>
+    <string name="shortcut_touchpad_long">Use this phone as a touchpad</string>
+    <string name="shortcut_pair">Pair a PC</string>
+    <string name="shortcut_pair_long">Pair a PC</string>
     <string name="app_name_control">Relay control</string>
     <string name="app_name_notifications">Relay notifications</string>
     <string name="control_summary">Use your paired PC\'s mouse and keyboard on this phone</string>

@@ -21,12 +21,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Cameraswitch
-import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.automirrored.filled.ScreenShare
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.UploadFile
@@ -93,9 +89,9 @@ import dev.phonebridge.app.TouchpadActivity
 import dev.phonebridge.app.hasNotifyAccess
 import dev.phonebridge.app.notifyAccessMissing
 import dev.phonebridge.app.pruneAllowed
-import dev.phonebridge.app.liveTileText
 import dev.phonebridge.app.quickTiles
-import dev.phonebridge.app.startsOnPcText
+import dev.phonebridge.app.START_FROM_PC_TITLE
+import dev.phonebridge.app.startFromPcRows
 import dev.phonebridge.app.setBridgeEnabled
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.IconBadge
@@ -275,21 +271,17 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 }
             }
             item(key = "grid") {
-                QuickGrid(quickTiles(running, pc != null, cameraTo != null, screenTo != null, audioOut != null, audioIn != null), running, pc != null, { scope.launch { snack.showSnackbar(it) } }) { q ->
-                    fun liveTile(name: String) { scope.launch { snack.showSnackbar(liveTileText(name)) } }
+                QuickGrid(quickTiles(running, pc != null), running, pc != null, { scope.launch { snack.showSnackbar(it) } }) { q ->
                     when (q) {
                         Quick.SendFile -> pickFiles.launch(arrayOf("*/*"))
                         // The activity reads the clipboard once it has focus (Android's rule), then closes.
                         Quick.SendClipboard -> ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java))
-                        Quick.Screen -> if (screenTo != null) liveTile("Screen") else startsOnPc(ctx, "Screen")
-                        Quick.Camera -> if (cameraTo != null) liveTile("Camera") else startsOnPc(ctx, "Camera")
-                        Quick.PhoneAudio -> if (audioOut != null) liveTile("Phone audio") else startsOnPc(ctx, "Phone audio")
-                        Quick.PcAudio -> if (audioIn != null) liveTile("PC audio") else startsOnPc(ctx, "PC audio")
                         Quick.Touchpad -> ctx.startActivity(Intent(ctx, TouchpadActivity::class.java))
                         Quick.Pair -> ctx.startActivity(Intent(ctx, ScanActivity::class.java))
                     }
                 }
             }
+            if (pc != null) item(key = "start-from-pc") { StartFromPcCard() }
             controller?.let { item(key = "session-control") { SessionCard("$it is controlling this phone", "Its mouse and keyboard work here", Modifier.animateItem()) { Bridge.node?.stopControl() } } }
             screenTo?.let { item(key = "session-screen") { SessionCard("Sharing your screen with $it", "Everything on this screen shows on your PC", Modifier.animateItem()) { ScreenShare.stop(userStopped = true) } } }
             cameraTo?.let { item(key = "session-camera") { SessionCard("$it is using the camera", "This phone is your PC's webcam", Modifier.animateItem()) { CameraShare.stop(userStopped = true) } } }
@@ -447,10 +439,6 @@ private fun QuickGrid(tiles: List<QuickTile>, running: Boolean, paired: Boolean,
 private fun Quick.icon(): ImageVector = when (this) {
     Quick.SendFile -> Icons.Filled.UploadFile
     Quick.SendClipboard -> Icons.Filled.ContentPaste
-    Quick.Screen -> Icons.AutoMirrored.Filled.ScreenShare
-    Quick.Camera -> Icons.Filled.Cameraswitch
-    Quick.PhoneAudio -> Icons.AutoMirrored.Filled.VolumeUp
-    Quick.PcAudio -> Icons.Filled.Computer
     Quick.Touchpad -> Icons.Filled.TouchApp
     Quick.Pair -> Icons.Filled.QrCodeScanner
 }
@@ -499,9 +487,20 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
     }
 }
 
-/** Screen and camera shares start on the PC; tapping them on the phone says where. */
-private fun startsOnPc(ctx: Context, what: String) {
-    Toast.makeText(ctx, startsOnPcText(what), Toast.LENGTH_LONG).show()
+/** What only the PC can start, in one card: there is nothing here to tap, so nothing answers with a toast. */
+@Composable
+private fun StartFromPcCard() {
+    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = cardColor(), contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Text(START_FROM_PC_TITLE, style = MaterialTheme.typography.titleMedium)
+            startFromPcRows().forEach { row ->
+                Column {
+                    Text(row.title, style = MaterialTheme.typography.bodyLarge)
+                    Text(row.condition, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+    }
 }
 
 /**

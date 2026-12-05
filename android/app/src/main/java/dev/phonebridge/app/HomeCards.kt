@@ -1,32 +1,21 @@
 package dev.phonebridge.app
 
 /** The Home quick actions, in grid order (2 x 3). */
-enum class Quick { SendFile, SendClipboard, Screen, Camera, PhoneAudio, PcAudio, Touchpad, Pair }
+enum class Quick { SendFile, SendClipboard, Touchpad, Pair }
 
 /** One quick action; [on] draws it in the accent colour (a live share), [enabled] says whether it can be tapped. */
 data class QuickTile(val quick: Quick, val label: String, val on: Boolean, val enabled: Boolean)
 
 /**
  * The quick actions. Sending and the touchpad need a paired PC and a running node; Pair needs the node.
- * Screen, Camera and the two audio tiles start from the PC; while one is live it is a status light only (its card has the
- * one Stop), and it stays enabled so a tap can still say where that Stop is.
+ * Screen, camera and audio start from the PC, so they are not tiles: [startFromPcRows] lists them in one card, and the
+ * live ones show as session cards (each with its one Stop).
  */
-fun quickTiles(
-    running: Boolean,
-    paired: Boolean,
-    cameraOn: Boolean,
-    screenOn: Boolean,
-    phoneAudioOn: Boolean = false,
-    pcAudioOn: Boolean = false,
-): List<QuickTile> {
+fun quickTiles(running: Boolean, paired: Boolean): List<QuickTile> {
     val linked = running && paired
     return listOf(
         QuickTile(Quick.SendFile, "Send file", false, linked),
         QuickTile(Quick.SendClipboard, "Send clipboard", false, linked),
-        QuickTile(Quick.Screen, "Screen", screenOn, linked || screenOn),
-        QuickTile(Quick.Camera, "Camera", cameraOn, linked || cameraOn),
-        QuickTile(Quick.PhoneAudio, "Phone audio", phoneAudioOn, linked || phoneAudioOn),
-        QuickTile(Quick.PcAudio, "PC audio", pcAudioOn, linked || pcAudioOn),
         QuickTile(Quick.Touchpad, "Touchpad", false, linked),
     ) + (
         // With no PC the hero card already has the Pair button: the same action is not offered twice on Home.
@@ -34,11 +23,18 @@ fun quickTiles(
     )
 }
 
-/** The toast for a tile that only the PC can start; short enough that Android does not cut it off. */
-fun startsOnPcText(tile: String): String = "Start it from your PC: choose $tile in $APP_NAME"
+const val START_FROM_PC_TITLE = "Start these from your PC"
 
-/** What a live tile says when tapped: the tile only shows the share is on; the card below it has the one Stop. */
-fun liveTileText(tile: String): String = "$tile is on. Press Stop on its card below to end it"
+/** One thing only the PC can start, and what it takes. */
+data class StartFromPcRow(val title: String, val condition: String)
+
+/** The one Home card that replaces the four tiles that could only say "start it from your PC". */
+fun startFromPcRows(): List<StartFromPcRow> = listOf(
+    StartFromPcRow("Phone screen", "Choose Screen in $APP_NAME on your PC, then allow it here"),
+    StartFromPcRow("Phone as camera", "Choose Camera in $APP_NAME on your PC, then allow it here"),
+    StartFromPcRow("Phone audio", "Choose Phone audio in $APP_NAME on your PC"),
+    StartFromPcRow("PC audio on phone", "Choose PC audio in $APP_NAME on your PC"),
+)
 
 /** Why a dimmed tile does nothing, for the message when it is tapped. */
 fun tileDisabledReason(running: Boolean, paired: Boolean): String =
