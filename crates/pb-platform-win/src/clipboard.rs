@@ -64,14 +64,17 @@ impl Open {
 
     fn new(owner: Option<HWND>) -> io::Result<Self> {
         // Another process may hold the clipboard briefly; retry a few times.
+        let mut why = String::new();
         for _ in 0..10 {
             // SAFETY: plain Win32 call; paired with CloseClipboard in Drop.
-            if unsafe { OpenClipboard(owner) }.is_ok() {
-                return Ok(Open);
+            match unsafe { OpenClipboard(owner) } {
+                Ok(()) => return Ok(Open),
+                Err(e) => why = e.message(),
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
-        Err(io::Error::other("clipboard is busy"))
+        // What Windows said, so a log line tells a clipboard another program holds from one that is out of reach.
+        Err(io::Error::other(format!("clipboard is busy ({why})")))
     }
 }
 
@@ -406,7 +409,8 @@ mod tests {
         assert_eq!(trim_png(b""), None);
     }
 
-    // One test touches the real clipboard so steps cannot interleave.
+    // One test touches the real clipboard so steps cannot interleave. These two need an unlocked PC: at the lock
+    // screen Windows refuses the clipboard ("Access is denied") to every program.
     #[test]
     fn round_trip_and_sensitive_content_is_excluded() {
         let _turn = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
