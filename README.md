@@ -12,7 +12,7 @@ Relay is a free, open-source app that connects an Android phone and a Windows PC
 | | |
 |---|---|
 | **Clipboard** | Copy on one device, paste on the other: text and pictures. Off until you turn it on. |
-| **Files and links** | Send from Explorer's *Send to* or Android's share sheet. Files that arrive together are announced once, with their count (a setting turns the announcement off). |
+| **Files and links** | Send from Explorer's *Send to* or Android's share sheet. Files that arrive together are announced once, with their count (a setting turns the announcement off). Three optional switches, all off until you turn them on: open web links from the phone right away, send from the share sheet without the *Send to PC?* question, and always accept ordinary files from one phone. |
 | **Notifications** | Phone notifications appear in Windows. Reply and call buttons exist but are less tested. |
 | **Phone screen** | View the phone in a window on the PC and control it with your mouse and keyboard. *Sharp phone screen* in Settings shows it at full resolution. |
 | **Control** | Use the phone from the PC, after the phone asks you. It can also work as a touchpad for the PC. |

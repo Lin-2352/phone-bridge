@@ -55,6 +55,11 @@
 - **Home stops redrawing at full speed** while connected; reduced motion follows Android's animation setting.
 - **A new setting, *Sharp phone screen*,** shows the phone's screen at full resolution.
 - A link that was lost and replaced no longer reads *Can't reach*; the status pill follows a change of display scale; the PC's text log is capped.
+- **A received file is on the disk before the sender is told "saved".** The PC's settings, the list of half-received files and the remembered addresses are written the same way, so a power cut does not bring one back empty.
+- **"Pause for an hour" cannot last longer** when the PC's clock is set back during the pause: it ends an hour from now at most.
+- **More installer and theme types ask first:** `.msixbundle`, `.appxbundle`, `.appinstaller`, `.theme`, `.themepack` and `.deskthemepack`.
+- **The phone keeps a history it cannot read** as a `.bad` file beside it, as the PC does, instead of deleting it. *Clear history* removes that copy too, on both.
+- **A crash in the phone's native code leaves a note** in the log's `crash.txt`: where it happened, never what was being sent.
 
 ### Not done yet
 - Clipboard history is built (encrypted, opt-in, seven days) but has no switch or list on screen.
