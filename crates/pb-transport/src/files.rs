@@ -314,6 +314,12 @@ const RISKY_EXTS: &[&str] = &[
     "py",
     "pyw",
     "vb",
+    "msixbundle",
+    "appxbundle",
+    "appinstaller",
+    "theme",
+    "themepack",
+    "deskthemepack",
 ];
 
 /// The class of `name` by the extension Windows acts on: case-insensitive,
@@ -1051,11 +1057,13 @@ fn move_into_place_with(
     dest: &Path,
     rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<()> {
+    // `src` was flushed by the handle that wrote it; a rename only moves its name.
     if rename(src, dest).is_ok() {
         return Ok(());
     }
-    match std::fs::copy(src, dest) {
-        Ok(_) => {
+    // A copy is new bytes on another disk: they are flushed too before the sender is told "saved".
+    match std::fs::copy(src, dest).and_then(|_| flush_file(dest)) {
+        Ok(()) => {
             let _ = std::fs::remove_file(src);
             Ok(())
         }
@@ -1064,6 +1072,11 @@ fn move_into_place_with(
             Err(e)
         }
     }
+}
+
+/// Has the OS write the file's bytes to the disk (Windows flushes only through a handle opened for writing).
+fn flush_file(p: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new().write(true).open(p)?.sync_all()
 }
 
 /// What a receiver does for a resumable file: where its partial is, how many bytes it holds, and the hasher
@@ -1267,15 +1280,29 @@ async fn receive_bytes(
         };
         let mut mem = Vec::new();
         let mut hasher = seed.take().unwrap_or_default();
+        // The bytes go to the disk as they are written (every 128 MiB) and at the end, through the handle that
+        // wrote them: "saved" is said only for bytes that are there, and the last flush stays short on a slow
+        // disk (the sender waits 60 s for that answer).
+        const SYNC_EVERY: usize = 128 * 1024 * 1024;
+        let mut unsynced = 0;
         while let Some(chunk) = queue.blocking_recv() {
             hasher.update(&chunk);
             match &mut file {
-                Some(f) => f.write_all(&chunk)?,
+                Some(f) => {
+                    f.write_all(&chunk)?;
+                    unsynced += chunk.len();
+                    if unsynced >= SYNC_EVERY {
+                        f.flush()?;
+                        f.get_ref().sync_data()?;
+                        unsynced = 0;
+                    }
+                }
                 None => mem.extend_from_slice(&chunk),
             }
         }
         if let Some(f) = &mut file {
             f.flush()?;
+            f.get_ref().sync_all()?;
         }
         Ok((hasher.finalize().into(), mem))
     });
@@ -1394,6 +1421,46 @@ mod tests {
             |_: &Path, _: &Path| Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices));
         assert!(move_into_place_with(&src, &dest, cross).is_err());
         assert!(!dest.exists());
+    }
+
+    #[test]
+    fn a_received_file_is_flushed_by_the_handle_that_wrote_it() {
+        // A flush cannot be seen from a test, so this guards the two calls: as the file is written (so the last
+        // flush stays short: the sender waits 60 s for "saved") and at its end, before it is moved into place.
+        let code = include_str!("files.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(code.contains("f.get_ref().sync_data()?"), "as it goes");
+        assert!(code.contains("f.get_ref().sync_all()?"), "at the end");
+    }
+
+    #[test]
+    fn the_resume_index_and_the_peer_cache_are_flushed_when_written() {
+        for (name, src) in [
+            ("partials.rs", include_str!("partials.rs")),
+            ("discovery2.rs", include_str!("discovery2.rs")),
+        ] {
+            let code = src.split("#[cfg(test)]").next().unwrap();
+            assert!(
+                !code.contains("fs::write(&tmp"),
+                "{name} writes a state file and renames it without a flush"
+            );
+        }
+    }
+
+    #[test]
+    fn app_bundles_installers_and_themes_are_risky() {
+        for n in [
+            "a.msixbundle",
+            "a.AppxBundle",
+            "a.appinstaller",
+            "a.theme",
+            "a.themepack",
+            "a.deskthemepack",
+        ] {
+            assert_eq!(classify(n), FileRisk::Risky, "{n}");
+        }
     }
 
     #[test]

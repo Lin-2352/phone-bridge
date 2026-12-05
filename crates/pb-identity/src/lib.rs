@@ -324,7 +324,7 @@ impl FilePeerStore {
 
 /// Replace `path` so that a crash or power loss leaves the old content or the
 /// new one, never an empty file: the bytes reach the disk before the rename.
-pub(crate) fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
+pub fn write_atomic(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     let tmp = path.with_extension("tmp");
     let written = (|| {

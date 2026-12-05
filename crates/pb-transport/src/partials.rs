@@ -192,10 +192,8 @@ impl PartialStore {
                 e.name
             ));
         }
-        let tmp = self.dir.join(format!("{INDEX}.tmp"));
-        if std::fs::write(&tmp, out).is_ok() {
-            let _ = std::fs::rename(&tmp, self.dir.join(INDEX));
-        }
+        // A failed write leaves the old index: at worst a kept partial is not found and the file starts again.
+        let _ = pb_identity::write_atomic(&self.dir.join(INDEX), out.as_bytes());
     }
 
     fn remove_at(&mut self, i: usize) {

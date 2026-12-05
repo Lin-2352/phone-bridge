@@ -317,10 +317,8 @@ impl Marks {
     fn save(&self) {
         let Some(path) = &self.path else { return };
         let text: String = self.peers.iter().map(|p| format!("{p}\n")).collect();
-        let tmp = path.with_extension("tmp");
-        if std::fs::write(&tmp, text).is_ok() {
-            let _ = std::fs::rename(&tmp, path);
-        }
+        // Only a cache of where peers were last seen: a failed write costs a slower search, nothing else.
+        let _ = pb_identity::write_atomic(path, text.as_bytes());
     }
 }
 
