@@ -29,7 +29,8 @@ jobs:
       # are compiled only with the feature: lint it too, or a break there is found only on a developer's machine.
       - run: cargo clippy -p pb-transport -p pb-tray --all-targets --features pb-transport/test-hooks,pb-tray/test-hooks -- -D warnings
       - run: cargo test --workspace
-      - run: cargo test -p pb-transport --features test-hooks
+      # The tests behind the same feature run too (pb-tray's were linted but never run here).
+      - run: cargo test -p pb-transport -p pb-tray --features pb-transport/test-hooks,pb-tray/test-hooks
 
   android:
     # Kotlin compile, lint and unit tests against bindings generated from this
