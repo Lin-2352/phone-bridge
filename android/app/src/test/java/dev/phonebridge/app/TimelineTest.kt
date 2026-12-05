@@ -159,6 +159,8 @@ class TimelineTest {
             bytes = b
         }
         override fun delete() { bytes = null }
+        var bad: ByteArray? = null
+        override fun setAside(): Boolean { bad = bytes; bytes = null; return true }
         val text get() = bytes?.toString(Charsets.UTF_8)
     }
 
@@ -254,6 +256,27 @@ class TimelineTest {
         r.store.add(clipTextEntry("PC", "abc", at = now))
         r.runAll()
         assertEquals(1, decode(r.file.text!!).size)
+    }
+
+    @Test fun an_unreadable_history_is_kept_as_bad() {
+        val r = Rig(FakeFile("not json".toByteArray()))
+        r.runAll()
+        assertEquals(emptyList<TlEntry>(), r.store.entries.value)
+        assertEquals("set aside, as on the PC", "not json", r.file.bad?.toString(Charsets.UTF_8))
+        assertNull(r.file.bytes)
+    }
+
+    @Test fun clearing_history_also_removes_the_file_that_was_set_aside() {
+        val dir = java.nio.file.Files.createTempDirectory("relay-tl").toFile()
+        val base = java.io.File(dir, "timeline.json").apply { writeText("not json") }
+        val f = AtomicTlFile(androidx.core.util.AtomicFile(base))
+        assertTrue(f.setAside())
+        val bad = java.io.File(dir, "timeline.json.bad")
+        assertEquals("not json", bad.readText())
+        assertFalse(base.exists())
+        f.delete()
+        assertFalse("Clear history leaves no copy behind", bad.exists())
+        dir.deleteRecursively()
     }
 
     @Test fun a_read_error_keeps_the_file_for_the_session() {

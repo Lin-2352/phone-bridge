@@ -14,6 +14,7 @@ class TimelineUndoTest {
         override fun read(): ByteArray = bytes ?: throw FileNotFoundException()
         override fun write(b: ByteArray) { bytes = b }
         override fun delete() { bytes = null }
+        override fun setAside(): Boolean { bytes = null; return true }
     }
 
     private class Rig(on: Boolean = true) {
