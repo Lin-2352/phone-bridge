@@ -219,6 +219,8 @@ const TIMER_RELEASE: usize = 12;
 const TIMER_CLIP_RETRY: usize = 13;
 /// Four times a second: has the user just come back to this PC? Then the phone is asked for its clipboard.
 const TIMER_AWAY: usize = 14;
+/// Checks a timed pause against the clock while one waits.
+const TIMER_PAUSE: usize = 15;
 /// How long the device stays after the last window, for a quick reopen.
 const RELEASE_AFTER_MS: u32 = 30_000;
 /// The timeline timer is armed (set before SetTimer, cleared after KillTimer).
@@ -2471,6 +2473,12 @@ fn disconnect_everything(hwnd: HWND, st: &State) {
 }
 
 fn set_paused(hwnd: HWND, st: &State, on: bool) {
+    set_paused_until(hwnd, st, on, 0);
+}
+
+/// Pause (or resume) Relay. `until` is when a timed pause ends in Unix seconds, 0 for a pause with no end;
+/// a resume always clears it.
+fn set_paused_until(hwnd: HWND, st: &State, on: bool, until: u64) {
     // Pausing ends any request still asking the phone: its "Asking…" pill goes too (audit, Part 8).
     if on {
         crate::status::close_if_asking();
@@ -2478,10 +2486,14 @@ fn set_paused(hwnd: HWND, st: &State, on: bool) {
     let was = st
         .settings
         .lock()
-        .map(|mut s| std::mem::replace(&mut s.paused, on))
+        .map(|mut s| {
+            s.pause_until = if on { until } else { 0 };
+            std::mem::replace(&mut s.paused, on)
+        })
         .unwrap_or(false);
     save_settings(st);
     sync_away_timer(hwnd, st);
+    sync_pause_timer(hwnd, st);
     let Some(t) = crate::pause::transition(was, on) else {
         return;
     };
@@ -2510,6 +2522,35 @@ fn set_paused(hwnd: HWND, st: &State, on: bool) {
     // The main window and an open flyout show it now.
     refresh_flyout(st);
     post_settings_action(hwnd.0 as isize);
+}
+
+/// How often a timed pause is checked against the clock. A 30 s tick (not one timer for the whole hour) so a
+/// sleep, a clock change or a restart cannot leave Relay paused past its end.
+const PAUSE_CHECK_MS: u32 = 30_000;
+
+/// The pause timer runs only while a timed pause is waiting; an ended one resumes Relay now.
+fn sync_pause_timer(hwnd: HWND, st: &State) {
+    use crate::pause::{pending, Pending};
+    let (paused, until) = st
+        .settings
+        .lock()
+        .map(|s| (s.paused, s.pause_until))
+        .unwrap_or((false, 0));
+    match pending(paused, until, crate::timeline::now_unix()) {
+        Pending::Nothing => kill_timer(hwnd, TIMER_PAUSE),
+        Pending::After(_) => arm_timer(hwnd, TIMER_PAUSE, PAUSE_CHECK_MS),
+        Pending::Over => {
+            kill_timer(hwnd, TIMER_PAUSE);
+            st.log.line("PAUSE the hour is over: resuming");
+            set_paused(hwnd, st, false);
+        }
+    }
+}
+
+/// "Pause for an hour".
+fn pause_for_an_hour(hwnd: HWND, st: &State) {
+    let until = crate::pause::pause_until(crate::timeline::now_unix());
+    set_paused_until(hwnd, st, true, until);
 }
 
 /// Snapshot of everything the Settings page shows.
@@ -3305,6 +3346,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             let now = st.settings.lock().map(|s| s.paused).unwrap_or(false);
             set_paused(hwnd, st, !now);
         }
+        crate::menu_model::ID_PAUSE_HOUR => pause_for_an_hour(hwnd, st),
         ID_PAUSE_SET | ID_RESUME_SET => {
             let want = id == ID_PAUSE_SET;
             if st.settings.lock().map(|s| s.paused).unwrap_or(false) != want {
@@ -3643,6 +3685,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         None,
                     )
                 };
+            }
+            LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_PAUSE => {
+            if let Some(st) = STATE.get() {
+                sync_pause_timer(hwnd, st);
             }
             LRESULT(0)
         }
@@ -4017,6 +4065,8 @@ pub fn create(
         let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
         if let Some(st) = STATE.get() {
             sync_away_timer(hwnd, st);
+            // A timed pause saved before a restart keeps its remaining time, or ends now.
+            sync_pause_timer(hwnd, st);
         }
         // Ctrl+Alt+P: drive the phone with this PC's mouse and keyboard.
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(

@@ -59,6 +59,7 @@ use crate::{
 /// Segoe Fluent Icons code points used across the tray UI.
 pub mod glyph {
     pub const SEND: char = '\u{E724}';
+    pub const CLOCK: char = '\u{E121}';
     pub const SETTINGS: char = '\u{E713}';
     pub const POWER: char = '\u{E7E8}';
     pub const PHONE: char = '\u{E8EA}';

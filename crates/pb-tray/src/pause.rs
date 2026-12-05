@@ -26,6 +26,36 @@ pub fn transition(was: bool, now: bool) -> Option<Transition> {
     }
 }
 
+/// How long "Pause for an hour" pauses, in seconds.
+pub const TIMED_PAUSE_S: u64 = 3600;
+
+/// When a timed pause started at `now` ends (Unix seconds).
+pub fn pause_until(now: u64) -> u64 {
+    now.saturating_add(TIMED_PAUSE_S)
+}
+
+/// What a saved pause still has to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    /// Not paused, or paused with no end: nothing to wait for.
+    Nothing,
+    /// Ends in this many seconds.
+    After(u64),
+    /// Its end has passed: resume now.
+    Over,
+}
+
+/// What a pause saved as (`paused`, `until`; 0 = no end) still has to do at `now`.
+pub fn pending(paused: bool, until: u64, now: u64) -> Pending {
+    if !paused || until == 0 {
+        Pending::Nothing
+    } else if now >= until {
+        Pending::Over
+    } else {
+        Pending::After(until - now)
+    }
+}
+
 /// Whether the command talks to a phone (or opens a way for one). While
 /// paused these are refused. Exhaustive on purpose: a new command must be
 /// decided here.
@@ -163,6 +193,26 @@ pub fn close_all() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_timed_pause_ends_by_itself() {
+        let until = pause_until(1000);
+        assert_eq!(until, 1000 + TIMED_PAUSE_S);
+        assert_eq!(pending(true, until, 1000), Pending::After(TIMED_PAUSE_S));
+        assert_eq!(pending(true, until, until - 1), Pending::After(1));
+        assert_eq!(pending(true, until, until), Pending::Over);
+        assert_eq!(pending(true, until, until + 500), Pending::Over);
+    }
+
+    #[test]
+    fn a_restart_keeps_the_remaining_time() {
+        // Saved at 1000, the PC starts again at 2000: 2600 s are left, not a new hour.
+        let until = pause_until(1000);
+        assert_eq!(pending(true, until, 2000), Pending::After(until - 2000));
+        // Resumed by hand before: nothing to wait for. A pause with no end stays until resumed.
+        assert_eq!(pending(false, until, 2000), Pending::Nothing);
+        assert_eq!(pending(true, 0, 2000), Pending::Nothing);
+    }
+
     use super::*;
 
     #[test]

@@ -80,6 +80,9 @@ pub struct Settings {
     /// Relay is paused from the tray menu: no sessions, nothing sent.
     /// Survives a restart, so a pause is never lost silently.
     pub paused: bool,
+    /// When a timed pause ends (Unix seconds); 0 when the pause has no end. Saved with `paused`, so a
+    /// restart keeps the time left.
+    pub pause_until: u64,
     /// Where the day folders go.
     pub log_dir: PathBuf,
     /// Where the main window was last (x, y, width, height in screen
@@ -139,6 +142,7 @@ impl Default for Settings {
             audio_skip_confirm_pc_to_phone: false,
             keep_logs: true,
             paused: false,
+            pause_until: 0,
             log_dir: PathBuf::new(),
             main_window_rect: None,
             timeline_days: String::new(),
@@ -365,6 +369,7 @@ impl Settings {
                         parse_bool(v).unwrap_or(s.audio_skip_confirm_pc_to_phone)
                 }
                 "paused" => s.paused = parse_bool(v).unwrap_or(s.paused),
+                "pause_until" => s.pause_until = v.trim().parse().unwrap_or(0),
                 "timeline_days" => s.timeline_days = v.chars().take(4096).collect(),
                 "log_dir" => {
                     if !v.is_empty() {
@@ -454,10 +459,11 @@ gate_control={}
             self.keep_history
         );
         text += &format!(
-            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nallow_shortcut_files={}\nlog_dir={}\n",
+            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nallow_shortcut_files={}\nlog_dir={}\n",
             self.keep_logs,
             self.audio_skip_confirm_pc_to_phone,
             self.paused,
+            self.pause_until,
             self.auto_copy_shared_text,
             self.toast_show_text,
             self.announce_received,
@@ -742,6 +748,40 @@ theme=dark
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// "Pause for an hour" is saved as its end time, so a restart keeps the time left; a file from an older
+    /// build has none and reads as 0 (no end).
+    #[test]
+    fn a_timed_pause_round_trips_and_old_files_have_none() {
+        let dir = std::env::temp_dir().join(format!("pb-pause-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("settings.txt");
+        let s = Settings {
+            paused: true,
+            pause_until: 1_800_003_600,
+            ..Settings::default()
+        };
+        s.save(&f).unwrap();
+        assert_eq!(Settings::load(&f).pause_until, 1_800_003_600);
+        std::fs::write(
+            &f,
+            "paused=true
+",
+        )
+        .unwrap();
+        let old = Settings::load(&f);
+        assert!(old.paused && old.pause_until == 0);
+        std::fs::write(
+            &f,
+            "paused=true
+pause_until=soon
+",
+        )
+        .unwrap();
+        assert_eq!(Settings::load(&f).pause_until, 0);
+        assert_eq!(Settings::default().pause_until, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_area_switches_round_trip() {
         let dir = std::env::temp_dir().join(format!("pb-gate-{}", std::process::id()));
@@ -894,6 +934,7 @@ theme=dark
             "timeline_days",
             "log_dir",
             "paused",
+            "pause_until",
             "x",
             "",
         ];
@@ -1026,6 +1067,7 @@ theme=dark
             keep_logs: false,
             audio_skip_confirm_pc_to_phone: true,
             paused: true,
+            pause_until: 1_800_003_600,
             log_dir: PathBuf::from(r"E:\Logs"),
             main_window_rect: Some((-1200, 40, 1000, 700)),
             timeline_days: "20000:1,19999:0".into(),
