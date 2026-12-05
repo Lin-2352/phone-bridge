@@ -1677,40 +1677,79 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         UiEvent::IncomingOffer {
             from,
             name,
-            peer_id: _,
+            peer_id,
+            can_always,
             size,
             folder,
             reply,
         } => {
             let alive = reply.clone();
-            crate::dialog_window::ask_while(
-                Dialog::question(
-                    format!("{from} wants to send a file"),
-                    format!(
-                        "{name} ({})\n\nSave it to {}?",
-                        crate::transfers::fmt_bytes(size),
-                        folder.display()
-                    ),
-                    "Accept",
-                    "Decline",
-                ),
-                move || alive.alive(),
-                crate::unlock::gate_answer(
-                    crate::unlock::Guarded::AllowFile,
-                    st.settings.clone(),
-                    hwnd.0 as isize,
-                    "Save the incoming file",
-                    move |yes| {
-                        // The offer may have timed out while the dialog was open.
-                        if !reply.answer(yes) && yes {
-                            crate::ui::pill(
-                                "That request expired. Send it again from the phone.",
-                                8,
-                            );
-                        }
-                    },
-                ),
+            let heading = format!("{from} wants to send a file");
+            let body = format!(
+                "{name} ({})\n\nSave it to {}?",
+                crate::transfers::fmt_bytes(size),
+                folder.display()
             );
+            if can_always {
+                // A third answer: ordinary files from this phone are saved without asking from now on. It is a
+                // standing grant, so it asks for Hello like the Settings switch (while the gate is on).
+                let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
+                crate::dialog_window::ask_consent_while(
+                    Dialog::consent(
+                        heading,
+                        format!(
+                            "{body}\n\n\"Always accept\" saves this phone's ordinary files without asking; programs and shortcuts still ask."
+                        ),
+                        "Accept",
+                        "Always accept from this phone",
+                        "Decline",
+                    ),
+                    move || alive.alive(),
+                    move |a| {
+                        let always = a == crate::dialog_window::Answer::Always;
+                        let s2 = settings.clone();
+                        crate::unlock::gate_answer(
+                            crate::unlock::answer_guard(crate::unlock::Guarded::AllowFile, always),
+                            settings,
+                            raw,
+                            "Save the incoming file",
+                            move |ok| {
+                                if ok && always {
+                                    log.line("FILE always-accept stored for one phone");
+                                    crate::core::remember_auto_accept(&s2, &peer_id);
+                                }
+                                // The offer may have timed out while the dialog was open.
+                                if !reply.answer(ok) && ok {
+                                    crate::ui::pill(
+                                        "That request expired. Send it again from the phone.",
+                                        8,
+                                    );
+                                }
+                            },
+                        )(a.is_yes());
+                    },
+                );
+            } else {
+                crate::dialog_window::ask_while(
+                    Dialog::question(heading, body, "Accept", "Decline"),
+                    move || alive.alive(),
+                    crate::unlock::gate_answer(
+                        crate::unlock::Guarded::AllowFile,
+                        st.settings.clone(),
+                        hwnd.0 as isize,
+                        "Save the incoming file",
+                        move |yes| {
+                            // The offer may have timed out while the dialog was open.
+                            if !reply.answer(yes) && yes {
+                                crate::ui::pill(
+                                    "That request expired. Send it again from the phone.",
+                                    8,
+                                );
+                            }
+                        },
+                    ),
+                );
+            }
         }
         // Nothing to do here: the settings window is rebuilt after every event batch.
         // A phone's link or contact changed: what is drawn from it follows.

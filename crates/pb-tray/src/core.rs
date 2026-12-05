@@ -789,8 +789,10 @@ pub enum UiEvent {
     IncomingOffer {
         from: String,
         /// The offering phone's id (hex).
-        #[allow(dead_code)] // read by the per-device permissions (M8.4)
         peer_id: String,
+        /// The question may offer "Always accept from this phone" (an ordinary file from a phone not yet
+        /// accepted automatically).
+        can_always: bool,
         name: String,
         size: u64,
         /// Where it would be saved.
@@ -921,6 +923,12 @@ pub fn remember_always(settings: &SharedSettings, peer_hex: &str, control: bool)
         }
         d.set_perms(peer_hex, &p)
     });
+    sync_mirror(settings);
+}
+
+/// "Always accept from this phone", answered on an incoming file: stored for that phone only.
+pub fn remember_auto_accept(settings: &SharedSettings, peer_hex: &str) {
+    update_devices(|d| d.remember_auto_accept(peer_hex));
     sync_mirror(settings);
 }
 
@@ -3121,6 +3129,8 @@ async fn pump_session(
                     ui(UiEvent::IncomingOffer {
                         from: s.peer_name.clone(),
                         peer_id: s.peer.to_string(),
+                        can_always: is_file
+                            && crate::motw::offers_always(crate::motw::risk(&file_label), auto),
                         name: file_label.clone(),
                         size: offer.size,
                         folder: dir.clone(),
