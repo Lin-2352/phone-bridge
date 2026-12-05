@@ -326,6 +326,13 @@ pub fn restore_rect(saved: Option<SavedRect>, monitors: &[RECT]) -> Option<Saved
     visible.then_some((x, y, w, h))
 }
 
+/// Ctrl+V sends the clipboard from the two pages whose job is sending (Home, Transfers); never from a page with
+/// a text field, never while the search box has the keyboard, and once per press.
+fn paste_sends(page: Page, ctrl: bool, vk: u16, search_focused: bool, repeat: bool) -> bool {
+    const V: u16 = 0x56;
+    ctrl && vk == V && !search_focused && !repeat && matches!(page, Page::Home | Page::Transfers)
+}
+
 /// WM_KEYDOWN's lParam bit 30: the key was already down (auto-repeat).
 pub fn is_key_repeat(lparam: isize) -> bool {
     lparam & (1 << 30) != 0
@@ -2281,6 +2288,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             repaint(hwnd);
             LRESULT(0)
         }
+        // Ctrl+V sends the clipboard, as the "Clipboard" button does.
+        WM_KEYDOWN
+            if wparam.0 == 0x56
+                // SAFETY: plain keyboard state query.
+                && unsafe { GetKeyState(0x11) } < 0
+                && with(hwnd, |st| {
+                    paste_sends(st.page, true, 0x56, st.search_focused, is_key_repeat(lparam.0))
+                })
+                .unwrap_or(false) =>
+        {
+            if let Some(host) = HOST.get() {
+                (host.act)(pages::Action::SendClipboard);
+            }
+            LRESULT(0)
+        }
         // Ctrl+Z takes back the last Timeline delete.
         WM_KEYDOWN
             if wparam.0 == 0x5A
@@ -2765,6 +2787,28 @@ mod tests {
         }
         let far = [rect(i32::MIN, i32::MIN, i32::MAX, i32::MAX)];
         assert_eq!(restore_rect(Some((i32::MIN, 0, 10, 10)), &far), None);
+    }
+
+    /// Ctrl+V on Home or Transfers sends what is on the clipboard, like "Send clipboard now"; nowhere else, never
+    /// while a text field has the keyboard, and not at the auto-repeat rate.
+    #[test]
+    fn ctrl_v_on_home_sends_the_clipboard() {
+        const V: u16 = 0x56;
+        assert!(paste_sends(Page::Home, true, V, false, false));
+        assert!(paste_sends(Page::Transfers, true, V, false, false));
+        for page in [Page::Devices, Page::Timeline, Page::Settings] {
+            assert!(!paste_sends(page, true, V, false, false), "{page:?}");
+        }
+        assert!(!paste_sends(Page::Home, false, V, false, false), "no Ctrl");
+        assert!(!paste_sends(Page::Home, true, 0x43, false, false), "Ctrl+C");
+        assert!(
+            !paste_sends(Page::Home, true, V, true, false),
+            "search field"
+        );
+        assert!(
+            !paste_sends(Page::Home, true, V, false, true),
+            "auto-repeat"
+        );
     }
 
     #[test]
