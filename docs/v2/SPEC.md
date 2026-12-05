@@ -155,7 +155,7 @@ Each item gives the fix, then its tests.
    - **Tests:** JVM `shouldAutoAccept`; the input pause.
 7. **Mark-of-the-Web (S2)**
    - Every received file gets `Zone.Identifier` with ZoneId=3. Where that fails (FAT, exFAT), it's logged and the save goes ahead.
-   - A file is risky if `AssocIsDangerous` says so, or its extension is on our list: `.exe .msi .msix .appx .com .bat .cmd .ps1 .psm1 .vbs .vbe .js .jse .wsf .hta .jar .reg .cpl .scr .pif .msc .chm .lnk .url .scf .library-ms .searchConnector-ms .appref-ms .settingcontent-ms .iso .img .vhd .vhdx .xll`.
+   - A file is risky if `AssocIsDangerous` says so, or its extension is on our list: `.exe .msi .msix .appx .msixbundle .appxbundle .appinstaller .theme .themepack .deskthemepack .com .bat .cmd .ps1 .psm1 .vbs .vbe .js .jse .wsf .hta .jar .reg .cpl .scr .pif .msc .chm .lnk .url .scf .library-ms .searchConnector-ms .appref-ms .settingcontent-ms .iso .img .vhd .vhdx .xll`.
    - Risky files always prompt, even with auto-accept.
    - Shortcut types (`.lnk .url .scf .library-ms .searchConnector-ms`) are refused unless "Allow shortcut files" is on.
    - **Tests:** Rust units; a Windows CI test that writes the stream and reads it back.
