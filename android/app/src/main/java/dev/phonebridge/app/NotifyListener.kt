@@ -341,7 +341,10 @@ class NotifyListener : NotificationListenerService() {
         null
     }
 
-    /** Photo or avatar: longest side 256 px, JPEG of at most 48 KiB. */
+    /**
+     * Photo or avatar: longest side 256 px, at most 48 KiB. A JPEG, or a PNG when the picture has see-through
+     * parts: a JPEG has no alpha, so those parts came out black on the PC.
+     */
     private fun picture(nf: Notification): ByteArray? = try {
         val ex = nf.extras
         val bmp: Bitmap? = if (Build.VERSION.SDK_INT >= 33) {
@@ -350,7 +353,7 @@ class NotifyListener : NotificationListenerService() {
             @Suppress("DEPRECATION")
             ex.getParcelable(Notification.EXTRA_PICTURE)
         } ?: nf.getLargeIcon()?.loadDrawable(this)?.let { drawableBitmap(it, PICTURE_PX) }
-        bmp?.let { jpeg(scaled(it, PICTURE_PX)) }
+        bmp?.let { pictureBytes(scaled(it, PICTURE_PX)) }
     } catch (_: Throwable) {
         null
     }
@@ -369,6 +372,19 @@ class NotifyListener : NotificationListenerService() {
         if (longest <= px) return b
         val f = px.toFloat() / longest
         return Bitmap.createScaledBitmap(b, (b.width * f).toInt().coerceAtLeast(1), (b.height * f).toInt().coerceAtLeast(1), true)
+    }
+
+    private fun pictureBytes(source: Bitmap): ByteArray? {
+        // Pixels can only be read from a software bitmap.
+        val b = if (source.config == Bitmap.Config.HARDWARE) source.copy(Bitmap.Config.ARGB_8888, false) ?: return null else source
+        val px = IntArray(b.width * b.height)
+        b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
+        if (!hasTransparency(px)) return jpeg(b)
+        val png = ByteArrayOutputStream().also { b.compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
+        if (png.size <= PICTURE_MAX) return png
+        // Too big as PNG: lay it on a plain backdrop instead of letting the JPEG make it black.
+        for (i in px.indices) px[i] = flattenOver(px[i])
+        return jpeg(Bitmap.createBitmap(px, b.width, b.height, Bitmap.Config.ARGB_8888))
     }
 
     private fun jpeg(b: Bitmap): ByteArray? {
