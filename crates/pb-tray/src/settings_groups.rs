@@ -27,6 +27,7 @@ pub const OPTIONS: &[&str] = &[
     "Passwords and codes",
     "Keep received text in clipboard history",
     "Copy shared text automatically",
+    "Open links from the phone right away",
     "Show shared text in notifications",
     "Show phone notifications",
     "Content",
@@ -110,6 +111,7 @@ pub fn page_of(option: &str) -> Page {
         | "Passwords and codes"
         | "Keep received text in clipboard history"
         | "Copy shared text automatically"
+        | "Open links from the phone right away"
         | "Show shared text in notifications" => Page::Clipboard,
         "Show phone notifications"
         | "Content"
