@@ -320,6 +320,20 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    /// Review renders of the status pill, both looks, light and dark: `cargo test -p pb-tray -- --ignored review_pngs`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_status_review_pngs() {
+        let text = "Pixel 8 is connected";
+        crate::d2d::write_review(
+            crate::look::SurfaceKind::StatusPill,
+            "status",
+            |s| (fluent::px(s, W) as u32, fluent::px(s, H) as u32),
+            |c, area, _| draw(c, area, text),
+        );
+    }
+
     use super::*;
 
     /// The pill's fill and text come from the palette (the text is `Palette.text`; the fill is the window's

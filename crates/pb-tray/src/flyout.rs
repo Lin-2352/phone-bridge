@@ -307,7 +307,9 @@ fn paint(hwnd: HWND) {
                 // Sync first: the backdrop decides how the cards are drawn.
                 surface.sync_material(fluent::look(), fluent::sys_cached());
                 let mica = surface.translucent();
-                fluent::paint_with(surface, hwnd, |c, _| draw(c, snap, mica));
+                fluent::paint_with(surface, hwnd, |c, _| {
+                    draw(c, snap, if mica { glass_alpha() } else { 1.0 })
+                });
                 true
             }
             _ => false,
@@ -356,13 +358,13 @@ fn tile_edge(p: &fluent::Palette, enabled: bool) -> u32 {
     }
 }
 
-fn draw(c: &mut Canvas, snap: &Snapshot, mica: bool) {
+/// `a`: how opaque the cards are over the backdrop (`card_alpha`; 1.0 on a solid surface).
+fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let (s, p) = (c.s, c.p);
     let l = layout(s);
     let m = &snap.model;
     let hov = |h: Hit| snap.hover_t[h.slot()];
     let prs = |h: Hit| snap.press_t[h.slot()];
-    let a = if mica { glass_alpha() } else { 1.0 };
     let (small, big) = (RADIUS[0] * s, RADIUS[1] * s);
 
     // Header: the phone as Home's hero card shows it, settings and close.
@@ -1395,7 +1397,7 @@ mod tests {
                             s: 1.5,
                             p: fluent::palette(),
                         };
-                        draw(&mut c, &snap, mica);
+                        draw(&mut c, &snap, if mica { glass_alpha() } else { 1.0 });
                     })
                     .expect("draw");
             }
@@ -1403,6 +1405,54 @@ mod tests {
         drop(surface);
         // SAFETY: our own test window, made above on this thread.
         let _ = unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// Review renders of the flyout for a connected phone, both looks, light and dark:
+    /// `cargo test -p pb-tray -- --ignored review_pngs`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_flyout_review_pngs() {
+        use crate::pages::home::Path;
+        let model = Model {
+            peer: Some("Pixel 8".into()),
+            phone: Some(PhoneCard {
+                name: "Pixel 8".into(),
+                fingerprint: "18CF-F6D8".into(),
+                connected: true,
+                last_seen: Some(crate::review_samples::NOW - 5),
+                path: Path::Wifi,
+                changed: false,
+                link: None,
+                here: false,
+                own_vpn: false,
+            }),
+            now: crate::review_samples::NOW,
+            clipboard_on: true,
+            last: "IMG_2041.jpg".into(),
+            ..Default::default()
+        };
+        crate::d2d::write_review(
+            crate::look::SurfaceKind::Flyout,
+            "flyout",
+            |s| (px(s, W) as u32, px(s, H) as u32),
+            |c, _, shot| {
+                let sys = crate::look::SysState {
+                    dark: shot.dark,
+                    transparency_on: true,
+                    high_contrast: shot.high_contrast,
+                    animations_on: true,
+                    dwm_backdrop_ok: true,
+                };
+                let snap = Snapshot {
+                    model: model.clone(),
+                    focus: None,
+                    hover_t: [0.0; SLOTS],
+                    press_t: [0.0; SLOTS],
+                };
+                draw(c, &snap, card_alpha(shot.look, sys));
+            },
+        );
     }
 
     #[test]

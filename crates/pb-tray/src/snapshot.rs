@@ -19,6 +19,17 @@ pub const SURFACES: [(SurfaceKind, &str); 9] = [
     (SurfaceKind::Camera, "camera"),
 ];
 
+/// Surfaces with an ignored review-render test (`cargo test -p pb-tray -- --ignored review_pngs`).
+pub const REVIEWED: [&str; 5] = ["main", "flyout", "menu", "dialog", "status"];
+
+/// Surfaces without one yet, and why. Each is drawn when its screen is redrawn (plan Part 12, 5.6).
+pub const NOT_YET: [(&str, &str); 4] = [
+    ("qr", "its painter reads the clock and a lock while drawing"),
+    ("transfers", "its card paints from window state"),
+    ("screen", "its bars are painted inside the screen window"),
+    ("camera", "its bars are painted inside the camera window"),
+];
+
 /// The name of each render: `<surface>-<look>-<mode>`, for the 9 surfaces, 2 looks and 2 modes.
 pub fn snapshot_names() -> Vec<String> {
     let mut v = Vec::new();
@@ -64,6 +75,18 @@ pub fn simulated_backdrop(material: Material, dark: bool) -> (u32, f32) {
 mod tests {
     use super::*;
     use std::collections::HashSet;
+
+    /// A surface cannot be left out silently: each is reviewed, or named with the reason it is not yet.
+    #[test]
+    fn every_listed_surface_has_a_review_test() {
+        let listed: HashSet<&str> = SURFACES.iter().map(|(_, n)| *n).collect();
+        let mut covered: Vec<&str> = REVIEWED.to_vec();
+        covered.extend(NOT_YET.iter().map(|(n, _)| *n));
+        let covered_set: HashSet<&str> = covered.iter().copied().collect();
+        assert_eq!(covered.len(), covered_set.len(), "a surface is named twice");
+        assert_eq!(listed, covered_set);
+        assert!(NOT_YET.iter().all(|(_, why)| !why.is_empty()));
+    }
 
     #[test]
     fn snapshot_names_cover_every_surface_look_and_mode() {
