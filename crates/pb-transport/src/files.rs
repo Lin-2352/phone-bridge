@@ -246,7 +246,17 @@ pub enum FileRisk {
     Shortcut,
 }
 
-const SHORTCUT_EXTS: &[&str] = &["lnk", "url", "scf", "library-ms", "searchconnector-ms"];
+const SHORTCUT_EXTS: &[&str] = &[
+    "lnk",
+    "url",
+    "scf",
+    "library-ms",
+    "searchconnector-ms",
+    "search-ms",
+];
+/// Files whose whole name Explorer reads by itself when a folder is shown (its icon path can point at a
+/// remote share).
+const SHORTCUT_NAMES: &[&str] = &["desktop.ini"];
 const RISKY_EXTS: &[&str] = &[
     "exe",
     "msi",
@@ -277,12 +287,42 @@ const RISKY_EXTS: &[&str] = &[
     "vhd",
     "vhdx",
     "xll",
+    "dll",
+    "sys",
+    "ocx",
+    "drv",
+    "inf",
+    "ws",
+    "wsh",
+    "wsc",
+    "sct",
+    "ps1xml",
+    "psc1",
+    "psd1",
+    "application",
+    "xbap",
+    "gadget",
+    "msp",
+    "mst",
+    "diagcab",
+    "rdp",
+    "website",
+    "iqy",
+    "slk",
+    "jnlp",
+    "hlp",
+    "py",
+    "pyw",
+    "vb",
 ];
 
 /// The class of `name` by the extension Windows acts on: case-insensitive,
 /// after the trailing dots and spaces Windows drops ("a.exe." runs as "a.exe").
 pub fn classify(name: &str) -> FileRisk {
     let trimmed = name.trim_end_matches(['.', ' ']);
+    if SHORTCUT_NAMES.contains(&trimmed.to_ascii_lowercase().as_str()) {
+        return FileRisk::Shortcut;
+    }
     let Some((_, ext)) = trimmed.rsplit_once('.') else {
         return FileRisk::Normal;
     };
@@ -1384,6 +1424,58 @@ mod tests {
             "f.LNK. ",
         ] {
             assert_eq!(classify(n), FileRisk::Shortcut, "{n}");
+        }
+    }
+
+    /// A file that is auto-accepted is saved without a question, so every type Windows runs, loads or reads by
+    /// itself must be asked about (or refused), not only the common ones.
+    #[test]
+    fn auto_accept_never_covers_types_windows_runs_or_reads_by_itself() {
+        for n in [
+            "a.dll",
+            "a.sys",
+            "a.ocx",
+            "a.drv",
+            "a.inf",
+            "a.ws",
+            "a.wsh",
+            "a.wsc",
+            "a.sct",
+            "a.ps1xml",
+            "a.psc1",
+            "a.psd1",
+            "a.application",
+            "a.xbap",
+            "a.gadget",
+            "a.msp",
+            "a.mst",
+            "a.diagcab",
+            "a.rdp",
+            "a.website",
+            "a.iqy",
+            "a.slk",
+            "a.jnlp",
+            "a.hlp",
+            "a.py",
+            "a.pyw",
+            "a.vb",
+            "a.docm.exe",
+            "A.DLL ",
+            "a.exe...",
+        ] {
+            assert_eq!(classify(n), FileRisk::Risky, "{n}");
+        }
+        for n in [
+            "a.search-ms",
+            "desktop.ini",
+            "Desktop.INI",
+            "DESKTOP.INI. ",
+            "a.SEARCH-MS",
+        ] {
+            assert_eq!(classify(n), FileRisk::Shortcut, "{n}");
+        }
+        for n in ["notes.ini", "mydesktop.ini.txt", "a.search", "dll", "a.pdf"] {
+            assert_eq!(classify(n), FileRisk::Normal, "{n}");
         }
     }
 
