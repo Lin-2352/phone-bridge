@@ -7,6 +7,8 @@
 use crate::{fluent::glyph, menu::Item, settings::Settings};
 
 pub const ID_PAUSE: usize = 26;
+/// "Pause for an hour": pauses, and resumes by itself.
+pub const ID_PAUSE_HOUR: usize = 27;
 pub const ID_TOGGLE_ALLOW_CONTROL: usize = 28;
 pub const ID_AUDIO_PHONE: usize = 30;
 pub const ID_AUDIO_PC: usize = 31;
@@ -117,6 +119,11 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         send(glyph::CLIPBOARD, "Send clipboard now", ids.send_clipboard),
         Item::separator(),
         toggle("Pause Relay", ID_PAUSE, s.paused),
+    ]);
+    if !s.paused {
+        items.push(Item::new(glyph::CLOCK, "Pause for an hour", ID_PAUSE_HOUR));
+    }
+    items.extend([
         toggle(
             crate::strings::PHONE_CONTROL,
             ID_TOGGLE_ALLOW_CONTROL,
@@ -216,11 +223,12 @@ mod tests {
         items.iter().find(|i| i.label == label).expect(label)
     }
 
-    const IDLE: [&str; 8] = [
+    const IDLE: [&str; 9] = [
         "Open Relay",
         "Send files\u{2026}",
         "Send clipboard now",
         "Pause Relay",
+        "Pause for an hour",
         "Let my phone control this PC",
         "Disconnect everything",
         "Settings",
@@ -291,6 +299,22 @@ mod tests {
         assert_eq!(find(&items, "Cancel PC audio request").id, ID_AUDIO_PC);
         assert_eq!(labels(&items)[4..], IDLE);
         assert!(items[4].label.is_empty(), "a separator ends the live rows");
+    }
+
+    /// A paused Relay offers Resume (the Pause toggle), not a second pause.
+    #[test]
+    fn a_paused_menu_has_no_timed_pause() {
+        let on = Settings::default();
+        assert!(build(&inputs(&on), &IDS)
+            .iter()
+            .any(|i| i.label == "Pause for an hour" && i.id == ID_PAUSE_HOUR));
+        let paused = Settings {
+            paused: true,
+            ..Settings::default()
+        };
+        assert!(build(&inputs(&paused), &IDS)
+            .iter()
+            .all(|i| i.label != "Pause for an hour"));
     }
 
     #[test]
