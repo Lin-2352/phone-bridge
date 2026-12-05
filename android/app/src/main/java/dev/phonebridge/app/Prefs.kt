@@ -561,6 +561,16 @@ class Prefs(context: Context) {
         e.commit()
     }
 
+    /** Shares to a paired PC skip the "Send to PC?" question (off by default; turning it on asks for the unlock). */
+    var sendWithoutConfirm: Boolean
+        get() = sendWithoutConfirmOn(sp.all)
+        set(v) = sp.edit().putBoolean(SEND_WITHOUT_CONFIRM_KEY, v).apply()
+
+    /** The PC last picked in the share sheet (offered first next time while it is still paired). */
+    var lastSharePc: String?
+        get() = sp.getString("last_share_pc", null)?.takeIf { it.isNotEmpty() }
+        set(v) = sp.edit().putString("last_share_pc", v ?: "").apply()
+
     /** The PC that sends go to when none is chosen (its peer id), or null when none is paired. */
     var defaultPc: String?
         get() = sp.getString("default_pc", null)?.takeIf { it.isNotEmpty() }

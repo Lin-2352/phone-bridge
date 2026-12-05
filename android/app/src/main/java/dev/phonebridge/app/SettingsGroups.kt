@@ -35,6 +35,7 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Screen, "Instant screen", "Skip Android's prompt after the first share"),
     SettingEntry(Group.Screen, "Show my screen on my PC without asking", "Skip the question before your screen is shared"),
     SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
+    SettingEntry(Group.Files, "Send without confirming", "Files and text you share to a PC go straight there. Turning this on asks for your unlock."),
     SettingEntry(Group.Files, "Save files to", "Choose the folder for received files"),
     SettingEntry(Group.Audio, "Start from the PC with nothing to tap", "Display over other apps, so the PC can start phone audio without a tap"),
     SettingEntry(Group.Audio, "Silence this phone while streaming", "Its speaker stays quiet while its audio plays on your PC"),

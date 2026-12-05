@@ -689,6 +689,7 @@ class PbService : Service() {
             restoreRinger(this)
         }
         Bridge.linked.value = Bridge.defaultLabel(this)
+        publishShareTargets(this)
         Bridge.nodeReady.value = true
         // No snapshot of the links here (M16): it ran on this thread and could overwrite a newer Links event handled on
         // the events thread. The node's link watcher sends the current links as its first event (pb-ffi start_node).

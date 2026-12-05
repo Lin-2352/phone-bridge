@@ -130,6 +130,7 @@ object PairingFlow {
             Bridge.applyPeerSwitches(ctx, n)
             // The default PC's name (a second pairing does not change which PC the surfaces describe).
             Bridge.linked.value = Bridge.defaultLabel(ctx) ?: name
+            dev.phonebridge.app.publishShareTargets(ctx)
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
             Bridge.stampSeen(ctx)
             // The new PC gets its link now (audit d3: only the existing PCs had one).
