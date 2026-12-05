@@ -22,6 +22,10 @@ pub struct Ids {
     pub open: usize,
     pub send_files: usize,
     pub send_clipboard: usize,
+    /// "Pair a phone": the pairing window.
+    pub pair: usize,
+    /// "Open received files": the save folder.
+    pub open_folder: usize,
     pub screen: usize,
     pub camera: usize,
     pub settings: usize,
@@ -117,6 +121,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         Item::new(glyph::PHONE, "Open Relay", ids.open),
         send(glyph::SEND, "Send files\u{2026}", ids.send_files),
         send(glyph::CLIPBOARD, "Send clipboard now", ids.send_clipboard),
+        Item::new(glyph::SEND, "Open received files", ids.open_folder),
         Item::separator(),
         toggle("Pause Relay", ID_PAUSE, s.paused),
     ]);
@@ -131,6 +136,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         ),
         Item::new(glyph::CLOSE, "Disconnect everything", ID_DISCONNECT),
         Item::separator(),
+        Item::new(glyph::PHONE, "Pair a phone", ids.pair),
         Item::new(glyph::SETTINGS, "Settings", ids.settings),
         Item::new(glyph::POWER, "Quit Relay", ids.quit),
     ]);
@@ -145,6 +151,8 @@ pub fn toggle_labels() -> Vec<String> {
         open: 0,
         send_files: 0,
         send_clipboard: 0,
+        pair: 0,
+        open_folder: 0,
         screen: 0,
         camera: 0,
         settings: 0,
@@ -175,6 +183,8 @@ mod tests {
         open: 24,
         send_files: 4,
         send_clipboard: 2,
+        pair: 1,
+        open_folder: 7,
         screen: 14,
         camera: 17,
         settings: 11,
@@ -223,14 +233,16 @@ mod tests {
         items.iter().find(|i| i.label == label).expect(label)
     }
 
-    const IDLE: [&str; 9] = [
+    const IDLE: [&str; 11] = [
         "Open Relay",
         "Send files\u{2026}",
         "Send clipboard now",
+        "Open received files",
         "Pause Relay",
         "Pause for an hour",
         "Let my phone control this PC",
         "Disconnect everything",
+        "Pair a phone",
         "Settings",
         "Quit Relay",
     ];

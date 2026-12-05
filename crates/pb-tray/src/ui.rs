@@ -2550,6 +2550,8 @@ fn show_menu(hwnd: HWND) {
             open: ID_OPEN_MAIN,
             send_files: ID_SEND_FILES,
             send_clipboard: ID_SEND_CLIPBOARD,
+            pair: ID_PAIR,
+            open_folder: ID_OPEN_FOLDER,
             screen: ID_SCREEN,
             camera: ID_CAMERA,
             settings: ID_SETTINGS,
