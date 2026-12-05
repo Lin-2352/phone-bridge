@@ -24,6 +24,13 @@ pub fn offer_action(auto_accept: bool, risk: FileRisk, allow_shortcuts: bool) ->
     }
 }
 
+/// Whether the question for this file offers "Always accept from this phone": only for an ordinary file from a
+/// phone that is not already accepted automatically. A risky file is asked about every time, so "always" would
+/// promise something that never happens.
+pub fn offers_always(risk: FileRisk, already_auto: bool) -> bool {
+    risk == FileRisk::Normal && !already_auto
+}
+
 /// The `Zone.Identifier` stream of a file from the internet zone.
 pub const ZONE_IDENTIFIER: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
 
@@ -82,6 +89,48 @@ mod tests {
             offer_action(false, FileRisk::Normal, false),
             OfferAction::Ask
         );
+    }
+
+    /// "Always accept from this phone" must not turn into "always run what this phone sends".
+    #[test]
+    fn a_risky_file_still_asks_with_always_accept() {
+        for name in [
+            "setup.exe",
+            "run.ps1",
+            "x.dll",
+            "photo.jpg.exe",
+            "a.docm.js",
+            "a.exe ",
+            "x.application",
+        ] {
+            assert_eq!(
+                offer_action(true, pb_transport::files::classify(name), false),
+                OfferAction::Ask,
+                "{name}"
+            );
+        }
+        for name in ["a.lnk", "b.URL", "c.scf", "d.search-ms", "desktop.ini"] {
+            assert_eq!(
+                offer_action(true, pb_transport::files::classify(name), false),
+                OfferAction::Refuse,
+                "{name}"
+            );
+        }
+        for name in ["photo.jpg", "notes.txt", "report.pdf"] {
+            assert_eq!(
+                offer_action(true, pb_transport::files::classify(name), false),
+                OfferAction::Accept,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn always_is_offered_only_for_ordinary_files_from_a_phone_not_yet_accepted() {
+        assert!(offers_always(FileRisk::Normal, false));
+        assert!(!offers_always(FileRisk::Normal, true));
+        assert!(!offers_always(FileRisk::Risky, false));
+        assert!(!offers_always(FileRisk::Shortcut, false));
     }
 
     #[test]

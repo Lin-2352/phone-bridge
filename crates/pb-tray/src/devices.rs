@@ -272,6 +272,17 @@ impl DeviceStore {
         }
     }
 
+    /// "Always accept from this phone": this phone's files that are ordinary are saved without a question.
+    /// True when it changed.
+    pub fn remember_auto_accept(&mut self, id: &str) -> bool {
+        let mut p = self.perms(id);
+        if p.auto_accept {
+            return false;
+        }
+        p.auto_accept = true;
+        self.set_perms(id, &p)
+    }
+
     /// "Play PC audio without asking" was turned off: every phone that said "Always play" is asked again.
     pub fn clear_audio_skips(&mut self) -> bool {
         let ids: Vec<String> = self.devices.keys().cloned().collect();
@@ -706,6 +717,26 @@ mod tests {
             },
         );
         assert!(s.perms(A).auto_accept && !s.perms(B).auto_accept);
+    }
+
+    /// The third answer on an incoming file: stored for the phone that was asked, and for no other.
+    #[test]
+    fn always_accept_is_stored_for_that_phone_only() {
+        let mut s = DeviceStore::default();
+        assert!(!s.perms(A).auto_accept, "a fresh phone starts off");
+        assert!(s.remember_auto_accept(A));
+        assert!(s.perms(A).auto_accept && !s.perms(B).auto_accept);
+        assert!(!s.remember_auto_accept(A), "already on: nothing changed");
+        // The other permissions of that phone are left as they were.
+        let mut p = s.perms(A);
+        p.control = Allow::Always;
+        s.set_perms(A, &p);
+        s.remember_auto_accept(A);
+        assert_eq!(s.perms(A).control, Allow::Always);
+        assert!(
+            !s.remember_auto_accept("not an id"),
+            "a malformed id is refused"
+        );
     }
 
     fn globals(on: bool) -> Globals {
