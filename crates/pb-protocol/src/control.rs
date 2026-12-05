@@ -563,7 +563,7 @@ pub struct Notification {
     /// SHA-256 of the app icon PNG (see `NotifyIcon`), or empty.
     #[prost(bytes = "vec", tag = "14")]
     pub icon_hash: Vec<u8>,
-    /// Avatar or photo preview: JPEG, at most `MAX_NOTIFY_PICTURE`.
+    /// Avatar or photo preview: JPEG (PNG when it has see-through parts), at most `MAX_NOTIFY_PICTURE`.
     #[prost(bytes = "vec", tag = "15")]
     pub picture: Vec<u8>,
 }

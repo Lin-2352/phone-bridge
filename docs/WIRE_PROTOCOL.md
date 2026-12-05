@@ -90,7 +90,7 @@ Control messages, tags 10 to 16 of the `Control` envelope:
 
 | Message | Direction | Content |
 |---|---|---|
-| `Notification` (10) | phone → PC | key, package, app name, title, text, time (Unix ms), conversation, up to 5 lines, flags (quiet, private, call), one-time code, actions (label, takes a reply), icon hash, picture (JPEG) |
+| `Notification` (10) | phone → PC | key, package, app name, title, text, time (Unix ms), conversation, up to 5 lines, flags (quiet, private, call), one-time code, actions (label, takes a reply), icon hash, picture (JPEG, or PNG when it has see-through parts) |
 | `NotifyIcon` (11) | phone → PC | SHA-256 and PNG of an app icon; sent once per session before the first notification that uses it |
 | `NotifyRemoved` (12) | phone → PC | key |
 | `NotifySync` (13) | phone → PC | every key active on the phone; the PC removes toasts for the others |
