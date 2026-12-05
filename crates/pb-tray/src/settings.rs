@@ -21,6 +21,9 @@ pub struct Settings {
     pub toast_show_text: bool,
     /// Announce received files with a toast, grouped with their count (ruling R10.3). Off: Home's activity line only.
     pub announce_received: bool,
+    /// Open a web link a phone sends in the browser at once, while someone is at an unlocked PC. Off by
+    /// default: the toast is the question. Turning it on asks for Windows Hello.
+    pub open_links_now: bool,
     /// Also share copied pictures and screenshots (needs `universal_clipboard`).
     /// Off by default: pictures are as sensitive as text.
     pub share_images: bool,
@@ -113,6 +116,7 @@ impl Default for Settings {
             auto_copy_shared_text: false,
             toast_show_text: false,
             announce_received: true,
+            open_links_now: false,
             share_images: false,
             auto_accept: true,
             allow_shortcut_files: false,
@@ -316,6 +320,7 @@ impl Settings {
                 "skip_private" => s.skip_private = parse_bool(v).unwrap_or(s.skip_private),
                 "keep_in_history" => s.keep_in_history = parse_bool(v).unwrap_or(s.keep_in_history),
                 "toast_show_text" => s.toast_show_text = parse_bool(v).unwrap_or(s.toast_show_text),
+                "open_links_now" => s.open_links_now = parse_bool(v).unwrap_or(false),
                 "announce_received" => {
                     s.announce_received = parse_bool(v).unwrap_or(s.announce_received)
                 }
@@ -459,7 +464,7 @@ gate_control={}
             self.keep_history
         );
         text += &format!(
-            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nallow_shortcut_files={}\nlog_dir={}\n",
+            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nopen_links_now={}\nallow_shortcut_files={}\nlog_dir={}\n",
             self.keep_logs,
             self.audio_skip_confirm_pc_to_phone,
             self.paused,
@@ -467,6 +472,7 @@ gate_control={}
             self.auto_copy_shared_text,
             self.toast_show_text,
             self.announce_received,
+            self.open_links_now,
             self.allow_shortcut_files,
             // Not written when it is the default, so a moved folder keeps its logs with it.
             if self.log_dir == default_log_dir(path) {
@@ -782,6 +788,36 @@ pause_until=soon
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// "Open links right away" removes a click, so it is off unless the file says on; an old file has none.
+    #[test]
+    fn open_links_is_off_by_default_and_round_trips() {
+        let dir = std::env::temp_dir().join(format!("pb-links-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("settings.txt");
+        assert!(!Settings::default().open_links_now);
+        std::fs::write(
+            &f,
+            "paused=false
+",
+        )
+        .unwrap();
+        assert!(!Settings::load(&f).open_links_now);
+        let on = Settings {
+            open_links_now: true,
+            ..Settings::default()
+        };
+        on.save(&f).unwrap();
+        assert!(Settings::load(&f).open_links_now);
+        std::fs::write(
+            &f,
+            "open_links_now=maybe
+",
+        )
+        .unwrap();
+        assert!(!Settings::load(&f).open_links_now);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_area_switches_round_trip() {
         let dir = std::env::temp_dir().join(format!("pb-gate-{}", std::process::id()));
@@ -1035,6 +1071,7 @@ pause_until=soon
             auto_copy_shared_text: true,
             toast_show_text: true,
             announce_received: false,
+            open_links_now: true,
             allow_shortcut_files: true,
             share_images: true,
             auto_accept: false,

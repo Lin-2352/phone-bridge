@@ -72,6 +72,8 @@ mod focus;
 #[cfg(windows)]
 mod ipc;
 #[cfg(windows)]
+mod link_open;
+#[cfg(windows)]
 mod main_window;
 #[cfg(windows)]
 mod menu;
