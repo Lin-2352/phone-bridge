@@ -79,7 +79,8 @@ fn public_web_host(url: &str) -> bool {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    if authority.contains('@') || authority.starts_with('[') {
+    // A backslash is a slash to a browser and a percent sign can spell a dot or a digit: the text is not the host.
+    if authority.contains(['@', '\\', '%']) || authority.starts_with('[') {
         return false;
     }
     let host = authority
@@ -96,7 +97,7 @@ fn public_web_host(url: &str) -> bool {
     let tld = labels[labels.len() - 1];
     let alphabetic =
         tld.len() >= 2 && (tld.starts_with("xn--") || tld.bytes().all(|b| b.is_ascii_lowercase()));
-    const LOCAL: [&str; 7] = [
+    const LOCAL: [&str; 11] = [
         "local",
         "localhost",
         "internal",
@@ -104,8 +105,30 @@ fn public_web_host(url: &str) -> bool {
         "home",
         "localdomain",
         "arpa",
+        "box",
+        "router",
+        "test",
+        "invalid",
     ];
-    alphabetic && !LOCAL.contains(&tld)
+    // Public names whose job is to answer with an address on this PC or its network, and the well-known router
+    // pages. A lookup would be the full answer; these are the ones in common use.
+    const POINTS_LOCAL: [&str; 11] = [
+        "nip.io",
+        "sslip.io",
+        "xip.io",
+        "localtest.me",
+        "lvh.me",
+        "traefik.me",
+        "routerlogin.net",
+        "routerlogin.com",
+        "router.asus.com",
+        "tplinkwifi.net",
+        "myrouter.local",
+    ];
+    let named_local = POINTS_LOCAL
+        .iter()
+        .any(|d| host == *d || host.ends_with(&format!(".{d}")));
+    alphabetic && !LOCAL.contains(&tld) && !named_local
 }
 
 #[cfg(test)]
@@ -247,6 +270,50 @@ mod tests {
         assert!(locked_from_flags(Some(0)));
         assert!(locked_from_flags(Some(7)));
         assert!(!locked_from_flags(Some(1)));
+    }
+
+    /// Browsers read a backslash in an address as a slash, and a percent sign can spell a dot or a digit, so
+    /// the text of the host is not what the browser goes to.
+    #[test]
+    fn a_host_written_with_backslash_or_percent_shows_the_toast() {
+        for bad in [
+            r"http://127.0.0.1\.example.com/",
+            r"http://192.168.0.1\a.com/../../reset",
+            r"http://example.com\@127.0.0.1/",
+            "http://127%2e0.0.1.example.com/",
+            "http://exa%6dple.com/",
+        ] {
+            assert_eq!(
+                AutoOpen::default().decide(cx(), bad),
+                LinkAction::Toast,
+                "{bad}"
+            );
+        }
+    }
+
+    /// Names whose whole job is to point at an address on this PC or its network: the text looks public but the
+    /// browser goes local. Only a lookup could close this fully (THREAT_MODEL, known limits); these are the
+    /// well-known ones.
+    #[test]
+    fn well_known_names_that_point_at_the_local_network_show_the_toast() {
+        for bad in [
+            "http://127.0.0.1.nip.io:8080/admin",
+            "http://a.b.sslip.io/",
+            "http://localtest.me:3000/x",
+            "http://foo.lvh.me/",
+            "http://fritz.box/",
+            "http://routerlogin.net/",
+            "http://router.asus.com/",
+            "http://my.router/",
+            "http://x.home.arpa/",
+            "http://x.internal/",
+        ] {
+            assert_eq!(
+                AutoOpen::default().decide(cx(), bad),
+                LinkAction::Toast,
+                "{bad}"
+            );
+        }
     }
 
     #[test]

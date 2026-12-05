@@ -309,3 +309,15 @@ Round 7, the owed checks and the owner's rulings (2026-12-03 06:06 to 07:20; pho
 - **Camera on the new exe: stopped at Windows' permission prompt.** The new exe carries a new camera component, so the first start asks Windows for the one-time administrator permission; nobody was there and the prompt timed out. Nothing was logged for it (two log lines added). **Owed:** start the camera once and answer the prompt.
 - **Owed with the owner's hands:** real touch in the screen window; PC audio heard on the phone (volume read 2, he sets 1); a toast clicked to open its full text; the two hotspot cases; Google Pay with the cable unplugged; "Clear all" with Relay on.
 - **Left behind by the tests:** `/sdcard/Pictures/RelayTest/relay-p10-{1,2,3}.png` on the phone and five `relay-p10-*.png` in the PC's `Downloads\Phone Bridge` (206 bytes each).
+
+## Part 12, Phase 4: fewer steps (2026-12-05, owner away): what is built and what is owed
+
+Built and unit-tested on the ROG, **not yet seen on a device** (each needs the new PC exe and, for the phone items, the new APK):
+- **Pause for an hour** (tray menu): pause, wait, see Relay resume by itself; restart Relay during the hour and see the time left kept.
+- **Open links right away** (Settings, off by default): turn it on (Windows Hello while the gate is on), share a web link from the phone while at the PC, see it open once; send two in 10 s and see one toast; lock the PC and see only a toast; send `http://192.168.x.x/` and see only a toast.
+- **Always accept from this phone**: send an ordinary file with auto-accept off, answer the third button, send another and see no question; send `a.dll` or a `.lnk` and see it still asked or refused; turn "Accept files automatically" off and see the next file asked again.
+- **Ctrl+V** on Home and Transfers sends the clipboard (not on Devices, History or Settings).
+- **Tray menu**: *Pair a phone* opens pairing; *Open received files* opens the save folder.
+- **Android launcher shortcuts** (long-press the icon) and the Home "Start these from your PC" card.
+
+Not built in this tranche (listed in the plan as 4.5, 4.6, 4.7 and parts of 4.8): per-phone permissions and Rename on the Devices page, shortcut-key rows in Settings, the remembered file-dialog folder, screen-window rectangle and camera lens, PC audio in the flyout and the tray middle-click choice.
