@@ -151,6 +151,19 @@ fn corrupt_file_is_replaced_but_a_missing_one_is_just_empty() {
 }
 
 #[test]
+fn clearing_history_also_removes_the_file_that_was_set_aside() {
+    let d = tmpdir("clear-bad");
+    std::fs::write(d.join(FILE), b"garbage").unwrap();
+    let mut s = Store::open(&d, Box::new(Plain));
+    assert!(d.join("timeline.sealed.bad").exists());
+    s.clear();
+    assert!(
+        !d.join("timeline.sealed.bad").exists(),
+        "Clear history leaves no copy behind"
+    );
+}
+
+#[test]
 fn leftover_tmp_is_removed_on_open() {
     let d = tmpdir("tmp");
     let tmp = d.join("timeline.sealed.tmp");

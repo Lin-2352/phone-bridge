@@ -589,6 +589,10 @@ impl Store {
         self.write_locked = false; // the user asked for it gone
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(tmp_path(&self.path));
+        // And the unreadable history an earlier start set aside: it is history too.
+        let mut bad = self.path.as_os_str().to_owned();
+        bad.push(".bad");
+        let _ = std::fs::remove_file(bad);
     }
 
     /// Off clears and stops recording; on starts again.

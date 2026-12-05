@@ -119,9 +119,7 @@ impl<S: Seal> ClipHistory<S> {
             out.extend_from_slice(&(sealed.len() as u32).to_le_bytes());
             out.extend_from_slice(&sealed);
         }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, out)?;
-        std::fs::rename(&tmp, &self.path)
+        crate::timeline::write_atomic(&self.path, &out)
     }
 
     /// The kept clips, oldest first. Expired and unreadable records are dropped; a file where

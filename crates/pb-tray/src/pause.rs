@@ -34,6 +34,12 @@ pub fn pause_until(now: u64) -> u64 {
     now.saturating_add(TIMED_PAUSE_S)
 }
 
+/// The end a saved timed pause really has at `now`. One further away than a whole timed pause cannot be right
+/// (the clock was set back since): it ends an hour from now instead. 0 (no end) stays 0.
+pub fn sane_until(until: u64, now: u64) -> u64 {
+    until.min(pause_until(now))
+}
+
 /// What a saved pause still has to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pending {
@@ -211,6 +217,27 @@ mod tests {
         // Resumed by hand before: nothing to wait for. A pause with no end stays until resumed.
         assert_eq!(pending(false, until, 2000), Pending::Nothing);
         assert_eq!(pending(true, 0, 2000), Pending::Nothing);
+    }
+
+    #[test]
+    fn a_clock_set_back_cannot_stretch_the_hour() {
+        // Paused at 100 000 for an hour, then the clock goes back a day: the pause ends an hour from now at most.
+        let until = pause_until(100_000);
+        let now = 100_000 - 86_400;
+        assert_eq!(sane_until(until, now), now + TIMED_PAUSE_S);
+        assert_eq!(
+            pending(true, sane_until(until, now), now),
+            Pending::After(TIMED_PAUSE_S)
+        );
+        // An end inside the hour and a pause with no end are left as they are.
+        assert_eq!(sane_until(until, 100_500), until);
+        assert_eq!(sane_until(0, 100_500), 0);
+    }
+
+    #[test]
+    fn the_pause_timer_checks_the_saved_end_against_the_clock() {
+        // The rule above is only worth something where the 30 s tick reads the saved end.
+        assert!(include_str!("ui.rs").contains("sane_until(s.pause_until, now)"));
     }
 
     use super::*;

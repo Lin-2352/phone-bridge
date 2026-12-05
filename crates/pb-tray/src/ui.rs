@@ -2640,13 +2640,24 @@ const PAUSE_CHECK_MS: u32 = 30_000;
 
 /// The pause timer runs only while a timed pause is waiting; an ended one resumes Relay now.
 fn sync_pause_timer(hwnd: HWND, st: &State) {
-    use crate::pause::{pending, Pending};
+    use crate::pause::{pending, sane_until, Pending};
+    let now = crate::timeline::now_unix();
+    let mut moved = false;
     let (paused, until) = st
         .settings
         .lock()
-        .map(|s| (s.paused, s.pause_until))
+        .map(|mut s| {
+            // The clock was set back since the pause began: it still ends an hour from now at most.
+            let sane = sane_until(s.pause_until, now);
+            moved = sane != s.pause_until;
+            s.pause_until = sane;
+            (s.paused, sane)
+        })
         .unwrap_or((false, 0));
-    match pending(paused, until, crate::timeline::now_unix()) {
+    if moved {
+        save_settings(st);
+    }
+    match pending(paused, until, now) {
         Pending::Nothing => kill_timer(hwnd, TIMER_PAUSE),
         Pending::After(_) => arm_timer(hwnd, TIMER_PAUSE, PAUSE_CHECK_MS),
         Pending::Over => {
@@ -4188,6 +4199,11 @@ pub fn create(
             sync_away_timer(hwnd, st);
             // A timed pause saved before a restart keeps its remaining time, or ends now.
             sync_pause_timer(hwnd, st);
+            // Links open by themselves only when this reads Some(1): the log shows what this PC answers.
+            st.log.line(&format!(
+                "LOCK session flag at start: {:?} (1 = unlocked)",
+                session_lock_flags()
+            ));
         }
         // Ctrl+Alt+P: drive the phone with this PC's mouse and keyboard.
         let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
