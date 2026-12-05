@@ -4,6 +4,9 @@
 
 use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 
+/// The first bytes of every PNG file.
+const PNG_MAGIC: &[u8] = &[0x89, b'P', b'N', b'G', 13, 10, 26, 10];
+
 /// Largest the folder may grow before the oldest files go.
 pub const MAX_BYTES: u64 = 50 * 1024 * 1024;
 
@@ -30,7 +33,7 @@ impl ToastImages {
 
     /// Store an app icon (PNG only); returns its file.
     pub fn icon(&self, hash: &[u8], png: &[u8]) -> Option<PathBuf> {
-        if !png.starts_with(b"\x89PNG\r\n\x1a\n") || hash.is_empty() {
+        if !png.starts_with(PNG_MAGIC) || hash.is_empty() {
             return None;
         }
         // Named after its own bytes: the hash comes from the other device and is not checked against them.
@@ -55,18 +58,22 @@ impl ToastImages {
             .cloned()
     }
 
-    /// Store a photo or avatar (JPEG only) for the toast `tag`. The name
+    /// Store a photo or avatar (JPEG, or PNG when it has see-through parts) for the toast `tag`. The name
     /// includes a content hash: Windows caches toast images by path.
-    pub fn picture(&self, tag: &str, jpeg: &[u8]) -> Option<PathBuf> {
-        if !jpeg.starts_with(&[0xFF, 0xD8])
-            || tag.is_empty()
-            || !tag.bytes().all(|b| b.is_ascii_hexdigit())
-        {
+    pub fn picture(&self, tag: &str, bytes: &[u8]) -> Option<PathBuf> {
+        let ext = if bytes.starts_with(&[0xFF, 0xD8]) {
+            "jpg"
+        } else if bytes.starts_with(PNG_MAGIC) {
+            "png"
+        } else {
+            return None;
+        };
+        if tag.is_empty() || !tag.bytes().all(|b| b.is_ascii_hexdigit()) {
             return None;
         }
-        let digest = pb_transport::notify::key_hash(&hex(jpeg));
-        let path = self.dir.join(format!("{tag}-{}.jpg", &digest[..8]));
-        std::fs::write(&path, jpeg).ok()?;
+        let digest = pb_transport::notify::key_hash(&hex(bytes));
+        let path = self.dir.join(format!("{tag}-{}.{ext}", &digest[..8]));
+        std::fs::write(&path, bytes).ok()?;
         self.trim();
         Some(path)
     }
@@ -150,6 +157,19 @@ mod tests {
         assert_eq!(std::fs::read(&p).unwrap(), PNG);
         assert_eq!(imgs.icon_path(&[0xAB; 32]), Some(p));
         assert_eq!(imgs.icon_path(&[0xCD; 32]), None);
+    }
+
+    /// A see-through avatar arrives as PNG (a JPEG has no alpha and showed it on black): it is kept, with
+    /// its own file type, and a file that is neither is still refused.
+    #[test]
+    fn a_png_picture_is_kept_as_a_png() {
+        let imgs = ToastImages::new(tmp("pngpic"));
+        let p = imgs.picture("ab12", PNG).unwrap();
+        assert_eq!(p.extension().and_then(|e| e.to_str()), Some("png"));
+        assert_eq!(std::fs::read(&p).unwrap(), PNG);
+        let j = imgs.picture("ab12", &[0xFF, 0xD8, 1, 2]).unwrap();
+        assert_eq!(j.extension().and_then(|e| e.to_str()), Some("jpg"));
+        assert_eq!(imgs.picture("ab12", b"GIF89a"), None);
     }
 
     #[test]
