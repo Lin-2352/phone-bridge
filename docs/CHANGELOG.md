@@ -12,6 +12,11 @@
 - **A Windows installer** (per user; an administrator install also adds a firewall rule for Private networks only) next to the portable zip, and a Windows on ARM build that has not been run.
 - **Release integrity tooling.** A signed release manifest can be verified (rollback, replay and key replacement are refused) and a signing step for Windows files is in the build. Neither is switched on: no public key or certificate is set up yet.
 - Redesigned PC windows and a Transfers screen on the phone.
+- **Pause for an hour.** In the tray menu, beside Pause. Relay resumes by itself, and a restart keeps the time that is left.
+- **Open links from the phone right away** (off by default; Windows Hello to turn on). Web links only, public sites only, never while the PC is locked or nobody is at it, at most one every 10 seconds.
+- **Always accept from this phone.** A third answer on an incoming ordinary file. Programs, scripts, libraries and shortcuts still ask or are refused, and the answer covers that phone only.
+- **Ctrl+V on Home or Transfers sends the clipboard.** The tray menu also gains *Pair a phone* and *Open received files*.
+- **Android:** long-press the app icon for Send clipboard, Send file, Touchpad and Pair a PC; Home lists what the PC starts instead of tiles that only showed a message.
 
 ### Changed
 - The wire protocol's draft label is gone; new fields are optional, so 0.2.0 devices ignore them.
@@ -38,6 +43,8 @@
 - The screen window sends Dim again when Relay control comes back on the phone; a share question on the phone gives up before the PC does.
 
 ### Fixed (found on the phone and by review, Part 12)
+- **A see-through notification picture no longer arrives with a black square.** The phone sends it as PNG (JPEG when it has no see-through parts); a PC older than this build shows no picture for a PNG.
+- **Files Windows runs or reads by itself are no longer saved without a question** when "Accept files automatically" is on: libraries, drivers, more script types, `desktop.ini` and `.search-ms` now ask or are refused.
 - **The PC no longer asks an idle phone for its clipboard:** an automatic request goes only to a phone whose screen is on, or was a moment ago.
 - **A large batch is no longer refused part-way:** the sender waits for a free slot instead of having the 31st file in a minute declined.
 - **Files for a phone that went away wait** in the queue, which pauses, instead of all failing within seconds; Retry sends only to the phone the file was meant for; a queue file that cannot be read is set aside, not overwritten.
