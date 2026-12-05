@@ -500,9 +500,7 @@ gate_control={}
         for (k, v) in &self.extra {
             text += &format!("{}={}\n", clean(k), clean(v));
         }
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, text)?;
-        std::fs::rename(tmp, path)
+        crate::timeline::write_atomic(path, text.as_bytes())
     }
 }
 
@@ -532,6 +530,38 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn no_state_file_is_written_and_renamed_without_a_flush() {
+        // settings.txt was written to a .tmp and renamed, never flushed: a power cut could bring it back empty.
+        fn walk(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs")
+                    && !p.to_string_lossy().ends_with("tests.rs")
+                {
+                    out.push(p);
+                }
+            }
+        }
+        let mut files = Vec::new();
+        walk(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("src"),
+            &mut files,
+        );
+        assert!(files.len() > 50, "the scan reads the whole crate");
+        let bad: Vec<_> = files
+            .iter()
+            .filter(|p| {
+                let src = std::fs::read_to_string(p).unwrap();
+                let code = src.split("#[cfg(test)]").next().unwrap();
+                code.contains("fs::write(&tmp")
+            })
+            .collect();
+        assert!(bad.is_empty(), "use timeline::write_atomic in {bad:?}");
+    }
 
     fn mig_dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("relay-mig-{name}-{}", std::process::id()));
