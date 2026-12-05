@@ -33,10 +33,30 @@ pub fn init(root: &str, total_cap_bytes: u64) -> bool {
             if let Some(old) = old {
                 old.flush();
             }
+            install_panic_hook();
             true
         }
         Err(_) => false,
     }
+}
+
+/// A panic ends the app at once (the Android library is built with `panic = "abort"`): where it happened goes
+/// to `crash.txt` first. The place only, never the message, which can quote what the person copied or sent.
+fn install_panic_hook() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let prev = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if let Some(l) = handle() {
+                let at = info
+                    .location()
+                    .map(|l| format!("{}:{}", l.file(), l.line()))
+                    .unwrap_or_default();
+                l.crash(&format!("panic at {at}"));
+            }
+            prev(info);
+        }));
+    });
 }
 
 /// One line from the app: `fields_json` is a flat JSON object. Unknown
@@ -220,5 +240,17 @@ pub mod tests {
         event("events", "x", "{}");
         session_open();
         let _ = std::fs::remove_file(file);
+    }
+
+    #[test]
+    fn a_panic_leaves_its_place_and_not_its_message_in_the_crash_file() {
+        let (root, _g) = fresh("panic");
+        let _ = std::panic::catch_unwind(|| panic!("secret clipboard text"));
+        let crash = read(&root, "crash.txt");
+        assert!(
+            crash.contains("panic at") && crash.contains("applog.rs"),
+            "{crash}"
+        );
+        assert!(!crash.contains("secret"), "{crash}");
     }
 }
