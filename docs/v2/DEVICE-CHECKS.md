@@ -325,9 +325,9 @@ Not built in this tranche (listed in the plan as 4.5, 4.6, 4.7 and parts of 4.8)
 ## Part 12, Phase 4 close (2026-12-06, owner away): what ran on the PC and what is owed
 
 Ran on the ROG:
-- **Real PC install swapped** to the build of `30dfbae` (exe `3c4c3cca138c…`), with `settings.txt`, `devices.txt` and `queue.txt` copied aside first and the Part 11 exe kept. Its log after the start: `LOCK session flag at start: Some(0) (1 = unlocked)` with the lock screen up, then `LINK "RMX3561" Connected` at 0.23 s.
+- **Real PC install swapped** to the build of `30dfbae` (exe `3c4c3cca138c…`), with `settings.txt`, `devices.txt` and `queue.txt` copied aside first and the Part 11 exe kept. Its log after the start: `LOCK session flag at start: Some(0) (1 = unlocked)` with the lock screen up, then `LINK "RMX3561" Connected` at 0.23 s. A second start with the PC unlocked logged `Some(1)`: this PC answers the way the open-links rule expects.
 - **Rollback**: the Part 11 exe started on a test folder the new build wrote (settings with 38 keys and a pause in them), resumed, kept every key and logged no complaint. `devices.txt` and `queue.txt` were not part of it: a test folder has no paired phone.
-- **Clipboard tests and the lock screen**: the two real-clipboard tests of `pb-platform-win` fail whenever the PC is at its lock screen. Windows then refuses the clipboard to every program (`Access is denied`, with no program holding it); on an unlocked PC they pass. Relay's log now carries that reason instead of a bare "clipboard is busy".
+- **Clipboard tests and the lock screen**: the two real-clipboard tests of `pb-platform-win` fail whenever the PC is at its lock screen. Windows then refuses the clipboard to every program (`Access is denied`, with no program holding it); on an unlocked PC they pass (same tree: 78 of 80 at the lock screen, 80 of 80 unlocked). Relay's log now carries that reason instead of a bare "clipboard is busy".
 
 Owed (the phone was not on adb; the new APK is built, not installed):
 - Install the new APK, then every item of the Phase 4 list above.
@@ -335,4 +335,3 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - **Unreadable history**: the phone keeps it as `timeline.json.bad` and the PC as `timeline.sealed.bad`; *Clear history* removes that copy on both.
 - **Crash note**: after a crash in the native part, the phone's log export holds `panic at <file:line>` and nothing of the message.
 - **Pause for an hour** with the PC's clock set back during the pause: it still ends an hour from then at most.
-- The lock flag on a start while the PC is unlocked (expected `Some(1)`).
