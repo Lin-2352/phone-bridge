@@ -837,3 +837,8 @@ Findings and status are in `docs/v2/design/AUDIT-2026-12.md` under "Part 12". Ru
 - **The phone's crash note says where, never what:** a panic's message can quote what was copied or sent, so only the file and line go to `crash.txt`. Cost: a crash report without its text.
 - **The list of half-received files and the remembered addresses are written with a flush and a retried rename; a failed write is still not reported,** because the transport has no log of its own. Cost: at worst a kept partial is not found and that file starts again, or the next search for a PC is slower.
 - **"Pause for an hour" is not added to today's quick panel.** The panel has no Pause control at all (it says "Resume in the tray menu"), and its redraw puts Pause in the footer; building the button twice was not worth it. Cost: pausing for an hour stays a right-click on the tray icon until then.
+
+### A retried file is not saved twice (2026-12-07)
+- **The receiver remembers finished tokens, not finished paths** (`partials/done.txt`: peer, token, name, size, time, SHA-256; 24 h, 64 per phone). The phone moves a received file into its media store, so the saved path says nothing. A retry is answered as a complete partial, so nothing is sent again and the wire gets no new message; an older sender already handles `resume_from` = `size`.
+- Considered: a "done" message of its own (needs a capability and still no help for older senders); keeping the saved file as proof (fails on the phone).
+- Cost: pressing Retry on the same item within a day, after deleting the received file, reports "sent" and saves nothing; and a retry that arrives while the first receive is still moving the file into place is saved twice.

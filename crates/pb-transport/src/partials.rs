@@ -23,6 +23,9 @@ pub const KEEP_FREE_BYTES: u64 = 256 * 1024 * 1024;
 pub const MAX_ENTRIES_PER_PEER: usize = 64;
 
 const INDEX: &str = "resume.txt";
+/// Files finished from a resumable send: a retry of one (its "saved" answer was lost) is answered from here.
+/// A separate file, so an older build reading `resume.txt` never sees these lines.
+const DONE_INDEX: &str = "done.txt";
 
 /// The limits, as values so tests can use small ones.
 #[derive(Clone, Copy, Debug)]
@@ -61,6 +64,17 @@ pub struct Claim {
     pub len: u64,
 }
 
+/// A file saved from a resumable send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct DoneEntry {
+    peer: PeerId,
+    token: [u8; 16],
+    name: String,
+    size: u64,
+    at: u64,
+    sha256: [u8; 32],
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Entry {
     peer: PeerId,
@@ -82,6 +96,14 @@ fn file_name(peer: &PeerId, token: &[u8; 16]) -> String {
 
 fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+fn unhex32(s: &str) -> Option<[u8; 32]> {
+    let (a, b) = (unhex_token(s.get(..32)?)?, unhex_token(s.get(32..)?)?);
+    let mut out = [0u8; 32];
+    out[..16].copy_from_slice(&a);
+    out[16..].copy_from_slice(&b);
+    Some(out)
 }
 
 fn unhex_token(s: &str) -> Option<[u8; 16]> {
@@ -107,6 +129,7 @@ pub struct PartialStore {
     dir: PathBuf,
     caps: Caps,
     entries: Vec<Entry>,
+    done: Vec<DoneEntry>,
     /// Partials a receive is using now: never claimed twice, evicted or swept.
     locked: std::collections::HashSet<(PeerId, [u8; 16])>,
 }
@@ -162,10 +185,37 @@ impl PartialStore {
                 });
             }
         }
+        let mut done = Vec::new();
+        if let Ok(text) = std::fs::read_to_string(dir.join(DONE_INDEX)) {
+            for line in text.lines() {
+                let f: Vec<&str> = line.split('\t').collect();
+                if f.len() != 6 {
+                    continue;
+                }
+                let (Ok(peer), Some(token), Ok(size), Ok(at), Some(sha256)) = (
+                    PeerId::from_hex(f[0]),
+                    unhex_token(f[1]),
+                    f[2].parse::<u64>(),
+                    f[3].parse::<u64>(),
+                    unhex32(f[4]),
+                ) else {
+                    continue;
+                };
+                done.push(DoneEntry {
+                    peer,
+                    token,
+                    size,
+                    at,
+                    sha256,
+                    name: clean(f[5]),
+                });
+            }
+        }
         let mut s = Self {
             dir: dir.to_path_buf(),
             caps,
             entries,
+            done,
             locked: Default::default(),
         };
         s.sweep(now, u64::MAX);
@@ -306,6 +356,12 @@ impl PartialStore {
     /// The transfer ended for good (finished, cancelled, or the content did not match): forget the partial and
     /// delete its file.
     pub fn finish(&mut self, peer: PeerId, token: [u8; 16]) {
+        self.forget(peer, token);
+        self.locked.remove(&(peer, token));
+    }
+
+    /// [`Self::finish`] without releasing the lock: the receive that holds it releases it itself.
+    pub fn forget(&mut self, peer: PeerId, token: [u8; 16]) {
         if let Some(i) = self
             .entries
             .iter()
@@ -314,7 +370,68 @@ impl PartialStore {
             self.remove_at(i);
             self.save();
         }
-        self.locked.remove(&(peer, token));
+    }
+
+    /// Remembers a file saved from a resumable send, so a retry of the same send is not saved a second time.
+    pub fn remember_done(
+        &mut self,
+        peer: PeerId,
+        token: [u8; 16],
+        name: &str,
+        size: u64,
+        sha256: [u8; 32],
+        now: u64,
+    ) {
+        self.done.retain(|d| !(d.peer == peer && d.token == token));
+        while self.done.iter().filter(|d| d.peer == peer).count() >= MAX_ENTRIES_PER_PEER {
+            let Some(i) = self.done.iter().position(|d| d.peer == peer) else {
+                break;
+            };
+            self.done.remove(i);
+        }
+        self.done.push(DoneEntry {
+            peer,
+            token,
+            name: clean(name),
+            size,
+            at: now,
+            sha256,
+        });
+        self.save_done();
+    }
+
+    /// The SHA-256 of the file already saved for exactly this peer, token, name and size, within the keep time.
+    pub fn done(
+        &self,
+        peer: PeerId,
+        token: [u8; 16],
+        name: &str,
+        size: u64,
+        now: u64,
+    ) -> Option<[u8; 32]> {
+        let name = clean(name);
+        self.done
+            .iter()
+            .find(|d| d.peer == peer && d.token == token && d.name == name && d.size == size)
+            .filter(|d| now.saturating_sub(d.at) <= self.caps.keep_secs)
+            .map(|d| d.sha256)
+    }
+
+    fn save_done(&self) {
+        let mut out = String::new();
+        for d in &self.done {
+            out.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\n",
+                d.peer,
+                hex(&d.token),
+                d.size,
+                d.at,
+                hex(&d.sha256),
+                d.name
+            ));
+        }
+        // A failed write leaves the old list: at worst a retry is saved a second time, as before.
+        let _ = pb_identity::write_atomic(&self.dir.join(DONE_INDEX), out.as_bytes());
     }
 
     /// Drops what is stale: older than the keep time, missing or oversized files, files in the folder that no
@@ -330,6 +447,12 @@ impl PartialStore {
             } else {
                 i += 1;
             }
+        }
+        let keep = self.caps.keep_secs;
+        let before = self.done.len();
+        self.done.retain(|d| now.saturating_sub(d.at) <= keep);
+        if self.done.len() != before {
+            self.save_done();
         }
         let mut free = free;
         while free < self.caps.keep_free {
@@ -487,6 +610,40 @@ mod tests {
         s.sweep(1_000 + KEEP_SECS + 1, u64::MAX);
         assert!(!p.exists());
         assert!(s.claim(peer(1), TOKEN, "a.bin", 100).is_none());
+    }
+
+    #[test]
+    fn a_finished_token_is_forgotten_after_a_day() {
+        let d = dir("done-ttl");
+        let mut s = PartialStore::open(&d, 0).unwrap();
+        s.remember_done(peer(1), TOKEN, "a.bin", 100, [5; 32], 1_000);
+        let want = Some([5; 32]);
+        assert_eq!(
+            s.done(peer(1), TOKEN, "a.bin", 100, 1_000 + KEEP_SECS),
+            want
+        );
+        assert_eq!(
+            s.done(peer(2), TOKEN, "a.bin", 100, 1_000),
+            None,
+            "another peer"
+        );
+        assert_eq!(
+            s.done(peer(1), TOKEN, "a.bin", 99, 1_000),
+            None,
+            "another size"
+        );
+        assert_eq!(
+            s.done(peer(1), TOKEN, "b.bin", 100, 1_000),
+            None,
+            "another name"
+        );
+        // Kept across a restart, then gone after a day.
+        let s = PartialStore::open(&d, 1_000).unwrap();
+        assert_eq!(s.done(peer(1), TOKEN, "a.bin", 100, 1_000), want);
+        assert_eq!(
+            s.done(peer(1), TOKEN, "a.bin", 100, 1_000 + KEEP_SECS + 1),
+            None
+        );
     }
 
     #[test]

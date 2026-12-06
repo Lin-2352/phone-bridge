@@ -1758,6 +1758,13 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                             },
                         );
                     }
+                    // A retry of a file already saved and shown: nothing new for the app.
+                    Ok(Received::Again) => applog::file_done(
+                        "received",
+                        &file_name,
+                        0,
+                        started.elapsed().as_secs_f64(),
+                    ),
                     Ok(Received::Text(t)) => push(
                         &sh.events,
                         PbEvent::SharedText {
