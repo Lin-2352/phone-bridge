@@ -3,7 +3,9 @@
     <application>
         <!-- The audio helper's one-time pairing code (debug builds only). -->
         <receiver android:name=".HelperPairReceiver" android:exported="false" />
+        <!-- Test hooks over adb (debug builds only): only a sender that holds DUMP, as adb does. -->
+        <receiver android:name=".TestHookReceiver" android:exported="true" android:permission="android.permission.DUMP" />
         <!-- Stage 0 clipboard measurements over adb (debug builds only). -->
-        <receiver android:name=".ClipProbeReceiver" android:exported="true" />
+        <receiver android:name=".ClipProbeReceiver" android:exported="true" android:permission="android.permission.DUMP" />
     </application>
 </manifest>

@@ -23,7 +23,6 @@ import android.content.pm.PackageManager
 import android.graphics.Color as AColor
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -61,15 +60,11 @@ import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import kotlinx.coroutines.launch
 
-private const val TAG = "PhoneBridge"
-
 /**
  * Host for the UI over the [PbService]-owned node: the theme, the four-tab [RelayNavHost]
  * (screens live under ui/), and the pairing code check, which shows over any tab.
  *
- * Test hooks (debug use over adb): intent extras `pair_code`, `confirm` ("yes"/"no"),
- * `send_text`. They drive exactly the same code paths as the UI. `tab` (a [Tab] route)
- * opens that tab, at launch or on a new intent.
+ * In debug builds the intent extra `tab` (a [Tab] route) opens that tab, at launch or on a new intent.
  */
 class MainActivity : FragmentActivity() {
     private val sas = Bridge.sas
@@ -130,7 +125,6 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
-        if (savedInstanceState == null) handleIntent(intent)
     }
 
     override fun onStart() {
@@ -166,7 +160,6 @@ class MainActivity : FragmentActivity() {
             requestedTab.value = startTab(intent, debuggable)
             tabRequest.intValue++
         }
-        handleIntent(intent)
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -178,26 +171,6 @@ class MainActivity : FragmentActivity() {
         super.onWindowFocusChanged(hasFocus)
         // Share clipboard, phone -> PC: readable only while we have focus.
         if (hasFocus) shareClipboardIfChanged(this, prefs)
-    }
-
-    private fun handleIntent(intent: Intent?) {
-        intent ?: return
-        // Test hooks: MainActivity is exported, so in a release build any app
-        // could use them to pair this phone with its own PC. Debug builds only.
-        if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) return
-        if (intent.hasExtra("audio_test_tone")) AudioShare.debugTone = intent.getBooleanExtra("audio_test_tone", false)
-        if (intent.hasExtra("audio_encoder")) AudioShare.debugEncoder = intent.getStringExtra("audio_encoder")
-        if (intent.hasExtra("audio_net_boost")) AudioShare.netBoostOn = intent.getBooleanExtra("audio_net_boost", true)
-        if (!intent.hasExtra("pair_code") && !intent.hasExtra("confirm") && !intent.hasExtra("send_text")) return
-        Bridge.scope.launch {
-            val node = Bridge.awaitNode() ?: return@launch
-            intent.getStringExtra("pair_code")?.let { PairingFlow.start(this@MainActivity, it) }
-            intent.getStringExtra("confirm")?.let { PairingFlow.confirm(applicationContext, it == "yes") }
-            intent.getStringExtra("send_text")?.let { t ->
-                val peer = node.peers().firstOrNull() ?: return@let
-                runCatching { node.sendText(peer.id, t, false) }.onSuccess { Log.i(TAG, "SENT ${t.length} chars to ${peer.name}") }
-            }
-        }
     }
 
     @OptIn(ExperimentalFoundationApi::class)

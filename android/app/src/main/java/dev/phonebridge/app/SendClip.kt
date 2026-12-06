@@ -102,6 +102,10 @@ class ChoosePcActivity : FragmentActivity() {
     }
 }
 
+/** Why the tile does not send what is copied (null: it may). Private content stays unless the person shares it. */
+fun clipTileRefusal(sensitive: Boolean, sendSensitive: Boolean): String? =
+    if (sensitive && !sendSensitive) "Not sent: Passwords and codes is off" else null
+
 /** Reads the clipboard once it has focus, sends it to the PC and disappears. */
 class SendClipboardActivity : Activity() {
     private var done = false
@@ -117,11 +121,13 @@ class SendClipboardActivity : Activity() {
         val isImage = clip?.description?.hasMimeType("image/*") == true && uri != null
         val text = if (isImage) null else item?.text?.toString()?.take(60 * 1024)
         val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
+        val refusal = clipTileRefusal(sensitive, Prefs(this).sendSensitive)
         when {
             !Prefs(this).enabled || !Bridge.shownOn() ->
                 Toast.makeText(this, "$APP_NAME is off. Turn it on from its Quick Settings tile", Toast.LENGTH_LONG).show()
             !isImage && text.isNullOrEmpty() ->
                 Toast.makeText(this, "Nothing copied to send", Toast.LENGTH_SHORT).show()
+            refusal != null -> Toast.makeText(this, refusal, Toast.LENGTH_LONG).show()
             else -> {
                 Toast.makeText(this, if (isImage) "Sending picture to your PC" else "Sending to your PC", Toast.LENGTH_SHORT).show()
                 // The clipboard's picture grant ends with this activity: open it now, read it off the main thread.
