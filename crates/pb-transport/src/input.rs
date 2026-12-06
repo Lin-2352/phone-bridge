@@ -112,7 +112,7 @@ impl Node {
         out.write_all(&hello.encode()).await.map_err(tx)?;
         let conn = s.conn.clone();
         Ok(sender_on(out, conn, async move {
-            crate::files::await_peer_close(&mut s).await;
+            crate::files::await_peer_close(&mut s, crate::files::close_wait(0)).await;
         }))
     }
 }

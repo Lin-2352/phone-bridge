@@ -456,13 +456,16 @@ pub(crate) async fn wait_for_close(session: &Session) {
     let _ = tokio::time::timeout(Duration::from_secs(10), session.conn.closed()).await;
 }
 
+/// How long a sender waits for "saved" after its last byte: a minute, plus the time a receiver may spend
+/// copying the file to a save folder on another drive (at 5 MiB/s, a slow USB stick), at most 30 minutes.
+pub(crate) fn close_wait(size: u64) -> Duration {
+    Duration::from_secs((60 + size / (5 << 20)).min(30 * 60))
+}
+
 /// After our last message, wait until the receiver closes, so nothing we
 /// sent is discarded by an early close.
-pub(crate) async fn await_peer_close(s: &mut Session) {
-    let _ = tokio::time::timeout(Duration::from_secs(60), async {
-        while let Ok(Some(_)) = s.recv().await {}
-    })
-    .await;
+pub(crate) async fn await_peer_close(s: &mut Session, wait: Duration) {
+    let _ = tokio::time::timeout(wait, async { while let Ok(Some(_)) = s.recv().await {} }).await;
 }
 
 impl Node {
@@ -780,7 +783,7 @@ async fn send_on<R: AsyncRead + Unpin>(
     // Our last message is out: waiting for the receiver's close is
     // cancellable too (a cancel here still closes with the cancel code).
     or_cancel(cancel, async {
-        await_peer_close(s).await;
+        await_peer_close(s, close_wait(size)).await;
         Ok(())
     })
     .await?;
@@ -1062,7 +1065,12 @@ fn move_into_place_with(
         return Ok(());
     }
     // A copy is new bytes on another disk: they are flushed too before the sender is told "saved".
-    match std::fs::copy(src, dest).and_then(|_| flush_file(dest)) {
+    let copied = (|| {
+        let mut out = std::fs::File::create(dest)?;
+        std::io::copy(&mut std::fs::File::open(src)?, &mut out)?;
+        out.sync_all()
+    })();
+    match copied {
         Ok(()) => {
             let _ = std::fs::remove_file(src);
             Ok(())
@@ -1072,11 +1080,6 @@ fn move_into_place_with(
             Err(e)
         }
     }
-}
-
-/// Has the OS write the file's bytes to the disk (Windows flushes only through a handle opened for writing).
-fn flush_file(p: &Path) -> std::io::Result<()> {
-    std::fs::OpenOptions::new().write(true).open(p)?.sync_all()
 }
 
 /// What a receiver does for a resumable file: where its partial is, how many bytes it holds, and the hasher
@@ -1282,7 +1285,7 @@ async fn receive_bytes(
         let mut hasher = seed.take().unwrap_or_default();
         // The bytes go to the disk as they are written (every 128 MiB) and at the end, through the handle that
         // wrote them: "saved" is said only for bytes that are there, and the last flush stays short on a slow
-        // disk (the sender waits 60 s for that answer).
+        // disk (the sender waits `close_wait(size)` for that answer).
         const SYNC_EVERY: usize = 128 * 1024 * 1024;
         let mut unsynced = 0;
         while let Some(chunk) = queue.blocking_recv() {
@@ -1426,13 +1429,30 @@ mod tests {
     #[test]
     fn a_received_file_is_flushed_by_the_handle_that_wrote_it() {
         // A flush cannot be seen from a test, so this guards the two calls: as the file is written (so the last
-        // flush stays short: the sender waits 60 s for "saved") and at its end, before it is moved into place.
+        // flush stays short: the sender waits `close_wait(size)` for "saved") and at its end, before it is moved into place.
         let code = include_str!("files.rs")
             .split("#[cfg(test)]")
             .next()
             .unwrap();
         assert!(code.contains("f.get_ref().sync_data()?"), "as it goes");
         assert!(code.contains("f.get_ref().sync_all()?"), "at the end");
+    }
+
+    #[test]
+    fn close_wait_grows_with_size() {
+        assert_eq!(close_wait(0), Duration::from_secs(60));
+        // A 4 GiB copy to a slow stick (5 MiB/s) takes about 820 s: the sender waits that long, not 60 s.
+        assert_eq!(close_wait(4 << 30), Duration::from_secs(60 + 819));
+        assert_eq!(close_wait(u64::MAX), Duration::from_secs(30 * 60), "capped");
+    }
+
+    #[test]
+    fn the_sender_waits_for_saved_by_the_files_size() {
+        let code = include_str!("files.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(code.contains("await_peer_close(s, close_wait(size))"));
     }
 
     #[test]
