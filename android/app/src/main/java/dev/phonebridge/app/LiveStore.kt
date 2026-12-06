@@ -1,7 +1,7 @@
 package dev.phonebridge.app
 
-/** One button of a live notification: its intent and, for a reply button, its inputs. */
-data class LiveAction<P, R>(val intent: P?, val inputs: R?)
+/** One button of a live notification: its intent, for a reply button its inputs, and whether it needs the unlock. */
+data class LiveAction<P, R>(val intent: P?, val inputs: R?, val authRequired: Boolean = false)
 
 /**
  * What Relay keeps of a live notification so a PC can act on it later: its category (calls), its

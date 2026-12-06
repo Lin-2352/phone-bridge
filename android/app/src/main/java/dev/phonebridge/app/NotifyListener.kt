@@ -63,7 +63,9 @@ class NotifyListener : NotificationListenerService() {
                 category = n.category,
                 title = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.take(80),
                 content = n.contentIntent,
-                actions = n.actions.orEmpty().map { LiveAction(it.actionIntent, it.remoteInputs) },
+                actions = n.actions.orEmpty().map {
+                    LiveAction(it.actionIntent, it.remoteInputs, Build.VERSION.SDK_INT >= 31 && it.isAuthenticationRequired)
+                },
             )
         }
 
@@ -412,6 +414,10 @@ fun restoreRinger(ctx: Context) {
     prefs.savedRinger = -1
 }
 
+/** Android asks for the unlock before such a button works on the phone, so a PC does not get around it. */
+fun actionRefusal(authRequired: Boolean, keyguardLocked: Boolean): String? =
+    if (authRequired && keyguardLocked) "Unlock your phone to use this button" else null
+
 /** Runs what a PC asked for on a notification. Errors go back to the PC. */
 object NotifyActions : NotifyHandler {
     private const val GONE = "That notification was cleared on the phone"
@@ -426,9 +432,9 @@ object NotifyActions : NotifyHandler {
             when (kind) {
                 PbNotifyActionKind.DISMISS -> svc.cancelNotification(key)
                 PbNotifyActionKind.BUTTON ->
-                    (action(note, index).intent ?: fail(GONE)).send(svc, 0, null, null, null, null, ActionSend.options())
+                    (usable(svc, note, index).intent ?: fail(GONE)).send(svc, 0, null, null, null, null, ActionSend.options())
                 PbNotifyActionKind.REPLY -> {
-                    val a = action(note, index)
+                    val a = usable(svc, note, index)
                     val inputs = a.inputs ?: fail(GONE)
                     val input = inputs.firstOrNull { it.allowFreeFormInput } ?: fail(GONE)
                     val intent = Intent()
@@ -452,8 +458,12 @@ object NotifyActions : NotifyHandler {
         }
     }
 
-    private fun action(note: LiveNote<PendingIntent, Array<RemoteInput>>?, index: UInt): LiveAction<PendingIntent, Array<RemoteInput>> =
-        note?.actions?.getOrNull(index.toInt()) ?: fail(GONE)
+    /** The button at [index], unless it needs the unlock and the phone is locked. */
+    private fun usable(ctx: Context, note: LiveNote<PendingIntent, Array<RemoteInput>>?, index: UInt): LiveAction<PendingIntent, Array<RemoteInput>> {
+        val a = note?.actions?.getOrNull(index.toInt()) ?: fail(GONE)
+        actionRefusal(a.authRequired, ctx.getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked)?.let { fail(it) }
+        return a
+    }
 
     private fun silence(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)

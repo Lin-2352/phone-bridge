@@ -468,6 +468,8 @@ class PbService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             Prefs(this).enabled = false
+            // A stop request to a service that was not running creates it, and onCreate schedules the job again.
+            cancelRecovery(this)
             stopSelf()
             return START_NOT_STICKY
         }

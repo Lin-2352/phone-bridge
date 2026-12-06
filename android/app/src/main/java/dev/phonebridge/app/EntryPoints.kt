@@ -24,6 +24,18 @@ import kotlinx.coroutines.launch
 internal fun isOwnAuthority(authority: String?, pkg: String): Boolean =
     authority?.substringAfterLast('@')?.startsWith(pkg) == true
 
+/**
+ * Whether a content authority is Android's media store. Relay holds photo access and its URIs can be guessed, so an app
+ * could name a picture it cannot read itself: such a share is always asked about.
+ */
+internal fun isMediaAuthority(authority: String?): Boolean = authority?.substringAfterLast('@') == "media"
+
+/** Whether the phone is locked (also true when Android cannot say). */
+internal fun phoneLocked(ctx: android.content.Context): Boolean {
+    val km = ctx.getSystemService(android.app.KeyguardManager::class.java)
+    return km == null || km.isKeyguardLocked || km.isDeviceLocked
+}
+
 private const val TAG = "PhoneBridge"
 
 /** The share sheet's saved state: the PC picked with "Change PC", and whether the PC list is open. */
@@ -166,10 +178,11 @@ class ShareActivity : FragmentActivity() {
             savedInstanceState?.getString(KEY_CHOSEN_PC),
             shareInitialPc(sharedPcFromShortcutId(intent?.getStringExtra(Intent.EXTRA_SHORTCUT_ID), pairedIds), prefs.lastSharePc, known?.id, pairedIds),
         )
-        // "Send without confirming": no question when it is on, the phone is unlocked and the target is a paired PC.
-        val km = getSystemService(android.app.KeyguardManager::class.java)
-        val locked = km == null || km.isKeyguardLocked || km.isDeviceLocked
-        if (savedInstanceState == null && !shareNeedsConfirm(prefs.sendWithoutConfirm, locked, initial != null && initial in pairedIds)) {
+        // "Send without confirming": no question when it is on, the phone is unlocked and the target is a paired PC,
+        // and nothing shared comes from the media store.
+        if (savedInstanceState == null && !uris.any { isMediaAuthority(it.authority) } &&
+            !shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this), initial != null && initial in pairedIds)
+        ) {
             val names = dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) })
             send(opened, toSend, initial?.let { names[it] }, uris.size - opened.size, initial)
             return

@@ -39,6 +39,7 @@ fun disconnectEverything(ctx: Context) {
     val prefs = Prefs(ctx)
     prefs.removeAlwaysAllow()
     prefs.enabled = false
+    cancelRecovery(ctx)
     // Close every connection first (the node is only there while the service runs), then stop the service.
     val node = Bridge.node
     CoroutineScope(Dispatchers.IO).launch {

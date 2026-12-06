@@ -11,8 +11,11 @@ import kotlinx.coroutines.launch
 
 private const val TAG = "PhoneBridge"
 
+/** Nothing is watched while Relay is off: opening the app or a settings row must not start it again. */
+fun screenshotWatchWanted(enabled: Boolean, switchOn: Boolean, access: Boolean): Boolean = enabled && switchOn && access
+
 /**
- * Sends each new screenshot to the PC. Started by the service while the user's
+ * Sends each new screenshot to the PC. Started by the service while Relay is on, the user's
  * switch is on, Android's picture access is granted and the node runs; it watches
  * the gallery index and only acts on rows [isScreenshot] accepts.
  */
@@ -21,11 +24,12 @@ object ScreenshotWatcher {
     private var observer: ContentObserver? = null
     private var seen = emptyList<Long>()
 
-    /** Start or stop to match [Prefs.shareScreenshots] and the access Android has granted. */
+    /** Start or stop to match [Prefs.enabled], [Prefs.shareScreenshots] and the access Android has granted. */
     @Synchronized
     fun sync(ctx: Context) {
         val app = ctx.applicationContext
-        val want = Prefs(app).shareScreenshots && ClipImages.hasImageAccess(app)
+        val prefs = Prefs(app)
+        val want = screenshotWatchWanted(prefs.enabled, prefs.shareScreenshots, ClipImages.hasImageAccess(app))
         if (want && observer == null) start(app)
         if (!want && observer != null) stop(app)
     }
