@@ -3219,6 +3219,14 @@ async fn pump_session(
                         }
                         ui(UiEvent::FileReceived { from, path, size });
                     }
+                    Ok(Received::Again) => {
+                        log.line(&format!(
+                            "FILE \"{file_label}\" from \"{from}\" was saved before, not saved again"
+                        ));
+                        if let Some((row, _)) = &tracked {
+                            tr::finish(*row, None);
+                        }
+                    }
                     Ok(Received::Text(t)) => {
                         record(
                             &settings,

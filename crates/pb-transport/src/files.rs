@@ -221,6 +221,8 @@ fn peer_cancelled(conn: &iroh::endpoint::Connection) -> bool {
 /// What a completed receive produced.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Received {
+    /// A retry of a file already saved (its "saved" answer was lost): nothing new arrived.
+    Again,
     File {
         path: PathBuf,
         size: u64,
@@ -916,26 +918,34 @@ pub async fn receive_offer_with(
             Error::Declined
         });
     }
+    let name = sanitize_file_name(&offer.name);
+    // A file its sender may retry under the same token.
+    let can_resume = session
+        .remote_hello
+        .capabilities
+        .iter()
+        .any(|c| c == pb_protocol::CAP_RESUME);
+    let retry: Option<(Resume, [u8; 16])> = opts
+        .resume
+        .clone()
+        .filter(|_| kind == OfferKind::File && can_resume)
+        .zip(offer.resume_token.as_slice().try_into().ok());
+    // Saved before, and the sender never learnt it: offered back as a complete partial, so nothing is sent again.
+    // shortcut: a retry that arrives while the first receive is still moving the file is saved twice; the sender
+    // waits `close_wait(size)` for "saved", so that needs the link to drop during the move.
+    let saved: Option<[u8; 32]> = retry.as_ref().and_then(|(r, token)| {
+        r.store.lock().unwrap_or_else(|p| p.into_inner()).done(
+            session.peer,
+            *token,
+            &name,
+            offer.size,
+            (r.now)(),
+        )
+    });
     // A kept partial of this exact file (same peer, token, name and size) is offered back as `resume_from`.
-    let resume_plan = match &opts.resume {
-        Some(r)
-            if kind == OfferKind::File
-                && offer.resume_token.len() == 16
-                && session
-                    .remote_hello
-                    .capabilities
-                    .iter()
-                    .any(|c| c == pb_protocol::CAP_RESUME) =>
-        {
-            let token: [u8; 16] = offer.resume_token.as_slice().try_into().unwrap_or([0; 16]);
-            plan_resume(
-                r.clone(),
-                session.peer,
-                token,
-                sanitize_file_name(&offer.name),
-                offer.size,
-            )
-            .await
+    let resume_plan = match &retry {
+        Some((r, token)) if saved.is_none() => {
+            plan_resume(r.clone(), session.peer, *token, name.clone(), offer.size).await
         }
         _ => None,
     };
@@ -944,6 +954,10 @@ pub async fn receive_offer_with(
         accept: true,
         ..Default::default()
     };
+    if let Some(sha) = saved {
+        reply.resume_from = offer.size;
+        reply.prefix_sha256 = sha.to_vec();
+    }
     if let Some(plan) = &resume_plan {
         reply.resume_from = plan.len;
         if let Some(h) = &plan.prefix {
@@ -966,10 +980,12 @@ pub async fn receive_offer_with(
         OfferKind::ClipboardImage => {
             // In memory only (bounded by MAX_CLIPBOARD_IMAGE above): the
             // receive folder is the user's, often synced or indexed.
-            return match receive_bytes(session, id, offer.size, None, progress, &cancel, 0, None)
-                .await
+            return match receive_bytes(
+                session, id, offer.size, None, progress, &cancel, 0, None, None,
+            )
+            .await
             {
-                Ok(png) => {
+                Ok((png, ..)) => {
                     session.conn.close(CLOSE_SAVED.into(), b"saved");
                     Ok(Received::Image(png))
                 }
@@ -979,7 +995,6 @@ pub async fn receive_offer_with(
         OfferKind::File => {}
     }
 
-    let name = sanitize_file_name(&offer.name);
     tokio::fs::create_dir_all(dir)
         .await
         .map_err(|e| Error::Io(e.to_string()))?;
@@ -991,10 +1006,10 @@ pub async fn receive_offer_with(
     };
     let (start, seed) = match &resume_plan {
         Some(plan) => (plan.len, plan.prefix.clone()),
-        None => (0, None),
+        None => (saved.map_or(0, |_| offer.size), None),
     };
     let result = async {
-        receive_bytes(
+        let (_, sha, again) = receive_bytes(
             session,
             id,
             offer.size,
@@ -1003,8 +1018,12 @@ pub async fn receive_offer_with(
             &cancel,
             start,
             seed,
+            saved,
         )
         .await?;
+        if again {
+            return Ok(None);
+        }
         let dir = dir.to_owned();
         let (src, n) = (partial.clone(), name.clone());
         tokio::task::spawn_blocking(move || -> std::io::Result<PathBuf> {
@@ -1017,12 +1036,24 @@ pub async fn receive_offer_with(
         .await
         .map_err(|e| Error::Io(e.to_string()))?
         .map_err(|e| Error::Io(e.to_string()))
+        .map(|dest| Some((dest, sha)))
     }
     .await;
     match result {
-        Ok(dest) => {
-            if let (Some(plan), Some(r)) = (&resume_plan, &opts.resume) {
-                plan.finish(r);
+        Ok(None) => {
+            session.conn.close(CLOSE_SAVED.into(), b"saved");
+            Ok(Received::Again)
+        }
+        Ok(Some((dest, sha))) => {
+            // Before the answer: it is exactly the answer that may get lost.
+            if let Some((r, token)) = &retry {
+                r.store
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remember_done(session.peer, *token, &name, offer.size, sha, (r.now)());
+            }
+            if let Some(plan) = &resume_plan {
+                plan.forget();
             }
             // We read the sender's TransferDone; closing now discards nothing.
             session.conn.close(CLOSE_SAVED.into(), b"saved");
@@ -1040,12 +1071,9 @@ pub async fn receive_offer_with(
                 && matches!(e, Error::Transport(_) | Error::Closed | Error::Timeout);
             if !keep {
                 let _ = tokio::fs::remove_file(&partial).await;
-                if let (Some(plan), Some(r)) = (&resume_plan, &opts.resume) {
-                    plan.finish(r);
+                if let Some(plan) = &resume_plan {
+                    plan.forget();
                 }
-            } else if let (Some(plan), Some(r)) = (&resume_plan, &opts.resume) {
-                // Kept for the next attempt: this receive no longer owns it.
-                plan.release(r);
             }
             Err(e)
         }
@@ -1084,27 +1112,34 @@ fn move_into_place_with(
 
 /// What a receiver does for a resumable file: where its partial is, how many bytes it holds, and the hasher
 /// already fed with them (so the final SHA-256 still covers the whole file).
+/// It holds the store's lock on (peer, token) until it is dropped, however the receive ends.
 struct ResumePlan {
     path: PathBuf,
     len: u64,
     prefix: Option<Sha256>,
     peer: PeerId,
     token: [u8; 16],
+    resume: Resume,
 }
 
 impl ResumePlan {
-    fn release(&self, r: &Resume) {
-        r.store
+    /// The transfer ended for good: no later attempt continues this partial.
+    fn forget(&self) {
+        self.resume
+            .store
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .forget(self.peer, self.token);
+    }
+}
+
+impl Drop for ResumePlan {
+    fn drop(&mut self) {
+        self.resume
+            .store
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .unlock(self.peer, self.token);
-    }
-
-    fn finish(&self, r: &Resume) {
-        r.store
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .finish(self.peer, self.token);
     }
 }
 
@@ -1133,6 +1168,8 @@ async fn plan_resume(
             match store.claim(peer, token, &name, size) {
                 Some(c) => c,
                 None => {
+                    // A partial of another name or size under this token is of no use any more.
+                    store.forget(peer, token);
                     return match store.create(peer, token, &name, size, now, free) {
                         Ok(path) => Some(ResumePlan {
                             path,
@@ -1140,6 +1177,7 @@ async fn plan_resume(
                             prefix: None,
                             peer,
                             token,
+                            resume: r.clone(),
                         }),
                         Err(_) => {
                             store.unlock(peer, token);
@@ -1173,6 +1211,7 @@ async fn plan_resume(
                 prefix: (claim.len > 0).then_some(hasher),
                 peer,
                 token,
+                resume: r,
             }),
             None => {
                 r.store
@@ -1228,7 +1267,8 @@ async fn receive_bytes(
     cancel: &Option<Cancel>,
     mut start: u64,
     mut seed: Option<Sha256>,
-) -> Result<Vec<u8>, Error> {
+    saved: Option<[u8; 32]>,
+) -> Result<(Vec<u8>, [u8; 32], bool), Error> {
     let stream = or_cancel(cancel, async {
         tokio::time::timeout(stream_wait(start), session.conn.accept_uni())
             .await
@@ -1262,7 +1302,9 @@ async fn receive_bytes(
     // time, and one hash + write + thread hop per piece capped receives at
     // ~27 MB/s on the phone.
     let (chunks, mut queue) = tokio::sync::mpsc::channel::<Vec<u8>>(8);
-    let path = partial.map(Path::to_owned);
+    // A sender that starts at the end of a file already saved has nothing to send: only the hashes are compared.
+    let known = saved.filter(|_| header.offset == size);
+    let path = partial.filter(|_| known.is_none()).map(Path::to_owned);
     let writer = tokio::task::spawn_blocking(move || -> std::io::Result<([u8; 32], Vec<u8>)> {
         use std::io::Write;
         let mut file = match &path {
@@ -1359,6 +1401,7 @@ async fn receive_bytes(
     let written = writer.await.map_err(|e| Error::Io(e.to_string()))?;
     read?;
     let (ours, mem) = written.map_err(|e| Error::Io(e.to_string()))?;
+    let ours = known.unwrap_or(ours);
     if done != size {
         // The stream ended before the whole file arrived: a break (the sender stopped, or the link dropped), not
         // a protocol violation. A kept partial can continue it.
@@ -1381,7 +1424,7 @@ async fn receive_bytes(
     if theirs.as_slice() != ours.as_slice() {
         return Err(Error::HashMismatch);
     }
-    Ok(mem)
+    Ok((mem, ours, known.is_some()))
 }
 
 #[cfg(test)]
@@ -1436,6 +1479,46 @@ mod tests {
             .unwrap();
         assert!(code.contains("f.get_ref().sync_data()?"), "as it goes");
         assert!(code.contains("f.get_ref().sync_all()?"), "at the end");
+    }
+
+    fn plan_store(tag: &str) -> Resume {
+        let d = std::env::temp_dir().join(format!("pb-plan-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        Resume {
+            store: std::sync::Arc::new(std::sync::Mutex::new(
+                crate::partials::PartialStore::open(&d, unix_now()).unwrap(),
+            )),
+            now: unix_now,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_receive_that_ends_early_releases_its_partial() {
+        let r = plan_store("early");
+        let peer = PeerId::from_hex(&"11".repeat(32)).unwrap();
+        // The reply could not be sent (the sender went away): the plan is just dropped.
+        drop(
+            plan_resume(r.clone(), peer, [1; 16], "a.bin".into(), 10)
+                .await
+                .unwrap(),
+        );
+        assert!(r.store.lock().unwrap().lock(peer, [1; 16]), "free again");
+    }
+
+    #[tokio::test]
+    async fn a_retry_of_a_changed_file_still_gets_a_partial() {
+        let r = plan_store("changed");
+        let peer = PeerId::from_hex(&"11".repeat(32)).unwrap();
+        drop(
+            plan_resume(r.clone(), peer, [1; 16], "a.bin".into(), 10)
+                .await
+                .unwrap(),
+        );
+        let again = plan_resume(r.clone(), peer, [1; 16], "a.bin".into(), 20).await;
+        assert!(
+            again.is_some_and(|p| p.len == 0),
+            "a new partial for the new size"
+        );
     }
 
     #[test]

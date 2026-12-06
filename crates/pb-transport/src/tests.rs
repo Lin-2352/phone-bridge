@@ -1211,6 +1211,107 @@ mod transfers {
         );
     }
 
+    /// One resumable send of `data` under TOKEN: what the sender and the receiver end with.
+    async fn send_once(
+        phone: &Node,
+        pcid: &PeerId,
+        pc_ev: &mut NodeEvents,
+        dir: &Path,
+        resume: &Resume,
+        data: &[u8],
+    ) -> Received {
+        let owned = data.to_vec();
+        let send = phone.send_file_resumable(
+            pcid,
+            "r.bin",
+            data.len() as u64,
+            "",
+            move || Ok(std::io::Cursor::new(owned.clone())),
+            TOKEN,
+            TransferOpts::default(),
+        );
+        let recv = receive_with(pc_ev, dir, Some(resume.clone()), None, None);
+        let (sent, got) = within("one send", async { tokio::join!(send, recv) }).await;
+        assert_eq!(sent.unwrap(), sha(data), "the sender ends as sent");
+        got.unwrap()
+    }
+
+    fn visible_files(dir: &Path) -> usize {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|f| !f.file_name().to_string_lossy().starts_with('.'))
+            .count()
+    }
+
+    // A second send under the same token is what a sender does when "saved" never reached it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_retry_after_a_lost_done_answer_is_not_saved_twice() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("resume-twice");
+        let resume = resume_in(&tmp("resume-twice-parts"));
+        let data = pattern(2 << 20);
+        let Received::File { path, .. } =
+            send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &data).await
+        else {
+            panic!("not a file")
+        };
+        let got = send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &data).await;
+        assert!(matches!(got, Received::Again), "{got:?}");
+        assert_eq!(visible_files(&dir), 1, "one file, not a copy");
+        // The phone's app moves a received file away: the record, not the file, answers the retry.
+        std::fs::remove_file(path).unwrap();
+        let got = send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &data).await;
+        assert!(matches!(got, Received::Again), "{got:?}");
+        assert_eq!(visible_files(&dir), 0);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_retry_with_other_content_is_saved_as_a_new_file() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("resume-changed");
+        let resume = resume_in(&tmp("resume-changed-parts"));
+        let a = pattern(1 << 20);
+        let b: Vec<u8> = a.iter().map(|x| x ^ 0xff).collect();
+        send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &a).await;
+        let Received::File { path, .. } =
+            send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &b).await
+        else {
+            panic!("not a file")
+        };
+        assert_eq!(std::fs::read(path).unwrap(), b);
+        assert_eq!(visible_files(&dir), 2);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_retry_is_recognised_for_empty_files_and_files_too_big_to_keep() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("resume-edges");
+        let caps = crate::partials::Caps {
+            per_peer: 1024,
+            ..Default::default()
+        };
+        let resume = Resume {
+            store: Arc::new(std::sync::Mutex::new(
+                PartialStore::open_with(&tmp("resume-edges-parts"), unix_now(), caps).unwrap(),
+            )),
+            now: unix_now,
+        };
+        for data in [Vec::new(), pattern(64 * 1024)] {
+            send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &data).await;
+            let got = send_once(&phone, &pcid, &mut pc_ev, &dir, &resume, &data).await;
+            assert!(
+                matches!(got, Received::Again),
+                "{} bytes: {got:?}",
+                data.len()
+            );
+        }
+        assert_eq!(visible_files(&dir), 2);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn a_receiver_without_a_store_receives_the_whole_file() {
         let (pc, mut pc_ev, phone, _pev) = paired().await;
