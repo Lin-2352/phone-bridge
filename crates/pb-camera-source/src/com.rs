@@ -141,6 +141,10 @@ fn now_ms() -> u64 {
     (now_100ns() / 10_000) as u64
 }
 
+fn tray_alive_now(ring: &Ring) -> bool {
+    ring.tray_alive(pb_camera_frames::wall_ms())
+}
+
 impl Inner {
     fn new_with(frames: &std::path::Path) -> Result<Arc<Self>> {
         // SAFETY: Media Foundation object creation; the descriptors are ours.
@@ -212,7 +216,7 @@ impl Inner {
             let Shared { pump, mapped, .. } = &mut *g;
             match mapped.as_mut().and_then(|m| Ring::open(m.words())) {
                 Some(ring) => {
-                    let alive = ring.tray_alive(now_ms());
+                    let alive = tray_alive_now(&ring);
                     pump.tick(&ring, alive, now_100ns())
                 }
                 // No frames file or no ring yet: black, never a stall.
@@ -732,8 +736,22 @@ mod tests {
         std::fs::write(&p, vec![0u8; FILE_BYTES]).unwrap();
         let mut m = Mapped::open(&p, true).unwrap();
         let mut ring = Ring::init(m.words());
-        ring.beat(now_ms());
+        ring.beat(pb_camera_frames::wall_ms());
         p
+    }
+
+    /// The source read time since boot and the tray wrote time since 1601: a tray that had stopped was always
+    /// "alive", so its last picture stayed instead of black.
+    #[test]
+    fn a_tray_that_stopped_a_minute_ago_is_seen_as_gone() {
+        let path = temp_frames("gone");
+        let mut m = Mapped::open(&path, true).unwrap();
+        let mut ring = Ring::open(m.words()).unwrap();
+        assert!(tray_alive_now(&ring), "it just wrote");
+        ring.beat(pb_camera_frames::wall_ms() - 60_000);
+        assert!(!tray_alive_now(&ring));
+        drop(m);
+        let _ = std::fs::remove_file(path);
     }
 
     /// Poll a stream for `MEMediaSample` events without ever blocking.

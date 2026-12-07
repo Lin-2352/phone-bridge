@@ -174,15 +174,6 @@ fn lock<T>(m: &'static Mutex<T>) -> std::sync::MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|p| p.into_inner())
 }
 
-/// The clock the source reads: 100 ns units since 1601 (MFGetSystemTime),
-/// in milliseconds.
-fn now_ms() -> u64 {
-    let unix = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as u64);
-    unix + 11_644_473_600_000
-}
-
 /// Forget any picture a killed tray left in the frames file.
 pub fn clear_frames() {
     if let Ok(mut m) = Mapped::open(&frames_path(), true) {
@@ -349,7 +340,7 @@ fn pipe(
         .map_err(|e| format!("the camera is not installed ({e})"))?;
     let mut ring = Ring::open(mapped.words()).ok_or("the frames file is not formatted")?;
     ring.zero();
-    ring.beat(now_ms());
+    ring.beat(pb_camera_frames::wall_ms());
     let (mut video, mut rotation) = (
         (remote.accept.width, remote.accept.height),
         remote.accept.rotation,
@@ -402,7 +393,7 @@ fn pipe(
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if last_beat.elapsed() >= Duration::from_secs(1) {
-            ring.beat(now_ms());
+            ring.beat(pb_camera_frames::wall_ms());
             last_beat = std::time::Instant::now();
         }
         if since.elapsed() >= Duration::from_secs(2) {
