@@ -6,7 +6,7 @@
 
 use crate::{Version, RELEASE_URL_PREFIX};
 
-/// The longest response read. Release lists carry notes, so this is larger than the manifest limit.
+/// The longest response read. Release lists carry notes, so this is generous.
 pub const MAX_RESPONSE: usize = 512 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]

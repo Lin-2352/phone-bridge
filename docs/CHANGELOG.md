@@ -10,7 +10,7 @@
 - **Per-device permissions.** Each paired device has its own "always allow" answers, a *Never* choice that refuses without asking, nicknames, and a default device; sends ask which device when several are paired.
 - **Keyed discovery.** Paired devices find each other without anyone else on the network being able to tell them apart or plant an address.
 - **A Windows installer** (per user; an administrator install also adds a firewall rule for Private networks only) next to the portable zip, and a Windows on ARM build that has not been run.
-- **Release integrity tooling.** A signed release manifest can be verified (rollback, replay and key replacement are refused) and a signing step for Windows files is in the build. Neither is switched on: no public key or certificate is set up yet.
+- **Release integrity tooling.** A signing step for Windows files is in the build. It is not switched on: no certificate is set up yet.
 - Redesigned PC windows and a Transfers screen on the phone.
 - **Pause for an hour.** In the tray menu, beside Pause. Relay resumes by itself, and a restart keeps the time that is left.
 - **Open links from the phone right away** (off by default; Windows Hello to turn on). Web links only, public sites only, never while the PC is locked or nobody is at it, at most one every 10 seconds.
@@ -62,7 +62,7 @@
 - **A crash in the phone's native code leaves a note** in the log's `crash.txt`: where it happened, never what was being sent.
 
 ### Not done yet
-- The update check does not verify a signature: the signed release manifest needs the owner's public key, which is not added yet.
+- The update check does not verify a signature: it only says that a newer version is listed and opens its release page.
 - The phone does not retry a dropped link by itself. The PC's *Retry* button on a failed row sends outside the queue.
 - Most of this version has been tested by automatic tests only. The checklist of what still needs a person with a phone is `docs/DEVICE-TEST-CHECKLIST.md`.
 

@@ -847,3 +847,8 @@ Findings and status are in `docs/v2/design/AUDIT-2026-12.md` under "Part 12". Ru
 - Removed: the two clipboard history modules (PC and Android, neither wired to a switch or a list), the unused Android send queue, the three prototypes under `spikes/` and `tools/snapshot-diff`. The PC send queue, `snapshot.rs` and the `spike` build profile stay, and `pb-cli` stays as the only headless second device.
 - Why: code no app calls still has to compile, be reviewed and be described in the threat model.
 - Cost: a clipboard history or a phone-side queue (M15.1, M15.2) starts again from git history, not from a module in the tree.
+
+### The unused signed-manifest verifier is removed (2026-12-07)
+- Replaces the two rulings that the `pb-update` verifier and `sign-manifest` stay built. No key was ever embedded and no app called them; the owner holds no release key.
+- Kept: `Version`, the release address and the reading of the release list.
+- Cost: signed updates, if ever wanted, start from git history. Until then do not add any self-update.
