@@ -38,8 +38,7 @@ val AmberDark = Tokens.Dark.attention
 /*
  * Colours come from the shared tokens (design/tokens.toml): surface -> background/surface,
  * surface_variant -> surfaceContainer, text -> onSurface, text_muted -> onSurfaceVariant,
- * primary, on_primary, danger -> error. The tokens have no container roles for primary/secondary,
- * so those keep the hand-picked cobalt tints from design v2.
+ * primary, on_primary and the container roles map by name, danger -> error. Each look has its own tables.
  *
  * Container ladder (light and dark): every step is lighter than the page, like the PC where cards sit
  * above the page background: Lowest = page, Low, Container = the token surface_variant (cards),
@@ -61,41 +60,47 @@ fun surfaceLadder(surface: Color, variant: Color, top: Color): SurfaceLadder = S
  */
 private fun strongOutline(surface: Color, textMuted: Color, amount: Float) = lerp(surface, textMuted, amount)
 
-fun relayLightScheme(): ColorScheme {
-    val t = Tokens.Light
+fun nativeLightScheme(): ColorScheme = lightScheme(Tokens.Light, inversePrimary = Tokens.Dark.primary)
+
+fun nativeDarkScheme(): ColorScheme = darkScheme(Tokens.Dark, inversePrimary = Tokens.Light.primary)
+
+fun relayLightScheme(): ColorScheme = lightScheme(Tokens.RelayLight, inversePrimary = Tokens.RelayDark.primary)
+
+fun relayDarkScheme(): ColorScheme = darkScheme(Tokens.RelayDark, inversePrimary = Tokens.RelayLight.primary)
+
+private fun lightScheme(t: TokenColors, inversePrimary: Color): ColorScheme {
     val l = surfaceLadder(t.surface, t.surfaceVariant, Color.White)
     return lightColorScheme(
         primary = t.primary, onPrimary = t.onPrimary,
-        primaryContainer = Color(0xFFDDE1FF), onPrimaryContainer = Color(0xFF001257),
-        secondaryContainer = Color(0xFFE0E2F2), onSecondaryContainer = Color(0xFF191B28),
+        primaryContainer = t.primaryContainer, onPrimaryContainer = t.onPrimaryContainer,
+        secondaryContainer = t.secondaryContainer, onSecondaryContainer = t.onSecondaryContainer,
         background = t.surface, onBackground = t.text,
         surface = t.surface, onSurface = t.text, onSurfaceVariant = t.textMuted,
         surfaceVariant = l.container, surfaceTint = t.primary,
         surfaceContainerLowest = l.lowest, surfaceContainerLow = l.low, surfaceContainer = l.container,
         surfaceContainerHigh = l.high, surfaceContainerHighest = l.highest,
         outline = strongOutline(t.surface, t.textMuted, 0.8f), outlineVariant = t.outline,
-        inverseSurface = t.text, inverseOnSurface = t.surface, inversePrimary = Tokens.Dark.primary,
-        error = t.danger, onError = Color.White,
-        errorContainer = Color(0xFFFFDAD6), onErrorContainer = Color(0xFF410002),
+        inverseSurface = t.text, inverseOnSurface = t.surface, inversePrimary = inversePrimary,
+        error = t.danger, onError = t.onError,
+        errorContainer = t.errorContainer, onErrorContainer = t.onErrorContainer,
     )
 }
 
-fun relayDarkScheme(): ColorScheme {
-    val t = Tokens.Dark
+private fun darkScheme(t: TokenColors, inversePrimary: Color): ColorScheme {
     val l = surfaceLadder(t.surface, t.surfaceVariant, lerp(t.surfaceVariant, Color.White, 0.12f))
     return darkColorScheme(
         primary = t.primary, onPrimary = t.onPrimary,
-        primaryContainer = Color(0xFF233CA9), onPrimaryContainer = Color(0xFFDDE1FF),
-        secondaryContainer = Color(0xFF42455A), onSecondaryContainer = Color(0xFFE0E2F2),
+        primaryContainer = t.primaryContainer, onPrimaryContainer = t.onPrimaryContainer,
+        secondaryContainer = t.secondaryContainer, onSecondaryContainer = t.onSecondaryContainer,
         background = t.surface, onBackground = t.text,
         surface = t.surface, onSurface = t.text, onSurfaceVariant = t.textMuted,
         surfaceVariant = l.container, surfaceTint = t.primary,
         surfaceContainerLowest = l.lowest, surfaceContainerLow = l.low, surfaceContainer = l.container,
         surfaceContainerHigh = l.high, surfaceContainerHighest = l.highest,
         outline = strongOutline(t.surface, t.textMuted, 0.7f), outlineVariant = t.outline,
-        inverseSurface = t.text, inverseOnSurface = t.surface, inversePrimary = Tokens.Light.primary,
-        error = t.danger, onError = Color(0xFF690005),
-        errorContainer = Color(0xFF93000A), onErrorContainer = Color(0xFFFFDAD6),
+        inverseSurface = t.text, inverseOnSurface = t.surface, inversePrimary = inversePrimary,
+        error = t.danger, onError = t.onError,
+        errorContainer = t.errorContainer, onErrorContainer = t.onErrorContainer,
     )
 }
 

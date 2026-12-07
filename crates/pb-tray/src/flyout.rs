@@ -1219,9 +1219,12 @@ mod tests {
     }
 
     fn palettes() -> Vec<crate::fluent::Palette> {
+        use crate::{fluent::palette_for, look::Look};
         vec![
-            crate::fluent::palette_for(false),
-            crate::fluent::palette_for(true),
+            palette_for(Look::Native, false),
+            palette_for(Look::Native, true),
+            palette_for(Look::Relay, false),
+            palette_for(Look::Relay, true),
         ]
     }
 

@@ -32,8 +32,13 @@ class ContrastTest {
         assertTrue("$name onError on error", ratio(s.onError, s.error) >= 4.5)
     }
 
-    @Test fun light_contrast() = check("light", relayLightScheme())
-    @Test fun dark_contrast() = check("dark", relayDarkScheme())
+    /** Every scheme the app builds, in `Tokens.Materials` order. */
+    private fun schemes() = listOf(nativeLightScheme(), nativeDarkScheme(), relayLightScheme(), relayDarkScheme())
+
+    @Test fun native_light_contrast() = check("native light", nativeLightScheme())
+    @Test fun native_dark_contrast() = check("native dark", nativeDarkScheme())
+    @Test fun relay_light_contrast() = check("relay light", relayLightScheme())
+    @Test fun relay_dark_contrast() = check("relay dark", relayDarkScheme())
 
     /** An amber icon on its own tint (`IconBadge`: 14% in light, 22% in dark over the page or a card) is a 3:1 pair. */
     @Test fun amber_icon_badges_are_3_to_1() {
@@ -58,7 +63,7 @@ class ContrastTest {
     }
 
     @Test fun ladder_is_monotonic_lighter_than_page() {
-        for (s in listOf(relayLightScheme(), relayDarkScheme())) {
+        for (s in schemes()) {
             val l = listOf(s.surfaceContainerLowest, s.surfaceContainerLow, s.surfaceContainer, s.surfaceContainerHigh, s.surfaceContainerHighest).map(::lum)
             assertTrue(l.zipWithNext().all { (a, b) -> b > a })
             assertEquals(s.surface, s.background)
@@ -66,8 +71,10 @@ class ContrastTest {
     }
 
     @Test fun hairline_token_is_outline_variant() {
-        assertEquals(Tokens.Light.outline, relayLightScheme().outlineVariant)
-        assertEquals(Tokens.Dark.outline, relayDarkScheme().outlineVariant)
+        assertEquals(Tokens.Light.outline, nativeLightScheme().outlineVariant)
+        assertEquals(Tokens.Dark.outline, nativeDarkScheme().outlineVariant)
+        assertEquals(Tokens.RelayLight.outline, relayLightScheme().outlineVariant)
+        assertEquals(Tokens.RelayDark.outline, relayDarkScheme().outlineVariant)
     }
 
     @Test fun shapes_use_token_radii() {
@@ -79,9 +86,8 @@ class ContrastTest {
     /** Each glass material, resolved as it draws, composited over pure white and pure black: its text is 4.5:1. */
     @Test fun glass_text_is_aa_on_every_material_over_white_and_black() {
         for ((i, m) in Tokens.Materials.withIndex()) {
-            val dark = i % 2 == 1
-            val text = if (dark) relayDarkScheme().onSurface else relayLightScheme().onSurface
-            val muted = if (dark) relayDarkScheme().onSurfaceVariant else relayLightScheme().onSurfaceVariant
+            val text = schemes()[i].onSurface
+            val muted = schemes()[i].onSurfaceVariant
             for (page in listOf(Color.White, Color.Black)) {
                 val over = m.tint.copy(alpha = m.opacity).compositeOver(page)
                 assertTrue("material $i text over $page", ratio(text, over) >= 4.5)

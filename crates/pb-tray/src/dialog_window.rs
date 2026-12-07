@@ -1047,8 +1047,12 @@ mod tests {
 
     #[test]
     fn dialog_buttons_have_3_to_1_boundaries() {
-        for dark in [false, true] {
-            let p = fluent::palette_for(dark);
+        use crate::look::Look;
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let p = fluent::palette_for(look, dark);
             for hover in [0.0, 1.0] {
                 // The secondary button: a boundary in the control colour, 3:1 on the dialog surface.
                 let (fill, stroke, ink) = button_style(&p, false, hover, false);
@@ -1370,7 +1374,7 @@ mod tests {
             (crate::look::Look::Relay, false),
             (crate::look::Look::Relay, true),
         ] {
-            let p = fluent::palette_for(dark);
+            let p = fluent::palette_for(look, dark);
             let sys = crate::look::SysState {
                 dark,
                 transparency_on: true,

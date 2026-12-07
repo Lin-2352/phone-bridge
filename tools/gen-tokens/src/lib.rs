@@ -3,7 +3,7 @@
 
 use toml::{Table, Value};
 
-pub const COLOR_NAMES: [&str; 15] = [
+pub const COLOR_NAMES: [&str; 22] = [
     "surface",
     "surface_variant",
     "outline",
@@ -19,6 +19,13 @@ pub const COLOR_NAMES: [&str; 15] = [
     "success_text",
     "warning_text",
     "danger_text",
+    "primary_container",
+    "on_primary_container",
+    "secondary_container",
+    "on_secondary_container",
+    "error_container",
+    "on_error_container",
+    "on_error",
 ];
 /// The four materials in order: native light, native dark, relay light, relay dark.
 pub const MATERIAL_PATHS: [(&str, &str); 4] = [
@@ -37,13 +44,21 @@ const MATERIAL_KEYS: [&str; 6] = [
 ];
 pub const SPRING_NAMES: [&str; 4] = ["standard", "emphasised", "quick", "effects"];
 pub const EASING_NAMES: [&str; 3] = ["standard", "decelerate", "accelerate"];
-const TYPE_NAMES: [&str; 5] = ["caption", "body", "subtitle", "title", "display"];
+const TYPE_NAMES: [&str; 7] = [
+    "caption",
+    "body",
+    "subtitle",
+    "title",
+    "display",
+    "hero",
+    "hero_android",
+];
 const MOTION_NAMES: [&str; 3] = ["fast_ms", "normal_ms", "emphasised_ms"];
 
 /// One theme's colours as 0xRRGGBB, in `COLOR_NAMES` order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Palette {
-    pub values: [u32; 15],
+    pub values: [u32; COLOR_NAMES.len()],
     pub primary: u32,
     pub outline: u32,
     pub outline_strong: u32,
@@ -70,11 +85,13 @@ pub struct SpringTok {
 pub struct Tokens {
     pub light: Palette,
     pub dark: Palette,
+    pub relay_light: Palette,
+    pub relay_dark: Palette,
     pub space: Vec<u32>,
     pub radius: Vec<u32>,
     /// Android card and sheet corner radii, dp: [card, sheet].
     pub android_shape: [u32; 2],
-    pub types: [u32; 5],
+    pub types: [u32; TYPE_NAMES.len()],
     pub motion: [u32; 3],
     pub materials: [Material; 4],
     pub elevation_blur: [f32; 4],
@@ -116,8 +133,11 @@ fn steps(root: &Table, name: &str, len: usize) -> Result<Vec<u32>, String> {
 }
 
 fn palette(root: &Table, name: &str) -> Result<Palette, String> {
-    let t = table(root, name)?;
-    let mut values = [0u32; 15];
+    let t = name
+        .split('.')
+        .try_fold(root, |t, k| t.get(k).and_then(Value::as_table))
+        .ok_or_else(|| format!("missing table [{name}]"))?;
+    let mut values = [0u32; COLOR_NAMES.len()];
     for (slot, key) in values.iter_mut().zip(COLOR_NAMES) {
         let s = t
             .get(key)
@@ -199,8 +219,10 @@ pub fn load(src: &str) -> Result<Tokens, String> {
     // Palettes first so a colour typo is reported before anything else.
     let light = palette(&root, "light")?;
     let dark = palette(&root, "dark")?;
+    let relay_light = palette(&root, "relay.light")?;
+    let relay_dark = palette(&root, "relay.dark")?;
     let ty = table(&root, "type")?;
-    let mut types = [0; 5];
+    let mut types = [0; TYPE_NAMES.len()];
     for (slot, k) in types.iter_mut().zip(TYPE_NAMES) {
         *slot = int(ty, "type", k)?;
     }
@@ -250,6 +272,8 @@ pub fn load(src: &str) -> Result<Tokens, String> {
         easing,
         light,
         dark,
+        relay_light,
+        relay_dark,
         space: steps(&root, "space", 6)?,
         radius: steps(&root, "radius", 4)?,
         android_shape: {
@@ -328,7 +352,13 @@ pub fn render_rust(t: &Tokens) -> String {
         s.push_str(&format!("    pub {n}: u32,\n"));
     }
     s.push_str("}\n");
-    for (name, p) in [("LIGHT", &t.light), ("DARK", &t.dark)] {
+    // LIGHT and DARK are Native. The relay ones are suffixed: RELAY_LIGHT is already a material.
+    for (name, p) in [
+        ("LIGHT", &t.light),
+        ("DARK", &t.dark),
+        ("RELAY_LIGHT_COLORS", &t.relay_light),
+        ("RELAY_DARK_COLORS", &t.relay_dark),
+    ] {
         s.push_str(&format!("\npub const {name}: Colors = Colors {{\n"));
         for (n, v) in COLOR_NAMES.iter().zip(p.values) {
             s.push_str(&format!("    {n}: 0x{v:06X},\n"));
@@ -346,7 +376,8 @@ pub fn render_rust(t: &Tokens) -> String {
         join(&t.radius, ".0")
     ));
     s.push_str("\n/// Type sizes in logical px.\npub mod ty {\n");
-    for (n, v) in TYPE_NAMES.iter().zip(t.types) {
+    let pc_types = TYPE_NAMES.iter().zip(t.types);
+    for (n, v) in pc_types.filter(|(n, _)| **n != "hero_android") {
         s.push_str(&format!(
             "    pub const {}: f32 = {v}.0;\n",
             n.to_ascii_uppercase()
@@ -423,7 +454,12 @@ pub fn render_kotlin(t: &Tokens) -> String {
         s.push_str(&format!("    val {}: Color,\n", camel(n)));
     }
     s.push_str(")\n\nobject Tokens {\n");
-    for (name, p) in [("Light", &t.light), ("Dark", &t.dark)] {
+    for (name, p) in [
+        ("Light", &t.light),
+        ("Dark", &t.dark),
+        ("RelayLight", &t.relay_light),
+        ("RelayDark", &t.relay_dark),
+    ] {
         s.push_str(&format!("    val {name} = TokenColors(\n"));
         for (n, v) in COLOR_NAMES.iter().zip(p.values) {
             s.push_str(&format!("        {} = Color(0xFF{v:06X}),\n", camel(n)));
@@ -443,8 +479,11 @@ pub fn render_kotlin(t: &Tokens) -> String {
         t.android_shape[0], t.android_shape[1]
     ));
     s.push_str("    object Type {\n");
-    for (n, v) in TYPE_NAMES.iter().zip(t.types) {
-        s.push_str(&format!("        val {} = {v}.sp\n", pascal(n)));
+    // The phone's `Hero` is `hero_android`; `hero` is the PC's.
+    let phone_types = TYPE_NAMES.iter().zip(t.types);
+    for (n, v) in phone_types.filter(|(n, _)| **n != "hero") {
+        let name = pascal(n.trim_end_matches("_android"));
+        s.push_str(&format!("        val {name} = {v}.sp\n"));
     }
     s.push_str("    }\n\n    object Motion {\n");
     for (n, v) in MOTION_NAMES.iter().zip(t.motion) {
@@ -560,7 +599,7 @@ pub fn render_css(t: &Tokens) -> String {
         t.android_shape[0], t.android_shape[1]
     ));
     for (n, v) in TYPE_NAMES.iter().zip(t.types) {
-        s.push_str(&format!("  --type-{n}: {v}px;\n"));
+        s.push_str(&format!("  --type-{}: {v}px;\n", n.replace('_', "-")));
     }
     for (n, v) in MOTION_NAMES.iter().zip(t.motion) {
         s.push_str(&format!("  --motion-{}: {v}ms;\n", n.replace('_', "-")));
@@ -587,8 +626,10 @@ pub fn render_css(t: &Tokens) -> String {
     s.push_str(&css_colors(&t.dark));
     s.push_str(&css_glass(&t.materials[1]));
     s.push_str("}\n\n[data-look=\"relay\"] {\n");
+    s.push_str(&css_colors(&t.relay_light));
     s.push_str(&css_glass(&t.materials[2]));
     s.push_str("}\n\n[data-look=\"relay\"][data-theme=\"dark\"] {\n");
+    s.push_str(&css_colors(&t.relay_dark));
     s.push_str(&css_glass(&t.materials[3]));
     s.push_str("}\n");
     // Reduced transparency (also high contrast and lite): opaque, no blur, grain or highlight.
@@ -698,13 +739,14 @@ mod tests {
         assert_eq!(over(0x123456, 0.0, 0xFFFFFF), 0xFFFFFF);
     }
 
-    /// The palette for the mode a material belongs to (materials are native light, native dark, relay light, relay dark).
-    fn palette_of(t: &Tokens, material: usize) -> &Palette {
-        if material.is_multiple_of(2) {
-            &t.light
-        } else {
-            &t.dark
-        }
+    /// The four colour tables, in `MATERIAL_PATHS` order.
+    fn looks(t: &Tokens) -> [(&'static str, &Palette); 4] {
+        [
+            ("native light", &t.light),
+            ("native dark", &t.dark),
+            ("relay light", &t.relay_light),
+            ("relay dark", &t.relay_dark),
+        ]
     }
 
     fn colour(p: &Palette, name: &str) -> u32 {
@@ -723,7 +765,7 @@ mod tests {
     fn glass_text_is_aa_over_white_and_black() {
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
         for (i, m) in t.materials.iter().enumerate() {
-            let p = palette_of(&t, i);
+            let p = looks(&t)[i].1;
             for surface in worst_surfaces(m) {
                 for name in ["text", "text_muted"] {
                     let c = contrast(colour(p, name), surface);
@@ -742,7 +784,7 @@ mod tests {
         // Icons are drawn in text, text_muted and primary. `outline` is a divider, not an icon colour.
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
         for (i, m) in t.materials.iter().enumerate() {
-            let p = palette_of(&t, i);
+            let p = looks(&t)[i].1;
             for surface in worst_surfaces(m) {
                 for name in ["text", "text_muted", "primary"] {
                     let c = contrast(colour(p, name), surface);
@@ -761,7 +803,7 @@ mod tests {
         // Reduced transparency, lite and high contrast resolve to the opaque tint (opacity 1).
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
         for (i, m) in t.materials.iter().enumerate() {
-            let p = palette_of(&t, i);
+            let p = looks(&t)[i].1;
             for name in ["text", "text_muted"] {
                 assert!(
                     contrast(colour(p, name), m.tint) >= 4.5,
@@ -783,13 +825,14 @@ mod tests {
     fn control_boundaries_are_3_to_1_on_opaque_surfaces() {
         // WCAG 1.4.11: a boundary that identifies a control. Controls sit on opaque surfaces, never on glass.
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        for p in [&t.light, &t.dark] {
+        for (look, p) in looks(&t) {
             for surface in ["surface", "surface_variant"] {
                 let c = contrast(p.outline_strong, colour(p, surface));
-                assert!(c >= 3.0, "outline_strong on {surface}: {c:.2}");
+                assert!(c >= 3.0, "outline_strong on {surface} ({look}): {c:.2}");
+                // Primary also appears as text on opaque surfaces.
+                let c = contrast(p.primary, colour(p, surface));
+                assert!(c >= 4.5, "primary on {surface} ({look}): {c:.2}");
             }
-            // Primary also appears as text on opaque surfaces.
-            assert!(contrast(p.primary, colour(p, "surface")) >= 4.5);
         }
     }
 
@@ -797,7 +840,7 @@ mod tests {
     fn attention_is_readable_as_text_and_icon() {
         // The amber role carries words and an icon, so it must pass text contrast on the opaque surfaces.
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        for (mode, p) in [("light", &t.light), ("dark", &t.dark)] {
+        for (mode, p) in looks(&t) {
             for surface in ["surface", "surface_variant"] {
                 let c = contrast(colour(p, "attention"), colour(p, surface));
                 assert!(c >= 4.5, "attention on {surface} ({mode}): {c:.2}");
@@ -809,7 +852,7 @@ mod tests {
     fn status_text_is_aa_on_its_tint() {
         // Badges are the status colour at 15% over the surface, with `<status>_text` drawn on top.
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        for (mode, p) in [("light", &t.light), ("dark", &t.dark)] {
+        for (mode, p) in looks(&t) {
             for status in ["success", "warning", "danger"] {
                 for surface in ["surface", "surface_variant"] {
                     let tint = over(colour(p, status), 0.15, colour(p, surface));
@@ -900,16 +943,129 @@ mod tests {
             };
             h * 60.0
         };
-        for (mode, p) in [("light", &t.light), ("dark", &t.dark)] {
+        for (mode, p) in looks(&t) {
             let h = hue(colour(p, "warning"));
             assert!((25.0..=48.0).contains(&h), "warning hue {h:.1} ({mode})");
         }
     }
 
     #[test]
-    fn primary_is_cobalt() {
+    fn native_primary_is_cobalt() {
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
         assert_eq!(t.light.primary, 0x3651C5);
+    }
+
+    #[test]
+    fn relay_primary_is_cobalt() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        assert_eq!(t.relay_light.primary, 0x3651C5);
+    }
+
+    #[test]
+    fn text_and_status_colours_are_readable_on_opaque_surfaces() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        for (look, p) in looks(&t) {
+            for surface in ["surface", "surface_variant"] {
+                // Words need 4.5:1, icons and fills 3:1.
+                for (name, floor) in [
+                    ("text", 4.5),
+                    ("text_muted", 4.5),
+                    ("danger", 4.5),
+                    ("success", 3.0),
+                    ("warning", 3.0),
+                ] {
+                    let c = contrast(colour(p, name), colour(p, surface));
+                    assert!(c >= floor, "{name} on {surface} ({look}): {c:.2}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn text_on_fills_and_containers_is_aa() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        for (look, p) in looks(&t) {
+            for (fg, bg) in [
+                ("on_primary", "primary"),
+                ("on_primary_container", "primary_container"),
+                ("on_secondary_container", "secondary_container"),
+                ("on_error_container", "error_container"),
+                ("on_error", "danger"),
+            ] {
+                let c = contrast(colour(p, fg), colour(p, bg));
+                assert!(c >= 4.5, "{fg} on {bg} ({look}): {c:.2}");
+            }
+        }
+    }
+
+    #[test]
+    fn native_containers_keep_the_values_android_had() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        let containers = |p: &Palette| {
+            [
+                "primary_container",
+                "on_primary_container",
+                "secondary_container",
+                "on_secondary_container",
+                "error_container",
+                "on_error_container",
+                "on_error",
+            ]
+            .map(|n| colour(p, n))
+        };
+        assert_eq!(
+            containers(&t.light),
+            [0xDDE1FF, 0x001257, 0xE0E2F2, 0x191B28, 0xFFDAD6, 0x410002, 0xFFFFFF]
+        );
+        assert_eq!(
+            containers(&t.dark),
+            [0x233CA9, 0xDDE1FF, 0x42455A, 0xE0E2F2, 0x93000A, 0xFFDAD6, 0x690005]
+        );
+    }
+
+    #[test]
+    fn both_looks_are_emitted_in_every_output() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        let rs = render_rust(&t);
+        assert!(rs.contains("pub const RELAY_LIGHT_COLORS: Colors"), "{rs}");
+        assert!(rs.contains("pub const RELAY_DARK_COLORS: Colors"), "{rs}");
+        let kt = render_kotlin(&t);
+        assert!(kt.contains("val RelayLight = TokenColors("), "{kt}");
+        assert!(kt.contains("val RelayDark = TokenColors("), "{kt}");
+        let css = render_css(&t);
+        for block in [
+            "[data-look=\"relay\"] {\n",
+            "[data-look=\"relay\"][data-theme=\"dark\"] {\n",
+        ] {
+            let body = css
+                .split(block)
+                .nth(1)
+                .unwrap()
+                .split("\n}")
+                .next()
+                .unwrap();
+            assert!(body.contains("--color-surface:"), "{block}{body}");
+        }
+    }
+
+    #[test]
+    fn hero_has_a_size_for_each_platform() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        let rs = render_rust(&t);
+        assert!(rs.contains("pub const HERO: f32 = 36.0;"), "{rs}");
+        assert!(!rs.contains("HERO_ANDROID"), "{rs}");
+        let kt = render_kotlin(&t);
+        assert!(kt.contains("val Hero = 32.sp"), "{kt}");
+        assert!(!kt.contains("HeroAndroid"), "{kt}");
+        assert!(render_css(&t).contains("--type-hero-android: 32px;"));
+    }
+
+    #[test]
+    fn a_missing_relay_table_is_an_error_naming_it() {
+        let src =
+            include_str!("../../../design/tokens.toml").replace("[relay.dark]", "[relay.dusk]");
+        let e = load(&src).unwrap_err();
+        assert!(e.contains("relay.dark"), "{e}");
     }
 
     #[test]
@@ -944,7 +1100,9 @@ mod tests {
     #[test]
     fn control_outlines_are_a_separate_stronger_colour() {
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        assert_ne!(t.light.outline_strong, t.light.outline);
+        for (look, p) in looks(&t) {
+            assert_ne!(p.outline_strong, p.outline, "{look}");
+        }
     }
 
     #[test]

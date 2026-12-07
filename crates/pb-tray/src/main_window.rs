@@ -2922,7 +2922,7 @@ mod tests {
         let outer = settings::search_rect(f.content, f.pane, 1.0);
         let tr = search_box::edit_rect(outer, 1.0);
         for dark in [false, true] {
-            let p = fluent::palette_for(dark);
+            let p = fluent::palette_for(crate::look::Look::Native, dark);
             let typed = render_main(
                 w,
                 h,
@@ -2980,7 +2980,7 @@ mod tests {
         let long = "a very long query that does not fit in the field at all, typed to the end";
         let n = long.encode_utf16().count() as u32;
         for dark in [false, true] {
-            let p = fluent::palette_for(dark);
+            let p = fluent::palette_for(crate::look::Look::Native, dark);
             let mode = if dark { "dark" } else { "light" };
             for (name, field) in [
                 ("empty", field_with(outer, "", (0, 0), false)),

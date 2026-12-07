@@ -27,7 +27,7 @@ fun materialFor(look: Look, dark: Boolean): GlassMaterial =
 
 /**
  * The colour scheme for a look: Native glass uses the system's dynamic colour from Android 12 (API 31) when
- * the system offers one, otherwise the Relay scheme. Relay glass always uses the Relay scheme.
+ * the system offers one, otherwise the Native tables. Relay glass always uses the Relay scheme.
  */
 fun colorSchemeFor(
     look: Look,
@@ -35,7 +35,7 @@ fun colorSchemeFor(
     sdk: Int,
     dynamic: (Boolean) -> ColorScheme?,
 ): ColorScheme {
-    val relay = if (dark) relayDarkScheme() else relayLightScheme()
-    if (look == Look.Relay || sdk < 31) return relay
-    return dynamic(dark) ?: relay
+    if (look == Look.Relay) return if (dark) relayDarkScheme() else relayLightScheme()
+    return (if (sdk >= 31) dynamic(dark) else null)
+        ?: if (dark) nativeDarkScheme() else nativeLightScheme()
 }

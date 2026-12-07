@@ -598,7 +598,7 @@ mod tests {
         ];
         let field = crate::search_box::field_menu_items(false, true, true);
         for dark in [false, true] {
-            let p = fluent::palette_for(dark);
+            let p = fluent::palette_for(crate::look::Look::Native, dark);
             for (name, items) in [("row-menu", &row), ("field-menu", &field)] {
                 let (w, h) = (W as u32, height(1.0, items) as u32);
                 let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
