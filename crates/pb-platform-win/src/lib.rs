@@ -23,4 +23,4 @@ pub mod power;
 mod thread_priority;
 
 #[cfg(windows)]
-pub use dpapi::{Dpapi, DpapiClipHistory};
+pub use dpapi::Dpapi;

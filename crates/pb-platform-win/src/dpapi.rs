@@ -97,23 +97,6 @@ impl SeedWrapper for Dpapi {
     }
 }
 
-const CLIP_HISTORY_ENTROPY: &[u8] = b"phone-bridge/clip-history/v1";
-
-/// DPAPI (current user) with its own entropy for the clipboard history file, so a blob of one
-/// kind never opens as the other. DPAPI authenticates the blob; no nonce of ours is needed.
-#[derive(Default)]
-pub struct DpapiClipHistory;
-
-impl DpapiClipHistory {
-    pub fn seal(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
-        protect(plain, CLIP_HISTORY_ENTROPY)
-    }
-
-    pub fn open(&self, sealed: &[u8]) -> io::Result<Vec<u8>> {
-        unprotect(sealed, CLIP_HISTORY_ENTROPY)
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -125,17 +108,6 @@ mod tests {
         assert!(sealed.len() > seed.len());
         assert!(!sealed.windows(32).any(|w| w == seed));
         assert_eq!(Dpapi.unwrap(&sealed).unwrap(), seed);
-    }
-
-    #[test]
-    fn clip_history_blobs_do_not_open_as_the_identity_seed_and_back() {
-        let sealed = DpapiClipHistory.seal(b"hello").unwrap();
-        assert_eq!(DpapiClipHistory.open(&sealed).unwrap(), b"hello");
-        assert!(
-            Dpapi.unwrap(&sealed).is_err(),
-            "other entropy: not openable as a seed"
-        );
-        assert!(DpapiClipHistory.open(&Dpapi.wrap(b"x").unwrap()).is_err());
     }
 
     #[test]
