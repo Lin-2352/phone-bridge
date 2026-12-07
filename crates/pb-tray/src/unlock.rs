@@ -82,6 +82,17 @@ pub enum GateStep {
     Prompt,
     /// The gate is on but cannot run (Hello was removed, Remote Desktop): the old consent still stands.
     ProceedNoGate,
+    /// Hello is set up but did not answer: nothing is allowed this time.
+    Deny,
+}
+
+/// The step for a guarded action while the gate is on and no grace holds.
+pub fn step_for(a: GateAvailability) -> GateStep {
+    if a == GateAvailability::NoHello(HelloState::DeviceBusy) {
+        GateStep::Deny
+    } else {
+        gate_step(true, a == GateAvailability::Available, false)
+    }
 }
 
 pub fn gate_step(enabled: bool, available: bool, grace_ok: bool) -> GateStep {
@@ -199,7 +210,8 @@ pub fn current_availability() -> GateAvailability {
 /// Runs the gate for a guarded action on a worker thread (Windows Hello blocks), then calls `then(true)` when the
 /// action may go ahead and `then(false)` when the person did not unlock. A gate that is off, a grace that holds,
 /// or a PC where Hello cannot run (the old consent stands) all go ahead; the last also starts the grace, so an
-/// action re-queued after the check does not ask again.
+/// action re-queued after the check does not ask again. A busy Hello, or one Windows could not be asked about,
+/// denies and says so.
 pub fn guard(
     _what: Guarded,
     enabled: bool,
@@ -214,11 +226,15 @@ pub fn guard(
         return;
     }
     std::thread::spawn(move || {
-        let available = current_availability() == GateAvailability::Available;
-        let ok = match gate_step(true, available, false) {
+        let a = current_availability();
+        let ok = match step_for(a) {
             GateStep::Prompt => matches!(pb_platform_win::hello::verify(hwnd, &message), Ok(true)),
             // Cannot run: the consent dialog still stands, so the person is not locked out of their own PC.
             GateStep::ProceedNoGate | GateStep::Proceed => true,
+            GateStep::Deny => {
+                crate::ui::pill(reason_text(&a), 8);
+                false
+            }
         };
         if ok {
             grace().passed(std::time::Instant::now());
@@ -356,5 +372,25 @@ mod tests {
             availability(22000, false, HelloState::Available),
             GateAvailability::Available
         );
+    }
+
+    /// A busy Hello is not "this PC has no Hello": letting the action through would skip the gate. A PC without Hello
+    /// still goes ahead, or its owner could never turn the gate off.
+    #[test]
+    fn a_busy_hello_denies_and_a_missing_one_does_not() {
+        assert_eq!(
+            step_for(GateAvailability::NoHello(HelloState::DeviceBusy)),
+            GateStep::Deny
+        );
+        assert_eq!(step_for(GateAvailability::Available), GateStep::Prompt);
+        for a in [
+            GateAvailability::OldWindows,
+            GateAvailability::RemoteDesktop,
+            GateAvailability::NoHello(HelloState::NotConfigured),
+            GateAvailability::NoHello(HelloState::DisabledByPolicy),
+            GateAvailability::NoHello(HelloState::Unavailable),
+        ] {
+            assert_eq!(step_for(a), GateStep::ProceedNoGate, "{a:?}");
+        }
     }
 }

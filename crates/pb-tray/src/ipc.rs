@@ -3,7 +3,7 @@
 //! `--pair`, `--send-clipboard`.
 //!
 //! The pipe name includes the user name; remote clients are rejected and the
-//! pipe's ACL admits only this user (by SID) and SYSTEM.
+//! pipe's ACL admits only this user (by SID) and SYSTEM. The client writes only to a pipe this user owns.
 //! Messages are UTF-8 lines: a verb, then one file path per line for `send`.
 
 #![allow(unsafe_code)]
@@ -148,29 +148,78 @@ pub fn decode(text: &str) -> Option<Request> {
     }
 }
 
+/// Whether this user owns the object behind `pipe`. Another account can create the pipe's name before the tray does,
+/// but cannot make this user its owner. [`owner_only`] names the owner, so an elevated tray's pipe passes too.
+fn owned_by_me(pipe: &impl std::os::windows::io::AsRawHandle) -> bool {
+    use windows::Win32::{
+        Foundation::{LocalFree, ERROR_SUCCESS, HANDLE, HLOCAL},
+        Security::{
+            Authorization::{GetSecurityInfo, SE_KERNEL_OBJECT},
+            OWNER_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID,
+        },
+    };
+    let mut owner = PSID::default();
+    let mut sd = PSECURITY_DESCRIPTOR::default();
+    // SAFETY: a handle open for the call; `owner` points into `sd`, which is freed after its last use.
+    unsafe {
+        let r = GetSecurityInfo(
+            HANDLE(pipe.as_raw_handle()),
+            SE_KERNEL_OBJECT,
+            OWNER_SECURITY_INFORMATION,
+            Some(&mut owner),
+            None,
+            None,
+            None,
+            Some(&mut sd),
+        );
+        if r != ERROR_SUCCESS {
+            return false;
+        }
+        let theirs = sid_string(owner);
+        let _ = LocalFree(Some(HLOCAL(sd.0)));
+        theirs.is_some() && theirs == user_sid()
+    }
+}
+
+/// `S-1-...` for `sid`.
+///
+/// # Safety
+/// `sid` points to a valid SID.
+unsafe fn sid_string(sid: windows::Win32::Security::PSID) -> Option<String> {
+    use windows::{
+        core::PWSTR,
+        Win32::{
+            Foundation::{LocalFree, HLOCAL},
+            Security::Authorization::ConvertSidToStringSidW,
+        },
+    };
+    let mut s = PWSTR::null();
+    // SAFETY: the caller's SID; the string Windows allocates is freed with LocalFree.
+    unsafe {
+        ConvertSidToStringSidW(sid, &mut s).ok()?;
+        let out = s.to_string().ok();
+        let _ = LocalFree(Some(HLOCAL(s.0.cast())));
+        out
+    }
+}
+
 /// Client side (second instance). Returns false if no tray is running.
 pub fn send_request(r: &Request) -> bool {
     match std::fs::OpenOptions::new().write(true).open(pipe_name()) {
-        Ok(mut pipe) => pipe.write_all(encode(r).as_bytes()).is_ok(),
+        Ok(mut pipe) => owned_by_me(&pipe) && pipe.write_all(encode(r).as_bytes()).is_ok(),
         Err(_) => false,
     }
 }
 
 /// This process's user SID as a string (`S-1-5-21-...`).
 pub(crate) fn user_sid() -> Option<String> {
-    use windows::{
-        core::PWSTR,
-        Win32::{
-            Foundation::{CloseHandle, LocalFree, HANDLE, HLOCAL},
-            Security::{
-                Authorization::ConvertSidToStringSidW, GetTokenInformation, TokenUser, TOKEN_QUERY,
-                TOKEN_USER,
-            },
-            System::Threading::{GetCurrentProcess, OpenProcessToken},
-        },
+    use windows::Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Security::{GetTokenInformation, TokenUser, TOKEN_QUERY, TOKEN_USER},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
     };
     // SAFETY: token queried into a buffer of the size Windows asked for
-    // (u64s, so TOKEN_USER is aligned); the SID string is freed with LocalFree.
+    // (u64s, so TOKEN_USER is aligned); the SID it holds is read while the buffer lives.
     unsafe {
         let mut token = HANDLE::default();
         OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token).ok()?;
@@ -187,11 +236,7 @@ pub(crate) fn user_sid() -> Option<String> {
         let _ = CloseHandle(token);
         got.ok()?;
         let user = &*(buf.as_ptr() as *const TOKEN_USER);
-        let mut s = PWSTR::null();
-        ConvertSidToStringSidW(user.User.Sid, &mut s).ok()?;
-        let out = s.to_string().ok();
-        let _ = LocalFree(Some(HLOCAL(s.0.cast())));
-        out
+        sid_string(user.User.Sid)
     }
 }
 
@@ -209,8 +254,11 @@ fn owner_only() -> Option<usize> {
             PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES,
         },
     };
-    let who = user_sid().unwrap_or_else(|| "OW".into());
-    let sddl = HSTRING::from(format!("D:P(A;;GA;;;{who})(A;;GA;;;SY)"));
+    // The owner is named too: an elevated tray's pipe would be owned by Administrators, and the client checks it.
+    let sddl = HSTRING::from(match user_sid() {
+        Some(me) => format!("O:{me}D:P(A;;GA;;;{me})(A;;GA;;;SY)"),
+        None => "D:P(A;;GA;;;OW)(A;;GA;;;SY)".to_owned(),
+    });
     let mut sd = PSECURITY_DESCRIPTOR::default();
     // SAFETY: valid SDDL string; the descriptor is intentionally never freed
     // because every pipe instance of this process uses it.
@@ -242,8 +290,16 @@ pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send +
             None => opts.create(&name),
         }
     };
-    let Ok(mut server) = create(true) else {
-        return; // another tray owns the pipe
+    let mut server = match create(true) {
+        Ok(s) => s,
+        // Another process holds the name (maybe another account's): "Send to" cannot reach this tray.
+        Err(e) => {
+            crate::applog::emit(crate::applog::error(
+                "ipc",
+                &format!("the command pipe was not created: {e}"),
+            ));
+            return;
+        }
     };
     loop {
         if server.connect().await.is_err() {
@@ -445,5 +501,26 @@ mod tests {
         assert!(decode("send\n").is_none());
         assert!(decode("rm -rf /\n").is_none());
         assert!(decode("").is_none());
+    }
+
+    /// Another account can create the pipe name first: nothing is written to a pipe that is not this user's.
+    #[tokio::test]
+    async fn only_this_users_pipe_is_written_to() {
+        let name = format!(r"\\.\pipe\pb-owner-test-{}", std::process::id());
+        let sa = owner_only().expect("security attributes");
+        // SAFETY: `sa` lives for the rest of the process (leaked in `owner_only`).
+        let _server = unsafe {
+            ServerOptions::new().create_with_security_attributes_raw(&name, sa as *mut _)
+        }
+        .expect("test pipe");
+        let client = std::fs::OpenOptions::new()
+            .write(true)
+            .open(&name)
+            .expect("connect");
+        assert!(owned_by_me(&client), "our own pipe");
+        // Owned by the system, not by this user: stands in for another account's pipe.
+        let system = std::env::var("SystemRoot").expect("SystemRoot");
+        let theirs = std::fs::File::open(format!(r"{system}\System32\ntdll.dll")).expect("ntdll");
+        assert!(!owned_by_me(&theirs));
     }
 }

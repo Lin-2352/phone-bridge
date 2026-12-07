@@ -23,6 +23,7 @@ pub enum HelloState {
     Available,
     NotConfigured,
     DisabledByPolicy,
+    /// Busy, or Windows did not answer.
     DeviceBusy,
     Unavailable,
 }
@@ -38,12 +39,19 @@ pub fn hello_state() -> HelloState {
     // A worker thread has no WinRT apartment yet; an error here means one already exists, which is fine.
     // SAFETY: plain apartment initialisation for this thread.
     let _ = unsafe { RoInitialize(RO_INIT_MULTITHREADED) };
-    match UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join()) {
+    state_of(UserConsentVerifier::CheckAvailabilityAsync().and_then(|op| op.join()))
+}
+
+#[cfg(windows)]
+fn state_of(asked: windows::core::Result<UserConsentVerifierAvailability>) -> HelloState {
+    match asked {
         Ok(UserConsentVerifierAvailability::Available) => HelloState::Available,
         Ok(UserConsentVerifierAvailability::NotConfiguredForUser) => HelloState::NotConfigured,
         Ok(UserConsentVerifierAvailability::DisabledByPolicy) => HelloState::DisabledByPolicy,
         Ok(UserConsentVerifierAvailability::DeviceBusy) => HelloState::DeviceBusy,
-        _ => HelloState::Unavailable,
+        Ok(_) => HelloState::Unavailable,
+        // No answer is not "no Hello": the unlock gate must not open on it.
+        Err(_) => HelloState::DeviceBusy,
     }
 }
 
@@ -90,5 +98,16 @@ mod tests {
                 | HelloState::DeviceBusy
                 | HelloState::Unavailable
         ));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_failed_question_is_not_a_pc_without_hello() {
+        let failed = Err(windows::core::Error::from(windows::core::HRESULT(-1)));
+        assert_eq!(state_of(failed), HelloState::DeviceBusy);
+        assert_eq!(
+            state_of(Ok(UserConsentVerifierAvailability::DeviceNotPresent)),
+            HelloState::Unavailable
+        );
     }
 }
