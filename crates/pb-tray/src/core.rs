@@ -1741,6 +1741,9 @@ pub async fn run(
                         Ok(_) => {
                             refresh_changed(&node);
                             log.line(&format!("UNPAIRED {id}"));
+                            if let Some(r) = RESUME.get() {
+                                r.store.lock().unwrap_or_else(|p| p.into_inner()).forget_peer(id);
+                            }
                             if let Ok(mut q) = queues().lock() {
                                 q.forget(&id.to_string());
                             }
