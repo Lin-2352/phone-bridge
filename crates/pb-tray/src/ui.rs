@@ -1210,6 +1210,7 @@ fn balloon(hwnd: HWND, title: &str, text: &str) {
 /// `replace_last`: reuse the tag of Relay's previous own toast, so Windows replaces it in place.
 fn balloon_with(hwnd: HWND, title: &str, text: &str, replace_last: bool) {
     use crate::toast_xml::{args, ToastArgs, ToastSpec};
+    clear_click_targets();
     let tag = {
         let mut n = notify_ui();
         n.toasts_ok.then(|| {
@@ -1244,7 +1245,19 @@ fn balloon_with(hwnd: HWND, title: &str, text: &str, replace_last: bool) {
     shell_balloon(hwnd, title, text);
 }
 
+/// A message that takes the next click is about to show: what the one before pointed at no longer applies. A link or
+/// file sets its target after showing its own message.
+fn clear_click_targets() {
+    if let Ok(mut l) = LAST_LINK.lock() {
+        *l = None;
+    }
+    if let Ok(mut f) = LAST_FILE.lock() {
+        *f = None;
+    }
+}
+
 fn shell_balloon(hwnd: HWND, title: &str, text: &str) {
+    clear_click_targets();
     let mut nid = icon_data(hwnd);
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_INFO;
@@ -1359,23 +1372,6 @@ pub fn post_event(hwnd_raw: isize, e: UiEvent) {
 }
 
 fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
-    // A balloon click acts on the latest file or link only if that balloon
-    // is the one showing; any other balloon clears the targets.
-    if !matches!(
-        e,
-        UiEvent::FileReceived { .. }
-            | UiEvent::Link { .. }
-            | UiEvent::Notify { .. }
-            | UiEvent::NotifyRemoved { .. }
-            | UiEvent::NotifySync { .. }
-    ) {
-        if let Ok(mut l) = LAST_LINK.lock() {
-            *l = None;
-        }
-        if let Ok(mut f) = LAST_FILE.lock() {
-            *f = None;
-        }
-    }
     match e {
         UiEvent::Ready { fingerprint, note } => {
             if let Ok(mut f) = MY_FINGERPRINT.lock() {
@@ -1560,9 +1556,6 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             }
         }
         UiEvent::Link { from, url } => {
-            if let Ok(mut l) = LAST_LINK.lock() {
-                *l = Some(url.clone());
-            }
             note_activity(&format!("Last: link from {from}"));
             let (show, switch_on) = st
                 .settings
@@ -1598,18 +1591,15 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     &crate::shared_text::link_toast_body(show, &url),
                 ),
             }
+            if let Ok(mut l) = LAST_LINK.lock() {
+                *l = Some(url);
+            }
         }
         UiEvent::FileReceived { from, path, size } => {
             let name = path
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            if let Ok(mut l) = LAST_FILE.lock() {
-                *l = Some(path.clone());
-            }
-            if let Ok(mut l) = LAST_LINK.lock() {
-                *l = None;
-            }
             note_activity(&format!("Last: {name} received"));
             // Files from one phone that arrive together are one announcement with their count (ruling R10.3).
             let folder = path
@@ -1636,6 +1626,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             if announce {
                 // A later file of the batch replaces the toast of the one before instead of stacking another.
                 balloon_with(hwnd, &a.title, &a.text, a.count > 1);
+                if let Ok(mut f) = LAST_FILE.lock() {
+                    *f = Some(path);
+                }
             }
         }
         UiEvent::AskControl {
@@ -1644,7 +1637,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             reply,
         } => {
             let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
-            crate::dialog_window::ask_consent(
+            let reply = crate::core::OfferReply::new(reply);
+            let alive = reply.clone();
+            crate::dialog_window::ask_consent_while(
                 Dialog::consent(
                     format!("Allow {from} to control this PC?"),
                     "It will be able to use this PC's mouse and keyboard. \"Always allow\" stops asking for this phone; Relay settings can take it back.".into(),
@@ -1652,6 +1647,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     "Always allow",
                     "Deny",
                 ),
+                move || alive.alive(),
                 move |a| {
                     log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
                     let s2 = settings.clone();
@@ -1664,11 +1660,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                         raw,
                         "Allow PC control",
                         move |yes| {
-                            // An answer after the request timed out changes nothing.
-                            if yes && a == crate::dialog_window::Answer::Always {
-                                crate::core::remember_always(&s2, &peer_id, true);
-                            }
-                            let _ = reply.send(yes);
+                            let always = a == crate::dialog_window::Answer::Always;
+                            answer_consent(&reply, yes, always, || {
+                                crate::core::remember_always(&s2, &peer_id, true)
+                            });
                         },
                     )(a.is_yes());
                 },
@@ -1714,12 +1709,12 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                             raw,
                             "Save the incoming file",
                             move |ok| {
-                                if ok && always {
+                                let waited = answer_consent(&reply, ok, always, || {
                                     log.line("FILE always-accept stored for one phone");
                                     crate::core::remember_auto_accept(&s2, &peer_id);
-                                }
+                                });
                                 // The offer may have timed out while the dialog was open.
-                                if !reply.answer(ok) && ok {
+                                if !waited && ok {
                                     crate::ui::pill(
                                         "That request expired. Send it again from the phone.",
                                         8,
@@ -1788,10 +1783,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                         raw,
                         "Allow audio sharing",
                         move |ok| {
-                            if ok && a == crate::dialog_window::Answer::Always {
-                                crate::core::remember_always(&s2, &peer_id, false);
-                            }
-                            let _ = reply.answer(ok);
+                            let always = a == crate::dialog_window::Answer::Always;
+                            answer_consent(&reply, ok, always, || {
+                                crate::core::remember_always(&s2, &peer_id, false)
+                            });
                         },
                     )(a.is_yes());
                 },
@@ -1889,6 +1884,21 @@ fn remove_toasts(list: Vec<(String, String, Option<std::path::PathBuf>)>) {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+/// Hands a consent answer to the request waiting for it, and stores the standing grant ("Always") only if that
+/// request still waited: an open dialog or Windows Hello can outlast it. False: the request had ended.
+fn answer_consent(
+    reply: &crate::core::OfferReply,
+    ok: bool,
+    always: bool,
+    store: impl FnOnce(),
+) -> bool {
+    let waited = reply.answer(ok);
+    if waited && ok && always {
+        store();
+    }
+    waited
 }
 
 /// How long since the last key or mouse input in this session (it reports that input happened, never which).
@@ -2069,7 +2079,8 @@ fn restore_from_history() -> (usize, usize) {
                 peer,
                 key: ctx.key,
                 package: ctx.package,
-                otp: ctx.otp,
+                // Never in the toast: the phone's re-send brings it back.
+                otp: String::new(),
             },
             // Windows' own expiry for it, as a deadline on our clock.
             expires.map(|at| {
@@ -2138,13 +2149,7 @@ fn show_phone_notification(
     let tag = crate::notify::tag(&peer, &n.key);
     let group = crate::notify::group(&peer, &n);
     let reply_index = n.actions.iter().position(|a| a.reply).map(|i| i as u32);
-    let tctx = ToastCtx {
-        peer: peer.to_string(),
-        key: n.key.clone(),
-        package: n.package.clone(),
-        otp: n.otp.clone(),
-        reply: reply_index,
-    };
+    let tctx = ToastCtx::of(peer.to_string(), &n, reply_index);
     let a = |args: ToastArgs| args_with(&args, &tctx);
     let mut buttons = Vec::new();
     if let Some(label) = &p.otp_label {
@@ -2351,7 +2356,7 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
                     peer: pb_identity::PeerId::from_hex(&c.peer).ok()?,
                     key: c.key,
                     package: c.package,
-                    otp: c.otp,
+                    otp: String::new(),
                 })
             });
             // Unknown, or the phone was removed: nothing to do.
@@ -2382,6 +2387,10 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
                     }
                 }
                 ToastArgs::Silence { .. } => send(K::Silence, 0, String::new()),
+                // Kept in memory only: gone after a restart until the phone sends the notification again.
+                ToastArgs::CopyOtp { .. } if e.otp.is_empty() => {
+                    crate::status::show("Relay no longer has that code. Read it on the phone", 6)
+                }
                 ToastArgs::CopyOtp { .. } => copy_otp(hwnd, &e.otp),
                 ToastArgs::CopyText { .. } | ToastArgs::Full { .. } => {}
                 ToastArgs::Mute { .. } => {
@@ -4385,5 +4394,57 @@ mod tests {
         let tz = local_offset_s();
         assert!((-14 * 3600..=14 * 3600).contains(&tz), "{tz}");
         assert_eq!(tz % 900, 0, "zones are whole quarter hours: {tz}");
+    }
+
+    /// "Always allow" answered after the request gave up (a slow Hello prompt, a dialog left open) stores nothing.
+    #[test]
+    fn a_standing_grant_is_stored_only_while_the_request_waits() {
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        drop(rx);
+        let mut stored = false;
+        let reply = crate::core::OfferReply::new(tx);
+        assert!(!answer_consent(&reply, true, true, || stored = true));
+        assert!(!stored, "the request had timed out");
+
+        let (tx, _rx) = tokio::sync::oneshot::channel();
+        let reply = crate::core::OfferReply::new(tx);
+        assert!(answer_consent(&reply, true, true, || stored = true));
+        assert!(stored);
+    }
+
+    /// A received link stays clickable until another message that would take the click is shown.
+    #[test]
+    fn only_a_new_relay_message_replaces_what_a_click_opens() {
+        let dir = std::env::temp_dir().join(format!("pb-ui-click-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (cmds, _keep) = tokio::sync::mpsc::unbounded_channel();
+        let st = State {
+            cmds,
+            peers: Default::default(),
+            auto_accept: false,
+            log: crate::core::Log::open(dir.join("tray.log")),
+            settings: Default::default(),
+            settings_path: dir.join("settings.txt"),
+        };
+        // No window: the shell calls fail quietly, nothing appears on screen.
+        let none = HWND::default();
+        let link = || LAST_LINK.lock().unwrap().clone();
+        handle_event(
+            none,
+            &st,
+            UiEvent::Link {
+                from: "Phone".into(),
+                url: "https://example.com/a".into(),
+            },
+        );
+        assert_eq!(link().as_deref(), Some("https://example.com/a"));
+        handle_event(none, &st, UiEvent::PeersChecked);
+        assert!(
+            link().is_some(),
+            "nothing was shown: the link is still the target"
+        );
+        balloon(none, "Relay", "something else");
+        assert_eq!(link(), None);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

@@ -513,7 +513,7 @@ fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) -> bool {
 
 /// The phone drives this PC's mouse and keyboard right now.
 pub fn phone_controlling() -> bool {
-    PHONE_CONTROL.lock().map(|g| g.is_some()).unwrap_or(false)
+    !phone_control().all.is_empty()
 }
 
 /// Whether a check dials this phone: one Connected is known to be there, and one Ready answered last time and has
@@ -535,8 +535,37 @@ fn retry_after(e: &pb_transport::Error) -> bool {
 }
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
-/// The phone -> PC control session running now, so turning the setting off ends it.
-static PHONE_CONTROL: Mutex<Option<pb_transport::SessionCloser>> = Mutex::new(None);
+/// Entries that each remove only themselves.
+struct Running<T> {
+    next: u64,
+    all: Vec<(u64, T)>,
+}
+
+impl<T> Running<T> {
+    const fn new() -> Self {
+        Self {
+            next: 0,
+            all: Vec::new(),
+        }
+    }
+
+    fn add(&mut self, v: T) -> u64 {
+        self.next += 1;
+        self.all.push((self.next, v));
+        self.next
+    }
+
+    fn remove(&mut self, id: u64) {
+        self.all.retain(|(i, _)| *i != id);
+    }
+}
+
+/// The phone -> PC control sessions running now, so turning the setting off ends every one.
+static PHONE_CONTROL: Mutex<Running<pb_transport::SessionCloser>> = Mutex::new(Running::new());
+
+fn phone_control() -> std::sync::MutexGuard<'static, Running<pb_transport::SessionCloser>> {
+    PHONE_CONTROL.lock().unwrap_or_else(|p| p.into_inner())
+}
 
 /// Pause Relay now (the setting is already on): every open session ends and
 /// the requests still waiting for a phone are dropped. The caller stops what
@@ -609,11 +638,8 @@ pub fn pause_now() {
 
 /// End phone -> PC control now (the user turned "Let my phone control this PC" off).
 pub fn stop_phone_control() {
-    if let Some(c) = PHONE_CONTROL
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take()
-    {
+    let all = std::mem::take(&mut phone_control().all);
+    for (_, c) in all {
         c.close(b"stopped on the PC");
     }
 }
@@ -2566,26 +2592,36 @@ static QUEUE_FILE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 /// An automatic pull skipped for a phone not in use was logged once since the last request went out.
 static PULL_SKIP_LOGGED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Snapshot and write as one step: of two saves at once, the older one must not land last.
+fn save_in_order<T>(snapshot: impl FnOnce() -> T, write: impl FnOnce(T)) {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _held = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
+    write(snapshot())
+}
+
 /// Writes `queue.txt` (unfinished items, tokens included) next to the other private state.
 fn save_queues() {
-    let text = {
-        let Ok(q) = queues().lock() else {
-            return;
-        };
-        q.save()
-    };
     let Some(path) = QUEUE_FILE.get() else {
         return;
     };
-    // Written outside the lock, swapped in whole: a crash or a full disk leaves the last good queue.
-    if let Err(e) = crate::timeline::write_atomic(path, text.as_bytes()) {
-        if !QUEUE_SAVE_FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            crate::applog::emit(crate::applog::error(
-                "queue",
-                &format!("the waiting files were not saved: {e}"),
-            ));
-        }
-    }
+    save_in_order(
+        || queues().lock().ok().map(|q| q.save()),
+        |text| {
+            let Some(text) = text else {
+                return;
+            };
+            // Written outside the queues' lock, swapped in whole: a crash or a full disk leaves the last good
+            // queue.
+            if let Err(e) = crate::timeline::write_atomic(path, text.as_bytes()) {
+                if !QUEUE_SAVE_FAILED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    crate::applog::emit(crate::applog::error(
+                        "queue",
+                        &format!("the waiting files were not saved: {e}"),
+                    ));
+                }
+            }
+        },
+    );
 }
 
 /// A failed queue.txt save was reported (once per run).
@@ -3023,9 +3059,9 @@ async fn pump_session(
                 if allow {
                     ui(UiEvent::Info(format!("{from} is controlling this PC")));
                 }
-                if allow {
-                    *PHONE_CONTROL.lock().unwrap_or_else(|p| p.into_inner()) = Some(s.closer());
-                }
+                // Only an allowed session is kept, and it removes only itself: another InputStart ending (a
+                // refused one too) must not leave this one running after control is turned off.
+                let mine = allow.then(|| phone_control().add(s.closer()));
                 let mut injector = pb_platform_win::input::Injector::default();
                 let started = Instant::now();
                 let mut n = 0u64;
@@ -3035,10 +3071,9 @@ async fn pump_session(
                 })
                 .await;
                 drop(injector); // releases anything still held
-                PHONE_CONTROL
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .take();
+                if let Some(id) = mine {
+                    phone_control().remove(id);
+                }
                 if allow {
                     log.line(&format!(
                         "INPUT from \"{from}\" ended after {:.1}s, {n} events: {r:?}",
@@ -4036,5 +4071,40 @@ mod tests {
         assert!(c
             .last_seen
             .is_some_and(|t| t + 5 >= crate::timeline::now_unix()));
+    }
+
+    /// A second InputStart (another phone, or a denied one) ending must not forget the first session's closer:
+    /// turning control off has to end it.
+    #[test]
+    fn a_control_session_that_ends_forgets_only_itself() {
+        let mut r = super::Running::new();
+        r.add("first phone");
+        let second = r.add("second phone");
+        r.remove(second);
+        let left: Vec<_> = r.all.iter().map(|(_, v)| *v).collect();
+        assert_eq!(left, ["first phone"]);
+    }
+
+    /// Two saves at once: the older snapshot must not be the one left on disk.
+    #[test]
+    fn a_slow_older_save_cannot_overwrite_a_newer_one() {
+        use std::sync::{mpsc, Arc, Mutex};
+        let disk = Arc::new(Mutex::new(""));
+        let (writing_tx, writing_rx) = mpsc::channel();
+        let d = disk.clone();
+        let older = std::thread::spawn(move || {
+            super::save_in_order(
+                || "older",
+                |v| {
+                    writing_tx.send(()).unwrap();
+                    std::thread::sleep(std::time::Duration::from_millis(300));
+                    *d.lock().unwrap() = v;
+                },
+            );
+        });
+        writing_rx.recv().unwrap();
+        super::save_in_order(|| "newer", |v| *disk.lock().unwrap() = v);
+        older.join().unwrap();
+        assert_eq!(*disk.lock().unwrap(), "newer");
     }
 }

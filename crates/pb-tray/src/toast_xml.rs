@@ -292,21 +292,30 @@ pub struct ToastCtx {
     pub peer: String,
     pub key: String,
     pub package: String,
-    pub otp: String,
     /// Index of the app's reply action, if it has one.
     pub reply: Option<u32>,
 }
 
-/// [`args`] plus the context: `&c=<peer>.<key>.<package>.<otp>.<reply>`,
-/// each part percent-encoded.
+impl ToastCtx {
+    pub fn of(peer: String, n: &pb_protocol::control::Notification, reply: Option<u32>) -> Self {
+        Self {
+            peer,
+            key: n.key.clone(),
+            package: n.package.clone(),
+            reply,
+        }
+    }
+}
+
+/// [`args`] plus the context: `&c=<peer>.<key>.<package>..<reply>`, each part percent-encoded. The fourth part stays
+/// empty: it held a one-time code, which Windows would keep in its notification history.
 pub fn args_with(a: &ToastArgs, ctx: &ToastCtx) -> String {
     format!(
-        "{}&c={}.{}.{}.{}.{}",
+        "{}&c={}.{}.{}..{}",
         args(a),
         pct(&ctx.peer),
         pct(&ctx.key),
         pct(&ctx.package),
-        pct(&ctx.otp),
         ctx.reply.map(|r| r.to_string()).unwrap_or_default()
     )
 }
@@ -314,14 +323,13 @@ pub fn args_with(a: &ToastArgs, ctx: &ToastCtx) -> String {
 pub fn parse_ctx(s: &str) -> Option<ToastCtx> {
     let c = s.split('&').find_map(|p| p.strip_prefix("c="))?;
     let parts: Vec<&str> = c.split('.').collect();
-    let [peer, key, package, otp, reply] = parts[..] else {
+    let [peer, key, package, _, reply] = parts[..] else {
         return None;
     };
     Some(ToastCtx {
         peer: unpct(peer)?,
         key: unpct(key)?,
         package: unpct(package)?,
-        otp: unpct(otp)?,
         reply: if reply.is_empty() {
             None
         } else {
@@ -522,7 +530,6 @@ mod tests {
             peer: "ab".repeat(32),
             key: "0|com.x|1|a&b=c d|10123".into(),
             package: "com.x".into(),
-            otp: "482913".into(),
             reply: Some(2),
         };
         let a = ToastArgs::Button {
@@ -532,11 +539,7 @@ mod tests {
         let s = args_with(&a, &ctx);
         assert_eq!(parse_args(&s), Some(a));
         assert_eq!(parse_ctx(&s), Some(ctx.clone()));
-        let none = ToastCtx {
-            reply: None,
-            otp: String::new(),
-            ..ctx
-        };
+        let none = ToastCtx { reply: None, ..ctx };
         assert_eq!(
             parse_ctx(&args_with(&ToastArgs::Open { tag: "t".into() }, &none)),
             Some(none)
@@ -635,5 +638,20 @@ mod tests {
             text.contains('\n') && text.starts_with("first line"),
             "{text}"
         );
+    }
+
+    /// Windows keeps a toast's arguments in its notification history, so a one-time code never goes into them.
+    #[test]
+    fn the_arguments_carry_no_one_time_code() {
+        let n = pb_protocol::control::Notification {
+            key: "k".into(),
+            package: "com.x".into(),
+            otp: "482913".into(),
+            ..Default::default()
+        };
+        let ctx = ToastCtx::of("ab".into(), &n, Some(2));
+        let s = args_with(&ToastArgs::CopyOtp { tag: "t".into() }, &ctx);
+        assert!(!s.contains("482913"), "{s}");
+        assert_eq!(parse_ctx(&s).map(|c| c.reply), Some(Some(2)));
     }
 }

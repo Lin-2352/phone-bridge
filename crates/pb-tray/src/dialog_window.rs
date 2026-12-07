@@ -841,12 +841,8 @@ pub fn ask(d: Dialog, done: impl FnOnce(bool) + Send + 'static) {
     spawn(d, Box::new(move |a: Answer| done(a.is_yes())), None);
 }
 
-/// A consent question ([`Dialog::consent`]): `done` hears which of the three answers was given.
-pub fn ask_consent(d: Dialog, done: impl FnOnce(Answer) + Send + 'static) {
-    spawn(d, Box::new(done), None);
-}
-
-/// [`ask_consent`] for a question that can die while it is open (see [`ask_while`]).
+/// A consent question ([`Dialog::consent`]): `done` hears which of the three answers was given. The question
+/// can die while it is open (see [`ask_while`]).
 pub fn ask_consent_while(
     d: Dialog,
     alive: impl Fn() -> bool + Send + 'static,
