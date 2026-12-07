@@ -4,7 +4,6 @@ resolver = "2"
 exclude = ["tools/fuzz"]
 members = [
     "crates/pb-identity",
-    "tools/snapshot-diff",
     "crates/pb-protocol",
     "crates/pb-update",
     "crates/pb-transport",
@@ -16,9 +15,6 @@ members = [
     "crates/pb-video",
     "crates/pb-camera-frames",
     "crates/pb-camera-source",
-    "spikes/iroh-spike",
-    "spikes/ffi-smoke",
-    "spikes/wifidirect-win",
     "tools/uniffi-bindgen",
     "tools/pb-bench",
     "tools/gen-tokens",
@@ -43,18 +39,12 @@ codegen-units = 1
 panic = "abort"
 strip = true
 
-# Fast-compiling optimised profile for spikes and measurements.
+# Fast-compiling optimised profile for measurements.
 [profile.spike]
 inherits = "release"
 lto = false
 codegen-units = 16
 panic = "unwind"
-
-# Same as `spike` but with abort-on-panic, like `release`: proves Android works
-# once the JNI context is installed and does not rely on unwinding.
-[profile.spike-abort]
-inherits = "spike"
-panic = "abort"
 
 # Android library: smallest code (less memory mapped per process) at full LTO.
 [profile.android]

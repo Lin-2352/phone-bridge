@@ -62,7 +62,6 @@
 - **A crash in the phone's native code leaves a note** in the log's `crash.txt`: where it happened, never what was being sent.
 
 ### Not done yet
-- Clipboard history is built (encrypted, opt-in, seven days) but has no switch or list on screen.
 - The update check does not verify a signature: the signed release manifest needs the owner's public key, which is not added yet.
 - The phone does not retry a dropped link by itself. The PC's *Retry* button on a failed row sends outside the queue.
 - Most of this version has been tested by automatic tests only. The checklist of what still needs a person with a phone is `docs/DEVICE-TEST-CHECKLIST.md`.

@@ -1,6 +1,6 @@
 # Builds the Android app: Rust cdylib -> UniFFI Kotlin bindings -> debug APK.
 # Needs: rustup targets aarch64-linux-android, armv7-linux-androideabi and x86_64-linux-android; cargo-ndk; ANDROID_HOME, ANDROID_NDK_HOME, JAVA_HOME (17+).
-# Usage: pwsh scripts/android-build.ps1 [-Profile spike-abort] [-Debug]  (default: size-optimised library, minified release APK)
+# Usage: pwsh scripts/android-build.ps1 [-Profile <cargo profile>] [-Debug]  (default: size-optimised library, minified release APK)
 param([string]$Profile = "android", [switch]$Debug)
 $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot

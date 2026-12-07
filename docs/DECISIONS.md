@@ -842,3 +842,8 @@ Findings and status are in `docs/v2/design/AUDIT-2026-12.md` under "Part 12". Ru
 - **The receiver remembers finished tokens, not finished paths** (`partials/done.txt`: peer, token, name, size, time, SHA-256; 24 h, 64 per phone). The phone moves a received file into its media store, so the saved path says nothing. A retry is answered as a complete partial, so nothing is sent again and the wire gets no new message; an older sender already handles `resume_from` = `size`.
 - Considered: a "done" message of its own (needs a capability and still no help for older senders); keeping the saved file as proof (fails on the phone).
 - Cost: pressing Retry on the same item within a day, after deleting the received file, reports "sent" and saves nothing; and a retry that arrives while the first receive is still moving the file into place is saved twice (a dropped link; or an older sender, which gives up after 60 s, during a slow copy to another drive).
+
+### Unused code removed (2026-12-07)
+- Removed: the two clipboard history modules (PC and Android, neither wired to a switch or a list), the unused Android send queue, the three prototypes under `spikes/` and `tools/snapshot-diff`. The PC send queue, `snapshot.rs` and the `spike` build profile stay, and `pb-cli` stays as the only headless second device.
+- Why: code no app calls still has to compile, be reviewed and be described in the threat model.
+- Cost: a clipboard history or a phone-side queue (M15.1, M15.2) starts again from git history, not from a module in the tree.

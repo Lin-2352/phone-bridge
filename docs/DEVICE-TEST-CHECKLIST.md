@@ -48,6 +48,5 @@ Mica, Acrylic, Relay glass, toggling transparency, high contrast, Remote Desktop
 - The phone's battery use over an hour idle with Relay on.
 
 ## Not testable yet
-- The clipboard history has no switch or list on screen.
 - The update check has no button and no public key.
 - The phone has no automatic retry; the PC's *Retry* on a failed row sends outside the queue.

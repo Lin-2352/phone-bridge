@@ -42,7 +42,6 @@ mod clip_access;
 mod clip_auto;
 #[cfg(any(windows, test))]
 mod clip_fanout;
-mod clip_history;
 #[cfg(windows)]
 mod clip_image;
 #[cfg(windows)]
