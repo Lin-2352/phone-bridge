@@ -133,6 +133,8 @@ pub struct Stats {
     dry_frames: AtomicU64,
     /// Sound is coming out: false before the first start and from a dropout until the queue refills.
     playing: AtomicBool,
+    /// Why the device stopped the stream.
+    error: std::sync::OnceLock<String>,
 }
 
 impl Default for Stats {
@@ -152,6 +154,7 @@ impl Default for Stats {
             buffer_frames: AtomicUsize::new(0),
             dry_frames: AtomicU64::new(0),
             playing: AtomicBool::new(false),
+            error: std::sync::OnceLock::new(),
         }
     }
 }
@@ -607,6 +610,19 @@ impl RingConsumer {
     }
 }
 
+impl Stats {
+    /// The device reported an error: the stream is over.
+    fn note_error(&self, e: &str) {
+        eprintln!("[pb-audio] stream error: {e}");
+        // The first error is the cause; later ones follow from it.
+        let _ = self.error.set(e.to_string());
+    }
+
+    fn error(&self) -> Option<&str> {
+        self.error.get().map(String::as_str)
+    }
+}
+
 /// A running audio output stream. Drop (or `stop`) to stop playback.
 pub struct AudioOut {
     /// Device sample rate: converts the dropped-frame count to time.
@@ -665,7 +681,8 @@ impl AudioOut {
             }
         });
 
-        let err_cb = |err| eprintln!("[pb-audio] stream error: {err}");
+        let on_error = stats.clone();
+        let err_cb = move |err: cpal::StreamError| on_error.note_error(&err.to_string());
         let mut start_of_callback = CallbackStart::new(stats.clone(), dev_ch);
         let built = match sample_format {
             SampleFormat::F32 => device.build_output_stream(
@@ -706,6 +723,11 @@ impl AudioOut {
             stats,
             queued,
         })
+    }
+
+    /// Why the device stopped playing (unplugged, taken over): the caller ends the share.
+    pub fn failed(&self) -> Option<&str> {
+        self.stats.error()
     }
 
     /// Whether sound is coming out now: false before the first start and from a dropout until the queue refills.
@@ -775,6 +797,16 @@ impl Drop for AudioOut {
 
 #[cfg(test)]
 mod tests {
+    /// An unplugged headset only printed a line: the share went on silently while the UI said it was playing.
+    #[test]
+    fn a_stream_error_marks_the_output_failed() {
+        let (_, _, stats) = super::ring(48_000, 2);
+        assert_eq!(stats.error(), None);
+        stats.note_error("the device is gone");
+        stats.note_error("a later one");
+        assert_eq!(stats.error(), Some("the device is gone"));
+    }
+
     use super::*;
 
     /// 1 kHz stereo, so 2 samples a ms: target 240 samples, skip above 360,
