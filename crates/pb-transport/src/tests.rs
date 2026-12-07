@@ -505,6 +505,29 @@ async fn the_session_past_the_quota_from_one_peer_is_refused_as_busy() {
     assert!(again.is_some(), "a closed session frees its slot");
 }
 
+/// The quota must only watch the connection: while it held it, an app that dropped its session left the connection
+/// open and its slot taken.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dropped_incoming_session_closes_its_connection_and_frees_its_slot() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (phone, _pev, _) = node(2, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let mut held = Vec::new();
+    for _ in 0..crate::quota::MAX_SESSIONS_PER_PEER {
+        held.push(phone.connect(&pc.peer_id()).await.expect("within"));
+        // The PC's side of it is dropped at once.
+        drop(pc_ev.sessions.recv().await.unwrap());
+    }
+    for s in &held {
+        tokio::time::timeout(Duration::from_secs(5), s.closed())
+            .await
+            .expect("the phone sees the connection close");
+    }
+    let again = phone.connect(&pc.peer_id()).await;
+    assert!(again.is_ok(), "its slot is free: {:?}", again.err());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn unpairing_ends_a_session_that_is_open() {
     let (pc, mut pc_ev, _) = node(1, "PC").await;
@@ -767,6 +790,35 @@ async fn idle_pairing_connections_cannot_lock_out_paired_devices() {
         "a paired device must still get in: {:?}",
         s.map(|r| r.map(|_| ()))
     );
+}
+
+/// One address with silent pairing connections must not fill every pairing slot and keep the owner's phone out.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_address_runs_one_pairing_attempt_at_a_time() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (noise, _nev, _) = node(100, "noise").await;
+    // A second identity: the limit is per address. It also has learnt no other address of the PC, so it surely
+    // arrives from loopback (the first node's next dial may come over the LAN address).
+    let (noise2, _n2ev, _) = node(101, "noise 2").await;
+    let (phone, _pev, _) = node(2, "Phone").await;
+    pc.open_pairing(loopback(&pc)).unwrap();
+    let addrs = loopback(&pc);
+    let first = noise.dial(pc.peer_id(), &addrs, PAIR_ALPN).await.unwrap();
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let second = noise2.dial(pc.peer_id(), &addrs, PAIR_ALPN).await.unwrap();
+    let why = tokio::time::timeout(Duration::from_secs(3), second.closed())
+        .await
+        .expect("a second attempt from one address is turned away");
+    assert!(
+        matches!(&why, ConnectionError::ApplicationClosed(c) if c.reason.as_ref() == b"busy"),
+        "{why:?}"
+    );
+    assert!(first.close_reason().is_none(), "the first keeps running");
+    // The address is free again once its attempt ends (every test node is on this one).
+    first.close(0u32.into(), b"gone");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -4959,11 +5011,13 @@ mod link {
 
     async fn paired(a: u8, b: u8) -> (Node, Node, tokio::task::JoinHandle<()>) {
         let (pc, mut pc_ev, _) = node(a, "PC").await;
-        let (phone, _phone_ev, _) = node(b, "Phone").await;
+        let (phone, phone_ev, _) = node(b, "Phone").await;
         let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
         assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
         // Let the pairing connection finish before looking.
         tokio::time::sleep(Duration::from_millis(300)).await;
+        // The phone takes its sessions too, as the app does: one nobody takes is closed at once.
+        serve(phone_ev);
         let served = serve(pc_ev);
         (pc, phone, served)
     }

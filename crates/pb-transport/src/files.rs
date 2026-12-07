@@ -932,7 +932,7 @@ pub async fn receive_offer_with(
         .zip(offer.resume_token.as_slice().try_into().ok());
     // Saved before, and the sender never learnt it: offered back as a complete partial, so nothing is sent again.
     // shortcut: a retry that arrives while the first receive is still moving the file is saved twice; the sender
-    // waits `close_wait(size)` for "saved", so that needs the link to drop during the move.
+    // waits `close_wait(size)` for "saved" (an older one 60 s), so that needs a dropped link or a very slow copy.
     let saved: Option<[u8; 32]> = retry.as_ref().and_then(|(r, token)| {
         r.store.lock().unwrap_or_else(|p| p.into_inner()).done(
             session.peer,
