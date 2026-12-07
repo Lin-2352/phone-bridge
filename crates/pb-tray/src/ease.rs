@@ -114,6 +114,125 @@ impl Anim {
     }
 }
 
+/// Under reduced motion a change is a short fade with no travel (design R12.14); markers jump.
+pub const REDUCED_FADE_MS: u32 = 120;
+
+/// What a painter applies to one block while it enters: opacity and a vertical offset in logical px.
+#[allow(dead_code)] // pages take these in 5.6
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fx {
+    pub alpha: f32,
+    pub dy: f32,
+}
+
+#[allow(dead_code)]
+impl Fx {
+    pub const REST: Fx = Fx {
+        alpha: 1.0,
+        dy: 0.0,
+    };
+}
+
+/// A block arriving: it fades in while sliding `travel` px up into place. It ends at `Fx::REST`.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub struct Enter {
+    fade: Anim,
+    travel: f32,
+}
+
+#[allow(dead_code)]
+impl Enter {
+    pub fn start_with(reduced: bool, now: Instant, dur_ms: u32, travel: f32) -> Self {
+        let (dur, travel) = if reduced {
+            (REDUCED_FADE_MS, 0.0)
+        } else {
+            (dur_ms, travel)
+        };
+        Self {
+            fade: Anim::new_with(false, 0.0, 1.0, now, dur),
+            travel,
+        }
+    }
+
+    pub fn fx(&self, now: Instant) -> Fx {
+        let t = self.fade.value(now);
+        Fx {
+            alpha: t,
+            dy: self.travel * (1.0 - t),
+        }
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        self.fade.running(now)
+    }
+}
+
+/// A page change: the page that left (named by `K`) stays drawn, fading out, until the change ends.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub struct Swap<K: Copy> {
+    old: K,
+    fade: Anim,
+}
+
+#[allow(dead_code)]
+impl<K: Copy> Swap<K> {
+    pub fn to_with(reduced: bool, old: K, now: Instant, dur_ms: u32) -> Self {
+        let dur = if reduced { REDUCED_FADE_MS } else { dur_ms };
+        Self {
+            old,
+            fade: Anim::new_with(false, 1.0, 0.0, now, dur),
+        }
+    }
+
+    /// The outgoing page and its opacity, or `None` once the change is over.
+    pub fn frame(&self, now: Instant) -> Option<(K, f32)> {
+        self.fade
+            .running(now)
+            .then(|| (self.old, self.fade.value(now)))
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        self.fade.running(now)
+    }
+}
+
+/// A marker (the nav pill, a tab underline) that glides to its target, or jumps under reduced motion.
+#[allow(dead_code)]
+#[derive(Clone, Copy, Debug)]
+pub struct Follow {
+    anim: Anim,
+}
+
+#[allow(dead_code)]
+impl Follow {
+    pub fn at(v: f32, now: Instant) -> Self {
+        Self {
+            anim: Anim::new_with(true, v, v, now, 0),
+        }
+    }
+
+    /// Aims at `target`; true when that started a move (the caller then needs its frame timer).
+    pub fn set_with(&mut self, reduced: bool, target: f32, now: Instant, dur_ms: u32) -> bool {
+        if target == self.anim.to {
+            return false;
+        }
+        // `Anim` reads `from` at its own start instant, so a jump starts at the target.
+        let from = if reduced { target } else { self.anim.value(now) };
+        self.anim = Anim::new_with(reduced, from, target, now, dur_ms);
+        !reduced
+    }
+
+    pub fn value(&self, now: Instant) -> f32 {
+        self.anim.value(now)
+    }
+
+    pub fn running(&self, now: Instant) -> bool {
+        self.anim.running(now)
+    }
+}
+
 /// A frame timer is needed only while something animates; a window kills its timer when this turns false.
 pub fn needs_frame_timer(anim_running: bool) -> bool {
     anim_running
@@ -194,6 +313,70 @@ pub fn spring_anim(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ms(t0: Instant, n: u64) -> Instant {
+        t0 + Duration::from_millis(n)
+    }
+
+    #[test]
+    fn an_entrance_ends_at_rest() {
+        let t0 = Instant::now();
+        let e = Enter::start_with(false, t0, 200, 12.0);
+        assert_eq!(
+            e.fx(t0),
+            Fx {
+                alpha: 0.0,
+                dy: 12.0
+            }
+        );
+        let mid = e.fx(ms(t0, 100));
+        assert!(mid.alpha > 0.0 && mid.alpha < 1.0 && mid.dy > 0.0 && mid.dy < 12.0);
+        assert!(e.running(ms(t0, 199)));
+        assert!(!e.running(ms(t0, 200)));
+        assert_eq!(e.fx(ms(t0, 200)), Fx::REST);
+    }
+
+    #[test]
+    fn reduced_motion_fades_without_travel() {
+        let t0 = Instant::now();
+        let e = Enter::start_with(true, t0, 200, 12.0);
+        assert!(e.running(ms(t0, REDUCED_FADE_MS as u64 - 1)));
+        assert!(!e.running(ms(t0, REDUCED_FADE_MS as u64)));
+        let mid = e.fx(ms(t0, 60));
+        assert!(mid.alpha > 0.0 && mid.alpha < 1.0);
+        assert_eq!(mid.dy, 0.0);
+    }
+
+    #[test]
+    fn a_swap_names_the_outgoing_page_until_it_ends() {
+        let t0 = Instant::now();
+        let s = Swap::to_with(false, 3u8, t0, 150);
+        assert_eq!(s.frame(t0), Some((3, 1.0)));
+        let (page, a) = s.frame(ms(t0, 75)).expect("still running");
+        assert!(page == 3 && a > 0.0 && a < 1.0);
+        assert_eq!(s.frame(ms(t0, 150)), None);
+        assert!(!s.running(ms(t0, 150)));
+    }
+
+    #[test]
+    fn a_marker_jumps_under_reduced_motion() {
+        let t0 = Instant::now();
+        let mut f = Follow::at(10.0, t0);
+        assert!(
+            !f.set_with(false, 10.0, t0, 200),
+            "same target starts nothing"
+        );
+        assert!(
+            !f.set_with(true, 50.0, t0, 200),
+            "reduced motion starts no timer"
+        );
+        assert_eq!((f.value(t0), f.running(t0)), (50.0, false));
+        assert!(f.set_with(false, 90.0, t0, 200));
+        assert!(f.running(ms(t0, 100)));
+        let mid = f.value(ms(t0, 100));
+        assert!(mid > 50.0 && mid < 90.0);
+        assert_eq!(f.value(ms(t0, 200)), 90.0);
+    }
 
     #[test]
     fn moves_toward_the_target_without_overshoot() {
