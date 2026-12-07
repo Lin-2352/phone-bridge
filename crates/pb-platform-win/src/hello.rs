@@ -23,8 +23,9 @@ pub enum HelloState {
     Available,
     NotConfigured,
     DisabledByPolicy,
-    /// Busy, or Windows did not answer.
     DeviceBusy,
+    /// Windows did not answer the question (an error, not "no Hello").
+    CallFailed,
     Unavailable,
 }
 
@@ -51,7 +52,7 @@ fn state_of(asked: windows::core::Result<UserConsentVerifierAvailability>) -> He
         Ok(UserConsentVerifierAvailability::DeviceBusy) => HelloState::DeviceBusy,
         Ok(_) => HelloState::Unavailable,
         // No answer is not "no Hello": the unlock gate must not open on it.
-        Err(_) => HelloState::DeviceBusy,
+        Err(_) => HelloState::CallFailed,
     }
 }
 
@@ -96,6 +97,7 @@ mod tests {
                 | HelloState::NotConfigured
                 | HelloState::DisabledByPolicy
                 | HelloState::DeviceBusy
+                | HelloState::CallFailed
                 | HelloState::Unavailable
         ));
     }
@@ -104,7 +106,7 @@ mod tests {
     #[test]
     fn a_failed_question_is_not_a_pc_without_hello() {
         let failed = Err(windows::core::Error::from(windows::core::HRESULT(-1)));
-        assert_eq!(state_of(failed), HelloState::DeviceBusy);
+        assert_eq!(state_of(failed), HelloState::CallFailed);
         assert_eq!(
             state_of(Ok(UserConsentVerifierAvailability::DeviceNotPresent)),
             HelloState::Unavailable
