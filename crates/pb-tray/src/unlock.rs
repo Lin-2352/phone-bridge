@@ -181,6 +181,15 @@ pub fn cached_availability() -> GateAvailability {
     known
 }
 
+/// The grace bookkeeping once `guard` has decided: every yes opens it, a proceed on a failed Hello call too, because
+/// Settings apply a guarded action on its second pass, and only while the grace holds. That gives nothing a person
+/// at the PC could not take anyway by turning the gate off (DECISIONS "A failed Windows Hello call").
+fn after_guard(g: &mut Grace, ok: bool, now: std::time::Instant) {
+    if ok {
+        g.passed(now);
+    }
+}
+
 /// Locking the session ends the grace: the next guarded action asks again.
 pub fn reset_grace() {
     grace().reset();
@@ -245,10 +254,7 @@ pub fn guard(
                 false
             }
         };
-        // A failed call proved nothing about the person, so it opens no grace for the other guarded actions.
-        if ok && a != GateAvailability::NoHello(HelloState::CallFailed) {
-            grace().passed(std::time::Instant::now());
-        }
+        after_guard(&mut grace(), ok, std::time::Instant::now());
         then(ok);
     });
 }
@@ -426,5 +432,28 @@ mod tests {
         let busy = GateAvailability::NoHello(HelloState::DeviceBusy);
         assert_eq!(step_for(busy, Guarded::GateOff), GateStep::Deny);
         assert!(reason_text(&failed).contains("did not answer"));
+    }
+
+    /// Settings re-queue a guarded action after `guard` says yes and apply it only if no prompt would follow
+    /// (`ui.rs` `apply_settings_action`). An approval that leaves the grace closed sends that action round forever.
+    #[test]
+    fn an_approved_action_is_applied_on_its_second_pass() {
+        let now = std::time::Instant::now();
+        for a in [
+            GateAvailability::Available,
+            GateAvailability::NoHello(HelloState::CallFailed),
+        ] {
+            // Turning the gate off proceeds in both cases.
+            let ok = step_for(a, Guarded::GateOff) != GateStep::Deny;
+            let mut g = Grace::new();
+            after_guard(&mut g, ok, now);
+            assert!(
+                !g.needs_unlock(now),
+                "{a:?}: the re-queued action would ask again"
+            );
+        }
+        let mut g = Grace::new();
+        after_guard(&mut g, false, now);
+        assert!(g.needs_unlock(now), "a refusal opens no grace");
     }
 }
