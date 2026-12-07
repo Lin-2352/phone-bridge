@@ -13,6 +13,8 @@ pub enum HelloState {
     NotConfigured,
     DisabledByPolicy,
     DeviceBusy,
+    /// Windows did not answer the question at all.
+    CallFailed,
     Unavailable,
 }
 
@@ -53,6 +55,9 @@ pub fn reason_text(a: &GateAvailability) -> &'static str {
         GateAvailability::NoHello(HelloState::DeviceBusy) => {
             "Windows Hello is busy; try again in a moment"
         }
+        GateAvailability::NoHello(HelloState::CallFailed) => {
+            "Windows Hello did not answer; try again in a moment"
+        }
         GateAvailability::NoHello(_) => "Windows Hello is not available on this PC",
     }
 }
@@ -87,8 +92,11 @@ pub enum GateStep {
 }
 
 /// The step for a guarded action while the gate is on and no grace holds.
-pub fn step_for(a: GateAvailability) -> GateStep {
-    if a == GateAvailability::NoHello(HelloState::DeviceBusy) {
+pub fn step_for(a: GateAvailability, what: Guarded) -> GateStep {
+    let busy = a == GateAvailability::NoHello(HelloState::DeviceBusy);
+    // A failed call must not lock the person in: turning the gate off still goes through.
+    let failed = a == GateAvailability::NoHello(HelloState::CallFailed) && what != Guarded::GateOff;
+    if busy || failed {
         GateStep::Deny
     } else {
         gate_step(true, a == GateAvailability::Available, false)
@@ -192,6 +200,7 @@ fn hello_to_state(s: pb_platform_win::hello::HelloState) -> HelloState {
         H::NotConfigured => HelloState::NotConfigured,
         H::DisabledByPolicy => HelloState::DisabledByPolicy,
         H::DeviceBusy => HelloState::DeviceBusy,
+        H::CallFailed => HelloState::CallFailed,
         H::Unavailable => HelloState::Unavailable,
     }
 }
@@ -213,7 +222,7 @@ pub fn current_availability() -> GateAvailability {
 /// action re-queued after the check does not ask again. A busy Hello, or one Windows could not be asked about,
 /// denies and says so.
 pub fn guard(
-    _what: Guarded,
+    what: Guarded,
     enabled: bool,
     hwnd: isize,
     message: String,
@@ -227,7 +236,7 @@ pub fn guard(
     }
     std::thread::spawn(move || {
         let a = current_availability();
-        let ok = match step_for(a) {
+        let ok = match step_for(a, what) {
             GateStep::Prompt => matches!(pb_platform_win::hello::verify(hwnd, &message), Ok(true)),
             // Cannot run: the consent dialog still stands, so the person is not locked out of their own PC.
             GateStep::ProceedNoGate | GateStep::Proceed => true,
@@ -379,10 +388,16 @@ mod tests {
     #[test]
     fn a_busy_hello_denies_and_a_missing_one_does_not() {
         assert_eq!(
-            step_for(GateAvailability::NoHello(HelloState::DeviceBusy)),
+            step_for(
+                GateAvailability::NoHello(HelloState::DeviceBusy),
+                Guarded::Unpair
+            ),
             GateStep::Deny
         );
-        assert_eq!(step_for(GateAvailability::Available), GateStep::Prompt);
+        assert_eq!(
+            step_for(GateAvailability::Available, Guarded::Unpair),
+            GateStep::Prompt
+        );
         for a in [
             GateAvailability::OldWindows,
             GateAvailability::RemoteDesktop,
@@ -390,7 +405,25 @@ mod tests {
             GateAvailability::NoHello(HelloState::DisabledByPolicy),
             GateAvailability::NoHello(HelloState::Unavailable),
         ] {
-            assert_eq!(step_for(a), GateStep::ProceedNoGate, "{a:?}");
+            assert_eq!(
+                step_for(a, Guarded::Unpair),
+                GateStep::ProceedNoGate,
+                "{a:?}"
+            );
         }
+    }
+
+    /// Windows not answering at all (the call failed) denies the guarded actions like a busy Hello, but the person can
+    /// still turn the gate off, or a broken Hello would lock them in.
+    #[test]
+    fn a_failed_hello_call_denies_everything_but_turning_the_gate_off() {
+        let failed = GateAvailability::NoHello(HelloState::CallFailed);
+        assert_eq!(step_for(failed, Guarded::Unpair), GateStep::Deny);
+        assert_eq!(step_for(failed, Guarded::AllowFile), GateStep::Deny);
+        assert_eq!(step_for(failed, Guarded::GateOff), GateStep::ProceedNoGate);
+        // A busy Hello still denies turning it off: it will answer in a moment.
+        let busy = GateAvailability::NoHello(HelloState::DeviceBusy);
+        assert_eq!(step_for(busy, Guarded::GateOff), GateStep::Deny);
+        assert!(reason_text(&failed).contains("did not answer"));
     }
 }
