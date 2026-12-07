@@ -42,7 +42,10 @@ class ContrastTest {
 
     /** An amber icon on its own tint (`IconBadge`: 14% in light, 22% in dark over the page or a card) is a 3:1 pair. */
     @Test fun amber_icon_badges_are_3_to_1() {
-        for ((name, t, alpha) in listOf(Triple("light", Tokens.Light, 0.14f), Triple("dark", Tokens.Dark, 0.22f))) {
+        for ((name, t, alpha) in listOf(
+            Triple("native light", Tokens.Light, 0.14f), Triple("native dark", Tokens.Dark, 0.22f),
+            Triple("relay light", Tokens.RelayLight, 0.14f), Triple("relay dark", Tokens.RelayDark, 0.22f),
+        )) {
             for ((bgName, bg) in listOf("surface" to t.surface, "surfaceVariant" to t.surfaceVariant)) {
                 val badge = t.attention.copy(alpha = alpha).compositeOver(bg)
                 val r = ratio(t.attention, badge)
@@ -53,7 +56,10 @@ class ContrastTest {
 
     /** The pairing code's digits are drawn in onSurface on a 16% amber tint, so they keep a very high contrast. */
     @Test fun pairing_code_digits_are_aa_on_the_amber_tint() {
-        for ((name, t, s) in listOf(Triple("light", Tokens.Light, relayLightScheme()), Triple("dark", Tokens.Dark, relayDarkScheme()))) {
+        for ((name, t, s) in listOf(
+            Triple("native light", Tokens.Light, nativeLightScheme()), Triple("native dark", Tokens.Dark, nativeDarkScheme()),
+            Triple("relay light", Tokens.RelayLight, relayLightScheme()), Triple("relay dark", Tokens.RelayDark, relayDarkScheme()),
+        )) {
             for ((bgName, bg) in backgrounds(s)) {
                 val chip = t.attention.copy(alpha = 0.16f).compositeOver(bg)
                 val r = ratio(s.onSurface, chip)

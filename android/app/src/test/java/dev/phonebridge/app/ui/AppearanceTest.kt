@@ -46,6 +46,23 @@ class AppearanceTest {
     }
 
     @Test
+    fun tint_tables_follow_the_look() {
+        assertEquals(Tokens.Light, tokensFor(Look.Native, dark = false))
+        assertEquals(Tokens.Dark, tokensFor(Look.Native, dark = true))
+        assertEquals(Tokens.RelayLight, tokensFor(Look.Relay, dark = false))
+        assertEquals(Tokens.RelayDark, tokensFor(Look.Relay, dark = true))
+    }
+
+    /** The widget follows the look. Native keeps the static tables: its colours are not the wallpaper's there. */
+    @Test
+    fun widget_follows_the_look() {
+        for (dark in listOf(false, true)) {
+            assertTrue(sameRoles(if (dark) nativeDarkScheme() else nativeLightScheme(), widgetScheme(Look.Native, dark)))
+            assertTrue(sameRoles(if (dark) relayDarkScheme() else relayLightScheme(), widgetScheme(Look.Relay, dark)))
+        }
+    }
+
+    @Test
     fun defaults_are_native_system_full_effects() {
         val d = Appearance.DEFAULT
         assertEquals(Look.Native, d.look)

@@ -1083,8 +1083,6 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
         translucent,
         cleartype,
         relay_glass,
-        look: look(),
-        high_contrast: sys.high_contrast,
         bg: p.bg,
         glass: &glass,
     };
@@ -1107,25 +1105,20 @@ pub(crate) struct FrameStart<'a> {
     pub translucent: bool,
     pub cleartype: bool,
     pub relay_glass: bool,
-    pub look: crate::look::Look,
-    pub high_contrast: bool,
     pub bg: u32,
     pub glass: &'a tokens::Material,
 }
 
 /// The start of every frame, on a window and in an offscreen review render alike: the clear (transparent over
-/// a backdrop, the look's solid fill otherwise), the antialiasing modes and the Relay glass wash. Inside the
-/// surface's BeginDraw/EndDraw.
+/// a backdrop; otherwise the palette's background, which is the look's page colour or the system's in high
+/// contrast), the antialiasing modes and the Relay glass wash. Inside the surface's BeginDraw/EndDraw.
 pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
     // SAFETY: state calls inside the caller's BeginDraw/EndDraw.
     unsafe {
         if f.translucent {
             dc.Clear(Some(&color(f.bg, 0.0)));
         } else {
-            dc.Clear(Some(&color(
-                solid_fill(f.look, f.glass, f.bg, f.high_contrast),
-                1.0,
-            )));
+            dc.Clear(Some(&color(f.bg, 1.0)));
         }
         dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
         // ClearType needs an opaque target; over a translucent backdrop it fringes.
@@ -1137,25 +1130,6 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
         if f.relay_glass {
             glass_extras(dc, f.w, f.h, f.glass);
         }
-    }
-}
-
-/// The colour a solid (no backdrop) surface is cleared with: the Relay look keeps its own tint, the
-/// Native look the system's neutral background (COMPONENTS C7.3). Before this, a solid Relay surface
-/// was the same grey as Native, so with transparency off the two looks could not be told apart.
-/// In high contrast the system's own background wins in every look.
-pub fn solid_fill(
-    look: crate::look::Look,
-    g: &tokens::Material,
-    bg: u32,
-    high_contrast: bool,
-) -> u32 {
-    if high_contrast {
-        return bg;
-    }
-    match look {
-        crate::look::Look::Relay => g.tint,
-        crate::look::Look::Native => bg,
     }
 }
 
@@ -1695,41 +1669,18 @@ mod tests",
     }
 
     #[test]
-    fn relay_solid_is_the_tint_not_neutral_grey() {
-        use crate::look::{surface_glass, Look, SurfaceKind, SysState};
-        for dark in [false, true] {
-            let off = SysState {
-                dark,
-                transparency_on: false,
-                high_contrast: false,
-                animations_on: true,
-                dwm_backdrop_ok: true,
-            };
-            let bg = if dark { 0x202020 } else { 0xF3F3F3 };
-            let relay = surface_glass(SurfaceKind::MainWindow, Look::Relay, off);
-            let want = if dark {
-                tokens::RELAY_DARK.tint
-            } else {
-                tokens::RELAY_LIGHT.tint
-            };
-            assert_eq!(
-                solid_fill(Look::Relay, &relay, bg, false),
-                want,
-                "dark={dark}"
-            );
-            assert_ne!(solid_fill(Look::Relay, &relay, bg, false), bg);
-            let native = surface_glass(SurfaceKind::MainWindow, Look::Native, off);
-            assert_eq!(
-                solid_fill(Look::Native, &native, bg, false),
-                bg,
-                "Native stays neutral"
-            );
-            assert_eq!(
-                solid_fill(Look::Relay, &relay, bg, true),
-                bg,
-                "high contrast: the system background, never the tint"
-            );
+    fn relay_solid_is_the_relay_page_not_native_grey() {
+        use crate::look::Look;
+        for (dark, t) in [
+            (false, tokens::RELAY_LIGHT_COLORS),
+            (true, tokens::RELAY_DARK_COLORS),
+        ] {
+            let bg = palette_for(Look::Relay, dark).bg;
+            assert_eq!(bg, t.surface, "dark={dark}");
+            assert_ne!(bg, palette_for(Look::Native, dark).bg, "dark={dark}");
         }
+        // High contrast never reaches a look's table: the system's window colour (0x00BBGGRR in).
+        assert_eq!(hc_palette(|_| 0x0033_2211).bg, 0x0011_2233);
     }
 
     #[test]

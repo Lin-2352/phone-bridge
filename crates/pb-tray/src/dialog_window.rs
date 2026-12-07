@@ -1375,20 +1375,11 @@ mod tests {
             (crate::look::Look::Relay, true),
         ] {
             let p = fluent::palette_for(look, dark);
-            let sys = crate::look::SysState {
-                dark,
-                transparency_on: true,
-                high_contrast: false,
-                animations_on: true,
-                dwm_backdrop_ok: true,
-            };
-            let g = crate::look::surface_glass(crate::look::SurfaceKind::Dialog, look, sys);
-            let fill = fluent::solid_fill(look, &g, p.bg, false);
             let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
             let img = off
                 .render(|dc| {
                     // SAFETY: a clear inside the render's BeginDraw/EndDraw.
-                    unsafe { dc.Clear(Some(&crate::d2d::color(fill, 1.0))) };
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
                     let mut c = fluent::Canvas { dc, s: 1.0, p };
                     let v = View {
                         dialog: &d,

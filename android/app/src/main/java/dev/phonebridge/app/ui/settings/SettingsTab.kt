@@ -954,7 +954,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                     listOf("Wallpaper colours", "Relay colours").forEachIndexed { i, label ->
                                         SegmentedButton(
                                             selected = ThemeChoice.look.intValue == i,
-                                            onClick = { ThemeChoice.look.intValue = i; prefs.themeLook = i },
+                                            onClick = { ThemeChoice.look.intValue = i; prefs.themeLook = i; dev.phonebridge.app.widget.RelayWidget.update(ctx) },
                                             shape = SegmentedButtonDefaults.itemShape(i, 2),
                                             modifier = Modifier.heightIn(min = 48.dp),
                                         ) { Text(label) }

@@ -406,7 +406,12 @@ mod tests {
             let (x, y) = (lum(a), lum(b));
             (x.max(y) + 0.05) / (x.min(y) + 0.05)
         }
-        for t in [&tokens::LIGHT, &tokens::DARK] {
+        for t in [
+            &tokens::LIGHT,
+            &tokens::DARK,
+            &tokens::RELAY_LIGHT_COLORS,
+            &tokens::RELAY_DARK_COLORS,
+        ] {
             for look in [Look::Idle, Look::Hover, Look::Pressed] {
                 let (alpha, rgb) = thumb_color(look, t.text, t.text_muted);
                 let c = ratio(mix(rgb, t.surface_variant, alpha), t.surface_variant);

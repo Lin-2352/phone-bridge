@@ -8,12 +8,12 @@ import dev.phonebridge.app.ui.Tab
 import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.loadFrom
 import dev.phonebridge.app.ui.isDark
+import dev.phonebridge.app.ui.components.RelayTint
+import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.startTab
 import dev.phonebridge.app.ui.pairing.PairPhase
 import dev.phonebridge.app.ui.pairing.PairingFlow
 import dev.phonebridge.app.ui.pairing.pairingProgressText
-import dev.phonebridge.app.ui.Amber
-import dev.phonebridge.app.ui.AmberDark
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.widget.RelayWidget
@@ -211,7 +211,7 @@ class MainActivity : FragmentActivity() {
                     ConsentGuard.begin("sas", android.os.SystemClock.elapsedRealtime())
                 }
             }
-            val amber = if (isDark()) AmberDark else Amber
+            val amber = tintColor(RelayTint.Attention)
             RelayDialog(
                 // The PC's name is not known until pairing completes, so the heading stays generic.
                 title = "Pair with this PC?",

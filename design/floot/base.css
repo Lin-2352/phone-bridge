@@ -104,13 +104,13 @@
 }
 
 [data-look="relay"] {
-  --color-surface: #F3F3F3;
-  --color-surface-variant: #FBFBFB;
-  --color-outline: #E5E5E5;
-  --color-outline-strong: #767676;
-  --color-text: #1A1A1A;
-  --color-text-muted: #5F5F5F;
-  --color-primary: #3651C5;
+  --color-surface: #F4F6FC;
+  --color-surface-variant: #FCFDFF;
+  --color-outline: #DCE0EF;
+  --color-outline-strong: #6B7294;
+  --color-text: #10142A;
+  --color-text-muted: #4D5473;
+  --color-primary: #2446C9;
   --color-on-primary: #FFFFFF;
   --color-attention: #955700;
   --color-success: #0F7B0F;
@@ -119,10 +119,10 @@
   --color-success-text: #0B6A0B;
   --color-warning-text: #8A5100;
   --color-danger-text: #A82316;
-  --color-primary-container: #DDE1FF;
-  --color-on-primary-container: #001257;
-  --color-secondary-container: #E0E2F2;
-  --color-on-secondary-container: #191B28;
+  --color-primary-container: #E1E7FF;
+  --color-on-primary-container: #0B1B66;
+  --color-secondary-container: #E8EAF4;
+  --color-on-secondary-container: #1A1E36;
   --color-error-container: #FFDAD6;
   --color-on-error-container: #410002;
   --color-on-error: #FFFFFF;
@@ -135,14 +135,14 @@
 }
 
 [data-look="relay"][data-theme="dark"] {
-  --color-surface: #202020;
-  --color-surface-variant: #2D2D2D;
-  --color-outline: #3F3F3F;
-  --color-outline-strong: #8A8A8A;
-  --color-text: #FFFFFF;
-  --color-text-muted: #C5C5C5;
-  --color-primary: #B9C3FF;
-  --color-on-primary: #082587;
+  --color-surface: #0F1222;
+  --color-surface-variant: #181C33;
+  --color-outline: #2B3052;
+  --color-outline-strong: #7F87AE;
+  --color-text: #F2F4FF;
+  --color-text-muted: #B9BFDD;
+  --color-primary: #B4C0FF;
+  --color-on-primary: #0A1660;
   --color-attention: #E8A93A;
   --color-success: #6CCB5F;
   --color-warning: #E8A93A;
@@ -150,10 +150,10 @@
   --color-success-text: #6CCB5F;
   --color-warning-text: #E8A93A;
   --color-danger-text: #FF998B;
-  --color-primary-container: #233CA9;
-  --color-on-primary-container: #DDE1FF;
-  --color-secondary-container: #42455A;
-  --color-on-secondary-container: #E0E2F2;
+  --color-primary-container: #273468;
+  --color-on-primary-container: #E1E7FF;
+  --color-secondary-container: #303554;
+  --color-on-secondary-container: #E3E6F7;
   --color-error-container: #93000A;
   --color-on-error-container: #FFDAD6;
   --color-on-error: #690005;

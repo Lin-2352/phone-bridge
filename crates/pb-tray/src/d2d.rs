@@ -1194,8 +1194,6 @@ pub(crate) fn render_surface(
         translucent: material != crate::look::Material::Solid,
         cleartype: crate::look::uses_cleartype(material, false),
         relay_glass: material == crate::look::Material::RelayGlass,
-        look: shot.look,
-        high_contrast: shot.high_contrast,
         bg: p.bg,
         glass: &glass,
     };
@@ -1323,18 +1321,18 @@ mod review_tests {
 
     #[test]
     fn a_solid_surface_starts_as_the_looks_own_fill() {
-        let px = render_surface(
-            SurfaceKind::Dialog,
-            shot(Look::Native, false),
-            8,
-            8,
-            |_, _| {},
-        );
-        let bg = fluent::palette_for(Look::Native, false).bg;
-        assert_eq!(
-            [px[2], px[1], px[0], px[3]],
-            [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]
-        );
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let px = render_surface(SurfaceKind::Dialog, shot(look, dark), 8, 8, |_, _| {});
+            let bg = fluent::palette_for(look, dark).bg;
+            assert_eq!(
+                [px[2], px[1], px[0], px[3]],
+                [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255],
+                "{look:?} dark={dark}"
+            );
+        }
     }
 }
 
