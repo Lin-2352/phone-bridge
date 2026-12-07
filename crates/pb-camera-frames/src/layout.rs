@@ -37,6 +37,15 @@ const HEADER_WORDS: usize = 12;
 /// last picture stays, then black.
 const TRAY_TIMEOUT_MS: u64 = 35_000;
 
+/// The heartbeat's clock, read by the tray (writer) and the source (reader) alike: wall time in milliseconds since
+/// 1601 (the FILETIME epoch). Media Foundation's clock counts from boot and cannot be compared with it.
+pub fn wall_ms() -> u64 {
+    let unix = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64);
+    unix + 11_644_473_600_000
+}
+
 /// The mapped file as 8-byte words. Both processes map the same file; every
 /// header field is an atomic word, and each slot is guarded by its seqlock.
 pub struct Ring<'a> {
@@ -178,7 +187,7 @@ impl<'a> Ring<'a> {
         self.word(W_BEAT).store(now_ms, Ordering::Release);
     }
 
-    /// False if the tray never beat or stopped for 5 s: show black.
+    /// False if the tray never beat or has been quiet for 35 s (`TRAY_TIMEOUT_MS`): show black.
     pub fn tray_alive(&self, now_ms: u64) -> bool {
         let b = self.word(W_BEAT).load(Ordering::Acquire);
         b != 0 && now_ms.saturating_sub(b) <= TRAY_TIMEOUT_MS
