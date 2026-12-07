@@ -3,7 +3,7 @@ package dev.phonebridge.app
 import dev.phonebridge.app.ui.home.pcStatus
 
 /** What a tap on the Phone Bridge tile does. */
-enum class TileClick { StartViaActivity, StartDirect, Stop }
+enum class TileClick { StartViaActivity, StartDirect, Stop, OpenReset }
 
 /**
  * Unlocked, turning on never relies on a background service start: some
@@ -12,8 +12,10 @@ enum class TileClick { StartViaActivity, StartDirect, Stop }
  * it. On the lock screen the tap must not ask for a fingerprint first, so
  * it starts the service directly.
  */
-fun tileClick(shownOn: Boolean, locked: Boolean): TileClick = when {
+fun tileClick(shownOn: Boolean, locked: Boolean, identityLost: Boolean = false): TileClick = when {
     shownOn -> TileClick.Stop
+    // A start can only fail until the person resets: Relay opens on the reset instead.
+    identityLost -> TileClick.OpenReset
     locked -> TileClick.StartDirect
     else -> TileClick.StartViaActivity
 }

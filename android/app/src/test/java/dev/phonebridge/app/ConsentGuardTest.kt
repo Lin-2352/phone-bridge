@@ -9,6 +9,20 @@ import org.junit.Test
 class ConsentGuardTest {
     @Before fun clear() = ConsentGuard.clearForTest()
 
+    /** The camera window stays after its answer: screen off and on again must not pause the PC's input anew. */
+    @Test fun anAnsweredPromptNeverPausesInputAgain() {
+        val owner = object : androidx.lifecycle.LifecycleOwner {
+            override val lifecycle: androidx.lifecycle.Lifecycle get() = error("unused")
+        }
+        val prompt = ConsentGuard.Prompt("camera") { 2L }
+        ConsentGuard.begin("camera", 0)
+        prompt.answered()
+        assertFalse(ConsentGuard.active(1))
+        prompt.onStop(owner)
+        prompt.onStart(owner)
+        assertFalse(ConsentGuard.active(2))
+    }
+
     @Test fun guardIsActiveUntilEveryPromptEnds() {
         ConsentGuard.begin("control", 0)
         ConsentGuard.begin("capture", 1)

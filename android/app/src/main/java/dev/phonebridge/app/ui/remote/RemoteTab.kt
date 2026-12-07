@@ -52,7 +52,9 @@ fun RemoteTab() {
             RemoteState.Ready -> TouchpadPad(Modifier.weight(1f).fillMaxSize())
             else -> Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
                 when (state) {
-                    RemoteState.Off -> EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.") {
+                    RemoteState.Off -> if (dev.phonebridge.app.Prefs(ctx).identityLost) {
+                        EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.")
+                    } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.") {
                         Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
                     }
                     RemoteState.Starting -> EmptyState("Starting\u2026")

@@ -73,6 +73,7 @@ class CameraConsentActivity : FragmentActivity() {
     private var asking by mutableStateOf(false)
     private var askedAt = 0L
     private val main = Handler(Looper.getMainLooper())
+    private val prompt = ConsentGuard.observer("CameraConsentActivity")
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
         if (isObscured(ev.flags)) true else super.dispatchTouchEvent(ev)
@@ -81,7 +82,7 @@ class CameraConsentActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         SecureWindow.apply(this)
         ThemeChoice.loadFrom(Prefs(this))
-        lifecycle.addObserver(ConsentGuard.observer("CameraConsentActivity"))
+        lifecycle.addObserver(prompt)
         val i = intent
         val a = CameraAsk(
             id = i.getLongExtra("id", -1).toULong(),
@@ -199,8 +200,8 @@ class CameraConsentActivity : FragmentActivity() {
         window.addFlags(holdWindowFlags())
         current = this
         // The question is answered: from now on this window only holds the camera, and touch and keys from a PC
-        // must not stay paused for it (audit e4: up to 2 minutes).
-        ConsentGuard.end("CameraConsentActivity")
+        // must not stay paused for it (audit e4: up to 2 minutes), nor again when the screen goes off and on.
+        prompt.answered()
     }
 
     private fun decline() {
