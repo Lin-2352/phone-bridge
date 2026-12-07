@@ -245,7 +245,8 @@ pub fn guard(
                 false
             }
         };
-        if ok {
+        // A failed call proved nothing about the person, so it opens no grace for the other guarded actions.
+        if ok && a != GateAvailability::NoHello(HelloState::CallFailed) {
             grace().passed(std::time::Instant::now());
         }
         then(ok);

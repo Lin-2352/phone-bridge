@@ -267,8 +267,9 @@ fn device_id(m: &Model, i: usize) -> u32 {
 /// Whether a toggle can be flipped now (sub-options wait for their switch).
 fn toggle_enabled(m: &Model, k: Key) -> bool {
     match k {
-        Key::UnlockGate => m.unlock_available,
-        Key::GateFiles | Key::GateAudio | Key::GateControl => m.unlock_available && m.unlock_gate,
+        // Turning the gate off must work even when Windows Hello does not answer (`unlock::step_for`).
+        Key::UnlockGate => m.unlock_available || m.unlock_gate,
+        Key::GateFiles | Key::GateAudio | Key::GateControl => m.unlock_gate,
         Key::Passwords | Key::ShareImages => m.share,
         Key::NotifyLock
         | Key::NotifyClear
@@ -1088,6 +1089,20 @@ mod tests {
             },
             Key::GateFiles
         ));
+    }
+
+    #[test]
+    fn the_gate_can_be_turned_off_while_windows_hello_does_not_answer() {
+        let broken = |gate| Model {
+            unlock_gate: gate,
+            unlock_available: false,
+            ..model()
+        };
+        assert!(toggle_enabled(&broken(true), Key::UnlockGate));
+        assert!(toggle_enabled(&broken(true), Key::GateFiles));
+        // Turning it on still needs Hello.
+        assert!(!toggle_enabled(&broken(false), Key::UnlockGate));
+        assert!(!toggle_enabled(&broken(false), Key::GateFiles));
     }
 
     #[test]
