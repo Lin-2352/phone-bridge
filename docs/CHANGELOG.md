@@ -27,6 +27,7 @@
 - **Each paired PC is its own entry in Android's share sheet.** A new switch, *Send without confirming* (off by default, asks for the unlock), skips the confirm question. *Disconnect everything* turns it off.
 
 ### Changed
+- **The Relay look has its own blue-ink colours** (paper, sheet and ink for light and dark) on both apps; the Native look keeps today's colours. The widget follows the chosen look.
 - The wire protocol's draft label is gone; new fields are optional, so 0.2.0 devices ignore them.
 - **"Connected" means the phone and the PC can reach each other.** While the phone's screen is on it keeps one quiet link to its PCs, so both sides show Connected, Connecting… or Not connected with the reason (for example "A VPN on this phone is blocking Relay" or "This phone isn't on Wi-Fi"), and a state never stays wrong after a missed event.
 - **Questions offer a one-time yes, an "always" and a no** (*Allow once*, *Always allow*, *Deny*; on the PC, audio says *Play once*, *Always play*, *Cancel*). The microphone has no "always"; "Always" is kept per device and can be set back to asking in Settings. Back, Esc, or closing the question without an answer means Deny.

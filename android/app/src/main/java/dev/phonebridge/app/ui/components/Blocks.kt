@@ -46,7 +46,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Radius
-import dev.phonebridge.app.ui.Tokens
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.lookOf
+import dev.phonebridge.app.ui.tokensFor
 import dev.phonebridge.app.ui.isDark
 
 /** Android's animation duration scale (Developer options, or "Remove animations"); 1 when it cannot be read. */
@@ -63,12 +65,12 @@ fun animationsEnabled(ctx: Context): Boolean = !dev.phonebridge.app.ui.reducedMo
  * Spacing is 16 dp gutters on an 8 dp rhythm, cards use Radius.card, type comes from RelayTypography.
  */
 
-/** The category tints, from the shared tokens so they follow light and dark. */
+/** The category tints, from the shared tokens so they follow the look, light and dark. */
 enum class RelayTint { Primary, Attention, Success, Warning, Muted }
 
 @Composable
 fun tintColor(t: RelayTint): Color {
-    val c = if (isDark()) Tokens.Dark else Tokens.Light
+    val c = tokensFor(lookOf(ThemeChoice.look.intValue), isDark())
     return when (t) {
         RelayTint.Primary -> c.primary
         RelayTint.Attention -> c.attention

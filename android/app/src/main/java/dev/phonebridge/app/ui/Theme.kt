@@ -31,10 +31,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 
-/** Amber for codes: the shared `attention` token. */
-val Amber = Tokens.Light.attention
-val AmberDark = Tokens.Dark.attention
-
 /*
  * Colours come from the shared tokens (design/tokens.toml): surface -> background/surface,
  * surface_variant -> surfaceContainer, text -> onSurface, text_muted -> onSurfaceVariant,
@@ -163,7 +159,7 @@ fun isDark(choice: ThemeChoice = ThemeChoice): Boolean = when (choice.mode.intVa
 @Composable
 fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Unit) {
     val dark = isDark(choice)
-    val look = if (choice.look.intValue == 1) Look.Relay else Look.Native
+    val look = lookOf(choice.look.intValue)
     val context = LocalContext.current
     val scheme = colorSchemeFor(look, dark, Build.VERSION.SDK_INT) { d ->
         if (Build.VERSION.SDK_INT < 31) null

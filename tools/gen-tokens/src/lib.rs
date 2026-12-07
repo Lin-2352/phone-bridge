@@ -956,9 +956,58 @@ mod tests {
     }
 
     #[test]
-    fn relay_primary_is_cobalt() {
+    fn relay_primary_is_line_blue() {
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        assert_eq!(t.relay_light.primary, 0x3651C5);
+        assert_eq!(t.relay_light.primary, 0x2446C9);
+    }
+
+    #[test]
+    fn relay_tables_are_the_redesign_values() {
+        // REDESIGN-2026-12 section 3.1. Status colours are Native's.
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        let names = [
+            "surface",
+            "surface_variant",
+            "outline",
+            "outline_strong",
+            "text",
+            "text_muted",
+            "primary",
+            "on_primary",
+            "primary_container",
+            "on_primary_container",
+            "secondary_container",
+            "on_secondary_container",
+            "error_container",
+            "on_error_container",
+            "on_error",
+        ];
+        assert_eq!(
+            names.map(|n| colour(&t.relay_light, n)),
+            [
+                0xF4F6FC, 0xFCFDFF, 0xDCE0EF, 0x6B7294, 0x10142A, 0x4D5473, 0x2446C9, 0xFFFFFF,
+                0xE1E7FF, 0x0B1B66, 0xE8EAF4, 0x1A1E36, 0xFFDAD6, 0x410002, 0xFFFFFF
+            ]
+        );
+        assert_eq!(
+            names.map(|n| colour(&t.relay_dark, n)),
+            [
+                0x0F1222, 0x181C33, 0x2B3052, 0x7F87AE, 0xF2F4FF, 0xB9BFDD, 0xB4C0FF, 0x0A1660,
+                0x273468, 0xE1E7FF, 0x303554, 0xE3E6F7, 0x93000A, 0xFFDAD6, 0x690005
+            ]
+        );
+        for n in [
+            "attention",
+            "success",
+            "warning",
+            "danger",
+            "success_text",
+            "warning_text",
+            "danger_text",
+        ] {
+            assert_eq!(colour(&t.relay_light, n), colour(&t.light, n), "{n}");
+            assert_eq!(colour(&t.relay_dark, n), colour(&t.dark, n), "{n}");
+        }
     }
 
     #[test]

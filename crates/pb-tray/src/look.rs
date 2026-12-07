@@ -315,7 +315,12 @@ mod tests {
     #[test]
     fn focus_ring_is_3_to_1() {
         // The focus ring is drawn in `primary` on the opaque card and page colours (M4.9 R-3).
-        for colors in [tokens::LIGHT, tokens::DARK] {
+        for colors in [
+            tokens::LIGHT,
+            tokens::DARK,
+            tokens::RELAY_LIGHT_COLORS,
+            tokens::RELAY_DARK_COLORS,
+        ] {
             for surface in [colors.surface, colors.surface_variant] {
                 let c = contrast(colors.primary, surface);
                 assert!(c >= 3.0, "primary on {surface:06X}: {c:.2}");

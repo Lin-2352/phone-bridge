@@ -14,8 +14,8 @@ class ThemeTest {
         assertEquals(Color(0xFF3651C5), nativeLightScheme().primary)
     }
 
-    @Test fun relay_primary_is_cobalt() {
-        assertEquals(Color(0xFF3651C5), relayLightScheme().primary)
+    @Test fun relay_primary_is_line_blue() {
+        assertEquals(Color(0xFF2446C9), relayLightScheme().primary)
     }
 
     @Test fun each_scheme_reads_its_looks_table() {
@@ -31,6 +31,15 @@ class ThemeTest {
             assertEquals(t.onErrorContainer, s.onErrorContainer)
             assertEquals(t.onError, s.onError)
         }
+    }
+
+    /** A screen that names one look's table or scheme ignores the look the user chose. */
+    @Test fun only_the_theme_names_a_looks_colours() {
+        val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.exists() }
+        val named = Regex("""Tokens\.(Light|Dark|RelayLight|RelayDark)\b|\b(relay|native)(Light|Dark)Scheme\b|\bAmber(Dark)?\b""")
+        val offenders = root.walk().filter { it.extension == "kt" && it.name !in setOf("Theme.kt", "Appearance.kt", "Tokens.kt") }
+            .filter { named.containsMatchIn(it.readText()) }.map { it.name }.sorted().toList()
+        assertEquals(emptyList<String>(), offenders)
     }
 
     @Test fun dark_scheme_uses_dark_tokens() {

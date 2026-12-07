@@ -39,3 +39,15 @@ fun colorSchemeFor(
     return (if (sdk >= 31) dynamic(dark) else null)
         ?: if (dark) nativeDarkScheme() else nativeLightScheme()
 }
+
+/** The look for the stored choice (`Prefs.themeLook`). */
+fun lookOf(stored: Int): Look = if (stored == 1) Look.Relay else Look.Native
+
+/** The look's own colour table, for what reads a token and not a role of the scheme. */
+fun tokensFor(look: Look, dark: Boolean): TokenColors = when (look) {
+    Look.Native -> if (dark) Tokens.Dark else Tokens.Light
+    Look.Relay -> if (dark) Tokens.RelayDark else Tokens.RelayLight
+}
+
+/** The home-screen widget's scheme. Native stays on its static tables there, with no wallpaper colour. */
+fun widgetScheme(look: Look, dark: Boolean): ColorScheme = colorSchemeFor(look, dark, sdk = 0) { null }

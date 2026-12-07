@@ -39,16 +39,14 @@ import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.AudioShare
 import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.relayStatus
-import dev.phonebridge.app.ui.relayDarkScheme
-import dev.phonebridge.app.ui.relayLightScheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.lookOf
+import dev.phonebridge.app.ui.widgetScheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val TAG = "PhoneBridge"
-
-/** The Relay tokens for the widget; light or dark follows the system. */
-private val widgetColors by lazy { ColorProviders(light = relayLightScheme(), dark = relayDarkScheme()) }
 
 /**
  * The 2 x 1 home-screen widget: the connection state (tap opens the app) over "Send clipboard" and
@@ -62,7 +60,13 @@ class RelayWidget : GlanceAppWidget() {
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         // The same rule as update(): this one runs only when a session starts, so it must not undo what update() armed.
         scheduleStale(context, widgetStaleAlarm(Bridge.running.value))
-        provideContent { GlanceTheme(colors = widgetColors) { Content(context) } }
+        // A process started for the widget has not loaded the look yet.
+        ThemeChoice.look.intValue = Prefs(context).themeLook
+        provideContent {
+            // Observable, so a live session recolours when the look changes; light or dark follows the system.
+            val look = lookOf(ThemeChoice.look.intValue)
+            GlanceTheme(colors = ColorProviders(light = widgetScheme(look, false), dark = widgetScheme(look, true))) { Content(context) }
+        }
     }
 
     @Composable

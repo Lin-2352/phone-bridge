@@ -852,3 +852,9 @@ Findings and status are in `docs/v2/design/AUDIT-2026-12.md` under "Part 12". Ru
 - Replaces the two rulings that the `pb-update` verifier and `sign-manifest` stay built. No key was ever embedded and no app called them; the owner holds no release key.
 - Kept: `Version`, the release address and the reading of the release list.
 - Cost: signed updates, if ever wanted, start from git history. Until then do not add any self-update.
+
+### Each look has its own palette (2026-12-07)
+Design: `docs/v2/design/REDESIGN-2026-12.md`.
+- Relay gets blue-ink colours (`[relay.light]`, `[relay.dark]`); Native keeps today's, so choosing Native undoes the colours. Considered: one new palette for both looks (no way back by a switch); a third look (a third set to test). Cost: four palettes under the contrast tests.
+- A solid Relay surface shows the Relay page colour; the Relay tint is only the glass wash. Cost: in light with no glass the two grounds are close.
+- With Native chosen, the home-screen widget keeps the static Native colours, not the wallpaper's. Cost: on Android 12 and later it can differ from the app.
