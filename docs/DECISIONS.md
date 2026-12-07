@@ -858,3 +858,13 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - Relay gets blue-ink colours (`[relay.light]`, `[relay.dark]`); Native keeps today's, so choosing Native undoes the colours. Considered: one new palette for both looks (no way back by a switch); a third look (a third set to test). Cost: four palettes under the contrast tests.
 - A solid Relay surface shows the Relay page colour; the Relay tint is only the glass wash. Cost: in light with no glass the two grounds are close.
 - With Native chosen, the home-screen widget keeps the static Native colours, not the wallpaper's. Cost: on Android 12 and later it can differ from the app.
+
+### A failed Windows Hello call (2026-12-08)
+- Windows Hello now has two refusals: *busy* (another prompt is open) and *did not answer* (the call itself failed). Both deny every guarded action, except that **turning the gate off proceeds on a failed call**, so a broken Hello cannot lock the owner out of his own settings. Cost: while Hello is broken, someone at the PC can switch the gate off without proof; every other guarded switch stays denied (`unlock::step_for`).
+- A received file name that is a Windows device name (`COM0`, `LPT0`, `CONIN$`, `CONOUT$`, the superscript digits `COM¹ ²  ³`) gets a leading `_` like `CON` and `NUL`.
+- Dropped as already done or not worth it (Phase 6): B7 (random-source failure), B8 and the notification trim of B9, the clipboard cap on receive (the 64 KiB frame cap is above the 60 KiB text cap), the settings-lock save item (the lock serialises writes), `setForAllPcs` while Relay is off.
+
+### The contact and motion types, PC side only (2026-12-08)
+- `contact_line.rs` holds the model (`wire_for`, `model`) and a painter; `ease.rs` holds `Fx`, `Enter`, `Swap`, `Follow`. Neither is on a screen yet: the roll-out (5.6) waits for the design gate (5.5) and for the owner to see the renders. Android has no `ShotTest`, so its contact stays unbuilt (plan rule 3.2).
+- `link_text.rs` (moving the status words out of `pages/home.rs`) is part of the roll-out, not done here.
+- Cost: the new code is dead weight until 5.6 (`allow(dead_code)`).

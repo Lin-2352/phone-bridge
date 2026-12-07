@@ -201,7 +201,7 @@ pub mod draw {
                 ),
                 None,
                 Some(p.outline_strong),
-                3.0 * s,
+                crate::tokens::RADIUS[0] * s,
                 true,
             );
         } else {
