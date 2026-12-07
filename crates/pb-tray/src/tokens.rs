@@ -18,6 +18,13 @@ pub struct Colors {
     pub success_text: u32,
     pub warning_text: u32,
     pub danger_text: u32,
+    pub primary_container: u32,
+    pub on_primary_container: u32,
+    pub secondary_container: u32,
+    pub on_secondary_container: u32,
+    pub error_container: u32,
+    pub on_error_container: u32,
+    pub on_error: u32,
 }
 
 pub const LIGHT: Colors = Colors {
@@ -36,6 +43,13 @@ pub const LIGHT: Colors = Colors {
     success_text: 0x0B6A0B,
     warning_text: 0x8A5100,
     danger_text: 0xA82316,
+    primary_container: 0xDDE1FF,
+    on_primary_container: 0x001257,
+    secondary_container: 0xE0E2F2,
+    on_secondary_container: 0x191B28,
+    error_container: 0xFFDAD6,
+    on_error_container: 0x410002,
+    on_error: 0xFFFFFF,
 };
 
 pub const DARK: Colors = Colors {
@@ -54,6 +68,63 @@ pub const DARK: Colors = Colors {
     success_text: 0x6CCB5F,
     warning_text: 0xE8A93A,
     danger_text: 0xFF998B,
+    primary_container: 0x233CA9,
+    on_primary_container: 0xDDE1FF,
+    secondary_container: 0x42455A,
+    on_secondary_container: 0xE0E2F2,
+    error_container: 0x93000A,
+    on_error_container: 0xFFDAD6,
+    on_error: 0x690005,
+};
+
+pub const RELAY_LIGHT_COLORS: Colors = Colors {
+    surface: 0xF3F3F3,
+    surface_variant: 0xFBFBFB,
+    outline: 0xE5E5E5,
+    outline_strong: 0x767676,
+    text: 0x1A1A1A,
+    text_muted: 0x5F5F5F,
+    primary: 0x3651C5,
+    on_primary: 0xFFFFFF,
+    attention: 0x955700,
+    success: 0x0F7B0F,
+    warning: 0x9D5D00,
+    danger: 0xC42B1C,
+    success_text: 0x0B6A0B,
+    warning_text: 0x8A5100,
+    danger_text: 0xA82316,
+    primary_container: 0xDDE1FF,
+    on_primary_container: 0x001257,
+    secondary_container: 0xE0E2F2,
+    on_secondary_container: 0x191B28,
+    error_container: 0xFFDAD6,
+    on_error_container: 0x410002,
+    on_error: 0xFFFFFF,
+};
+
+pub const RELAY_DARK_COLORS: Colors = Colors {
+    surface: 0x202020,
+    surface_variant: 0x2D2D2D,
+    outline: 0x3F3F3F,
+    outline_strong: 0x8A8A8A,
+    text: 0xFFFFFF,
+    text_muted: 0xC5C5C5,
+    primary: 0xB9C3FF,
+    on_primary: 0x082587,
+    attention: 0xE8A93A,
+    success: 0x6CCB5F,
+    warning: 0xE8A93A,
+    danger: 0xFF998B,
+    success_text: 0x6CCB5F,
+    warning_text: 0xE8A93A,
+    danger_text: 0xFF998B,
+    primary_container: 0x233CA9,
+    on_primary_container: 0xDDE1FF,
+    secondary_container: 0x42455A,
+    on_secondary_container: 0xE0E2F2,
+    error_container: 0x93000A,
+    on_error_container: 0xFFDAD6,
+    on_error: 0x690005,
 };
 
 /// Spacing steps in logical px.
@@ -69,6 +140,7 @@ pub mod ty {
     pub const SUBTITLE: f32 = 16.0;
     pub const TITLE: f32 = 20.0;
     pub const DISPLAY: f32 = 28.0;
+    pub const HERO: f32 = 36.0;
 }
 
 /// Animation durations.

@@ -35,6 +35,13 @@ data class TokenColors(
     val successText: Color,
     val warningText: Color,
     val dangerText: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
+    val errorContainer: Color,
+    val onErrorContainer: Color,
+    val onError: Color,
 )
 
 object Tokens {
@@ -54,6 +61,13 @@ object Tokens {
         successText = Color(0xFF0B6A0B),
         warningText = Color(0xFF8A5100),
         dangerText = Color(0xFFA82316),
+        primaryContainer = Color(0xFFDDE1FF),
+        onPrimaryContainer = Color(0xFF001257),
+        secondaryContainer = Color(0xFFE0E2F2),
+        onSecondaryContainer = Color(0xFF191B28),
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF410002),
+        onError = Color(0xFFFFFFFF),
     )
 
     val Dark = TokenColors(
@@ -72,6 +86,63 @@ object Tokens {
         successText = Color(0xFF6CCB5F),
         warningText = Color(0xFFE8A93A),
         dangerText = Color(0xFFFF998B),
+        primaryContainer = Color(0xFF233CA9),
+        onPrimaryContainer = Color(0xFFDDE1FF),
+        secondaryContainer = Color(0xFF42455A),
+        onSecondaryContainer = Color(0xFFE0E2F2),
+        errorContainer = Color(0xFF93000A),
+        onErrorContainer = Color(0xFFFFDAD6),
+        onError = Color(0xFF690005),
+    )
+
+    val RelayLight = TokenColors(
+        surface = Color(0xFFF3F3F3),
+        surfaceVariant = Color(0xFFFBFBFB),
+        outline = Color(0xFFE5E5E5),
+        outlineStrong = Color(0xFF767676),
+        text = Color(0xFF1A1A1A),
+        textMuted = Color(0xFF5F5F5F),
+        primary = Color(0xFF3651C5),
+        onPrimary = Color(0xFFFFFFFF),
+        attention = Color(0xFF955700),
+        success = Color(0xFF0F7B0F),
+        warning = Color(0xFF9D5D00),
+        danger = Color(0xFFC42B1C),
+        successText = Color(0xFF0B6A0B),
+        warningText = Color(0xFF8A5100),
+        dangerText = Color(0xFFA82316),
+        primaryContainer = Color(0xFFDDE1FF),
+        onPrimaryContainer = Color(0xFF001257),
+        secondaryContainer = Color(0xFFE0E2F2),
+        onSecondaryContainer = Color(0xFF191B28),
+        errorContainer = Color(0xFFFFDAD6),
+        onErrorContainer = Color(0xFF410002),
+        onError = Color(0xFFFFFFFF),
+    )
+
+    val RelayDark = TokenColors(
+        surface = Color(0xFF202020),
+        surfaceVariant = Color(0xFF2D2D2D),
+        outline = Color(0xFF3F3F3F),
+        outlineStrong = Color(0xFF8A8A8A),
+        text = Color(0xFFFFFFFF),
+        textMuted = Color(0xFFC5C5C5),
+        primary = Color(0xFFB9C3FF),
+        onPrimary = Color(0xFF082587),
+        attention = Color(0xFFE8A93A),
+        success = Color(0xFF6CCB5F),
+        warning = Color(0xFFE8A93A),
+        danger = Color(0xFFFF998B),
+        successText = Color(0xFF6CCB5F),
+        warningText = Color(0xFFE8A93A),
+        dangerText = Color(0xFFFF998B),
+        primaryContainer = Color(0xFF233CA9),
+        onPrimaryContainer = Color(0xFFDDE1FF),
+        secondaryContainer = Color(0xFF42455A),
+        onSecondaryContainer = Color(0xFFE0E2F2),
+        errorContainer = Color(0xFF93000A),
+        onErrorContainer = Color(0xFFFFDAD6),
+        onError = Color(0xFF690005),
     )
 
     val Space: List<Dp> = listOf(4.dp, 8.dp, 12.dp, 16.dp, 24.dp, 32.dp)
@@ -88,6 +159,7 @@ object Tokens {
         val Subtitle = 16.sp
         val Title = 20.sp
         val Display = 28.sp
+        val Hero = 32.sp
     }
 
     object Motion {

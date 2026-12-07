@@ -347,7 +347,7 @@ mod tests {
             "a colour literal in the pill's drawing code"
         );
         for dark in [false, true] {
-            let p = fluent::palette_for(dark);
+            let p = fluent::palette_for(crate::look::Look::Native, dark);
             assert_eq!(
                 p.text,
                 if dark {

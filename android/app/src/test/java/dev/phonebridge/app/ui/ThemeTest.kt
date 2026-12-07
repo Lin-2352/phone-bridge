@@ -10,13 +10,32 @@ import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class ThemeTest {
-    @Test fun primary_is_cobalt() {
+    @Test fun native_primary_is_cobalt() {
+        assertEquals(Color(0xFF3651C5), nativeLightScheme().primary)
+    }
+
+    @Test fun relay_primary_is_cobalt() {
         assertEquals(Color(0xFF3651C5), relayLightScheme().primary)
     }
 
+    @Test fun each_scheme_reads_its_looks_table() {
+        for ((s, t) in listOf(
+            nativeLightScheme() to Tokens.Light, nativeDarkScheme() to Tokens.Dark,
+            relayLightScheme() to Tokens.RelayLight, relayDarkScheme() to Tokens.RelayDark,
+        )) {
+            assertEquals(t.primaryContainer, s.primaryContainer)
+            assertEquals(t.onPrimaryContainer, s.onPrimaryContainer)
+            assertEquals(t.secondaryContainer, s.secondaryContainer)
+            assertEquals(t.onSecondaryContainer, s.onSecondaryContainer)
+            assertEquals(t.errorContainer, s.errorContainer)
+            assertEquals(t.onErrorContainer, s.onErrorContainer)
+            assertEquals(t.onError, s.onError)
+        }
+    }
+
     @Test fun dark_scheme_uses_dark_tokens() {
-        assertEquals(Tokens.Dark.primary, relayDarkScheme().primary)
-        assertEquals(Tokens.Dark.text, relayDarkScheme().onSurface)
+        assertEquals(Tokens.RelayDark.primary, relayDarkScheme().primary)
+        assertEquals(Tokens.RelayDark.text, relayDarkScheme().onSurface)
     }
 
     @Test fun body_text_uses_token_size() {

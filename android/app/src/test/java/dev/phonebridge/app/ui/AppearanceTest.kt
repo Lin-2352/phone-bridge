@@ -23,10 +23,12 @@ class AppearanceTest {
     }
 
     @Test
-    fun native_below_31_uses_the_relay_scheme() {
+    fun native_without_dynamic_colour_uses_the_native_scheme() {
         val noDynamic: (Boolean) -> ColorScheme? = { null }
-        assertTrue(sameRoles(relayLightScheme(), colorSchemeFor(Look.Native, false, 30, noDynamic)))
-        assertTrue(sameRoles(relayDarkScheme(), colorSchemeFor(Look.Native, true, 30, noDynamic)))
+        for (sdk in listOf(30, 31)) {
+            assertTrue(sameRoles(nativeLightScheme(), colorSchemeFor(Look.Native, false, sdk, noDynamic)))
+            assertTrue(sameRoles(nativeDarkScheme(), colorSchemeFor(Look.Native, true, sdk, noDynamic)))
+        }
     }
 
     @Test

@@ -1185,7 +1185,7 @@ pub(crate) fn render_surface(
         animations_on: true,
         dwm_backdrop_ok: true,
     };
-    let p = fluent::palette_for(shot.dark);
+    let p = fluent::palette_for(shot.look, shot.dark);
     let material = crate::look::material_for(kind, shot.look, sys);
     let glass = crate::look::surface_glass(kind, shot.look, sys);
     let start = fluent::FrameStart {
@@ -1330,7 +1330,7 @@ mod review_tests {
             8,
             |_, _| {},
         );
-        let bg = fluent::palette_for(false).bg;
+        let bg = fluent::palette_for(Look::Native, false).bg;
         assert_eq!(
             [px[2], px[1], px[0], px[3]],
             [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]

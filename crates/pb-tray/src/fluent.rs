@@ -197,7 +197,7 @@ pub fn palette() -> Palette {
         // SAFETY: GetSysColor reads a system colour; any index is accepted.
         return hc_palette(|i| unsafe { GetSysColor(SYS_COLOR_INDEX(i)) });
     }
-    palette_for(dark())
+    palette_for(look(), dark())
 }
 
 /// `over` laid on `base` at `alpha` (0xRRGGBB, straight per channel).
@@ -213,10 +213,16 @@ pub fn mix(base: u32, over: u32, alpha: f32) -> u32 {
 /// COMPONENTS C6.2: hover is the text colour at this alpha over the control's fill.
 pub const HOVER_ALPHA: f32 = 0.06;
 
-/// The token palette for light or dark, whatever the system and the setting say (also what tests use, so
-/// they never touch the global theme).
-pub fn palette_for(dark: bool) -> Palette {
-    let t = if dark { &tokens::DARK } else { &tokens::LIGHT };
+/// The token palette for a look and light or dark, whatever the system and the settings say (also what tests
+/// use, so they never touch the global theme).
+pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
+    use crate::look::Look;
+    let t = match (look, dark) {
+        (Look::Native, false) => &tokens::LIGHT,
+        (Look::Native, true) => &tokens::DARK,
+        (Look::Relay, false) => &tokens::RELAY_LIGHT_COLORS,
+        (Look::Relay, true) => &tokens::RELAY_DARK_COLORS,
+    };
     let hover = mix(t.surface_variant, t.text, HOVER_ALPHA);
     Palette {
         bg: t.surface,
@@ -1338,6 +1344,24 @@ mod tests {
     }
 
     #[test]
+    fn each_look_and_mode_has_its_own_token_table() {
+        use crate::look::Look;
+        for (look, dark, t) in [
+            (Look::Native, false, tokens::LIGHT),
+            (Look::Native, true, tokens::DARK),
+            (Look::Relay, false, tokens::RELAY_LIGHT_COLORS),
+            (Look::Relay, true, tokens::RELAY_DARK_COLORS),
+        ] {
+            let p = palette_for(look, dark);
+            assert_eq!(
+                (p.bg, p.card, p.text, p.primary),
+                (t.surface, t.surface_variant, t.text, t.primary),
+                "{look:?} dark={dark}"
+            );
+        }
+    }
+
+    #[test]
     fn high_contrast_palette_uses_system_colours() {
         // GetSysColor returns 0x00BBGGRR; give every index a distinct value.
         let get = |i: i32| -> u32 { 0x0001_0203 + (i as u32) * 0x0001_0101 };
@@ -1389,8 +1413,12 @@ mod tests {
             let (x, y) = (lum(a), lum(b));
             (x.max(y) + 0.05) / (x.min(y) + 0.05)
         };
-        for dark in [false, true] {
-            let p = palette_for(dark);
+        use crate::look::Look;
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let p = palette_for(look, dark);
             let (track, edge, dot) = toggle_colors(&p, false, true);
             let edge = edge.expect("an off toggle has an edge");
             assert!(ratio(edge, track) >= 3.0, "edge on track (dark {dark})");
@@ -1733,8 +1761,12 @@ mod tests",
 
     #[test]
     fn hover_is_the_text_at_six_percent_over_the_card() {
-        for dark in [false, true] {
-            let p = palette_for(dark);
+        use crate::look::Look;
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let p = palette_for(look, dark);
             assert_eq!(p.hover, mix(p.card, p.text, HOVER_ALPHA), "dark={dark}");
         }
         assert_eq!(mix(0x000000, 0xFFFFFF, 0.5), 0x808080);
