@@ -17,6 +17,21 @@ use tokio::sync::mpsc::{self, UnboundedSender};
 
 use crate::{files::new_id, tx, Error, Node, PeerId, Session};
 
+/// Close code of an input session whose other end went silent past the watchdog.
+const CLOSE_INPUT_SILENT: u32 = 408;
+
+/// Reads the control channel until the peer is silent for the session's watchdog (its heartbeats keep it from
+/// that). A channel that closed or broke never returns: the input stream ends by itself then.
+async fn until_silent(session: &mut Session) {
+    loop {
+        match session.recv().await {
+            Ok(Some(_)) => {}
+            Err(Error::Timeout) => return,
+            _ => return std::future::pending().await,
+        }
+    }
+}
+
 /// Handle for sending input; cheap to call from UI threads. Dropping it (or
 /// calling [`InputSender::stop`]) ends the session.
 pub struct InputSender {
@@ -111,8 +126,21 @@ impl Node {
         };
         out.write_all(&hello.encode()).await.map_err(tx)?;
         let conn = s.conn.clone();
-        Ok(sender_on(out, conn, async move {
+        let (sent_all, wait_close) = tokio::sync::oneshot::channel::<()>();
+        // A controlled device that vanished must not read as still controlled: closing ends the sender.
+        let session = tokio::spawn(async move {
+            tokio::select! {
+                _ = wait_close => {}
+                () = until_silent(&mut s) => {
+                    s.conn.close(CLOSE_INPUT_SILENT.into(), b"peer silent");
+                    return;
+                }
+            }
             crate::files::await_peer_close(&mut s, crate::files::close_wait(0)).await;
+        });
+        Ok(sender_on(out, conn, async move {
+            let _ = sent_all.send(());
+            let _ = session.await;
         }))
     }
 }
@@ -350,7 +378,20 @@ pub async fn receive_input(
         .await
         .map_err(|_| Error::Io("controller did not open the input stream".into()))?
         .map_err(tx)?;
-    if let Err(e) = read_input(stream, on_event).await {
+    // Held keys and buttons must not wait for QUIC's idle timeout when the controller vanishes. The person may
+    // have taken a while to answer: the silence counts from now.
+    session.last_rx = std::time::Instant::now();
+    let read = tokio::select! {
+        r = read_input(stream, on_event) => Some(r),
+        () = until_silent(session) => None,
+    };
+    let Some(read) = read else {
+        session
+            .conn
+            .close(CLOSE_INPUT_SILENT.into(), b"controller silent");
+        return Err(Error::Timeout);
+    };
+    if let Err(e) = read {
         session.conn.close(1u32.into(), b"input flood");
         return Err(e);
     }
