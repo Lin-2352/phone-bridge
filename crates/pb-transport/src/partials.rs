@@ -372,6 +372,16 @@ impl PartialStore {
         }
     }
 
+    /// Removes what is kept for a device that was unpaired: its partial files and the record of what it sent.
+    pub fn forget_peer(&mut self, peer: PeerId) {
+        while let Some(i) = self.entries.iter().position(|e| e.peer == peer) {
+            self.remove_at(i);
+        }
+        self.done.retain(|d| d.peer != peer);
+        self.save();
+        self.save_done();
+    }
+
     /// Remembers a file saved from a resumable send, so a retry of the same send is not saved a second time.
     pub fn remember_done(
         &mut self,
@@ -596,6 +606,24 @@ mod tests {
         let text = std::fs::read_to_string(d.join(INDEX)).unwrap();
         assert_eq!(text.lines().count(), 1);
         assert!(text.lines().all(|l| l.split('\t').count() == 5));
+    }
+
+    /// Half-received files of a removed device stayed on disk (and its name list in done.txt).
+    #[test]
+    fn partials_of_an_unpaired_peer_are_deleted() {
+        let d = dir("unpaired");
+        let mut s = PartialStore::open(&d, 0).unwrap();
+        let gone = s.create(peer(1), TOKEN, "a.bin", 100, 1, u64::MAX).unwrap();
+        let kept = s.create(peer(2), TOKEN, "b.bin", 100, 1, u64::MAX).unwrap();
+        s.remember_done(peer(1), [9; 16], "c.bin", 5, [3; 32], 1);
+        s.remember_done(peer(2), [9; 16], "c.bin", 5, [3; 32], 1);
+        s.forget_peer(peer(1));
+        assert!(!gone.exists() && kept.exists());
+        let mut s = PartialStore::open(&d, 2).unwrap();
+        assert!(s.claim(peer(1), TOKEN, "a.bin", 100).is_none());
+        assert_eq!(s.done(peer(1), [9; 16], "c.bin", 5, 2), None);
+        assert_eq!(s.done(peer(2), [9; 16], "c.bin", 5, 2), Some([3; 32]));
+        assert!(s.claim(peer(2), TOKEN, "b.bin", 100).is_some());
     }
 
     #[test]

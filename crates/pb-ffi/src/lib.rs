@@ -2313,11 +2313,7 @@ impl PbNode {
     }
 
     pub fn unpair(&self, peer_id: String) -> bool {
-        self.node
-            .paired_peers()
-            .into_iter()
-            .find(|p| p.id.to_string() == peer_id)
-            .is_some_and(|p| self.node.unpair(&p.id))
+        self.try_unpair(peer_id).unwrap_or(false)
     }
 
     /// [`Self::unpair`] for the Remove button: `false` when it was not
@@ -2330,7 +2326,17 @@ impl PbNode {
             .into_iter()
             .find(|p| p.id.to_string() == peer_id)
         {
-            Some(p) => self.node.try_unpair(&p.id).map_err(fail),
+            Some(p) => {
+                let removed = self.node.try_unpair(&p.id).map_err(fail)?;
+                // Half-received files from a removed PC are not kept.
+                if let Some(r) = &self.shared.resume {
+                    r.store
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .forget_peer(p.id);
+                }
+                Ok(removed)
+            }
             None => Ok(false),
         }
     }
