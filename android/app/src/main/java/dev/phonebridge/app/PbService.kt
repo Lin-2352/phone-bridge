@@ -621,7 +621,9 @@ class PbService : Service() {
     /** [gen]: this start's generation; the node's Links events carry it (see [Bridge.linksChanged]). */
     private suspend fun startNodeOnce(gen: Long) {
         NativeInit.initContext(applicationContext)
-        val n = startNode(
+        // Not cancellable: a stop that arrives while Rust is starting must still get the node back, so the orphan
+        // path below shuts it down (cancelled, it would keep running unseen and hold the ports).
+        val n = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { startNode(
             filesDir.absolutePath,
             Build.MODEL ?: "Android",
             PORT.toUShort(),
@@ -644,7 +646,7 @@ class PbService : Service() {
                     }
                 }
             },
-        )
+        ) }
         val prefs = Prefs(this)
         n.setClipboardSync(prefs.clipboardSync)
         n.setClipboardImages(prefs.clipboardImages)
@@ -1314,9 +1316,10 @@ class PbService : Service() {
             .addAction(Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_DENY, answer(false)).build())
             .addAction(
                 // Control of the phone must not be granted from a locked screen: from Android 12 the
-                // action asks for the unlock; before that, Allow once opens the question (behind the unlock).
-                // "Always allow" is in the question only: a notification button never stores an answer.
-                if (allowActionOpensActivity(Build.VERSION.SDK_INT)) {
+                // action asks for the unlock; before that, and whenever Relay's own unlock gate is on, Allow once
+                // opens the question (behind that gate). "Always allow" is in the question only: a notification
+                // button never stores an answer.
+                if (allowActionOpensActivity(Build.VERSION.SDK_INT, Prefs(this).unlockGate)) {
                     Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_ALLOW_ONCE, PendingIntent.getActivity(this, askPendingCode(noteId, 3), ask, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
                 } else {
                     Notification.Action.Builder(null, dev.phonebridge.app.devices.ANSWER_ALLOW_ONCE, answer(true)).apply {

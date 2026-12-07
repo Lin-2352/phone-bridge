@@ -4,6 +4,13 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TileLogicTest {
+    /** With the keys lost a start can only fail: the tap goes to Relay, where Reset is. */
+    @Test fun aTapWithLostKeysOpensRelayInsteadOfStarting() {
+        assertEquals(TileClick.OpenReset, tileClick(shownOn = false, locked = false, identityLost = true))
+        assertEquals(TileClick.OpenReset, tileClick(shownOn = false, locked = true, identityLost = true))
+        assertEquals(TileClick.Stop, tileClick(shownOn = true, locked = false, identityLost = true))
+    }
+
     @Test
     fun turningOnWhileUnlockedGoesThroughTheForegroundActivity() {
         // A background service start can be refused silently by the system

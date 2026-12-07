@@ -251,7 +251,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem()) { need ->
@@ -310,7 +310,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
 
 /** The PC hero card: both devices joined by the link line, the PC's name and Connected / Last seen. */
 @Composable
-private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, sharing: Boolean, status: String) {
+private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, keysLost: Boolean, sharing: Boolean, status: String) {
     val ctx = LocalContext.current
     Column(
         Modifier
@@ -324,6 +324,8 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
         val connected = live && running
         LinkIndicator(Build.MODEL ?: "Phone", pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion), pcDim)
         when {
+            // Turning on could only fail: the reset on this screen is the way out.
+            !running && keysLost -> HeroText("$APP_NAME can't open its keys", "Choose Reset and pair again on this screen.")
             !running -> {
                 HeroText("$APP_NAME is off", "Your PC cannot reach this phone.")
                 Button(onClick = { setBridgeEnabled(ctx, true) }, modifier = Modifier.semantics { contentDescription = "Turn on $APP_NAME" }) { Text("Turn on") }

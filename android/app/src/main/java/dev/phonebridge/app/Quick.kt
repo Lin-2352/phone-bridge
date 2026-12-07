@@ -55,6 +55,14 @@ private const val TAG = "PhoneBridge"
 
 /** Turn Phone Bridge on (service up, phone reachable) or off (service and notification gone). */
 fun setBridgeEnabled(ctx: Context, on: Boolean) {
+    // The keys can't be opened: a start would only fail (and sound its notification again). Relay opens on the reset.
+    if (on && !startsOnOpen(enabled = true, identityLost = Prefs(ctx).identityLost)) {
+        if (ctx !is MainActivity) {
+            ctx.startActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        refreshTile(ctx)
+        return
+    }
     Prefs(ctx).enabled = on
     Bridge.startingSince = if (on && !Bridge.running.value) android.os.SystemClock.uptimeMillis() else 0L
     if (on) {
@@ -146,7 +154,7 @@ class BridgeTileService : TileService() {
     }
 
     override fun onClick() {
-        val plan = tileClick(Bridge.shownOn(), isLocked)
+        val plan = tileClick(Bridge.shownOn(), isLocked, Prefs(this).identityLost)
         Log.i(TAG, "TILE tap: $plan")
         val viaActivity = {
             val i = Intent(this, StarterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -158,6 +166,14 @@ class BridgeTileService : TileService() {
         }
         when (plan) {
             TileClick.Stop -> setBridgeEnabled(this, false)
+            TileClick.OpenReset -> {
+                val i = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startActivityAndCollapse(PendingIntent.getActivity(this, 1, i, PendingIntent.FLAG_IMMUTABLE))
+                } else {
+                    collapseAndStartLegacy(i)
+                }
+            }
             TileClick.StartViaActivity -> viaActivity()
             TileClick.StartDirect -> try {
                 setBridgeEnabled(this, true)

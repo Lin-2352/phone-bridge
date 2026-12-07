@@ -41,9 +41,22 @@ object ConsentGuard {
     }
 
     /** Begins when the activity is started, ends when it stops. */
-    fun observer(id: String) = object : DefaultLifecycleObserver {
-        override fun onStart(owner: LifecycleOwner) = begin(id, SystemClock.elapsedRealtime())
+    fun observer(id: String) = Prompt(id)
+
+    /** A window that stays after its answer (the camera's hold window) calls [answered]: it never pauses input again. */
+    class Prompt(private val id: String, private val now: () -> Long = SystemClock::elapsedRealtime) : DefaultLifecycleObserver {
+        @Volatile private var done = false
+
+        override fun onStart(owner: LifecycleOwner) {
+            if (!done) begin(id, now())
+        }
+
         override fun onStop(owner: LifecycleOwner) = end(id)
+
+        fun answered() {
+            done = true
+            end(id)
+        }
     }
 
     @Synchronized internal fun clearForTest() = open.clear()

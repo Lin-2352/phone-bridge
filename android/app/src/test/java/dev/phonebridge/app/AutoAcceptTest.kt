@@ -18,8 +18,15 @@ class AutoAcceptTest {
     }
 
     @Test fun allowFromNotificationOpensTheQuestionBelowAndroid12() {
-        assertTrue(allowActionOpensActivity(29))
-        assertTrue(allowActionOpensActivity(30))
-        assertFalse(allowActionOpensActivity(31))
+        assertTrue(allowActionOpensActivity(29, gateOn = false))
+        assertTrue(allowActionOpensActivity(30, gateOn = false))
+        assertFalse(allowActionOpensActivity(31, gateOn = false))
+    }
+
+    /** On Android 12+ the notification's "Allow once" answered at once, past Relay's own unlock gate. */
+    @Test fun allowFromNotificationOpensTheQuestionWhileTheUnlockGateIsOn() {
+        assertTrue(allowActionOpensActivity(31, gateOn = true))
+        assertTrue(allowActionOpensActivity(36, gateOn = true))
+        assertFalse(allowActionOpensActivity(36, gateOn = false))
     }
 }
