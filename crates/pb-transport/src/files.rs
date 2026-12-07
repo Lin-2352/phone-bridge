@@ -60,8 +60,8 @@ pub type Progress = Arc<dyn Fn(u64, u64) + Send + Sync>;
 /// (connecting, waiting for the accept, each chunk), tells the other device
 /// (the connection closes with a dedicated code, so it reports
 /// [`Error::PeerCancelled`] instead of a transport error) and returns
-/// [`Error::Cancelled`]. A receive always deletes its partial file; there is
-/// no resume, so no `.partial-*` is ever kept.
+/// [`Error::Cancelled`]. A cancelled receive deletes its partial file; only a
+/// dropped link keeps one, for resuming (see `partials`).
 #[derive(Clone, Default)]
 pub struct Cancel(Arc<CancelInner>);
 
@@ -234,9 +234,6 @@ pub enum Received {
     Image(Vec<u8>),
 }
 
-/// Make a sender-supplied name safe for any file system: no directories, no
-/// `..`, no control or reserved characters, no Windows device names, no
-/// trailing dots/spaces, bounded length. Never returns an empty name.
 /// How a received file's name could hurt on Windows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileRisk {
@@ -344,6 +341,9 @@ pub fn classify(name: &str) -> FileRisk {
     }
 }
 
+/// Make a sender-supplied name safe for any file system: no directories, no
+/// `..`, no control or reserved characters, no Windows device names, no
+/// trailing dots/spaces, bounded length. Never returns an empty name.
 pub fn sanitize_file_name(raw: &str) -> String {
     // Keep only the last path component, whatever separator the sender used.
     let base = raw.rsplit(['/', '\\']).next().unwrap_or("");
