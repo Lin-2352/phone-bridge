@@ -19,6 +19,15 @@ Everything below needs the owner, his ears, or hardware nobody has here. The dat
   - Phone: Home idle draws no frames; *Start now* after the PC gave up starts nothing; the unlock on *Yes, it matches*; reduced motion with animations off; a covered *Cancel* on Android 10 or 11 with a dimmer; a copied picture that cannot be sent; blocking an app; PC text not sent back; a save to Downloads that fails (the file is kept, said once, saved at a later start).
   - PC: no automatic clipboard request with the phone's screen off, and how many with it on over ten minutes; 35 files in one batch; the queue for a phone switched off, then *Resume queue*; *Retry* after a phone was removed; *Sharp phone screen*.
 
+- **Part 13 device round, 2026-12-07** (realme RMX3561 Android 13; builds from `e1c5347`, the debug APK `8829fbc17b42` also carries the uncommitted per-app volume probes; PC exe `0e03769d0cbf`, zip `0ba52e40c336`):
+  - [x] Link connected on the new exe; one session a minute (the clipboard check) all closing normally, the same rate as the older APK.
+  - [x] A file each way: PC to phone with a relative `--send` path (33 bytes; the phone kept the finished-file record), phone to PC through the share question (74 bytes).
+  - [x] Four launcher shortcuts and one share target for the paired PC registered; *Start these from your PC* card seen.
+  - [x] Selected text asks before sending (cancelled).
+  - [x] PC `--pause` and `--resume`; Windows Hello reads Available.
+  - Still owed: *Pause for an hour* from the tray menu, then a restart (time left kept); the Hello prompts (*open links*, *always accept*); clipboard both ways by hand; the share sheet and widget buttons; a save folder on a USB stick; the clock set back; the crash note; an unreadable history; Ctrl+V on the desktop; the per-app volume test (sound playing in two or three apps).
+  - Seen once, cause not found: for some minutes around the install, the old and new PC exe both failed to reach the phone, then connected. A VPN was running on the PC.
+
 ## PC (Windows 11 22H2 or later, transparency effects on)
 
 - [ ] **M5.1 Mica (Native look).** Settings → Appearance → Look → Native glass. The main window's title bar and navigation rail show the desktop wallpaper through, softly blurred. Text on the rail stays readable over a white wallpaper and over a black one.
