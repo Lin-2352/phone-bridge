@@ -344,3 +344,8 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - **Unreadable history**: the phone keeps it as `timeline.json.bad` and the PC as `timeline.sealed.bad`; *Clear history* removes that copy on both.
 - **Crash note**: after a crash in the native part, the phone's log export holds `panic at <file:line>` and nothing of the message.
 - **Pause for an hour** with the PC's clock set back during the pause: it still ends an hour from then at most.
+
+### Owed after Part 14 (2026-12-08; PC only, nothing installed)
+- Look at the renders in `local/test-pc/out/eyes/pc/` (`5-2b/` and `contact-*`) before the Relay look reaches either device.
+- **Windows Hello:** with Hello unavailable, turning the unlock gate off still works and any other guarded switch is refused with "Windows Hello did not answer".
+- Everything in the lists above that was owed before this part (volume probes, share sheet and widget, "Pause for an hour", clipboard by hand, USB-stick save folder, Ctrl+V).

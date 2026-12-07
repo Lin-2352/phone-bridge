@@ -219,7 +219,11 @@ impl Follow {
             return false;
         }
         // `Anim` reads `from` at its own start instant, so a jump starts at the target.
-        let from = if reduced { target } else { self.anim.value(now) };
+        let from = if reduced {
+            target
+        } else {
+            self.anim.value(now)
+        };
         self.anim = Anim::new_with(reduced, from, target, now, dur_ms);
         !reduced
     }
