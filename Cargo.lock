@@ -2742,8 +2742,6 @@ dependencies = [
 name = "pb-update"
 version = "0.3.0"
 dependencies = [
- "ed25519-dalek 2.2.0",
- "serde",
  "serde_json",
 ]
 
