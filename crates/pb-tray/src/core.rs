@@ -321,14 +321,33 @@ mod link_line_tests {
 mod retry_slot_tests {
     use super::*;
 
+    fn phone(n: u8) -> PeerId {
+        pb_identity::Identity::from_seed([n; 32]).peer_id()
+    }
+
+    /// Removing one phone ended another phone's screen or camera reconnect.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn removing_another_phone_keeps_its_retry() {
+        static SLOT: RetrySlot = Mutex::new(None);
+        let a = tokio::spawn(std::future::pending::<()>());
+        keep_retry(&SLOT, phone(1), a.abort_handle());
+        assert!(
+            !cancel_retry_for(&SLOT, &phone(2)),
+            "not that phone's retry"
+        );
+        assert!(!a.is_finished() && SLOT.lock().unwrap().is_some());
+        assert!(cancel_retry_for(&SLOT, &phone(1)));
+        assert!(a.await.unwrap_err().is_cancelled());
+    }
+
     /// Audit c1: a reconnect task is kept so Stop, Pause or a new request can end it; a newer one replaces the old.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_kept_retry_is_cancelled_and_a_newer_one_replaces_it() {
-        static SLOT: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+        static SLOT: RetrySlot = Mutex::new(None);
         let a = tokio::spawn(std::future::pending::<()>());
-        keep_retry(&SLOT, a.abort_handle());
+        keep_retry(&SLOT, phone(1), a.abort_handle());
         let b = tokio::spawn(std::future::pending::<()>());
-        keep_retry(&SLOT, b.abort_handle());
+        keep_retry(&SLOT, phone(1), b.abort_handle());
         assert!(
             a.await.unwrap_err().is_cancelled(),
             "the older retry is ended"
@@ -490,25 +509,42 @@ static CAMERA_REQUEST: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None
 static SCREEN_REQUEST: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
 /// The reconnect after a dropped screen or camera session (audit c1: kept so Stop, Pause and a new request end it,
 /// instead of it closing or replacing a window the person opened since).
-static SCREEN_RETRY: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
-static CAMERA_RETRY: Mutex<Option<tokio::task::AbortHandle>> = Mutex::new(None);
+static SCREEN_RETRY: RetrySlot = Mutex::new(None);
+static CAMERA_RETRY: RetrySlot = Mutex::new(None);
 
-fn keep_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>, h: tokio::task::AbortHandle) {
-    if let Some(old) = slot.lock().unwrap_or_else(|p| p.into_inner()).replace(h) {
+/// The pending reconnect and the phone it dials.
+type RetrySlot = Mutex<Option<(PeerId, tokio::task::AbortHandle)>>;
+
+fn keep_retry(slot: &RetrySlot, peer: PeerId, h: tokio::task::AbortHandle) {
+    if let Some((_, old)) = slot
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .replace((peer, h))
+    {
         old.abort();
     }
 }
 
 /// `true` when a reconnect was pending (its window or camera is then the caller's to close).
-fn cancel_retry(slot: &Mutex<Option<tokio::task::AbortHandle>>) -> bool {
-    match slot.lock().unwrap_or_else(|p| p.into_inner()).take() {
-        Some(h) => {
-            let pending = !h.is_finished();
-            h.abort();
-            pending
-        }
-        None => false,
-    }
+fn cancel_retry(slot: &RetrySlot) -> bool {
+    end_retry(slot.lock().unwrap_or_else(|p| p.into_inner()).take())
+}
+
+/// [`cancel_retry`], only when the pending reconnect is for `peer`.
+fn cancel_retry_for(slot: &RetrySlot, peer: &PeerId) -> bool {
+    end_retry(
+        slot.lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_if(|(p, _)| p == peer),
+    )
+}
+
+fn end_retry(taken: Option<(PeerId, tokio::task::AbortHandle)>) -> bool {
+    taken.is_some_and(|(_, h)| {
+        let pending = !h.is_finished();
+        h.abort();
+        pending
+    })
 }
 
 /// The phone drives this PC's mouse and keyboard right now.
@@ -756,9 +792,11 @@ pub enum UiEvent {
         peer_name: String,
         sas: String,
     },
-    /// The phone left before the comparison was answered: close that prompt.
+    /// The comparison can no longer be answered (the phone left, or Relay went away): close that prompt and say
+    /// `why`.
     SasWithdrawn {
         id: u64,
+        why: &'static str,
     },
     Clipboard {
         peer_id: String,
@@ -1147,7 +1185,12 @@ mod queue_file_tests {
         std::fs::create_dir_all(&d).unwrap();
         let f = d.join("queue.txt");
         std::fs::write(&f, [0xFF, 0xFE, 0x00, 0x80]).unwrap();
-        let (q, note) = load_queue_file(&f);
+        let (q, note, save_to) = load_queue_file(&f);
+        assert_eq!(
+            save_to.as_deref(),
+            Some(f.as_path()),
+            "set aside, so saving is safe"
+        );
         assert!(q.peers_with_waiting().is_empty());
         assert!(note.is_some_and(|n| n.contains("queue.bad.txt")));
         assert_eq!(
@@ -1155,8 +1198,25 @@ mod queue_file_tests {
             [0xFF, 0xFE, 0x00, 0x80]
         );
         assert!(!f.exists());
-        let (_, none) = load_queue_file(&d.join("missing.txt"));
+        let (_, none, _) = load_queue_file(&d.join("missing.txt"));
         assert!(none.is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// When it cannot be set aside either, the next save must not write an empty queue over it.
+    #[test]
+    fn a_queue_that_cannot_be_set_aside_is_never_saved_over() {
+        let d = std::env::temp_dir().join(format!("pb-queue-stuck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // A folder with something in it where the copy would go: the rename fails.
+        std::fs::create_dir_all(d.join("queue.bad.txt")).unwrap();
+        std::fs::write(d.join("queue.bad.txt").join("x"), b"x").unwrap();
+        let f = d.join("queue.txt");
+        std::fs::write(&f, [0xFF, 0xFE, 0x00, 0x80]).unwrap();
+        let (_, note, save_to) = load_queue_file(&f);
+        assert!(note.is_some());
+        assert_eq!(save_to, None);
+        assert_eq!(std::fs::read(&f).unwrap(), [0xFF, 0xFE, 0x00, 0x80]);
         let _ = std::fs::remove_dir_all(&d);
     }
 }
@@ -1356,14 +1416,16 @@ pub async fn run(
     std::fs::create_dir_all(&opts.dir)?;
     // Files that were waiting when Relay last closed come back paused; the user resumes them.
     let qfile = opts.dir.join("queue.txt");
-    let (loaded, note) = load_queue_file(&qfile);
+    let (loaded, note, save_to) = load_queue_file(&qfile);
     if let Ok(mut q) = queues().lock() {
         *q = loaded;
     }
     if let Some(n) = note {
         log.line(&n);
     }
-    let _ = QUEUE_FILE.set(qfile);
+    if let Some(f) = save_to {
+        let _ = QUEUE_FILE.set(f);
+    }
     // Kept partial files live in the data folder (private to this account), never in the save folder.
     match pb_transport::partials::PartialStore::open(
         &opts.dir.join("partials"),
@@ -1576,6 +1638,7 @@ pub async fn run(
                 }
                 Some(Cmd::Decide { id, accept }) => {
                     if let Some(p) = pending.remove(&id) {
+                        let accept = crate::pause::pairing_answer(accept, settings.lock().map(|s| s.paused).unwrap_or(true));
                         let (node, peers, log, ui, settings) = (node.clone(), peers.clone(), log.clone(), ui.clone(), settings.clone());
                         tokio::spawn(async move {
                             match p.decide(accept).await {
@@ -1600,6 +1663,14 @@ pub async fn run(
                 }
                 Some(Cmd::Away(reason)) => {
                     node.set_away(reason);
+                    // A comparison still on screen is answered no: Relay away must leave nothing to confirm.
+                    if let Some(why) = reason {
+                        for (id, p) in pending.drain() {
+                            log.line(&format!("PAIRING prompt {id} refused: Relay is going away"));
+                            ui(UiEvent::SasWithdrawn { id, why: crate::pause::pairing_withdrawn_text(why) });
+                            tokio::spawn(p.decide(false));
+                        }
+                    }
                     if reason.is_none() {
                         // Back (unpaused, resumed): tell the phones. Repeated, because at resume the network may not
                         // be up for the first probe and a lost probe would leave a phone reading Away (audit, Part 8).
@@ -1656,14 +1727,14 @@ pub async fn run(
                     });
                 }
                 Some(Cmd::Unpair(id)) => {
-                    // A local stop first: removing the device must not read as a lost link.
-                    crate::audio::stop_all();
+                    // A local stop first: removing the device must not read as a lost link. Only what is with that phone.
+                    crate::audio::stop_peer(&id);
                     // Nor may a screen or camera reconnect keep dialling a phone that is gone (review M11), and its
                     // window or camera must not stay up saying "Reconnecting…" (audit, Part 8).
-                    if cancel_retry(&SCREEN_RETRY) {
+                    if cancel_retry_for(&SCREEN_RETRY, &id) {
                         crate::screen_window::close();
                     }
-                    if cancel_retry(&CAMERA_RETRY) {
+                    if cancel_retry_for(&CAMERA_RETRY, &id) {
                         tokio::task::spawn_blocking(crate::camera::stop);
                     }
                     match node.try_unpair(&id) {
@@ -2304,7 +2375,7 @@ pub async fn run(
                 // Only while the user has not decided: a decided prompt is already out of `pending`.
                 if pending.remove(&id).is_some() {
                     log.line(&format!("PAIRING prompt {id} withdrawn by the phone"));
-                    ui(UiEvent::SasWithdrawn { id });
+                    ui(UiEvent::SasWithdrawn { id, why: "The phone cancelled pairing" });
                 }
             }
             Some(s) = ev.sessions.recv() => {
@@ -2629,22 +2700,30 @@ static QUEUE_SAVE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::Ato
 
 /// Reads queue.txt. One that exists but cannot be read is kept as queue.bad.txt (never overwritten by the next
 /// save), with a line saying so; a missing one is simply an empty queue.
-fn load_queue_file(path: &std::path::Path) -> (crate::queue::Queues, Option<String>) {
+fn load_queue_file(
+    path: &std::path::Path,
+) -> (crate::queue::Queues, Option<String>, Option<PathBuf>) {
+    let save_to = Some(path.to_path_buf());
     match std::fs::read_to_string(path) {
-        Ok(text) => (crate::queue::Queues::load(&text, |p| p.exists()), None),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None),
+        Ok(text) => (
+            crate::queue::Queues::load(&text, |p| p.exists()),
+            None,
+            save_to,
+        ),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Default::default(), None, save_to),
         Err(e) => {
+            // The rename replaces an older copy by itself, and leaves it alone when it fails.
             let bad = path.with_file_name("queue.bad.txt");
-            let _ = std::fs::remove_file(&bad);
             let kept = std::fs::rename(path, &bad).is_ok();
             let note = if kept {
                 format!(
                     "QUEUE queue.txt can't be read ({e}): kept as queue.bad.txt, starting empty"
                 )
             } else {
-                format!("QUEUE queue.txt can't be read ({e}) or set aside as queue.bad.txt")
+                format!("QUEUE queue.txt can't be read ({e}) or set aside as queue.bad.txt: nothing is saved over it")
             };
-            (Default::default(), Some(note))
+            // Still there and unread: saving would replace the waiting files with an empty list.
+            (Default::default(), Some(note), save_to.filter(|_| kept))
         }
     }
 }
@@ -3486,7 +3565,7 @@ fn show_screen(
                                     settings.clone(),
                                     true,
                                 ));
-                                keep_retry(&SCREEN_RETRY, h.abort_handle());
+                                keep_retry(&SCREEN_RETRY, id, h.abort_handle());
                             } else {
                                 // Over for good (the phone locked, the user stopped it there): the window goes, so
                                 // nothing reads "Reconnecting" for a share that will not come back (audit c4).
@@ -3740,7 +3819,7 @@ fn show_camera(
                                     ui.clone(),
                                     true,
                                 ));
-                                keep_retry(&CAMERA_RETRY, h.abort_handle());
+                                keep_retry(&CAMERA_RETRY, id, h.abort_handle());
                             } else {
                                 crate::camera::stop();
                                 ui(UiEvent::Info(why));
