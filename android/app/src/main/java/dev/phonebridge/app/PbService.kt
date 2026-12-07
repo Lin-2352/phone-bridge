@@ -347,7 +347,8 @@ class PbService : Service() {
             val n = Bridge.node ?: return@launch
             runCatching { n.networkChanged() }
             runCatching { n.rediscover() }
-            Log.i(TAG, "DISCOVERY probe sent")
+                .onSuccess { Log.i(TAG, "DISCOVERY probe sent") }
+                .onFailure { Log.w(TAG, "DISCOVERY probe failed: ${it.javaClass.simpleName}") }
         }
     }
 
