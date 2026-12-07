@@ -374,12 +374,26 @@ pub fn sanitize_file_name(raw: &str) -> String {
         }
         s = stem[..keep].to_owned() + &ext;
     }
-    let stem_upper = s.split('.').next().unwrap_or("").to_ascii_uppercase();
-    const RESERVED: [&str; 22] = [
-        "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
-        "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
-    ];
-    if RESERVED.contains(&stem_upper.as_str()) {
+    // Windows reserves these before the first dot, even with spaces after them.
+    let stem_upper = s
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    let numbered = |p: &str| {
+        let mut rest = stem_upper.strip_prefix(p).unwrap_or("").chars();
+        matches!(
+            (rest.next(), rest.next()),
+            (Some('0'..='9' | '\u{b9}' | '\u{b2}' | '\u{b3}'), None)
+        )
+    };
+    if matches!(
+        stem_upper.as_str(),
+        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+    ) || numbered("COM")
+        || numbered("LPT")
+    {
         s = format!("_{s}");
     }
     if s.is_empty() {
@@ -1684,6 +1698,19 @@ mod tests {
         assert_eq!(sanitize_file_name("CON.txt"), "_CON.txt");
         assert_eq!(sanitize_file_name("lpt1"), "_lpt1");
         assert_eq!(sanitize_file_name("trailing.  . "), "trailing");
+        for n in [
+            "COM0.txt",
+            "lpt0",
+            "CONIN$",
+            "conout$.log",
+            "COM\u{b9}.txt",
+            "LPT\u{b2}",
+            "COM\u{b3}",
+            "con .txt",
+        ] {
+            assert!(sanitize_file_name(n).starts_with('_'), "{n}");
+        }
+        assert_eq!(sanitize_file_name("COM10.txt"), "COM10.txt");
         assert_eq!(sanitize_file_name(".hidden"), "hidden");
         assert_eq!(sanitize_file_name(""), "file");
         assert_eq!(sanitize_file_name(".."), "file");
