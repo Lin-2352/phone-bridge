@@ -181,13 +181,39 @@ pub fn cached_availability() -> GateAvailability {
     known
 }
 
-/// The grace bookkeeping once `guard` has decided: every yes opens it, a proceed on a failed Hello call too, because
-/// Settings apply a guarded action on its second pass, and only while the grace holds. That gives nothing a person
-/// at the PC could not take anyway by turning the gate off (DECISIONS "A failed Windows Hello call").
-fn after_guard(g: &mut Grace, ok: bool, now: std::time::Instant) {
+/// What `guard` decides on its worker thread once the gate is on and no grace holds. `verify` shows the Hello prompt
+/// and blocks, so the grace is locked only afterwards (the window thread reads it). Returns whether the action may go
+/// ahead and, when it may not, the state that says why. Every go-ahead opens the grace, a proceed on a failed Hello
+/// call too, because Settings apply a guarded action on its second pass and only while the grace holds; that gives
+/// nothing the gate-off route does not already give (DECISIONS "A failed Windows Hello call").
+fn decide(
+    grace: &std::sync::Mutex<Grace>,
+    a: GateAvailability,
+    what: Guarded,
+    verify: impl FnOnce() -> std::io::Result<bool>,
+) -> (bool, Option<GateAvailability>) {
+    let (ok, why) = match step_for(a, what) {
+        GateStep::Prompt => match verify() {
+            Ok(verified) => (verified, None),
+            // The prompt itself failed: the rule for a failed availability check, so a broken Hello cannot lock the
+            // person in, and anything else is refused with its reason, never silently.
+            Err(_) => {
+                let failed = GateAvailability::NoHello(HelloState::CallFailed);
+                let ok = step_for(failed, what) != GateStep::Deny;
+                (ok, (!ok).then_some(failed))
+            }
+        },
+        // Cannot run: the consent dialog still stands, so the person is not locked out of their own PC.
+        GateStep::ProceedNoGate | GateStep::Proceed => (true, None),
+        GateStep::Deny => (false, Some(a)),
+    };
     if ok {
-        g.passed(now);
+        grace
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .passed(std::time::Instant::now());
     }
+    (ok, why)
 }
 
 /// Locking the session ends the grace: the next guarded action asks again.
@@ -196,7 +222,8 @@ pub fn reset_grace() {
 }
 
 /// Whether a guarded action would ask for Hello now (the gate is on and the last unlock is over). It does not know
-/// whether Hello can run; `guard` finds that out and, when it cannot, lets the action through on the old consent.
+/// whether Hello can run; `guard` finds that out (`step_for`): the old consent stands when it cannot run, and a busy
+/// or silent Hello denies everything but turning the gate off.
 pub fn would_prompt(enabled: bool) -> bool {
     enabled && grace().needs_unlock(std::time::Instant::now())
 }
@@ -226,10 +253,10 @@ pub fn current_availability() -> GateAvailability {
 
 #[cfg(windows)]
 /// Runs the gate for a guarded action on a worker thread (Windows Hello blocks), then calls `then(true)` when the
-/// action may go ahead and `then(false)` when the person did not unlock. A gate that is off, a grace that holds,
-/// or a PC where Hello cannot run (the old consent stands) all go ahead; the last also starts the grace, so an
-/// action re-queued after the check does not ask again. A busy Hello, or one Windows could not be asked about,
-/// denies and says so.
+/// action may go ahead and `then(false)` when it may not. A gate that is off, a grace that holds, or a PC where
+/// Hello cannot run (the old consent stands) all go ahead; every go-ahead after the check starts the grace, so an
+/// action re-queued after it does not ask again (`decide`). A busy Hello, or one Windows could not ask, denies and
+/// says so, except for turning the gate off.
 pub fn guard(
     what: Guarded,
     enabled: bool,
@@ -245,16 +272,12 @@ pub fn guard(
     }
     std::thread::spawn(move || {
         let a = current_availability();
-        let ok = match step_for(a, what) {
-            GateStep::Prompt => matches!(pb_platform_win::hello::verify(hwnd, &message), Ok(true)),
-            // Cannot run: the consent dialog still stands, so the person is not locked out of their own PC.
-            GateStep::ProceedNoGate | GateStep::Proceed => true,
-            GateStep::Deny => {
-                crate::ui::pill(reason_text(&a), 8);
-                false
-            }
-        };
-        after_guard(&mut grace(), ok, std::time::Instant::now());
+        let (ok, why) = decide(&GRACE_STATE, a, what, || {
+            pb_platform_win::hello::verify(hwnd, &message)
+        });
+        if let Some(why) = why {
+            crate::ui::pill(reason_text(&why), 8);
+        }
         then(ok);
     });
 }
@@ -434,26 +457,87 @@ mod tests {
         assert!(reason_text(&failed).contains("did not answer"));
     }
 
-    /// Settings re-queue a guarded action after `guard` says yes and apply it only if no prompt would follow
-    /// (`ui.rs` `apply_settings_action`). An approval that leaves the grace closed sends that action round forever.
-    #[test]
-    fn an_approved_action_is_applied_on_its_second_pass() {
-        let now = std::time::Instant::now();
-        for a in [
+    const EVERY_GUARDED: [Guarded; 8] = [
+        Guarded::AllowFile,
+        Guarded::AllowAudio,
+        Guarded::AllowControl,
+        Guarded::AlwaysAllow,
+        Guarded::AutoAccept,
+        Guarded::ConfirmPairing,
+        Guarded::Unpair,
+        Guarded::GateOff,
+    ];
+
+    fn every_availability() -> Vec<GateAvailability> {
+        let mut all = vec![
             GateAvailability::Available,
-            GateAvailability::NoHello(HelloState::CallFailed),
-        ] {
-            // Turning the gate off proceeds in both cases.
-            let ok = step_for(a, Guarded::GateOff) != GateStep::Deny;
-            let mut g = Grace::new();
-            after_guard(&mut g, ok, now);
-            assert!(
-                !g.needs_unlock(now),
-                "{a:?}: the re-queued action would ask again"
+            GateAvailability::OldWindows,
+            GateAvailability::RemoteDesktop,
+        ];
+        all.extend(
+            [
+                HelloState::Available,
+                HelloState::NotConfigured,
+                HelloState::DisabledByPolicy,
+                HelloState::DeviceBusy,
+                HelloState::CallFailed,
+                HelloState::Unavailable,
+            ]
+            .map(GateAvailability::NoHello),
+        );
+        all
+    }
+
+    fn no_answer() -> std::io::Result<bool> {
+        Err(std::io::Error::other("Hello did not answer"))
+    }
+
+    /// Settings re-queue a guarded action after `guard` says yes and apply it only if no prompt would follow
+    /// (`ui.rs` `apply_settings_action`). A go-ahead that leaves the grace closed sends that action round forever.
+    #[test]
+    fn every_go_ahead_opens_the_grace_and_no_refusal_does() {
+        for a in every_availability() {
+            for what in EVERY_GUARDED {
+                for answer in 0..3 {
+                    let g = std::sync::Mutex::new(Grace::new());
+                    let (ok, _) = decide(&g, a, what, || match answer {
+                        0 => Ok(true),
+                        1 => Ok(false),
+                        _ => no_answer(),
+                    });
+                    let open = !g.lock().unwrap().needs_unlock(std::time::Instant::now());
+                    assert_eq!(ok, open, "{a:?} {what:?} answer {answer}");
+                }
+            }
+        }
+    }
+
+    /// A Hello prompt that fails (not cancelled: the call errs) is a failed call: turning the gate off still goes
+    /// through, anything else is refused with the reason, never silently.
+    #[test]
+    fn a_failed_prompt_lets_only_the_gate_off_through_and_says_why() {
+        let fresh = || std::sync::Mutex::new(Grace::new());
+        let a = GateAvailability::Available;
+        assert_eq!(
+            decide(&fresh(), a, Guarded::GateOff, no_answer),
+            (true, None)
+        );
+        let failed = GateAvailability::NoHello(HelloState::CallFailed);
+        for what in EVERY_GUARDED.into_iter().filter(|w| *w != Guarded::GateOff) {
+            assert_eq!(
+                decide(&fresh(), a, what, no_answer),
+                (false, Some(failed)),
+                "{what:?}"
             );
         }
-        let mut g = Grace::new();
-        after_guard(&mut g, false, now);
-        assert!(g.needs_unlock(now), "a refusal opens no grace");
+        // A cancelled prompt is a plain no: nothing to explain.
+        assert_eq!(
+            decide(&fresh(), a, Guarded::Unpair, || Ok(false)),
+            (false, None)
+        );
+        assert_eq!(
+            decide(&fresh(), a, Guarded::Unpair, || Ok(true)),
+            (true, None)
+        );
     }
 }
