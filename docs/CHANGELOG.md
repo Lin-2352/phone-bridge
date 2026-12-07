@@ -7,7 +7,7 @@
 - **Send queue.** Files wait in line per device (up to 64). *Pause queue* on the PC's Transfers page holds the next file without stopping the one sending; waiting files are listed with a *Remove* button, and after a restart they come back paused.
 - **Drag and drop.** Drop files on the PC's quick panel, main window or screen window; with several phones paired Relay asks which one. On a tablet, foldable or other wide window, drop files from another app onto Relay to send them to the default PC.
 - **The unlock gate and *Disconnect everything*.** Sensitive switches ask for your fingerprint or Windows Hello first; one action closes every connection and turns every "always allow" off.
-- **Per-device permissions.** Each paired device has its own "always allow" answers, a *Never* choice that refuses without asking, nicknames, and a default device; sends ask which device when several are paired.
+- **Per-device permissions.** Each paired device has its own "always allow" answers and a default device; the phone can also rename a PC and set *Never*, which refuses without asking; sends ask which device when several are paired.
 - **Keyed discovery.** Paired devices find each other without anyone else on the network being able to tell them apart or plant an address.
 - **A Windows installer** (per user; an administrator install also adds a firewall rule for Private networks only) next to the portable zip, and a Windows on ARM build that has not been run.
 - **Release integrity tooling.** A signing step for Windows files is in the build. It is not switched on: no certificate is set up yet.
@@ -17,11 +17,19 @@
 - **Always accept from this phone.** A third answer on an incoming ordinary file. Programs, scripts, libraries and shortcuts still ask or are refused, and the answer covers that phone only.
 - **Ctrl+V on Home or Transfers sends the clipboard.** The tray menu also gains *Pair a phone* and *Open received files*.
 - **Android:** long-press the app icon for Send clipboard, Send file, Touchpad and Pair a PC; Home lists what the PC starts instead of tiles that only showed a message.
+- **Get the phone's clipboard from the PC.** With clipboard sharing on, press Ctrl+Alt+V. The PC also asks by itself when you come back to it. The phone must be unlocked, and Relay needs *Display over other apps* there.
+- ***Send to PC* in the phone's text-selection menu**, and ***Send copies right away*** (off by default).
+- **Transfers on the PC:** pause, resume or cancel one file, tick several, or *Cancel all*.
+- **Keep Control on between sessions** (off by default).
+- **32-bit ARM code (armeabi-v7a)** is in the Android build.
+- **Lite mode** on the phone, and a **Look** choice on both apps.
+- **Reset and pair again** when the phone can no longer open its own keys.
+- **Each paired PC is its own entry in Android's share sheet.** A new switch, *Send without confirming* (off by default, asks for the unlock), skips the confirm question. *Disconnect everything* turns it off.
 
 ### Changed
 - The wire protocol's draft label is gone; new fields are optional, so 0.2.0 devices ignore them.
 - **"Connected" means the phone and the PC can reach each other.** While the phone's screen is on it keeps one quiet link to its PCs, so both sides show Connected, Connecting… or Not connected with the reason (for example "A VPN on this phone is blocking Relay" or "This phone isn't on Wi-Fi"), and a state never stays wrong after a missed event.
-- **Every question offers Allow once, Always allow and Deny** on both devices; "Always" is kept per device and can be set back to asking in Settings. Back, Esc, or closing the question without an answer means Deny.
+- **Questions offer a one-time yes, an "always" and a no** (*Allow once*, *Always allow*, *Deny*; on the PC, audio says *Play once*, *Always play*, *Cancel*). The microphone has no "always"; "Always" is kept per device and can be set back to asking in Settings. Back, Esc, or closing the question without an answer means Deny.
 - **Playing PC audio on the phone mutes the PC's own speakers** and restores them however the share ends.
 - **The phone's screen on the PC:** *View only* blocks every key and click, and the window says why touch is unavailable when Relay control is off on the phone.
 - **Audio from the phone survives a dropped link:** the PC retries for 2 minutes and the phone keeps its capture for 150 s, without asking again.
@@ -29,6 +37,16 @@
 - **Received files are announced with their count** ("Pixel sent 3 files"), with a setting to turn the announcement off. A long Relay toast opens in full when clicked.
 - **Pause keeps its place:** a paused file continues from where it stopped.
 - **Check for updates** in Settings on both apps asks GitHub's release list once, when pressed, and opens the release page of a newer version; nothing is downloaded or installed, and nothing is checked in the background.
+- **The phone asks before it sends** what you share to Relay, or send from selected text (*Send to <PC>?*).
+- **Received files are marked as downloaded** on the PC. Programs and scripts ask even when files are accepted automatically.
+- **"Always allow" does not apply while the phone is locked.**
+- **Relay's Windows notifications clear themselves** from the notification centre: its own after 2 minutes, a phone notification after 10, a call after 1.
+- **The PC says why it is blocked:** when Windows calls the network *Public*, or when Windows camera access stops the webcam.
+- **Alarms and ringtones are never silenced** during an audio share.
+- **Shared text stays out of Windows notifications** unless *Show shared text in notifications* is on. *Copy shared text automatically* is a new switch; both start off.
+- **Windows Hello can be switched per area:** saving incoming files, audio sharing and phone control.
+- **Volume keys in every app** (off by default): Relay control holds the keys while a share runs.
+- ***Your phone's background settings*** in the phone's Settings links to the maker's options that keep Relay running.
 
 ### Fixed (December UI audit)
 - **The PC's search field shows what you type**, also on glass: Relay draws the text, caret, selection and placeholder itself. History's field scrolls with its page.
@@ -60,6 +78,16 @@
 - **More installer and theme types ask first:** `.msixbundle`, `.appxbundle`, `.appinstaller`, `.theme`, `.themepack` and `.deskthemepack`.
 - **The phone keeps a history it cannot read** as a `.bad` file beside it, as the PC does, instead of deleting it. *Clear history* removes that copy too, on both.
 - **A crash in the phone's native code leaves a note** in the log's `crash.txt`: where it happened, never what was being sent.
+- **The sender waits longer, up to 30 minutes, for a big file to be saved** on a slow disk or another drive, and a retry after a lost answer does not save the file twice.
+- **`Relay.exe --send` with a relative path works** while Relay is running.
+- **On Android 10 and 11, a tap made through another app's overlay** can press only Cancel, Deny or No.
+- **Narrator can read the quick panel**, and wrong pairing codes are limited (3 per address in 10 minutes; 10 from anyone cancel the code). Both were 0.2.0 known issues; the second is reduced, not removed.
+- **A phone that is locked refuses notification actions that need an unlock**, and a copy another app marked private is not sent.
+- **A one-time code is no longer stored in the Windows notification** that offers to copy it.
+- **A busy Windows Hello refuses** instead of letting the question through.
+- **Turning phone control off ends every control session**, not only the newest.
+- **A click on a Windows pop-up can no longer act on an older link or file**, and "Always" is saved only when the answer was in time.
+- **One pairing attempt per network address at a time.**
 
 ### Not done yet
 - The update check does not verify a signature: it only says that a newer version is listed and opens its release page.
@@ -75,7 +103,7 @@
 - Notification access and PC control: on Android 13 and later, an APK from outside Google Play can find these switches locked. *Grant* and *Fix* now explain how to unlock them and open the right pages, instead of leaving you at a greyed-out switch.
 - Turning Relay off and on again could leave it unable to start until the phone killed it. A finished camera, screen, audio or touchpad session kept the network port busy. Those sessions now let go of it, a failed start is retried, and if it still fails you're told and the reason is logged.
 - The status said "<PC> not reachable" whenever no session was open, even right after a transfer worked. It now says that only after an attempt really failed.
-- Sound could be heard from the phone during an audio share: games stayed loud, because Android applies the silencing effect to only one audio output, and opening one played sound before the phone went quiet. The phone is now muted from the start of a share.
+- Sound could be heard from the phone during an audio share: games stayed loud, because Android applies the silencing effect to only one audio output, and opening one played sound before the phone went quiet. With *Silence this phone while streaming* on, the phone is now muted from the start of a share.
 - The volume keys now set the PC's level in every app. Apps that keep the keys for themselves, like YouTube and Instagram, get the normal volume bar, already at the PC's level. Games on the low-latency output get a cast-style bar.
 - Audio lag: the PC held 170 to 340 ms of sound, and now holds what the network needs, usually about 100 to 120 ms.
 - Audio crackling and skips: a bug in the audio library left playback at normal priority, so a busy PC could run the sound device dry. Small drifts are now played off by a change of speed too slight to hear, instead of a skip.
@@ -85,7 +113,7 @@
 - The PC no longer says a phone "declined" control when Relay control was simply off.
 
 ### Known issues
-- Play Protect can block installing the APK from a browser, messaging app or file manager in regions with enhanced fraud protection, including India, because Relay declares a notification listener and an accessibility service. No code change avoids this while both features stay in the APK. See [If Android blocks the app](README.md#if-android-blocks-the-app).
+- Play Protect can block installing the APK from a browser, messaging app or file manager in regions with enhanced fraud protection, including India, because Relay declares a notification listener and an accessibility service. No code change avoids this while both features stay in the APK. See [If Android blocks the app](../README.md#if-android-blocks-the-app).
 
 ## 0.2.0 (2026-11-04, pre-release)
 
@@ -110,7 +138,7 @@
 - Notifications showed as working in Settings even when Android hadn't connected the listener.
 
 ### Known issues
-See the [README](README.md#known-issues). Also not fixed yet:
+See the [README](../README.md#known-issues). Also not fixed yet:
 - If the PC's audio device disappears during a share, the session keeps showing as running with no sound.
 - Settings shows *Send to* and *Start with Windows* as on even after the folder moves. Turn them off and on to repair them.
 - The single-instance pipe doesn't check who owns it, so on a PC shared between users, another local user could receive items sent to Relay.
