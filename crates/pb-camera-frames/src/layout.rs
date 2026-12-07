@@ -99,7 +99,7 @@ impl<'a> Ring<'a> {
         assert!(need <= SLOT_BYTES, "frame larger than a slot");
         let frames = self.word(W_FRAMES).load(Ordering::Acquire);
         let newest = self.word(W_NEWEST).load(Ordering::Acquire) as usize;
-        let slot = if frames == 0 { 0 } else { 1 - newest };
+        let slot = if frames == 0 { 0 } else { 1 - (newest & 1) };
         let seq = self.word(W_SEQ + slot);
         seq.fetch_add(1, Ordering::AcqRel); // odd: being written
         self.word(W_DIMS + slot)
@@ -117,7 +117,7 @@ impl<'a> Ring<'a> {
     /// A writer that died inside a write leaves its slot odd.
     pub fn begin_write_for_test(&mut self) {
         let newest = self.word(W_NEWEST).load(Ordering::Acquire) as usize;
-        self.word(W_SEQ + (1 - newest))
+        self.word(W_SEQ + (1 - (newest & 1)))
             .fetch_add(1, Ordering::AcqRel);
     }
 
@@ -274,6 +274,22 @@ mod tests {
         let got = r.read_newest(0, (1280, 720), &mut out);
         assert!(matches!(got, Read::New { pts_us: 1, .. }), "{got:?}");
         assert!(out.iter().all(|b| *b == 1), "never the half-written bytes");
+    }
+
+    /// The file is shared with another process: a bad `newest` must not send a write outside the two slots.
+    #[test]
+    fn a_corrupt_newest_slot_number_stays_inside_the_two_slots() {
+        for bad in [2u64, 7, u64::MAX] {
+            let mut b = words();
+            let mut r = Ring::init(&mut b);
+            frame(&mut r, 1280, 720, 1, 1);
+            r.word(W_NEWEST).store(bad, Ordering::Release);
+            frame(&mut r, 1280, 720, 2, 2);
+            let got = r.read_newest(0, (1280, 720), &mut Vec::new());
+            assert!(matches!(got, Read::New { pts_us: 2, .. }), "{bad}: {got:?}");
+            r.word(W_NEWEST).store(bad, Ordering::Release);
+            r.begin_write_for_test();
+        }
     }
 
     #[test]

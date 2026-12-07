@@ -24,9 +24,9 @@ pub mod screen;
 pub mod tuning;
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
-    net::SocketAddr,
+    net::{IpAddr, SocketAddr},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
@@ -1048,6 +1048,7 @@ impl Node {
         // flight at once; the rest are refused until one finishes.
         let slots = Arc::new(tokio::sync::Semaphore::new(MAX_INCOMING));
         let pair_slots = Arc::new(tokio::sync::Semaphore::new(MAX_PAIRING));
+        let pairing_from = Arc::new(Mutex::new(HashSet::new()));
         while let Some(incoming) = self.inner.endpoint.accept().await {
             let Ok(permit) = slots.clone().try_acquire_owned() else {
                 drop(incoming);
@@ -1055,6 +1056,12 @@ impl Node {
             };
             let node = self.clone();
             let pair_slots = pair_slots.clone();
+            let pairing_from = pairing_from.clone();
+            // Relays are disabled, so every connection has an IP; anything else would share one source.
+            let source = match TransportAddr::from(incoming.remote_addr()) {
+                TransportAddr::Ip(a) => a.ip().to_canonical(),
+                _ => IpAddr::from([0, 0, 0, 0]),
+            };
             tokio::spawn(async move {
                 let Ok(Ok(conn)) = tokio::time::timeout(INCOMING_HANDSHAKE, incoming).await else {
                     return;
@@ -1069,6 +1076,12 @@ impl Node {
                         return;
                     }
                     drop(permit);
+                    // One attempt per address: its silent connections cannot fill every pairing slot.
+                    // shortcut: a host with two addresses still gets two; limit by something else if that is abused.
+                    let Some(_from) = PairingFrom::claim(&pairing_from, source) else {
+                        conn.close(CLOSE_PAIR_FAILED.into(), b"busy");
+                        return;
+                    };
                     let Ok(_pairing) = pair_slots.try_acquire_owned() else {
                         conn.close(CLOSE_PAIR_FAILED.into(), b"busy");
                         return;
@@ -1102,10 +1115,11 @@ impl Node {
             conn.close(CLOSE_BUSY.into(), b"busy");
             return;
         };
-        // The slot is held for as long as the connection lives.
-        let held = conn.clone();
+        // The slot is held for as long as the connection lives. Watched, not held: holding it would keep a dropped
+        // session's connection open. Registered here, while the connection is surely alive (as in `track`).
+        let closed = conn.weak_handle().closed();
         tokio::spawn(async move {
-            let _ = held.closed().await;
+            let _ = closed.await;
             drop(permit);
         });
         // The TLS handshake proved it holds the paired key: not changed.
@@ -1264,6 +1278,23 @@ impl Node {
         }
         let _ = done_tx.send(result);
         Ok(())
+    }
+}
+
+/// The one pairing attempt a source address may have running, freed on drop.
+struct PairingFrom(Arc<Mutex<HashSet<IpAddr>>>, IpAddr);
+
+impl PairingFrom {
+    fn claim(running: &Arc<Mutex<HashSet<IpAddr>>>, from: IpAddr) -> Option<Self> {
+        lock(running)
+            .insert(from)
+            .then(|| Self(running.clone(), from))
+    }
+}
+
+impl Drop for PairingFrom {
+    fn drop(&mut self) {
+        lock(&self.0).remove(&self.1);
     }
 }
 
