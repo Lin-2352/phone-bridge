@@ -682,6 +682,10 @@ async fn play_phone_audio(
             }
             // The flyout only repaints on an event: tell it when the stall starts or ends.
             _ = stall_tick.tick() => {
+                if let Some(why) = out.as_ref().and_then(AudioOut::failed) {
+                    log.line(&format!("AUDIO output failed: {why}"));
+                    break End::DeviceFailed(st::device_text(Dir::PhoneToPc, why));
+                }
                 let now = stalled();
                 if now != was_stalled {
                     was_stalled = now;
