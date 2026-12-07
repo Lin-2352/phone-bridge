@@ -198,7 +198,7 @@ kind 6 Pinch: flags bit 0 = out (zoom in); a, b = centre x, y as u16
 ```
 - Wheel units are 1/120 of a notch.
 - Keys are hardware scan codes so layouts do not matter; text arrives as kind 4 (one UTF-16 unit) on the same stream.
-- Records travel on the reliable, ordered input stream (see Shared mouse and keyboard), not in datagrams, so none is lost. When the stream or the connection ends, the receiver releases every key and button still pressed. There is no input heartbeat.
+- Records travel on the reliable, ordered input stream (see Shared mouse and keyboard), not in datagrams, so none is lost. When the stream or the connection ends, the receiver releases every key and button still pressed. The records have no heartbeat of their own: in an input session both ends watch the control channel, and 15 s of silence there closes it with application code 408, so a controller that vanished leaves nothing held for QUIC's minute-long idle timeout.
 
 ## Limits (enforced in code)
 - Control frame body: 64 KiB. Inline text/links and clipboard text: 60 KiB, checked by the senders; a receiver takes whatever fits the 64 KiB control frame. Files: 4 GiB default cap. Clipboard images: 10 MiB.

@@ -1996,6 +1996,85 @@ mod input {
         }
     }
 
+    /// A controller that vanished (asleep, out of range) left its held button down for up to a minute: only the
+    /// input stream was read, and a silent one looks like an idle one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn input_ends_when_the_controller_goes_silent_and_not_while_it_is_only_idle() {
+        use pb_protocol::{control::InputStart, InputDatagram};
+        use std::time::Duration;
+        let (pc, mut pc_ev, phone, _) = paired().await;
+        let rx = tokio::spawn(async move {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            let Ok(Some(ControlMsg::InputStart(start))) = s.recv().await else {
+                panic!("expected InputStart");
+            };
+            // Longer than one heartbeat, so an idle controller is not a silent one.
+            s.set_watchdog(Duration::from_secs(7));
+            receive_input(&mut s, start, true, |_| {}).await
+        });
+        let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+        s.send(ControlMsg::InputStart(InputStart { id: 3 }))
+            .await
+            .unwrap();
+        assert!(crate::files::await_reply(&mut s, 3).await.unwrap());
+        let mut out = s.conn.open_uni().await.unwrap();
+        let down = InputEvent::MouseButton {
+            button: 0,
+            pressed: true,
+        };
+        out.write_all(
+            &InputDatagram {
+                seq: 1,
+                event: down,
+            }
+            .encode(),
+        )
+        .await
+        .unwrap();
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        assert!(!rx.is_finished(), "idle with heartbeats: still on");
+        s.heartbeat.abort();
+        let r = tokio::time::timeout(Duration::from_secs(12), rx)
+            .await
+            .expect("ends at the watchdog, not at QUIC's idle timeout")
+            .unwrap();
+        assert!(matches!(r, Err(Error::Timeout)), "{r:?}");
+    }
+
+    /// The other way round: the controlled device vanishes and this one kept saying it was controlling it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_closes_when_the_controlled_device_goes_silent() {
+        use pb_protocol::control::OfferReply;
+        use std::time::Duration;
+        let (pc, mut pc_ev, phone, _) = paired().await;
+        let rx = tokio::spawn(async move {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            let Ok(Some(ControlMsg::InputStart(start))) = s.recv().await else {
+                panic!("expected InputStart");
+            };
+            s.send(ControlMsg::OfferReply(OfferReply {
+                id: start.id,
+                accept: true,
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+            s.heartbeat.abort();
+            // Held open, saying nothing.
+            let _stream = s.conn.accept_uni().await;
+            std::future::pending::<()>().await;
+        });
+        let sender = phone.open_input(&pc.peer_id()).await.unwrap();
+        tokio::time::timeout(Duration::from_secs(22), async {
+            while sender.is_open() {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .expect("the sender closes at the watchdog");
+        rx.abort();
+    }
+
     /// The touchpad screen keeps its sender until the app frees it: a stopped
     /// node must still let go of its port, or the next start fails.
     #[tokio::test(flavor = "multi_thread")]
