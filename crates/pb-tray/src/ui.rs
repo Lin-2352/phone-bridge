@@ -1462,9 +1462,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 },
             );
         }
-        UiEvent::SasWithdrawn { id } => {
+        UiEvent::SasWithdrawn { id, why } => {
             if sas_withdraw(id) {
-                show_info_pill("The phone cancelled pairing");
+                show_info_pill(why);
             }
         }
         UiEvent::Clipboard {

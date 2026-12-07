@@ -41,6 +41,8 @@ fn synth() -> bool {
 static TRACK: Mutex<Tracker> = Mutex::new(Tracker::new());
 /// The stop signal of each direction's running task.
 static STOPS: Mutex<[Option<Arc<Notify>>; 2]> = Mutex::new([None, None]);
+/// The phone of each direction's latest session (its retries dial the same one).
+static PEERS: Mutex<[Option<PeerId>; 2]> = Mutex::new([None, None]);
 
 fn track<T>(f: impl FnOnce(&mut Tracker) -> T) -> T {
     f(&mut TRACK.lock().unwrap_or_else(|p| p.into_inner()))
@@ -105,6 +107,36 @@ pub fn stop(d: Dir) {
     }
 }
 
+#[cfg(test)]
+mod peer_tests {
+    use super::*;
+
+    /// Removing one phone stopped the audio share running with another.
+    #[test]
+    fn removing_another_phone_keeps_audio() {
+        let phone = |n: u8| pb_identity::Identity::from_seed([n; 32]).peer_id();
+        let on = [Some(phone(1)), None];
+        assert!(dirs_with(&on, &phone(2)).is_empty());
+        assert_eq!(dirs_with(&on, &phone(1)), [Dir::ALL[0]]);
+    }
+}
+
+/// The directions whose session is with `gone`.
+fn dirs_with(peers: &[Option<PeerId>; 2], gone: &PeerId) -> Vec<Dir> {
+    Dir::ALL
+        .into_iter()
+        .filter(|d| peers[d.index()].as_ref() == Some(gone))
+        .collect()
+}
+
+/// Stop what runs (or waits to retry) with one phone: it is being removed.
+pub fn stop_peer(gone: &PeerId) {
+    let peers = *PEERS.lock().unwrap_or_else(|p| p.into_inner());
+    for d in dirs_with(&peers, gone) {
+        stop(d);
+    }
+}
+
 /// Stop both (Relay paused, tray exiting).
 pub fn stop_all() {
     for d in Dir::ALL {
@@ -143,6 +175,7 @@ pub fn start(
     let Some(stop) = begin(d, &ui) else {
         return false;
     };
+    PEERS.lock().unwrap_or_else(|p| p.into_inner())[d.index()] = Some(peer);
     tokio::spawn(share(node, peer, name, d, log, ui, settings, stop));
     true
 }

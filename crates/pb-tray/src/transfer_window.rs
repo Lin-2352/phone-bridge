@@ -197,6 +197,11 @@ pub fn hit(layouts: &[RowLayout], x: i32, y: i32) -> Option<(usize, Action)> {
     })
 }
 
+/// The (transfer, action) under a point.
+fn target(rows: &[Row], layouts: &[RowLayout], x: i32, y: i32) -> Option<(u64, Action)> {
+    hit(layouts, x, y).and_then(|(i, a)| rows.get(i).map(|r| (r.id, a)))
+}
+
 fn shown_rows() -> Vec<Row> {
     let mut rows = transfers::rows();
     let n = rows.len().saturating_sub(MAX_ROWS);
@@ -209,7 +214,8 @@ fn shown_rows() -> Vec<Row> {
 #[derive(Default)]
 struct Ui {
     hover: Option<(usize, Action)>,
-    pressed: Option<(usize, Action)>,
+    /// By transfer id: rows can be pruned between press and release.
+    pressed: Option<(u64, Action)>,
 }
 
 thread_local! {
@@ -461,8 +467,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 (lparam.0 & 0xffff) as i16 as i32,
                 ((lparam.0 >> 16) & 0xffff) as i16 as i32,
             );
-            let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
-            let h = hit(&l, x, y);
+            let rows = shown_rows();
+            let (l, _) = layout(fluent::scale(hwnd), &rows);
+            let h = target(&rows, &l, x, y);
             UI.with(|u| u.borrow_mut().pressed = h);
             if h.is_some() {
                 // SAFETY: capture so the release is ours.
@@ -480,13 +487,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let _ = unsafe { ReleaseCapture() };
             let rows = shown_rows();
             let (l, _) = layout(fluent::scale(hwnd), &rows);
-            let up = hit(&l, x, y);
+            let up = target(&rows, &l, x, y);
             let down = UI.with(|u| u.borrow_mut().pressed.take());
-            if let (Some(d), Some(u)) = (down, up) {
-                if d == u {
-                    if let Some(row) = rows.get(d.0) {
-                        act(row, d.1);
-                    }
+            if let Some((id, a)) = down.filter(|d| Some(*d) == up) {
+                if let Some(row) = rows.iter().find(|r| r.id == id) {
+                    act(row, a);
                 }
             }
             repaint();
@@ -565,7 +570,7 @@ fn paint_rows(
     rows: &[Row],
     layouts: &[RowLayout],
     hover: Option<(usize, Action)>,
-    pressed: Option<(usize, Action)>,
+    pressed: Option<(u64, Action)>,
 ) {
     let (s, p) = (c.s, c.p);
     for (i, (row, l)) in rows.iter().zip(layouts).enumerate() {
@@ -631,7 +636,7 @@ fn paint_rows(
             let r = from_rect(*r);
             let key = Some((i, *a));
             let t = if hover == key { 1.0 } else { 0.0 };
-            let down = pressed == key;
+            let down = pressed == Some((row.id, *a));
             let accent = matches!(a, Action::Retry | Action::Open);
             let (fill, stroke, ink) = if accent {
                 let f = if down {
@@ -685,6 +690,24 @@ mod tests {
             "gap {}",
             l[1].name.top - b.bottom
         );
+    }
+
+    /// A row pruned between press and release cancelled the file that moved into its place.
+    #[test]
+    fn a_press_survives_a_row_shift() {
+        let (mut a, mut b) = (row_in("active"), row_in("active"));
+        (a.id, b.id) = (7, 8);
+        let rows = [a, b.clone()];
+        let (l, _) = layout(1.0, &rows);
+        let r = l[0].buttons[0].1;
+        let (x, y) = (r.left + 1, r.top + 1);
+        let down = target(&rows, &l, x, y);
+        assert_eq!(down, Some((7, Action::Cancel)));
+        let after = [b];
+        let (l, _) = layout(1.0, &after);
+        let up = target(&after, &l, x, y);
+        assert_eq!(up, Some((8, Action::Cancel)));
+        assert_ne!(down, up, "not the same transfer: the release does nothing");
     }
 
     #[test]

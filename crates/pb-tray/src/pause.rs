@@ -102,6 +102,20 @@ pub fn needs_network(c: &Cmd) -> bool {
     }
 }
 
+/// What a pairing comparison is answered with: a "yes" given while Relay is paused is a "no".
+pub fn pairing_answer(accept: bool, paused: bool) -> bool {
+    accept && !paused
+}
+
+/// What the pill says when Relay going away closes an unanswered comparison.
+pub fn pairing_withdrawn_text(away: &[u8]) -> &'static str {
+    if away == b"asleep" {
+        "Pairing cancelled: this PC went to sleep"
+    } else {
+        "Pairing cancelled: Relay was paused"
+    }
+}
+
 /// Commands the user does not expect an answer to (background work such as
 /// the clipboard listener): refused without a notice.
 pub fn is_quiet(c: &Cmd) -> bool {
@@ -199,6 +213,18 @@ pub fn close_all() {
 
 #[cfg(test)]
 mod tests {
+    /// A comparison left open survived Pause and "Disconnect everything" and could still be confirmed.
+    #[test]
+    fn a_pairing_answer_while_paused_is_refused() {
+        assert!(
+            !pairing_answer(true, true),
+            "a yes given while paused is a no"
+        );
+        assert!(pairing_answer(true, false));
+        assert!(!pairing_answer(false, false));
+        assert!(!pairing_answer(false, true));
+    }
+
     #[test]
     fn a_timed_pause_ends_by_itself() {
         let until = pause_until(1000);
