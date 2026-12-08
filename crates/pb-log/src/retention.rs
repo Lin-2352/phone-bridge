@@ -78,10 +78,13 @@ pub fn prune(root: &Path, caps: &Caps, now_ms: u64, offset_secs: i32) {
             }
         }
     }
-    let days = day_folders(root);
+    // Over the cap: folders dated ahead go first (written while the clock was wrong, so no age ever removes them),
+    // then the oldest.
+    let (ahead, past): (Vec<_>, Vec<_>) =
+        day_folders(root).into_iter().partition(|(_, d)| *d > today);
     let mut total = dir_size(root);
-    for (name, d) in days {
-        if total <= caps.total_bytes || d >= today {
+    for (name, d) in ahead.into_iter().chain(past) {
+        if total <= caps.total_bytes || d == today {
             break;
         }
         let dir = root.join(&name);

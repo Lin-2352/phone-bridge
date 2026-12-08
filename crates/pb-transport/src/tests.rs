@@ -3410,6 +3410,39 @@ mod screen {
         assert_eq!(s.notice, "Lower quality to save memory");
     }
 
+    /// The link dies one way: the PC's watchdog fires first and its close still arrives. The phone must read that as a
+    /// lost link (it keeps its grace and resumes without asking again), not as the PC closing the window.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_view_closed_by_its_watchdog_is_not_read_as_closed_by_the_pc_screen() {
+        let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+        let id = phone.peer_id();
+        let silent_phone = async {
+            let mut s = phone_ev.sessions.recv().await.unwrap();
+            let st = loop {
+                if let Some(ControlMsg::ScreenStart(st)) = s.recv().await.unwrap() {
+                    break st;
+                }
+            };
+            // The phone's messages stop arriving; the connection itself stays up.
+            s.heartbeat.abort();
+            serve_screen(s, st, Some(accept())).await.unwrap()
+        };
+        let (view, mut server) = tokio::join!(pc.open_screen(&id, start(), || {}), silent_phone);
+        let _view = view.unwrap();
+        let by_peer = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match server.events.recv().await {
+                    Some(ScreenEvent::Closed { by_peer }) => break by_peer,
+                    Some(_) => {}
+                    None => panic!("the session ended without saying why"),
+                }
+            }
+        })
+        .await
+        .expect("the PC's watchdog ends the session");
+        assert!(!by_peer);
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn screen_session_resumes_within_grace() {
         // A dropped session can be followed at once by a new one from the
@@ -3517,6 +3550,39 @@ mod camera {
             "the ended session still holds the port"
         );
         drop(sink);
+    }
+
+    /// The link dies one way: the PC's watchdog fires first and its close still arrives. The phone must read that as a
+    /// lost link (it keeps its grace and resumes without asking again), not as the PC closing the window.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_view_closed_by_its_watchdog_is_not_read_as_closed_by_the_pc_camera() {
+        let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+        let id = phone.peer_id();
+        let silent_phone = async {
+            let mut s = phone_ev.sessions.recv().await.unwrap();
+            let st = loop {
+                if let Some(ControlMsg::CameraStart(st)) = s.recv().await.unwrap() {
+                    break st;
+                }
+            };
+            // The phone's messages stop arriving; the connection itself stays up.
+            s.heartbeat.abort();
+            serve_camera(s, st, Some(accept())).await.unwrap()
+        };
+        let (view, mut server) = tokio::join!(pc.open_camera(&id, start(), || {}), silent_phone);
+        let _view = view.unwrap();
+        let by_peer = tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                match server.events.recv().await {
+                    Some(CameraEvent::Closed { by_peer }) => break by_peer,
+                    Some(_) => {}
+                    None => panic!("the session ended without saying why"),
+                }
+            }
+        })
+        .await
+        .expect("the PC's watchdog ends the session");
+        assert!(!by_peer);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1181,7 +1181,7 @@ fn unless_link_down(conn: &Connection, ev: AudioEvent) -> AudioEvent {
 }
 
 /// Close code of a session that ended because its control channel went silent past the watchdog.
-const CLOSE_AUDIO_LINK_DOWN: u32 = 408;
+const CLOSE_AUDIO_LINK_DOWN: u32 = crate::CLOSE_LINK_DOWN;
 
 /// How a session ends when its control channel stops: `err` is the receive error (`None` when the stream ended),
 /// `peer_code` the application close code the peer sent, if any.
