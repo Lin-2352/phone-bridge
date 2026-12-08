@@ -28,6 +28,8 @@
 - **Each paired PC is its own entry in Android's share sheet.** A new switch, *Send without confirming* (off by default, asks for the unlock), skips the confirm question. *Disconnect everything* turns it off.
 
 ### Fixed
+- A screen or camera view that ends because the link went quiet is treated as a dropped link, so it can resume without asking again. Pairing no longer gets cut off while every step is still within its own time limit. When logs run out of space, folders dated in the future go before real days.
+- **PC:** a second unreadable history no longer replaces the first one that was kept aside. A transfer window you move stays where you put it, and a button no longer stays pressed after Alt+Tab. Two quick clicks on the Windows Hello switch no longer cancel each other out, and the switch's text says when it can still be turned off. A device list or default phone that cannot be saved is now noted in the log. The identity key's temporary copy is wiped from memory.
 - Pausing Relay also refuses a pairing question left open.
 - Removing one phone no longer stops another phone's audio or reconnects, and deletes the removed phone's half-received files.
 - A transfer window button acts on the file it was drawn on, even if the rows moved.

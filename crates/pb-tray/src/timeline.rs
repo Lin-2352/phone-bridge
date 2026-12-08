@@ -379,6 +379,15 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     r
 }
 
+/// Where unreadable history files are kept: the first one and the latest one after it.
+fn set_aside(path: &std::path::Path) -> [PathBuf; 2] {
+    [".bad", ".bad2"].map(|end| {
+        let mut p = path.as_os_str().to_owned();
+        p.push(end);
+        PathBuf::from(p)
+    })
+}
+
 fn tmp_path(path: &Path) -> PathBuf {
     let mut s = path.as_os_str().to_owned();
     s.push(".tmp");
@@ -465,9 +474,10 @@ impl Store {
                     }
                     Err(e) => {
                         // Keep the old file for a build that can read it; never delete history.
-                        let mut bad = s.path.as_os_str().to_owned();
-                        bad.push(".bad");
-                        let kept = std::fs::rename(&s.path, PathBuf::from(&bad)).is_ok();
+                        // A second one must not replace the first (a rename overwrites on Windows).
+                        let [first, second] = set_aside(&s.path);
+                        let bad = if first.exists() { second } else { first };
+                        let kept = std::fs::rename(&s.path, bad).is_ok();
                         s.pending_log.push(format!(
                             "TIMELINE unreadable, starting empty (old file {}): {e}",
                             if kept {
@@ -590,9 +600,9 @@ impl Store {
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(tmp_path(&self.path));
         // And the unreadable history an earlier start set aside: it is history too.
-        let mut bad = self.path.as_os_str().to_owned();
-        bad.push(".bad");
-        let _ = std::fs::remove_file(bad);
+        for bad in set_aside(&self.path) {
+            let _ = std::fs::remove_file(bad);
+        }
     }
 
     /// Off clears and stops recording; on starts again.

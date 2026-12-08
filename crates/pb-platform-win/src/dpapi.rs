@@ -31,6 +31,16 @@ fn blob(data: &[u8]) -> CRYPT_INTEGER_BLOB {
     }
 }
 
+/// Copy a buffer out and zero it, so a freed block does not keep the plain seed.
+fn copy_and_wipe(buf: &mut [u8]) -> Vec<u8> {
+    let v = buf.to_vec();
+    for b in buf {
+        // SAFETY: `b` is a valid byte. Volatile, so a fill just before a free is not optimised away.
+        unsafe { std::ptr::write_volatile(b, 0) };
+    }
+    v
+}
+
 /// Copy a DPAPI-allocated output blob into a Vec and free it.
 fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     if out.pbData.is_null() {
@@ -38,7 +48,8 @@ fn take(out: CRYPT_INTEGER_BLOB) -> Vec<u8> {
     }
     // SAFETY: on success DPAPI returns `cbData` readable bytes at `pbData`,
     // allocated with LocalAlloc, which we free exactly once below.
-    let v = unsafe { std::slice::from_raw_parts(out.pbData, out.cbData as usize) }.to_vec();
+    let v =
+        copy_and_wipe(unsafe { std::slice::from_raw_parts_mut(out.pbData, out.cbData as usize) });
     // SAFETY: `pbData` came from DPAPI's LocalAlloc and is not used afterwards.
     unsafe {
         LocalFree(Some(HLOCAL(out.pbData.cast())));
@@ -100,6 +111,14 @@ impl SeedWrapper for Dpapi {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DPAPI's own buffer held the plain identity seed after it was freed.
+    #[test]
+    fn the_buffer_is_wiped_once_it_is_copied() {
+        let mut buf = *b"the plain seed";
+        assert_eq!(copy_and_wipe(&mut buf), b"the plain seed");
+        assert_eq!(buf, [0u8; 14]);
+    }
 
     #[test]
     fn round_trips_and_does_not_store_plaintext() {

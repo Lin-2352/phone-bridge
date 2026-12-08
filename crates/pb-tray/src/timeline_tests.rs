@@ -163,6 +163,30 @@ fn clearing_history_also_removes_the_file_that_was_set_aside() {
     );
 }
 
+/// The name was reused, so the second unreadable file deleted the first one.
+#[test]
+fn a_second_unreadable_history_does_not_replace_the_first() {
+    let d = tmpdir("two-bad");
+    std::fs::write(d.join(FILE), b"first").unwrap();
+    let _ = Store::open(&d, Box::new(Plain));
+    std::fs::write(d.join(FILE), b"second").unwrap();
+    let mut s = Store::open(&d, Box::new(Plain));
+    assert_eq!(
+        std::fs::read(d.join("timeline.sealed.bad")).unwrap(),
+        b"first"
+    );
+    assert_eq!(
+        std::fs::read(d.join("timeline.sealed.bad2")).unwrap(),
+        b"second"
+    );
+    s.clear();
+    assert!(!d.join("timeline.sealed.bad").exists());
+    assert!(
+        !d.join("timeline.sealed.bad2").exists(),
+        "Clear history leaves no copy behind"
+    );
+}
+
 #[test]
 fn leftover_tmp_is_removed_on_open() {
     let d = tmpdir("tmp");
