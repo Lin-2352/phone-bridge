@@ -39,7 +39,7 @@ Relay 0.2.0 sends fields 1-3 only. A `Hello` with fields 4 and 5 at their defaul
 - `ClipboardText { text: string (max 60 KiB), sensitive: bool }`, sent only on explicit user action; receivers must not preview or keep sensitive text in history.
 
 ### Pairing (`pb-pair/0`, envelope `Pair`)
-Pairing code shown by the host: `pb1:<host id hex>:<16-byte token hex>:<addr>,<addr>` (single use, 2 minutes, burned after 3 wrong tokens).
+Pairing code shown by the host: `pb1:<host id hex>:<16-byte token hex>:<addr>,<addr>` (single use, 2 minutes; 3 wrong tokens from one source block that source, 10 from all sources burn the code).
 1. joiner -> host `PairStart { token, commitment = SHA-256("phone-bridge/commit/v0" || nonce_j), device_name, addrs }`
 2. host -> joiner `PairNonce { nonce_h, device_name }`
 3. joiner -> host `PairReveal { nonce_j }` (host verifies the commitment)
