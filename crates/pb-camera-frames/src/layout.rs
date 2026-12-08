@@ -190,7 +190,8 @@ impl<'a> Ring<'a> {
     /// False if the tray never beat or has been quiet for 35 s (`TRAY_TIMEOUT_MS`): show black.
     pub fn tray_alive(&self, now_ms: u64) -> bool {
         let b = self.word(W_BEAT).load(Ordering::Acquire);
-        b != 0 && now_ms.saturating_sub(b) <= TRAY_TIMEOUT_MS
+        // Either way off: after the wall clock is set back, a dead tray's last beat lies in the future.
+        b != 0 && now_ms.abs_diff(b) <= TRAY_TIMEOUT_MS
     }
 
     /// Forget every frame (stop, tray start): nothing of the picture stays.
@@ -324,6 +325,12 @@ mod tests {
             "the 30 s reconnect wait still shows the picture"
         );
         assert!(!r.tray_alive(36_001));
+        r.beat(100_000);
+        assert!(r.tray_alive(99_000), "a read stamped just before the beat");
+        assert!(
+            !r.tray_alive(60_000),
+            "the clock was set back: an old beat is not alive"
+        );
     }
 
     #[test]

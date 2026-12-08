@@ -222,8 +222,8 @@ pub fn reset_grace() {
 }
 
 /// Whether a guarded action would ask for Hello now (the gate is on and the last unlock is over). It does not know
-/// whether Hello can run; `guard` finds that out (`step_for`): the old consent stands when it cannot run, and a busy
-/// or silent Hello denies everything but turning the gate off.
+/// whether Hello can run; `guard` finds that out (`step_for`): the old consent stands when it cannot run, a busy
+/// Hello denies, and one Windows could not ask denies everything but turning the gate off.
 pub fn would_prompt(enabled: bool) -> bool {
     enabled && grace().needs_unlock(std::time::Instant::now())
 }
@@ -255,8 +255,8 @@ pub fn current_availability() -> GateAvailability {
 /// Runs the gate for a guarded action on a worker thread (Windows Hello blocks), then calls `then(true)` when the
 /// action may go ahead and `then(false)` when it may not. A gate that is off, a grace that holds, or a PC where
 /// Hello cannot run (the old consent stands) all go ahead; every go-ahead after the check starts the grace, so an
-/// action re-queued after it does not ask again (`decide`). A busy Hello, or one Windows could not ask, denies and
-/// says so, except for turning the gate off.
+/// action re-queued after it does not ask again (`decide`). A busy Hello denies and says so; one Windows could not
+/// ask does too, except for turning the gate off.
 pub fn guard(
     what: Guarded,
     enabled: bool,
