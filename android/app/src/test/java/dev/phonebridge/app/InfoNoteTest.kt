@@ -59,7 +59,6 @@ class InfoNoteTest {
             "PbService.kt" to listOf("fun notifyFile(", "fun notifyLink(", "fun notifyClip(", "fun notifySimple("),
             "EntryPoints.kt" to listOf("fun notifyInfo("),
             "AudioShare.kt" to listOf("fun notice("),
-            "ActionSend.kt" to listOf("fun postTap("),
         )) {
             val text = source(file)
             for (f in functions) {

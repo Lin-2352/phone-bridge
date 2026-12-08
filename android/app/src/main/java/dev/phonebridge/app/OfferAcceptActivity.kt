@@ -4,8 +4,11 @@ import android.app.NotificationManager
 import android.os.Bundle
 import android.util.Log
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.withStarted
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.security.gated
+import kotlinx.coroutines.launch
 
 private const val TAG = "PhoneBridge"
 
@@ -21,12 +24,17 @@ class OfferAcceptActivity : FragmentActivity() {
         val nid = intent.getIntExtra("nid", 0)
         val name = intent.getStringExtra("name").orEmpty().ifBlank { "this file" }
         if (offer < 0) return finish()
-        gated(Guarded.AcceptFile, "Accept $name", onDenied = { finish() }) {
-            Bridge.node?.answerOffer(offer.toULong(), true)
-            PbService.instance?.askAnswered(offer.toULong())
-            getSystemService(NotificationManager::class.java).cancel(nid)
-            Log.i(TAG, "OFFER $offer answered accept=true after the unlock")
-            finish()
+        // The prompt needs a started window: asked from onCreate itself, the gate refused every time.
+        lifecycleScope.launch {
+            lifecycle.withStarted {
+                gated(Guarded.AcceptFile, "Accept $name", onDenied = { finish() }) {
+                    Bridge.node?.answerOffer(offer.toULong(), true)
+                    PbService.instance?.askAnswered(offer.toULong())
+                    getSystemService(NotificationManager::class.java).cancel(nid)
+                    Log.i(TAG, "OFFER $offer answered accept=true after the unlock")
+                    finish()
+                }
+            }
         }
     }
 }

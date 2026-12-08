@@ -998,6 +998,12 @@ class PbService : Service() {
         val n = Notification.Builder(this, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("Clipboard from $from")
+            .setDeleteIntent(
+                PendingIntent.getBroadcast(
+                    this, id, Intent(this, ClipDropReceiver::class.java).putExtra("id", id),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                ),
+            )
             .infoNote(this, if (sensitive) "Sensitive text (hidden)" else text)
             .setVisibility(if (sensitive) Notification.VISIBILITY_SECRET else Notification.VISIBILITY_PRIVATE)
             .addAction(Notification.Action.Builder(null, "Copy", copy).build())
@@ -1482,6 +1488,14 @@ class PbService : Service() {
 }
 
 /** Writes a received clip to the clipboard when the user taps "Copy". */
+/** A clipboard note was swiped away or timed out: its text is not kept in memory for a button that is gone. */
+class ClipDropReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val id = intent.getIntExtra("id", -1)
+        synchronized(Bridge.pendingClips) { Bridge.pendingClips.remove(id) }
+    }
+}
+
 class CopyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra("id", -1)
