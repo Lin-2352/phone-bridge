@@ -349,3 +349,11 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - Look at the renders in `local/test-pc/out/eyes/pc/` (`5-2b/` and `contact-*`) before the Relay look reaches either device.
 - **Windows Hello:** with Hello unavailable, turning the unlock gate off still works and any other guarded switch is refused with "Windows Hello did not answer".
 - Everything in the lists above that was owed before this part (volume probes, share sheet and widget, "Pause for an hour", clipboard by hand, USB-stick save folder, Ctrl+V).
+
+### Owed after Part 15 (2026-12-08; code review fixes, nothing installed)
+- **Camera:** with the webcam in use on the PC, end the Relay process: the picture turns black within about 35 s (needs the new camera DLL and its one-time admin prompt).
+- **Audio:** phone audio playing on the PC, unplug the headset: the share ends with a message, not silent "playing".
+- **Control:** hold a mouse button from the phone, then cut the phone's Wi-Fi: the button is released within about 15 s and the PC stops saying it is controlled.
+- **Control notification:** with the unlock gate on, *Allow once* on the notification opens the question and asks for the unlock.
+- **Camera consent:** after allowing the camera, turn the screen off and on: PC mouse and keyboard still work.
+- **Lost keys:** with the identity-lost state, the tile, widget and panel switch open Relay on *Reset and pair again* and do not sound the notification again.

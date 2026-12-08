@@ -26,6 +26,15 @@
 - **Reset and pair again** when the phone can no longer open its own keys.
 - **Each paired PC is its own entry in Android's share sheet.** A new switch, *Send without confirming* (off by default, asks for the unlock), skips the confirm question. *Disconnect everything* turns it off.
 
+### Fixed
+- Pausing Relay also refuses a pairing question left open.
+- Removing one phone no longer stops another phone's audio or reconnects, and deletes the removed phone's half-received files.
+- A transfer window button acts on the file it was drawn on, even if the rows moved.
+- The virtual camera turns black when Relay on the PC stops, instead of keeping the last picture.
+- Phone audio on the PC ends with a message when the playback device is removed.
+- Keys and buttons held by remote control are released when the other device goes silent.
+- **Android:** *Allow once* on the control notification respects the unlock gate; allowing the camera no longer leaves PC input paused after the screen goes off and on; *Turn on* with unreadable keys leads to the reset.
+
 ### Changed
 - **The Relay look has its own blue-ink colours** (paper, sheet and ink for light and dark) on both apps; the Native look keeps today's colours. The widget follows the chosen look.
 - The wire protocol's draft label is gone; new fields are optional, so 0.2.0 devices ignore them.
