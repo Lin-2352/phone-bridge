@@ -159,6 +159,9 @@ pub struct Palette {
     /// The amber status colour: always drawn with an icon and words.
     #[allow(dead_code)]
     pub attention: u32,
+    /// Relay's frost: panes (`card` fills) are translucent over the window's light, in the dark or the light
+    /// theme. None: solid (Native, high contrast, transparency off).
+    pub frost: Option<bool>,
 }
 
 // GetSysColor indices (winuser.h).
@@ -188,6 +191,7 @@ pub fn hc_palette(get: impl Fn(i32) -> u32) -> Palette {
         success: rgb(SYS_WINDOWTEXT),
         warning: rgb(SYS_WINDOWTEXT),
         attention: rgb(SYS_WINDOWTEXT),
+        frost: None,
     }
 }
 
@@ -197,7 +201,11 @@ pub fn palette() -> Palette {
         // SAFETY: GetSysColor reads a system colour; any index is accepted.
         return hc_palette(|i| unsafe { GetSysColor(SYS_COLOR_INDEX(i)) });
     }
-    palette_for(look(), dark())
+    let mut p = palette_for(look(), dark());
+    if crate::frost::lit(look(), false) && sys_cached().transparency_on {
+        p.frost = Some(dark());
+    }
+    p
 }
 
 /// `over` laid on `base` at `alpha` (0xRRGGBB, straight per channel).
@@ -238,6 +246,7 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         success: t.success,
         warning: t.warning,
         attention: t.attention,
+        frost: None,
     }
 }
 
@@ -983,9 +992,20 @@ pub fn round_rect(
     };
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
     unsafe {
+        // A card is frosted glass in the Relay look: its colour lets the light through, and its edge catches it.
+        let frost =
+            c.p.frost
+                .filter(|_| fill.is_some_and(|(rgb, _)| rgb == c.p.card));
         if let Some((rgb, alpha)) = fill {
+            let alpha = frost.map_or(alpha, |dark| alpha * crate::frost::pane_alpha(dark));
             if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) {
                 c.dc.FillRoundedRectangle(&rounded(0.0), &brush);
+            }
+        }
+        if let Some(dark) = frost.filter(|_| stroke.is_none()) {
+            let (rgb, a) = crate::frost::rim(dark);
+            if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, a), None) {
+                c.dc.DrawRoundedRectangle(&rounded(0.5), &brush, 1.0, None);
             }
         }
         if let Some(rgb) = stroke {
@@ -1085,6 +1105,7 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
         relay_glass,
         bg: p.bg,
         glass: &glass,
+        light: light_for(look(), sys),
     };
     let _ = surface.draw(|dc| {
         begin_frame(dc, &start);
@@ -1097,6 +1118,19 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
     }
 }
 
+/// The light this frame paints behind everything, in its theme; none outside the Relay look.
+pub(crate) fn light_for(
+    look: crate::look::Look,
+    sys: crate::look::SysState,
+) -> Option<(crate::frost::Light, bool)> {
+    crate::frost::lit(look, sys.high_contrast).then(|| {
+        (
+            crate::frost::light(crate::frost::mood(), sys.dark),
+            sys.dark,
+        )
+    })
+}
+
 /// What a frame needs before its screen's own painter runs.
 pub(crate) struct FrameStart<'a> {
     pub w: f32,
@@ -1107,6 +1141,8 @@ pub(crate) struct FrameStart<'a> {
     pub relay_glass: bool,
     pub bg: u32,
     pub glass: &'a tokens::Material,
+    /// Relay's light (and whether the theme is dark). It replaces the backdrop and the glass wash.
+    pub light: Option<(crate::frost::Light, bool)>,
 }
 
 /// The start of every frame, on a window and in an offscreen review render alike: the clear (transparent over
@@ -1115,7 +1151,9 @@ pub(crate) struct FrameStart<'a> {
 pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
     // SAFETY: state calls inside the caller's BeginDraw/EndDraw.
     unsafe {
-        if f.translucent {
+        if let Some((light, _)) = &f.light {
+            dc.Clear(Some(&color(light.base, 1.0)));
+        } else if f.translucent {
             dc.Clear(Some(&color(f.bg, 0.0)));
         } else {
             dc.Clear(Some(&color(f.bg, 1.0)));
@@ -1127,7 +1165,15 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
         } else {
             D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
         });
-        if f.relay_glass {
+        if let Some((light, dark)) = &f.light {
+            paint_light(dc, f.w, f.h, light, *dark);
+            // The grain and the top highlight stay; the flat tint would wash the light out.
+            let grain = tokens::Material {
+                opacity: 0.0,
+                ..*f.glass
+            };
+            glass_extras(dc, f.w, f.h, &grain);
+        } else if f.relay_glass {
             glass_extras(dc, f.w, f.h, f.glass);
         }
     }
@@ -1182,6 +1228,45 @@ fn glass_extras(dc: &ID2D1DeviceContext, w: f32, h: f32, g: &tokens::Material) {
     }
 }
 
+/// The four drops of light, each a soft radial fade, and the wash over them. Inside the surface's
+/// BeginDraw/EndDraw.
+fn paint_light(dc: &ID2D1DeviceContext, w: f32, h: f32, light: &crate::frost::Light, dark: bool) {
+    use windows::Win32::Graphics::Direct2D::{
+        Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+        D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    };
+    let whole = rectf(0.0, 0.0, w, h);
+    let rt: &ID2D1RenderTarget = dc;
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; brushes are created and dropped here.
+    unsafe {
+        for b in &light.blobs {
+            let stops =
+                [(0.0, 1.0), (0.55, 0.72), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP {
+                    position,
+                    color: color(b.rgb, a),
+                });
+            let r = b.r * w.max(h);
+            let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
+            props.center.X = b.x * w;
+            props.center.Y = b.y * h;
+            props.radiusX = r;
+            props.radiusY = r;
+            let Ok(stops) =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            else {
+                continue;
+            };
+            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &stops) {
+                dc.FillRectangle(&whole, &brush);
+            }
+        }
+        let (rgb, a) = crate::frost::wash(dark);
+        if let Ok(brush) = dc.CreateSolidColorBrush(&color(rgb, a), None) {
+            dc.FillRectangle(&whole, &brush);
+        }
+    }
+}
+
 /// Windows that repaint (and re-theme their frame) when the theme changes.
 static THEMED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
@@ -1197,6 +1282,17 @@ pub fn register_window(hwnd: HWND) {
 pub fn unregister_window(hwnd: HWND) {
     if let Ok(mut v) = THEMED.lock() {
         v.retain(|&h| h != hwnd.0 as isize);
+    }
+}
+
+/// Repaints every themed window (the light changed colour). Call from the UI thread.
+pub fn repaint_themed() {
+    let windows = THEMED.lock().map(|v| v.clone()).unwrap_or_default();
+    for h in windows {
+        // SAFETY: invalidating a window handle; a stale one is refused by the system.
+        let _ = unsafe {
+            windows::Win32::Graphics::Gdi::InvalidateRect(Some(HWND(h as *mut _)), None, false)
+        };
     }
 }
 
