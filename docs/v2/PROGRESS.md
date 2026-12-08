@@ -365,3 +365,12 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 - Done: eight area reviews plus a Hello gate review; confirmed findings fixed with a failing test first: tray (open pairing survives pause, queue file overwritten, unpair stopping another phone's shares, transfer button acting on the wrong row), camera heartbeat clock, silent playback after a device error, input session watchdog, partials kept after unpair, four Android items (Allow once past the unlock gate, camera window re-pausing input, Turn on with lost keys, a stop during start).
 - Not fixed: notification posts sent into a silently dead link can be lost (needs a delivery answer on the wire); Narrator cannot read the consent dialogs and the transfer window (5.6 roll-out).
 - Owed: DEVICE-CHECKS "Owed after Part 15".
+
+## Part 16 (2026-12-08)
+- Done: the phone's "ask to unlock before accepting a file" switch (off by default); the QR countdown and its wording, with a docs guard.
+
+## Part 17 (2026-12-09, owner away)
+- Done: the Part 15 review minors that can be fixed without the redesign, each with a failing test first where one is possible: a view ended by its watchdog is a lost link; the pairing slot outlasts its steps; future-dated log folders go first; tray history, transfer window, Hello switch and saved-state fixes; phone questions while stopping, consent windows across theme changes, volume after a crash, buttons older than the unlock gate, camera notice, widget redraw.
+- Redesign: research and three clickable directions are ready (local, not committed). No app screen changes until the owner picks one.
+- Not done: everything that needs the owner or a device; screens the redesign will redraw; Phase 7; M15; M16.
+- Owed: DEVICE-CHECKS "Owed after Part 17".
