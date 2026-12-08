@@ -72,7 +72,7 @@ suspend fun FragmentActivity.unlock(reason: String): GateResult =
     }
 
 /** What a guarded action goes through, so the gate and its grace can be tested without a screen. */
-enum class Guarded { AllowDecision, AlwaysAllow, AllowListChange, AutoAccept, ConfirmPairing, Unpair, GateOff }
+enum class Guarded { AllowDecision, AlwaysAllow, AllowListChange, AutoAccept, AcceptFile, ConfirmPairing, Unpair, GateOff }
 
 /** What to do for a guarded action. */
 enum class GateStep {
@@ -192,6 +192,7 @@ fun promptSubtitle(what: Guarded, reason: String): String = reason.trim().ifEmpt
         Guarded.AlwaysAllow -> "Always allow"
         Guarded.AllowListChange -> "Change who is always allowed"
         Guarded.AutoAccept -> "Accept files automatically"
+        Guarded.AcceptFile -> "Accept this file"
         Guarded.ConfirmPairing -> "Pair a new PC"
         Guarded.Unpair -> "Remove a PC"
         Guarded.GateOff -> "Turn off the unlock gate"
@@ -220,13 +221,13 @@ suspend fun FragmentActivity.requireUnlock(what: Guarded, reason: String): Boole
 }
 
 /** Runs [block] once the gate lets the guarded action through; a failed or cancelled unlock leaves it undone. */
-fun FragmentActivity.gated(what: Guarded, reason: String, block: () -> Unit) {
+fun FragmentActivity.gated(what: Guarded, reason: String, onDenied: () -> Unit = {}, block: () -> Unit) {
     lifecycleScope.launch {
         // Taken inside the coroutine (on the main thread, before its first suspension), so a launch that never runs
         // holds nothing; a second gated tap while this prompt is up gets null and does nothing. flipSwitch comes here too.
         // A window that is not started cannot show the prompt: the change is refused (switch and setting stay as they
         // were). An unlock with no answer in PROMPT_TIMEOUT_MS is a "no", its prompt is cancelled and the guard freed.
-        if (!mayPrompt(lifecycle.currentState)) return@launch
-        if (GateState.onePrompt.exclusive { answerWithin(PROMPT_TIMEOUT_MS) { requireUnlock(what, reason) } } == true) block()
+        if (!mayPrompt(lifecycle.currentState)) return@launch onDenied()
+        if (GateState.onePrompt.exclusive { answerWithin(PROMPT_TIMEOUT_MS) { requireUnlock(what, reason) } } == true) block() else onDenied()
     }
 }

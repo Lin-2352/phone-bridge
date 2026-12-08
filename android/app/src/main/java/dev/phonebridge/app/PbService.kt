@@ -948,6 +948,16 @@ class PbService : Service() {
             Intent(this, OfferReceiver::class.java).putExtra("offer", e.id.toLong()).putExtra("accept", accept).putExtra("nid", id),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        // With "Ask to unlock before accepting a file" on (and the gate on), Accept opens the unlock instead of answering.
+        val prefs = Prefs(this)
+        val acceptAction = if (acceptNeedsUnlock(prefs.unlockGate, prefs.askUnlockForFiles)) {
+            PendingIntent.getActivity(
+                this, id * 2 + 1,
+                Intent(this, OfferAcceptActivity::class.java).putExtra("offer", e.id.toLong()).putExtra("nid", id).putExtra("name", e.name)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        } else action(true)
         val n = Notification.Builder(this, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("${e.peerName} wants to send ${e.name}")
@@ -955,7 +965,7 @@ class PbService : Service() {
             // Tapping the body opens Relay but must not dismiss the question: the answer is the two buttons.
             .setContentIntent(PendingIntent.getActivity(this, id, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
             .addAction(Notification.Action.Builder(null, "Decline", action(false)).build())
-            .addAction(Notification.Action.Builder(null, "Accept", action(true)).build())
+            .addAction(Notification.Action.Builder(null, "Accept", acceptAction).build())
             // The sender gives up after 2 minutes; so does the question.
             .setTimeoutAfter(120_000)
             .setAutoCancel(false)
