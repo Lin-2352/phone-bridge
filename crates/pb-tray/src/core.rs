@@ -1760,7 +1760,9 @@ pub async fn run(
                             save_queues();
                             if let Ok(mut d) = devices.lock() {
                                 if d.forget(&id.to_string()) {
-                                    let _ = d.save(&devices_path);
+                                    if let Err(e) = d.save(&devices_path) {
+                                        log.line(&format!("DEVICES not saved after unpairing: {e}"));
+                                    }
                                 }
                             }
                             // The all-phones switches stop counting the phone that is gone.
@@ -1779,7 +1781,9 @@ pub async fn run(
                                 );
                                 if next != s.default_device {
                                     s.default_device = next;
-                                    let _ = s.save(&opts.dir.join("settings.txt"));
+                                    if let Err(e) = s.save(&opts.dir.join("settings.txt")) {
+                                        log.line(&format!("SETTINGS default phone not saved: {e}"));
+                                    }
                                 }
                             }
                             // Its toasts go with it.
@@ -2401,7 +2405,9 @@ pub async fn run(
                 if !s.remote_hello.app_version.is_empty() {
                     if let Ok(mut d) = devices.lock() {
                         if d.set(&s.peer.to_string(), "app_version", &s.remote_hello.app_version) {
-                            let _ = d.save(&devices_path);
+                            if let Err(e) = d.save(&devices_path) {
+                                log.line(&format!("DEVICES app version not saved: {e}"));
+                            }
                         }
                     }
                 }

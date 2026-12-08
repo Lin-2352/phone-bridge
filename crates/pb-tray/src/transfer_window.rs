@@ -23,12 +23,12 @@ use windows::{
             Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetMessageW, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassW,
-                SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, IDC_ARROW, MSG,
-                SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WM_APP, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_OVERLAPPED, WS_SYSMENU,
+                GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
+                RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
+                IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WM_APP, WM_CAPTURECHANGED,
+                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+                WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -216,6 +216,10 @@ struct Ui {
     hover: Option<(usize, Action)>,
     /// By transfer id: rows can be pruned between press and release.
     pressed: Option<(u64, Action)>,
+    /// The person dragged the window: ticks resize it and leave its place.
+    dragged: bool,
+    /// The 250 ms timer is running.
+    ticking: bool,
 }
 
 thread_local! {
@@ -294,6 +298,7 @@ fn run() {
         HWND_RAW.store(hwnd.0 as isize, Ordering::SeqCst);
         place(hwnd, true);
         let _ = SetTimer(Some(hwnd), TIMER, 250, None);
+        UI.with(|u| u.borrow_mut().ticking = true);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -343,6 +348,20 @@ fn own_work_area(hwnd: HWND) -> RECT {
     }
 }
 
+/// Where the window goes: the corner, or where the person dragged it, pulled back inside the work area when new rows
+/// would push it off.
+fn window_rect(corner: RECT, kept: Option<(i32, i32)>, work: RECT) -> RECT {
+    let Some((x, y)) = kept else { return corner };
+    let (w, h) = (corner.right - corner.left, corner.bottom - corner.top);
+    fluent::fit_in(rect(x, y, x + w, y + h), work)
+}
+
+/// Whether time alone can still change what is shown: a running row moves, a finished one is pruned.
+fn needs_timer(rows: &[Row]) -> bool {
+    rows.iter()
+        .any(|r| matches!(r.state, State::Waiting | State::Active | State::Done))
+}
+
 /// Size to the rows and sit at the bottom right of the work area, without
 /// taking focus.
 fn place(hwnd: HWND, opening: bool) {
@@ -364,7 +383,24 @@ fn place(hwnd: HWND, opening: bool) {
             Where::Own => own_work_area(hwnd),
         };
         let (x, y) = (work.right - w - px(s, 16), work.bottom - h - px(s, 16));
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+        let dragged = UI.with(|u| {
+            let mut u = u.borrow_mut();
+            u.dragged &= !opening;
+            u.dragged
+        });
+        let mut now = RECT::default();
+        let kept =
+            (dragged && GetWindowRect(hwnd, &mut now).is_ok()).then_some((now.left, now.top));
+        let to = window_rect(rect(x, y, x + w, y + h), kept, work);
+        let _ = SetWindowPos(
+            hwnd,
+            Some(HWND_TOPMOST),
+            to.left,
+            to.top,
+            to.right - to.left,
+            to.bottom - to.top,
+            SWP_NOACTIVATE,
+        );
     }
 }
 
@@ -432,6 +468,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let _ = unsafe { DestroyWindow(hwnd) };
                 return LRESULT(0);
             }
+            // A failed row stays until dismissed: no timer for a window that cannot change by itself.
+            let want = needs_timer(&transfers::rows());
+            if UI.with(|u| std::mem::replace(&mut u.borrow_mut().ticking, want)) != want {
+                // SAFETY: our own window's timer.
+                unsafe {
+                    if want {
+                        let _ = SetTimer(Some(hwnd), TIMER, 250, None);
+                    } else {
+                        let _ = KillTimer(Some(hwnd), TIMER);
+                    }
+                }
+            }
             place(hwnd, false);
             if let Some(p) = client_pt(hwnd) {
                 let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
@@ -483,18 +531,31 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 (lparam.0 & 0xffff) as i16 as i32,
                 ((lparam.0 >> 16) & 0xffff) as i16 as i32,
             );
+            // Read the press first: giving up the capture sends WM_CAPTURECHANGED at once, which forgets it.
+            let down = UI.with(|u| u.borrow_mut().pressed.take());
             // SAFETY: release our own capture.
             let _ = unsafe { ReleaseCapture() };
             let rows = shown_rows();
             let (l, _) = layout(fluent::scale(hwnd), &rows);
             let up = target(&rows, &l, x, y);
-            let down = UI.with(|u| u.borrow_mut().pressed.take());
             if let Some((id, a)) = down.filter(|d| Some(*d) == up) {
                 if let Some(row) = rows.iter().find(|r| r.id == id) {
                     act(row, a);
                 }
             }
             repaint();
+            LRESULT(0)
+        }
+        // Alt+Tab or a UAC prompt took the mouse mid-press: the button is not held any more.
+        WM_CAPTURECHANGED => {
+            if UI.with(|u| u.borrow_mut().pressed.take()).is_some() {
+                repaint();
+            }
+            LRESULT(0)
+        }
+        // The person moved the window: it stays where they put it.
+        WM_EXITSIZEMOVE => {
+            UI.with(|u| u.borrow_mut().dragged = true);
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -690,6 +751,43 @@ mod tests {
             "gap {}",
             l[1].name.top - b.bottom
         );
+    }
+
+    /// Alt+Tab or a UAC prompt in the middle of a press left the button drawn pressed.
+    #[test]
+    fn losing_the_capture_forgets_the_press() {
+        UI.with(|u| u.borrow_mut().pressed = Some((7, Action::Cancel)));
+        let _ = wndproc(HWND::default(), WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+        assert_eq!(UI.with(|u| u.borrow().pressed), None);
+    }
+
+    /// Every tick put a dragged window back in its corner.
+    #[test]
+    fn a_dragged_window_keeps_its_place() {
+        let work = rect(0, 0, 1920, 1040);
+        let corner = rect(1500, 800, 1900, 1020);
+        assert_eq!(window_rect(corner, None, work), corner);
+        assert_eq!(
+            window_rect(corner, Some((100, 50)), work),
+            rect(100, 50, 500, 270)
+        );
+        // New rows must not push it under the taskbar.
+        assert_eq!(
+            window_rect(corner, Some((100, 900)), work),
+            rect(100, 820, 500, 1040)
+        );
+    }
+
+    /// A failed row stays until dismissed; the window repainted four times a second for as long as it did.
+    #[test]
+    fn no_timer_once_nothing_can_change() {
+        assert!(needs_timer(&[row_in("active")]));
+        assert!(
+            needs_timer(&[row_in("done")]),
+            "a finished row is pruned by the timer"
+        );
+        assert!(!needs_timer(&[row_in("failed")]));
+        assert!(!needs_timer(&[]));
     }
 
     /// A row pruned between press and release cancelled the file that moved into its place.

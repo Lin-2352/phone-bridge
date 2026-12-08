@@ -62,6 +62,19 @@ pub fn reason_text(a: &GateAvailability) -> &'static str {
     }
 }
 
+/// What the gate's row says: where the switch still works with Hello out, it says so.
+pub fn row_text(a: &GateAvailability, on: bool) -> &'static str {
+    match a {
+        GateAvailability::RemoteDesktop if on => {
+            "Not available over Remote Desktop; you can still turn this off"
+        }
+        GateAvailability::NoHello(HelloState::CallFailed) if on => {
+            "Windows Hello did not answer; you can still turn this off"
+        }
+        _ => reason_text(a),
+    }
+}
+
 /// After a successful unlock nothing asks again for this long.
 pub const GRACE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -316,6 +329,27 @@ pub fn gate_answer(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The row read "try again in a moment" beside a switch that worked.
+    #[test]
+    fn a_switch_that_still_works_says_it_can_be_turned_off() {
+        for a in [
+            GateAvailability::RemoteDesktop,
+            GateAvailability::NoHello(HelloState::CallFailed),
+        ] {
+            assert!(
+                row_text(&a, true).ends_with("you can still turn this off"),
+                "{a:?}"
+            );
+            assert_eq!(row_text(&a, false), reason_text(&a));
+        }
+        let busy = GateAvailability::NoHello(HelloState::DeviceBusy);
+        assert_eq!(
+            row_text(&busy, true),
+            reason_text(&busy),
+            "a busy Hello refuses turning it off too"
+        );
+    }
     use std::time::{Duration, Instant};
 
     // Part 10: "Always allow" in a consent dialog stores a standing grant, like the Settings switch, so it asks while the

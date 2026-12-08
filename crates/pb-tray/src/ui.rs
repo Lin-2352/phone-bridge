@@ -192,6 +192,8 @@ fn check_peers(cmds: &UnboundedSender<Cmd>) {
 /// Settings page controls, applied on the UI thread (`WM_SETTINGS_ACTION`).
 static SETTINGS_ACTIONS: Mutex<VecDeque<crate::settings_rows::Action>> =
     Mutex::new(VecDeque::new());
+/// Settings actions Windows Hello is being asked about.
+static ASKING: Mutex<Vec<crate::settings_rows::Action>> = Mutex::new(Vec::new());
 /// A Timeline file action finished (toasts queued in `PAGE_FILES`), or a
 /// file's state changed: toast and repaint the main window.
 const WM_PAGE_FILE: u32 = WM_APP + 8;
@@ -2711,7 +2713,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         gate_audio: n.gate_audio,
         gate_control: n.gate_control,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
-        unlock_reason: crate::unlock::reason_text(&avail),
+        unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
         share,
         share_images,
         passwords,
@@ -2800,6 +2802,22 @@ fn camera_summary(st: &State) -> crate::camera_status::Summary {
 
 /// A setting that is guarded by Windows Hello: turning an "always allow" or automatic accept on, or the gate
 /// itself off. Turning one of them off only removes access, so it is never guarded.
+/// One Hello question per switch: a second click while it is open adds nothing (two approvals flip it twice).
+fn first_ask(
+    asking: &mut Vec<crate::settings_rows::Action>,
+    a: &crate::settings_rows::Action,
+) -> bool {
+    if asking.contains(a) {
+        return false;
+    }
+    asking.push(a.clone());
+    true
+}
+
+fn answered(asking: &mut Vec<crate::settings_rows::Action>, a: &crate::settings_rows::Action) {
+    asking.retain(|x| x != a);
+}
+
 fn gated_setting(
     st: &State,
     a: &crate::settings_rows::Action,
@@ -2848,7 +2866,14 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         if crate::unlock::would_prompt(enabled) {
             let raw = hwnd.0 as isize;
             let again = a.clone();
+            if !first_ask(&mut ASKING.lock().unwrap_or_else(|p| p.into_inner()), &a) {
+                return;
+            }
             crate::unlock::guard(what, enabled, raw, message.into(), move |ok| {
+                answered(
+                    &mut ASKING.lock().unwrap_or_else(|p| p.into_inner()),
+                    &again,
+                );
                 if ok {
                     if let Ok(mut q) = SETTINGS_ACTIONS.lock() {
                         q.push_back(again);
@@ -4285,6 +4310,21 @@ pub fn message_loop() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two clicks while Hello was still being asked both got approved, and the second flipped the switch back.
+    #[test]
+    fn a_second_click_while_hello_is_asked_adds_nothing() {
+        use crate::settings_rows::{Action, Key};
+        let mut asking = Vec::new();
+        assert!(first_ask(&mut asking, &Action::Toggle(Key::UnlockGate)));
+        assert!(!first_ask(&mut asking, &Action::Toggle(Key::UnlockGate)));
+        assert!(
+            first_ask(&mut asking, &Action::Toggle(Key::GateFiles)),
+            "another switch asks for itself"
+        );
+        answered(&mut asking, &Action::Toggle(Key::UnlockGate));
+        assert!(first_ask(&mut asking, &Action::Toggle(Key::UnlockGate)));
+    }
 
     #[test]
     fn dropped_files_have_a_command_id_of_their_own() {
