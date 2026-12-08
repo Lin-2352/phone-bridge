@@ -220,6 +220,7 @@ impl Node {
         let (ctl, mut ctl_rx) = mpsc::unbounded_channel::<ControlMsg>();
         let (state_tx, state) = mpsc::channel(8);
         tokio::spawn(async move {
+            let mut lost = false;
             loop {
                 tokio::select! {
                     m = ctl_rx.recv() => match m {
@@ -236,11 +237,15 @@ impl Node {
                             let _ = state_tx.try_send(st);
                         }
                         Ok(Some(_)) => {}
-                        _ => break,
+                        other => {
+                            lost = matches!(other, Err(Error::Timeout));
+                            break;
+                        }
                     },
                 }
             }
-            s.conn.close(0u32.into(), b"screen done");
+            let code = if lost { crate::CLOSE_LINK_DOWN } else { 0 };
+            s.conn.close(code.into(), b"screen done");
         });
         Ok(ScreenView {
             accept,
@@ -545,10 +550,7 @@ pub async fn serve_screen(
                 },
             }
         }
-        let by_peer = matches!(
-            session.conn.close_reason(),
-            Some(iroh::endpoint::ConnectionError::ApplicationClosed(_))
-        );
+        let by_peer = crate::peer_ended_it(&session.conn);
         let _ = ev_tx.send(ScreenEvent::Closed { by_peer });
         session.conn.close(0u32.into(), b"screen done");
     });

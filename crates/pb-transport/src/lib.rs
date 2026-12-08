@@ -71,6 +71,17 @@ pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
 
 const CLOSE_NOT_PAIRED: u32 = 403;
 const CLOSE_PAIR_FAILED: u32 = 400;
+/// Closed by a side whose watchdog ran out: if the link is back before the other side notices, it reads this and
+/// still treats the session as a lost link (it may resume), not as a stop.
+pub(crate) const CLOSE_LINK_DOWN: u32 = 408;
+
+/// Whether the other side ended this session on purpose.
+pub(crate) fn peer_ended_it(conn: &Connection) -> bool {
+    matches!(
+        conn.close_reason(),
+        Some(ConnectionError::ApplicationClosed(c)) if c.error_code != CLOSE_LINK_DOWN.into()
+    )
+}
 /// A paired peer opened more sessions than its quota allows (M7.8).
 const CLOSE_BUSY: u32 = 429;
 /// This device closed every connection ("Disconnect everything"); the pairing is untouched.

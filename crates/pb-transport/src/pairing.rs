@@ -80,9 +80,11 @@ fn ct_eq(a: &[u8], b: &[u8]) -> bool {
 
 /// Pairing handshakes that may run at once. Each holds a slot until it ends.
 pub const MAX_PAIRING_SLOTS: usize = 2;
-/// The longest a slot may be held: the handshake, the user's confirmation window (120 s) and some room. A stalled
-/// or silent peer cannot keep a slot past this, so slots always free.
-pub const PAIRING_SLOT_LIMIT: Duration = Duration::from_secs(150);
+/// The longest a slot may be held: every step inside it at its own limit (three handshake reads, this user's
+/// decision, the other user's answer, the close). A stalled or silent peer cannot keep a slot past this.
+pub const PAIRING_SLOT_LIMIT: Duration = Duration::from_secs(
+    crate::HANDSHAKE_TIMEOUT.as_secs() * 3 + crate::CONFIRM_TIMEOUT.as_secs() * 2 + 5,
+);
 
 /// Runs `fut` for at most [`PAIRING_SLOT_LIMIT`]; `None` if it did not finish in time.
 pub async fn within_slot<F: std::future::Future>(fut: F) -> Option<F::Output> {
@@ -539,6 +541,18 @@ mod tests {
             slots.available_permits(),
             MAX_PAIRING_SLOTS,
             "the slot is free again"
+        );
+    }
+
+    /// The slot is a backstop: it must not end a pairing whose every step is still inside its own limit
+    /// (three handshake reads, this user's decision, the other user's answer, the close).
+    #[test]
+    fn the_slot_outlasts_the_steps_inside_it() {
+        let steps =
+            crate::HANDSHAKE_TIMEOUT * 3 + crate::CONFIRM_TIMEOUT * 2 + Duration::from_secs(5);
+        assert!(
+            PAIRING_SLOT_LIMIT >= steps,
+            "{PAIRING_SLOT_LIMIT:?} < {steps:?}"
         );
     }
 

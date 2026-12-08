@@ -485,3 +485,19 @@ fn gzip_never_overwrites_an_existing_archive() {
     assert_eq!(fs::read(d.join("events.jsonl.gz")).unwrap(), first);
     assert!(d.join("events.jsonl.1.gz").exists());
 }
+
+/// A folder dated ahead (the clock was wrong when it was written) goes first when space runs out, not the real days.
+#[test]
+fn a_future_dated_folder_goes_before_real_days_when_over_the_cap() {
+    let caps = Caps {
+        total_bytes: 250,
+        ..small()
+    };
+    let (lg, _n, root) = logger("future", caps, T0);
+    for day in ["2026-11-02", "2027-11-02"] {
+        fs::create_dir_all(root.join(day)).unwrap();
+        fs::write(root.join(day).join("events.jsonl.gz"), [0u8; 200]).unwrap();
+    }
+    lg.prune_at(T0);
+    assert_eq!(lg.days(), ["2026-11-02"]);
+}
