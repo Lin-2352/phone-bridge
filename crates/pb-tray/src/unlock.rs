@@ -71,6 +71,16 @@ pub fn row_text(a: &GateAvailability, on: bool) -> &'static str {
         GateAvailability::NoHello(HelloState::CallFailed) if on => {
             "Windows Hello did not answer; you can still turn this off"
         }
+        GateAvailability::OldWindows if on => "Needs Windows 11; you can still turn this off",
+        GateAvailability::NoHello(HelloState::NotConfigured) if on => {
+            "Hello is not set up; you can still turn this off"
+        }
+        GateAvailability::NoHello(HelloState::DisabledByPolicy) if on => {
+            "Hello is off by policy; you can still turn this off"
+        }
+        GateAvailability::NoHello(HelloState::Unavailable) if on => {
+            "Hello is not available; you can still turn this off"
+        }
         _ => reason_text(a),
     }
 }
@@ -335,7 +345,11 @@ mod tests {
     fn a_switch_that_still_works_says_it_can_be_turned_off() {
         for a in [
             GateAvailability::RemoteDesktop,
+            GateAvailability::OldWindows,
             GateAvailability::NoHello(HelloState::CallFailed),
+            GateAvailability::NoHello(HelloState::NotConfigured),
+            GateAvailability::NoHello(HelloState::DisabledByPolicy),
+            GateAvailability::NoHello(HelloState::Unavailable),
         ] {
             assert!(
                 row_text(&a, true).ends_with("you can still turn this off"),

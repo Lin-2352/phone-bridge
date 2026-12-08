@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import dev.phonebridge.app.audio.mutesAgain
 import dev.phonebridge.app.audio.staleHoldGoesBack
 import dev.phonebridge.app.audio.PC_LEVEL_STEPS
 import dev.phonebridge.app.audio.PcLevel
@@ -416,6 +417,8 @@ object PhoneSpeaker {
         val index = if (volumeGoesBack(p.audioHeldOnEarphones, earphonesOn)) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
         if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX)) {
             p.audioHeldIndex = -1
+            // The mute may be the person's own.
+            if (mutesAgain(wasMuted, walkedBack = false)) adjust(ctx, AudioManager.ADJUST_MUTE)
             Log.i(TAG, "AUDIO volume set since the share ended unexpectedly: left as it is")
             return
         }

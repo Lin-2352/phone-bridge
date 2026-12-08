@@ -750,6 +750,7 @@ class PbService : Service() {
                 is PbEvent.ScreenRequest -> Bridge.node?.answerScreen(e.id, null)
                 is PbEvent.CameraRequest -> Bridge.node?.answerCamera(e.id, null)
                 is PbEvent.AudioRequest -> refuseAudioWhileStopping(e)
+                is PbEvent.ControlRequest -> Bridge.node?.answerOffer(e.id, false)
                 else -> {}
             }
             return

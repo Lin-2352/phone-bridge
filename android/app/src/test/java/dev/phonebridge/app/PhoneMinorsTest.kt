@@ -1,5 +1,6 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.audio.mutesAgain
 import dev.phonebridge.app.audio.staleHoldGoesBack
 import java.io.File
 import org.junit.Assert.assertEquals
@@ -30,6 +31,13 @@ class PhoneMinorsTest {
         assertTrue("as Relay left it", staleHoldGoesBack(wasMuted = true, indexAfterUnmute = 1, held = 1))
         assertFalse("the keys unmuted it", staleHoldGoesBack(wasMuted = false, indexAfterUnmute = 1, held = 1))
         assertFalse("moved while muted", staleHoldGoesBack(wasMuted = true, indexAfterUnmute = 4, held = 1))
+    }
+
+    /** The unmute was only to read the step: a stream left alone stays muted, or the phone gets louder than they chose. */
+    @Test fun a_volume_left_alone_keeps_its_mute() {
+        assertTrue(mutesAgain(wasMuted = true, walkedBack = false))
+        assertFalse(mutesAgain(wasMuted = false, walkedBack = false))
+        assertFalse(mutesAgain(wasMuted = true, walkedBack = true))
     }
 
     /** With the link down the camera notice still read as if the PC were getting video. */
