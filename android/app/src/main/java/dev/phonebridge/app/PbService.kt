@@ -744,7 +744,16 @@ class PbService : Service() {
         // Late events from a node that is shutting down: no progress bar or
         // offer that nothing can update or answer any more. A file that
         // already arrived is still saved.
-        if (destroyed && (e is PbEvent.TransferProgress || e is PbEvent.IncomingOffer || e is PbEvent.ControlRequest)) return
+        if (destroyed && dropsWhileStopping(e)) {
+            // A PC waiting on a share is told now instead of waiting its time out.
+            when (e) {
+                is PbEvent.ScreenRequest -> Bridge.node?.answerScreen(e.id, null)
+                is PbEvent.CameraRequest -> Bridge.node?.answerCamera(e.id, null)
+                is PbEvent.AudioRequest -> refuseAudioWhileStopping(e)
+                else -> {}
+            }
+            return
+        }
         when (e) {
             is PbEvent.ScreenRequest -> askScreen(e)
             is PbEvent.CameraRequest -> askCamera(e)
@@ -1097,6 +1106,10 @@ class PbService : Service() {
         Log.i(TAG, "CAMERA request from ${e.peerName} resume=${e.resume}")
     }
 
+    private fun refuseAudioWhileStopping(e: PbEvent.AudioRequest) {
+        Bridge.node?.answerAudioRefuse(e.id, dev.phonebridge.app.audio.AudioReason.DECLINED.code.toUByte())
+    }
+
     /**
      * A PC asks for this phone's audio. Playback: Relay's dialog (unless the setting skips it), then
      * Android's capture dialog. Microphone: Relay's dialog every time. The window does the steps; the
@@ -1122,6 +1135,8 @@ class PbService : Service() {
     }
 
     private fun answerAudio(e: PbEvent.AudioRequest, mic: Boolean) {
+        // The helper start above takes seconds: Relay may have been turned off meanwhile.
+        if (destroyed) return refuseAudioWhileStopping(e)
         val audioPeer = askPeerId(e.peerId, Bridge.node?.peers()?.map { it.id }.orEmpty())
         val src = if (mic) dev.phonebridge.app.audio.AudioSource.MICROPHONE else dev.phonebridge.app.audio.AudioSource.PLAYBACK
         if (blockedByNever(ConsentKind.Audio, audioPeer, e.peerName)) {
@@ -1309,7 +1324,7 @@ class PbService : Service() {
         askNotes[e.id] = AskNote(noteId, ConsentKind.Control)
         fun answer(accept: Boolean) = PendingIntent.getBroadcast(
             this, askPendingCode(noteId, if (accept) 2 else 1),
-            Intent(this, OfferReceiver::class.java).putExtra("offer", e.id.toLong()).putExtra("accept", accept).putExtra("nid", noteId),
+            Intent(this, OfferReceiver::class.java).putExtra("offer", e.id.toLong()).putExtra("accept", accept).putExtra("nid", noteId).putExtra("control", true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val ask = Intent(this, ControlRequestActivity::class.java)
@@ -1534,7 +1549,7 @@ fun clearStaleSharing(ctx: Context) {
 }
 
 /** Shown while a PC uses this camera. */
-fun notifyCamera(ctx: Context, peer: String?) {
+fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
     val nm = ctx.getSystemService(NotificationManager::class.java)
     if (peer == null) {
         nm.cancel(CAMERA_SHARE_ID)
@@ -1546,14 +1561,22 @@ fun notifyCamera(ctx: Context, peer: String?) {
     )
     val n = Notification.Builder(ctx, "control")
         .setSmallIcon(R.drawable.ic_stat_bridge)
-        .setContentTitle("Camera in use by $peer")
-        .setContentText("Your camera is a webcam on that PC")
+        .setContentTitle(cameraShareTitle(peer, reconnecting))
+        .setContentText(if (reconnecting) "The link dropped. Nothing is being sent" else "Your camera is a webcam on that PC")
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 52)).build())
         .addAction(Notification.Action.Builder(null, "Switch lens", action("lens", 53)).build())
         .build()
     nm.notify(CAMERA_SHARE_ID, n)
 }
+
+/** The camera notice's title. */
+fun cameraShareTitle(peer: String, reconnecting: Boolean): String =
+    if (reconnecting) "Reconnecting the camera to $peer" else "Camera in use by $peer"
+
+/** What a node that is shutting down may not start: nothing could update or answer it. */
+fun dropsWhileStopping(e: PbEvent): Boolean = e is PbEvent.TransferProgress || e is PbEvent.IncomingOffer ||
+    e is PbEvent.ControlRequest || e is PbEvent.ScreenRequest || e is PbEvent.CameraRequest || e is PbEvent.AudioRequest
 
 /** Shown while a PC sees this screen. */
 fun notifySharing(ctx: Context, peer: String?) {
@@ -1601,6 +1624,13 @@ class OfferReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val offer = intent.getLongExtra("offer", -1)
         val accept = intent.getBooleanExtra("accept", false)
+        // The gate may have been turned on after this notice was posted: its button must not answer past it.
+        val prefs = Prefs(context)
+        val gated = if (intent.getBooleanExtra("control", false)) prefs.unlockGate else acceptNeedsUnlock(prefs.unlockGate, prefs.askUnlockForFiles)
+        if (!actionMayAnswer(accept, gated)) {
+            android.widget.Toast.makeText(context, "Open $APP_NAME to answer: it asks you to unlock first", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         Bridge.node?.answerOffer(offer.toULong(), accept)
         PbService.instance?.askAnswered(offer.toULong())
         context.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("nid", 0))

@@ -1,5 +1,6 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.devices.declineOnClose
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import android.Manifest
@@ -258,8 +259,8 @@ class AudioConsentActivity : FragmentActivity() {
     override fun onDestroy() {
         main.removeCallbacksAndMessages(null)
         if (live === this) live = null
-        // Closed by the system before an answer: the PC must not wait the full time.
-        if (!finished) {
+        // Closed by the system before an answer: the PC must not wait the full time. A recreate is not a close.
+        if (declineOnClose(finished, true, isChangingConfigurations)) {
             finished = true
             ask?.let { AudioShare.abort(it, AudioReason.DECLINED, teardown = false) }
         }

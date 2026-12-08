@@ -514,8 +514,14 @@ object CameraShare : CameraListener {
         c.attach(s)
         waiting.value = false
         usedBy.value = ask?.peer
+        notice(reconnecting = false)
         Log.i(TAG, "CAMERA resumed")
         return true
+    }
+
+    private fun notice(reconnecting: Boolean) {
+        val service = PbService.instance ?: return
+        ask?.let { notifyCamera(service, it.peer, reconnecting) }
     }
 
     fun switchLens() {
@@ -572,6 +578,7 @@ object CameraShare : CameraListener {
                 // The link dropped: keep the camera (frames are not sent) for a resume.
                 capture?.detach()
                 waiting.value = true
+                notice(reconnecting = true)
                 main.postDelayed(graceEnd, CAMERA_GRACE_MS)
                 Log.i(TAG, "CAMERA link lost; waiting for a resume")
             } else {

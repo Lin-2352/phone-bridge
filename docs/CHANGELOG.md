@@ -5,7 +5,7 @@
 ### Added
 - **Ask to unlock before accepting a file** (phone, off by default, Settings under Security). With it on, Accept on a file's notification asks for your fingerprint or screen lock first.
 - **Files that stop part-way continue.** If the link drops during a transfer, the receiving device keeps what arrived (up to a day, within a size limit) and the sender sends only the rest. After a dropped link the PC retries by itself while each attempt gets somewhere (up to three times); on the phone the *Retry* button on the notification continues the transfer. Relay 0.2.0 devices still work; they just start over.
-- **Send queue.** Files wait in line per device (up to 64). *Pause queue* on the PC's Transfers page holds the next file without stopping the one sending; waiting files are listed with a *Remove* button, and after a restart they come back paused.
+- **Send queue.** Files wait in line per device (up to 64). *Pause queue* on the PC's Transfers page stops the file being sent and keeps its place, so *Resume* sends only the rest; waiting files are listed with a *Remove* button, and after a restart they come back paused.
 - **Drag and drop.** Drop files on the PC's quick panel, main window or screen window; with several phones paired Relay asks which one. On a tablet, foldable or other wide window, drop files from another app onto Relay to send them to the default PC.
 - **The unlock gate and *Disconnect everything*.** Sensitive switches ask for your fingerprint or Windows Hello first; one action closes every connection and turns every "always allow" off.
 - **Per-device permissions.** Each paired device has its own "always allow" answers and a default device; the phone can also rename a PC and set *Never*, which refuses without asking; sends ask which device when several are paired.
@@ -28,6 +28,7 @@
 - **Each paired PC is its own entry in Android's share sheet.** A new switch, *Send without confirming* (off by default, asks for the unlock), skips the confirm question. *Disconnect everything* turns it off.
 
 ### Fixed
+- **Phone:** nothing new is asked once Relay is being turned off. A consent question survives a dark-mode switch or an unfold instead of declining or asking again. After a crash, a volume you have set since is left alone. A notification button no longer answers past an unlock gate turned on after it appeared. The camera notice says when it is reconnecting, and the widget finishes redrawing before Android can drop it.
 - A screen or camera view that ends because the link went quiet is treated as a dropped link, so it can resume without asking again. Pairing no longer gets cut off while every step is still within its own time limit. When logs run out of space, folders dated in the future go before real days.
 - **PC:** a second unreadable history no longer replaces the first one that was kept aside. A transfer window you move stays where you put it, and a button no longer stays pressed after Alt+Tab. Two quick clicks on the Windows Hello switch no longer cancel each other out, and the switch's text says when it can still be turned off. A device list or default phone that cannot be saved is now noted in the log. The identity key's temporary copy is wiped from memory.
 - Pausing Relay also refuses a pairing question left open.

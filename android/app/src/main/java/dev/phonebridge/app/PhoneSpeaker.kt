@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import dev.phonebridge.app.audio.staleHoldGoesBack
 import dev.phonebridge.app.audio.PC_LEVEL_STEPS
 import dev.phonebridge.app.audio.PcLevel
 import dev.phonebridge.app.audio.ROUTE_LOOK_MS
@@ -66,6 +67,8 @@ object PhoneSpeaker {
     private var route: SoundRoute? = null
     private var app: Context? = null
     private var sharing = false
+    /** This process saved the volume hold. A hold it did not save was left by one that died. */
+    private var heldHere = false
     private var frameMs = 10
     private var frames = 0
     private var musicActive = false
@@ -237,6 +240,7 @@ object PhoneSpeaker {
             p.audioHeldIndex = index
             p.audioHeldOnEarphones = earphonesOn
             p.audioMutedByRelay = true
+            heldHere = true
             guard = SpeakerGuard(frameMs, proven = p.audioMuteKeepsCapture)
             // Muted first: lowering does not unmute, so the walk down is not heard.
             adjust(ctx, AudioManager.ADJUST_MUTE)
@@ -404,8 +408,17 @@ object PhoneSpeaker {
 
     private fun giveBack(ctx: Context) {
         val p = Prefs(ctx)
+        val am = audio(ctx)
+        val wasMuted = am.isStreamMute(AudioManager.STREAM_MUSIC)
         adjust(ctx, AudioManager.ADJUST_UNMUTE)
         p.audioMutedByRelay = false
+        // Another output has its own volume, so only the mute can be compared there.
+        val index = if (volumeGoesBack(p.audioHeldOnEarphones, earphonesOn)) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
+        if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX)) {
+            p.audioHeldIndex = -1
+            Log.i(TAG, "AUDIO volume set since the share ended unexpectedly: left as it is")
+            return
+        }
         walkBackIfOwed(ctx)
     }
 

@@ -15,4 +15,7 @@ fun inputAllowed(keyguardLocked: Boolean, consentActive: Boolean): Boolean = !ke
  */
 fun allowActionOpensActivity(sdkInt: Int, gateOn: Boolean): Boolean = sdkInt < 31 || gateOn
 
+/** Whether a notification button may answer: a yes never passes the unlock gate, however old the notification is. */
+fun actionMayAnswer(accept: Boolean, gateOn: Boolean): Boolean = !accept || !gateOn
+
 fun Context.keyguardLocked(): Boolean = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true

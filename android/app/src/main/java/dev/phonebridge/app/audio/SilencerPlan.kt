@@ -53,6 +53,13 @@ fun isEarphones(type: Int): Boolean = when (type) {
 /** Android keeps a volume per output, so a saved one is only walked back on the output it came from. */
 fun volumeGoesBack(savedOnEarphones: Boolean, earphonesOn: Boolean): Boolean = savedOnEarphones == earphonesOn
 
+/**
+ * Whether a volume hold left by a process that died is walked back: only while the stream is still as Relay left it,
+ * muted and at the held step. Otherwise someone has set it since, and walking back could make the speaker louder than
+ * they chose.
+ */
+fun staleHoldGoesBack(wasMuted: Boolean, indexAfterUnmute: Int, held: Int): Boolean = wasMuted && indexAfterUnmute == held
+
 /** The most the capture thread waits for an encoded packet: far longer than encoding takes. */
 const val ENCODER_WAIT_US = 5_000L
 
