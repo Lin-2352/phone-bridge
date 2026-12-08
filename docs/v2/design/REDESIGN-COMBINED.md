@@ -68,4 +68,17 @@ From font scale 1.3 only Send files and Send clipboard stay pinned; Touchpad, Ph
 - Targets are at least 44 px (PC) and 48 dp (phone).
 - Paused: sending and starting are greyed and take no input. Not connected: they stay usable, as today; the PC says that files wait for the phone, its start buttons say Try, and the phone says a failed send can be retried. "Last seen" shows here, on Home, only.
 - Reduced motion shows end states. Transparency off turns every pane solid.
-- Windows blurs only the whole window: on the PC a pane's frost is painted (tint, rim, grain, light), not a live blur of what is behind that pane. The phone blurs per pane.
+- Every surface is frosted. Panes fill with a blurred copy of the app's own painted light (Windows: made when the state or size changes; Android: Haze); messages, buttons and the drawn devices are painted frost (tint, sheen, lit rim, grain). Only the phone's floating bars blur content that scrolls. Windows cannot frost the desktop per pane.
+
+## Motion
+| What | How |
+|---|---|
+| State change | the light's colour and drops glide (0.9 to 1.2 s); a changed sentence slides in (0.4 s) |
+| Contact | the arm springs shut or open; it swings while connecting; one ripple when it closes |
+| Sending | ring, bar, arrow on the wire and words move together, at the real progress |
+| Message | rises and settles (0.55 s); the line scrolls to it |
+| Buttons | rise on hover, settle on press (spring) |
+| Pages | old one leaves (0.15 s), new one slides in from the side of its tab (0.46 s); the selected pill glides |
+| Running audio | its icon breathes slowly |
+
+Reduced motion: every one of these jumps to its end state, and nothing loops.
