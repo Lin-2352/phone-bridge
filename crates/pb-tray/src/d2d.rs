@@ -1185,17 +1185,22 @@ pub(crate) fn render_surface(
         animations_on: true,
         dwm_backdrop_ok: true,
     };
-    let p = fluent::palette_for(shot.look, shot.dark);
+    let mut p = fluent::palette_for(shot.look, shot.dark);
+    if crate::frost::lit(shot.look, shot.high_contrast) {
+        p.frost = Some(shot.dark);
+    }
+    let light = fluent::light_for(shot.look, sys);
     let material = crate::look::material_for(kind, shot.look, sys);
     let glass = crate::look::surface_glass(kind, shot.look, sys);
     let start = fluent::FrameStart {
         w: w as f32,
         h: h as f32,
-        translucent: material != crate::look::Material::Solid,
+        translucent: material != crate::look::Material::Solid && light.is_none(),
         cleartype: crate::look::uses_cleartype(material, false),
         relay_glass: material == crate::look::Material::RelayGlass,
         bg: p.bg,
         glass: &glass,
+        light,
     };
     // The grain tile belongs to the device that made it; this render has a device of its own.
     GRAIN.with(|g| *g.borrow_mut() = None);
@@ -1319,19 +1324,26 @@ mod review_tests {
         }
     }
 
+    /// Native starts as its flat page colour; Relay starts as its light (REDESIGN-COMBINED), except in high
+    /// contrast, where the system's colours are all there is.
     #[test]
     fn a_solid_surface_starts_as_the_looks_own_fill() {
-        for (look, dark) in [Look::Native, Look::Relay]
-            .into_iter()
-            .flat_map(|l| [(l, false), (l, true)])
-        {
-            let px = render_surface(SurfaceKind::Dialog, shot(look, dark), 8, 8, |_, _| {});
+        let corner = |look, dark, high_contrast| {
+            let shot = Shot {
+                high_contrast,
+                ..shot(look, dark)
+            };
+            let px = render_surface(SurfaceKind::Dialog, shot, 8, 8, |_, _| {});
+            [px[2], px[1], px[0], px[3]]
+        };
+        let flat = |look, dark| {
             let bg = fluent::palette_for(look, dark).bg;
-            assert_eq!(
-                [px[2], px[1], px[0], px[3]],
-                [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255],
-                "{look:?} dark={dark}"
-            );
+            [(bg >> 16) as u8, (bg >> 8) as u8, bg as u8, 255]
+        };
+        for dark in [false, true] {
+            assert_eq!(corner(Look::Native, dark, false), flat(Look::Native, dark));
+            assert_eq!(corner(Look::Relay, dark, true), flat(Look::Relay, dark));
+            assert_ne!(corner(Look::Relay, dark, false), flat(Look::Relay, dark));
         }
     }
 }

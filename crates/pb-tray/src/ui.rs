@@ -1027,6 +1027,14 @@ fn page_model(st: &State) -> crate::pages::Model {
         now: now / 60 * 60,
     });
     home_model.error = core_error();
+    let transfers = crate::pages::transfers::TransfersModel::from_registry();
+    set_light(
+        &home_model,
+        transfers
+            .rows
+            .iter()
+            .any(|r| r.kind == crate::pages::transfers::Kind::Running),
+    );
     crate::pages::Model {
         home: home_model,
         timeline,
@@ -1034,7 +1042,7 @@ fn page_model(st: &State) -> crate::pages::Model {
             devices: paired_devices(st),
             default: default_index(st),
         },
-        transfers: crate::pages::transfers::TransfersModel::from_registry(),
+        transfers,
         // The window adds its own sub-page and query. The rows (a registry
         // read and two file checks) are built only while Settings shows.
         settings: crate::pages::settings::SettingsModel {
@@ -1045,6 +1053,21 @@ fn page_model(st: &State) -> crate::pages::Model {
             },
             ..Default::default()
         },
+    }
+}
+
+/// The colour of every window's light follows the connection; a change repaints them all.
+fn set_light(home: &crate::pages::home::HomeModel, passing: bool) {
+    let phone = home.phone.as_ref();
+    let mood = crate::frost::mood_for(
+        home.paused,
+        home.error.is_some(),
+        phone.is_some_and(|p| p.connected),
+        phone.and_then(|p| p.link),
+        passing,
+    );
+    if crate::frost::set_mood(mood) {
+        crate::fluent::repaint_themed();
     }
 }
 
