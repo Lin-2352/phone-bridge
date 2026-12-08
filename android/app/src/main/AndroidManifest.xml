@@ -114,7 +114,7 @@
             android:theme="@style/Theme.Relay.Translucent" />
         <activity
             android:name=".ControlRequestActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize|density"
             android:exported="false"
             android:excludeFromRecents="true"
             android:launchMode="singleTop"
@@ -123,7 +123,7 @@
         <!-- "Let <PC> see this screen?", then Android's capture prompt. -->
         <activity
             android:name=".ScreenConsentActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize|density"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -131,7 +131,7 @@
         <!-- "Let <PC> hear ...?" then the audio permission and Android's capture dialog. -->
         <activity
             android:name=".AudioConsentActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize|density"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""
@@ -139,7 +139,7 @@
         <!-- "Let <PC> use your camera?", then the camera permission. -->
         <activity
             android:name=".CameraConsentActivity"
-            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode|smallestScreenSize|density"
             android:exported="false"
             android:excludeFromRecents="true"
             android:taskAffinity=""

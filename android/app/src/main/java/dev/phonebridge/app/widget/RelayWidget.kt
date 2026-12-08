@@ -183,11 +183,16 @@ class RelayWidget : GlanceAppWidget() {
                 delay(300)
                 // Cleared before the redraw reads the state: a change from now on schedules another one.
                 pending.set(false)
-                // Here, not only in provideGlance: updateAll on a live Glance session recomposes without calling it,
-                // so what is drawn now could otherwise outlive a killed process with no alarm to correct it.
-                scheduleStale(app, widgetStaleAlarm(Bridge.running.value))
-                runCatching { RelayWidget().updateAll(app) }.onFailure { Log.e(TAG, "WIDGET update failed: $it") }
+                redraw(app)
             }
+        }
+
+        /** One redraw of every placed widget from this process's state. */
+        suspend fun redraw(app: Context) {
+            // Here, not only in provideGlance: updateAll on a live Glance session recomposes without calling it,
+            // so what is drawn now could otherwise outlive a killed process with no alarm to correct it.
+            scheduleStale(app, widgetStaleAlarm(Bridge.running.value))
+            runCatching { RelayWidget().updateAll(app) }.onFailure { Log.e(TAG, "WIDGET update failed: $it") }
         }
     }
 }

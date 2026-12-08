@@ -358,3 +358,9 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - **Camera consent:** after allowing the camera, turn the screen off and on: PC mouse and keyboard still work.
 - **Lost keys:** with the identity-lost state, the tile and the panel switch open Relay on *Reset and pair again* and do not sound the notification again.
 - **File accept (Part 16):** with *Ask to unlock before accepting a file* on (Settings, Security), a PC offers a file and *Accept* on its notification asks for the fingerprint, then the file arrives; cancelling the unlock leaves the offer waiting. With it off, *Accept* answers at once as before. The switch is off on a fresh install and greyed while the gate is off.
+
+### Owed after Part 17 (2026-12-09; review minors, nothing installed)
+- Force-stop Relay from Android settings during a playback share, then open it: the media volume returns to what it was. (It must not return if you set the volume yourself in between.)
+- With a consent question on screen, switch dark mode: the question stays and its answer still works.
+- Drop the Wi-Fi during a webcam session: the notice reads "Reconnecting the camera to …", then back.
+- PC: move the transfer window, let more files arrive: it stays where you put it and inside the screen.
