@@ -360,3 +360,8 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 ## Part 14 (2026-12-08, PC only, owner away)
 - Done: 5.2b committed (the Relay look's blue-ink colours); Phase 6 rest (Hello "did not answer" vs "busy", more Windows device names, two stale comments, the discovery log line); 5.3 PC (`contact_line.rs`: model, painter, 9 tests, review renders); 5.4 PC (`ease.rs`: `Fx`, `Enter`, `Swap`, `Follow`, 4 tests). Neither 5.3 nor 5.4 is on a screen yet.
 - Not done: 5.3 Android (no `ShotTest`), `link_text.rs`, 5.5 the design gate, 5.6 the roll-out, 5.7 the font, Phase 7 tranche B. See DECISIONS "The contact and motion types".
+
+## Part 15 (2026-12-08, full code review, owner away)
+- Done: eight area reviews plus a Hello gate review; confirmed findings fixed with a failing test first: tray (open pairing survives pause, queue file overwritten, unpair stopping another phone's shares, transfer button acting on the wrong row), camera heartbeat clock, silent playback after a device error, input session watchdog, partials kept after unpair, four Android items (Allow once past the unlock gate, camera window re-pausing input, Turn on with lost keys, a stop during start).
+- Not fixed: notification posts sent into a silently dead link can be lost (needs a delivery answer on the wire); Narrator cannot read the consent dialogs and the transfer window (5.6 roll-out).
+- Owed: DEVICE-CHECKS "Owed after Part 15".
