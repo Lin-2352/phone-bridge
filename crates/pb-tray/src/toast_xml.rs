@@ -76,14 +76,24 @@ const MAX_BUTTONS: usize = 5;
 
 /// How long a toast stays in the notification centre before Windows removes it. Relay's own toasts (files,
 /// pairing, shared text) go after 2 minutes, a phone notification mirrored here after 10, a call after 1.
-pub fn expiry_secs(s: &ToastSpec) -> u64 {
+/// `own` is the person's choice for Relay's own toasts (see [`own_toast_secs`]); None: it stays until dismissed.
+pub fn expiry_secs(s: &ToastSpec, own: Option<u64>) -> Option<u64> {
     if s.call {
-        60
+        Some(60)
     } else if s.group == "pb" {
-        120
+        own
     } else {
-        600
+        Some(600)
     }
+}
+
+/// The times offered in Settings for Relay's own toasts.
+pub const OWN_TOAST_SECS: [u64; 3] = [30, 120, 600];
+
+/// Relay's own toasts: how long they stay with the switch `on` and the picked time. A time that is not offered is
+/// the usual 2 minutes.
+pub fn own_toast_secs(on: bool, choice: u8) -> Option<u64> {
+    on.then(|| *OWN_TOAST_SECS.get(usize::from(choice)).unwrap_or(&120))
 }
 
 pub fn toast_xml(s: &ToastSpec) -> String {
@@ -571,11 +581,12 @@ mod tests {
             group: "abc".into(),
             ..spec()
         };
-        assert_eq!(expiry_secs(&own), 120);
-        assert_eq!(expiry_secs(&mirrored), 600);
-        assert_eq!(expiry_secs(&call), 60);
+        let usual = own_toast_secs(true, 1);
+        assert_eq!(expiry_secs(&own, usual), Some(120));
+        assert_eq!(expiry_secs(&mirrored, usual), Some(600));
+        assert_eq!(expiry_secs(&call, usual), Some(60));
         for t in [&own, &mirrored, &call] {
-            assert!(expiry_secs(t) > 0);
+            assert!(expiry_secs(t, usual).is_some_and(|secs| secs > 0));
         }
     }
 
@@ -653,5 +664,31 @@ mod tests {
         let s = args_with(&ToastArgs::CopyOtp { tag: "t".into() }, &ctx);
         assert!(!s.contains("482913"), "{s}");
         assert_eq!(parse_ctx(&s).map(|c| c.reply), Some(Some(2)));
+    }
+
+    #[test]
+    fn relays_own_toasts_go_after_the_chosen_time_or_stay() {
+        assert_eq!(own_toast_secs(true, 0), Some(30));
+        assert_eq!(own_toast_secs(true, 1), Some(120));
+        assert_eq!(own_toast_secs(true, 2), Some(600));
+        assert_eq!(own_toast_secs(true, 9), Some(120));
+        assert_eq!(own_toast_secs(false, 2), None);
+        let own = ToastSpec {
+            group: "pb".into(),
+            ..Default::default()
+        };
+        let mirrored = ToastSpec {
+            group: "phone".into(),
+            ..Default::default()
+        };
+        let call = ToastSpec {
+            call: true,
+            ..mirrored.clone()
+        };
+        assert_eq!(expiry_secs(&own, Some(30)), Some(30));
+        assert_eq!(expiry_secs(&own, None), None);
+        // The switch is about Relay's own toasts: the phone's notifications and calls keep their times.
+        assert_eq!(expiry_secs(&mirrored, None), Some(600));
+        assert_eq!(expiry_secs(&call, Some(30)), Some(60));
     }
 }

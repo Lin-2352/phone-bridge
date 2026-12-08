@@ -21,6 +21,10 @@ pub struct Settings {
     pub toast_show_text: bool,
     /// Announce received files with a toast, grouped with their count (ruling R10.3). Off: Home's activity line only.
     pub announce_received: bool,
+    /// Relay's own toasts leave the notification centre by themselves (off: they stay until dismissed).
+    pub note_expire: bool,
+    /// After how long, as an index into [`crate::toast_xml::OWN_TOAST_SECS`].
+    pub note_expire_after: u8,
     /// Open a web link a phone sends in the browser at once, while someone is at an unlocked PC. Off by
     /// default: the toast is the question. Turning it on asks for Windows Hello.
     pub open_links_now: bool,
@@ -116,6 +120,8 @@ impl Default for Settings {
             auto_copy_shared_text: false,
             toast_show_text: false,
             announce_received: true,
+            note_expire: true,
+            note_expire_after: 1,
             open_links_now: false,
             share_images: false,
             auto_accept: true,
@@ -321,6 +327,14 @@ impl Settings {
                 "keep_in_history" => s.keep_in_history = parse_bool(v).unwrap_or(s.keep_in_history),
                 "toast_show_text" => s.toast_show_text = parse_bool(v).unwrap_or(s.toast_show_text),
                 "open_links_now" => s.open_links_now = parse_bool(v).unwrap_or(false),
+                "note_expire" => s.note_expire = parse_bool(v).unwrap_or(s.note_expire),
+                "note_expire_after" => {
+                    s.note_expire_after = v
+                        .parse()
+                        .ok()
+                        .filter(|n| *n <= 2)
+                        .unwrap_or(s.note_expire_after)
+                }
                 "announce_received" => {
                     s.announce_received = parse_bool(v).unwrap_or(s.announce_received)
                 }
@@ -454,6 +468,10 @@ gate_control={}
             self.notify_open_on_phone,
             self.notify_otp_autocopy,
             self.notify_quiet_mirroring
+        );
+        text += &format!(
+            "note_expire={}\nnote_expire_after={}\n",
+            self.note_expire, self.note_expire_after
         );
         text += &format!(
             "screen_pinned={}\nscreen_dim={}\nscreen_touch={}\nscreen_sharp={}\nkeep_history={}\n",
@@ -1101,6 +1119,8 @@ pause_until=soon
             auto_copy_shared_text: true,
             toast_show_text: true,
             announce_received: false,
+            note_expire: false,
+            note_expire_after: 2,
             open_links_now: true,
             allow_shortcut_files: true,
             share_images: true,
@@ -1176,5 +1196,26 @@ new"
                 ..Settings::default()
             }
         );
+    }
+
+    #[test]
+    fn own_toast_time_round_trips_and_old_files_keep_two_minutes() {
+        let d = Settings::default();
+        assert!(d.note_expire);
+        assert_eq!(d.note_expire_after, 1);
+        let dir = mig_dir("note-expire");
+        let path = dir.join("settings.txt");
+        let s = Settings {
+            note_expire: false,
+            note_expire_after: 2,
+            ..Settings::default()
+        };
+        s.save(&path).unwrap();
+        let back = Settings::load(&path);
+        assert!(!back.note_expire);
+        assert_eq!(back.note_expire_after, 2);
+        std::fs::write(&path, "note_expire_after=7\n").unwrap();
+        assert_eq!(Settings::load(&path).note_expire_after, 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

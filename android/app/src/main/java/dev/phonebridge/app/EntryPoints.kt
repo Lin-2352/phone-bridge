@@ -207,8 +207,6 @@ class ShareActivity : FragmentActivity() {
                     peers, chosenId, names,
                     defaultId = Bridge.defaultPeer(this)?.id,
                     live = Bridge.links.value.filterValues { it.state == LinkState.Connected }.keys,
-                    lastSeen = peers.associate { it.id to prefs.pcLastSeenMs(it.id) },
-                    nowMs = System.currentTimeMillis(),
                 )
                 if (picking) {
                     DevicePickerSheet(
@@ -402,6 +400,7 @@ object OutgoingShare {
             nid,
             android.app.Notification.Builder(app, "events").setSmallIcon(R.drawable.ic_stat_bridge)
                 .setContentTitle(title).setContentText(text).setAutoCancel(true)
+                .setStyle(android.app.Notification.BigTextStyle().bigText(text))
                 .addAction(android.app.Notification.Action.Builder(null, "Retry", retry).build()).build(),
         )
     }
@@ -446,8 +445,7 @@ fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
     val n = android.app.Notification.Builder(ctx, "events")
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle(title)
-        .setContentText(text)
-        .setAutoCancel(true)
+        .infoNote(ctx, text)
         .build()
     nm.notify(200 + (System.nanoTime() % 50).toInt(), n)
 }

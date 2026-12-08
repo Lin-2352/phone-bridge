@@ -230,6 +230,18 @@ impl INotificationActivationCallback_Impl for Activator_Impl {
     }
 }
 
+/// The person's choice for Relay's own toasts, in seconds; 0 keeps them until dismissed.
+static OWN_EXPIRY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(120);
+
+/// Called at start and whenever the setting changes.
+pub fn set_own_expiry(secs: Option<u64>) {
+    OWN_EXPIRY.store(secs.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+}
+
+fn own_expiry() -> Option<u64> {
+    Some(OWN_EXPIRY.load(std::sync::atomic::Ordering::Relaxed)).filter(|s| *s > 0)
+}
+
 /// Show (or replace, by tag and group) a toast.
 pub fn show(s: &ToastSpec) -> Result<(), String> {
     let doc = XmlDocument::new().map_err(err)?;
@@ -238,24 +250,26 @@ pub fn show(s: &ToastSpec) -> Result<(), String> {
     toast.SetTag(&HSTRING::from(&s.tag)).map_err(err)?;
     toast.SetGroup(&HSTRING::from(&s.group)).map_err(err)?;
     toast.SetSuppressPopup(!s.popup).map_err(err)?;
-    // Windows removes it from the notification centre by itself (100 ns ticks since 1601).
-    let gone = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-        + expiry_secs(s);
-    let ticks = (gone as i64 + 11_644_473_600) * 10_000_000;
-    if let Ok(when) =
-        windows::Foundation::PropertyValue::CreateDateTime(windows::Foundation::DateTime {
-            UniversalTime: ticks,
-        })
-        .and_then(|v| {
-            windows::core::Interface::cast::<
-                windows::Foundation::IReference<windows::Foundation::DateTime>,
-            >(&v)
-        })
-    {
-        let _ = toast.SetExpirationTime(&when);
+    if let Some(secs) = expiry_secs(s, own_expiry()) {
+        // Windows removes it from the notification centre by itself (100 ns ticks since 1601).
+        let gone = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0)
+            + secs;
+        let ticks = (gone as i64 + 11_644_473_600) * 10_000_000;
+        if let Ok(when) =
+            windows::Foundation::PropertyValue::CreateDateTime(windows::Foundation::DateTime {
+                UniversalTime: ticks,
+            })
+            .and_then(|v| {
+                windows::core::Interface::cast::<
+                    windows::Foundation::IReference<windows::Foundation::DateTime>,
+                >(&v)
+            })
+        {
+            let _ = toast.SetExpirationTime(&when);
+        }
     }
     let tag = s.tag.clone();
     toast

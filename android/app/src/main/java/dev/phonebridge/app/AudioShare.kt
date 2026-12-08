@@ -732,9 +732,7 @@ object AudioShare {
         val n = Notification.Builder(ctx, "events")
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
-            .setAutoCancel(true)
+            .infoNote(ctx, text)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(AUDIO_NOTICE_ID, n)
     }

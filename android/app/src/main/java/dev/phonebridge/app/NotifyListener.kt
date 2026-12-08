@@ -494,6 +494,7 @@ object NotifyActions : NotifyHandler {
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("Allow Do Not Disturb access")
             .setContentText("So your PC can silence calls")
+            .setStyle(Notification.BigTextStyle().bigText("So your PC can silence calls"))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

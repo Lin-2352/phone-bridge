@@ -185,11 +185,14 @@ const CHECK_UPDATES: u32 = 59;
 /// Toggles past the 24th in `KEYS` (TOGGLE..CHOICE is full).
 const TOGGLE_MORE: u32 = 100;
 const TOGGLE_MORE_END: u32 = 200;
+/// Choices past the two in CHOICE..OPEN_FOLDER, which is full.
+const CHOICE_MORE: u32 = 200;
+const CHOICE_MORE_END: u32 = 203;
 const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
-const KEYS: [Key; 26] = [
+const KEYS: [Key; 27] = [
     Key::Share,
     Key::ShareImages,
     Key::Passwords,
@@ -217,6 +220,7 @@ const KEYS: [Key; 26] = [
     // From here on the ids come from TOGGLE_MORE (TOGGLE..CHOICE holds 24).
     Key::ScreenSharp,
     Key::OpenLinks,
+    Key::NoteExpire,
 ];
 
 /// Every key is in `KEYS` (a test checks), so this never falls back.
@@ -234,10 +238,11 @@ fn toggle_id(k: Key) -> u32 {
 
 fn choice_id(k: ChoiceKey, i: u8) -> u32 {
     let base = match k {
-        ChoiceKey::Content => 0,
-        ChoiceKey::Sound => 3,
+        ChoiceKey::Content => CHOICE,
+        ChoiceKey::Sound => CHOICE + 3,
+        ChoiceKey::NoteTime => CHOICE_MORE,
     };
-    CHOICE + base + u32::from(i)
+    base + u32::from(i)
 }
 
 fn hash28(v: impl std::hash::Hash) -> u32 {
@@ -428,7 +433,7 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(u32, RectF)> {
             .collect(),
         Row::Toggle(k, ..) if toggle_enabled(m, *k) => vec![(toggle_id(*k), card)],
         Row::Toggle(..) => Vec::new(),
-        Row::Choice(k, ..) if m.notify => choice_buttons(card, s)
+        Row::Choice(k, ..) if m.choice_on(*k) => choice_buttons(card, s)
             .iter()
             .enumerate()
             .map(|(i, b)| (choice_id(*k, i as u8), *b))
@@ -628,6 +633,9 @@ pub fn click(hit: &Hit, m: &SettingsModel) -> Option<Action> {
         OPEN_LOGS => SAction::OpenLogs,
         CLEAR_LOGS => SAction::ClearLogs,
         CHECK_UPDATES => SAction::CheckUpdates,
+        CHOICE_MORE..CHOICE_MORE_END => {
+            SAction::Choice(ChoiceKey::NoteTime, (id - CHOICE_MORE) as u8)
+        }
         TOGGLE_MORE..TOGGLE_MORE_END => {
             SAction::Toggle(*KEYS.get((CHOICE - TOGGLE + id - TOGGLE_MORE) as usize)?)
         }
@@ -693,10 +701,11 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
         }
         Row::Choice(k, title, labels) => {
             let t = rectf(il, card.top + 12.0 * s, ir, card.top + 38.0 * s);
-            let rgb = if m.notify { p.text } else { p.text2 };
+            let on = m.choice_on(*k);
+            let rgb = if on { p.text } else { p.text2 };
             text(c, Font::Body, title, t, rgb, Align::Left);
             for (i, b) in choice_buttons(card, s).iter().enumerate() {
-                if m.notify {
+                if on {
                     fluent::button(c, *b, labels[i], m.choice(*k) == i as u8);
                 } else {
                     disabled_button(c, *b, labels[i]);
@@ -988,6 +997,8 @@ mod tests {
         Model {
             share: true,
             notify: true,
+            // On, so the time choice under it is a control too.
+            note_expire: true,
             // Windows Hello can run: the switch is a control, not a greyed row.
             unlock_available: true,
             unlock_reason: "Ask for Windows Hello before sensitive actions",
@@ -1149,7 +1160,7 @@ mod tests {
             set(SAction::ClearLogs),
             set(SAction::CheckUpdates),
         ];
-        for k in [ChoiceKey::Content, ChoiceKey::Sound] {
+        for k in [ChoiceKey::Content, ChoiceKey::Sound, ChoiceKey::NoteTime] {
             want.extend((0..3).map(|i| set(SAction::Choice(k, i))));
         }
         for k in [
@@ -1160,6 +1171,7 @@ mod tests {
             Key::AutoCopyText,
             Key::ToastShowText,
             Key::AnnounceReceived,
+            Key::NoteExpire,
             Key::OpenLinks,
             Key::ScreenSharp,
             Key::Auto,
@@ -1212,6 +1224,7 @@ mod tests {
         let m = Model {
             share: false,
             notify: false,
+            note_expire: false,
             ..model()
         };
         let clip = actions(&on(Page::Clipboard, m.clone()));
@@ -1223,7 +1236,14 @@ mod tests {
             .iter()
             .filter(|a| matches!(a, Action::Settings(_)))
             .collect();
-        assert_eq!(set_only, [&set(SAction::Toggle(Key::Notify))]);
+        // Only the two switches: nothing under a switch that is off takes a click.
+        assert_eq!(
+            set_only,
+            [
+                &set(SAction::Toggle(Key::Notify)),
+                &set(SAction::Toggle(Key::NoteExpire))
+            ]
+        );
         let apps = actions(&on(Page::Apps, m));
         assert!(apps.iter().all(|a| matches!(a, Action::SettingsPage(_))));
     }
@@ -1411,6 +1431,7 @@ mod tests {
             | Key::AutoCopyText
             | Key::ToastShowText
             | Key::AnnounceReceived
+            | Key::NoteExpire
             | Key::OpenLinks
             | Key::ScreenSharp
             | Key::Auto
@@ -1441,7 +1462,7 @@ mod tests {
             };
             assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
         }
-        assert_eq!(KEYS.len(), 26);
+        assert_eq!(KEYS.len(), 27);
         for r in rows(&model()) {
             if let Row::Toggle(k, ..) = r {
                 assert!(KEYS.contains(&k), "{k:?} missing from KEYS");

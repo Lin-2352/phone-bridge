@@ -42,6 +42,7 @@ fun notifyIdentityLost(ctx: Context) {
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle("$APP_NAME can't open its keys")
         .setContentText("Tap to reset and pair again with your PC")
+        .setStyle(android.app.Notification.BigTextStyle().bigText("Tap to reset and pair again with your PC"))
         .setContentIntent(open)
         .setAutoCancel(true)
         .build()

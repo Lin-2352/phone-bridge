@@ -61,9 +61,8 @@ internal object ActionSend {
         val n = Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("Tap to open")
-            .setContentText(what?.toString()?.take(80) ?: "Your PC asked to open this on your phone")
+            .infoNote(ctx, what?.toString()?.take(80) ?: "Your PC asked to open this on your phone")
             .setContentIntent(open)
-            .setAutoCancel(true)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(TAP_ID, n)
     }

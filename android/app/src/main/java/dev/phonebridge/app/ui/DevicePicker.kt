@@ -31,14 +31,12 @@ data class PickerRow(
  * The picker's rows: the default PC first, then the connected ones, then the rest, each group by name ignoring
  * case. Two PCs with the same name get a suffix of the first four characters of their fingerprint. [names], when it
  * holds a PC, gives its label instead (the nickname labels of `devices.labels`, which carry their own suffix).
- * A last-seen time of 0 or less means never seen.
+ * A PC that is away is only "Not connected": when it was last seen is on Home alone.
  */
 fun pickerRows(
     peers: List<PbPeer>,
     live: Set<String>,
-    lastSeen: Map<String, Long>,
     defaultId: String?,
-    nowMs: Long,
     names: Map<String, String> = emptyMap(),
 ): List<PickerRow> {
     val repeated = peers.groupBy { it.name }.filterValues { it.size > 1 }.keys
@@ -46,15 +44,10 @@ fun pickerRows(
         .map { p ->
             val label = names[p.id] ?: if (p.name in repeated) "${p.name} (${p.fingerprint.take(4)})" else p.name
             val isLive = p.id in live
-            val seen = lastSeen[p.id]?.takeIf { it > 0L }
             PickerRow(
                 id = p.id,
                 label = label,
-                status = when {
-                    isLive -> "Connected"
-                    seen == null -> "Not seen yet"
-                    else -> "Last seen " + ago(nowMs - seen)
-                },
+                status = if (isLive) "Connected" else "Not connected",
                 isDefault = p.id == defaultId,
                 live = isLive,
             )
@@ -62,16 +55,6 @@ fun pickerRows(
         .sortedWith(
             compareBy<PickerRow>({ !it.isDefault }, { !it.live }, { it.label.lowercase() }),
         )
-}
-
-private fun ago(ms: Long): String {
-    val minutes = ms / 60_000
-    return when {
-        minutes < 1 -> "just now"
-        minutes < 60 -> "$minutes min ago"
-        minutes < 24 * 60 -> "${minutes / 60} h ago"
-        else -> "${minutes / (24 * 60)} d ago"
-    }
 }
 
 /**
@@ -96,14 +79,12 @@ fun shareDialogModel(
     names: Map<String, String>,
     defaultId: String? = null,
     live: Set<String> = emptySet(),
-    lastSeen: Map<String, Long> = emptyMap(),
-    nowMs: Long = 0L,
 ): ShareDialogModel {
     val target = peers.firstOrNull { it.id == chosenId } ?: peers.firstOrNull { it.id == defaultId } ?: peers.firstOrNull()
     val label = target?.let { names[it.id] ?: it.name }
     val order = (dev.phonebridge.app.devices.sendTarget(peers, null, target?.id) as? dev.phonebridge.app.devices.SendTarget.Ask)?.ids
         ?: peers.map { it.id }
-    val rows = pickerRows(peers, live, lastSeen, defaultId, nowMs, names).sortedBy { order.indexOf(it.id) }
+    val rows = pickerRows(peers, live, defaultId, names).sortedBy { order.indexOf(it.id) }
     return ShareDialogModel(
         title = "Send to ${label ?: "your PC"}?",
         canChangePc = peers.size >= 2,
