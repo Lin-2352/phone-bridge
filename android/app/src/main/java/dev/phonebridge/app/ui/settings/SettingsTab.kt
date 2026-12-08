@@ -53,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.remember
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -163,10 +164,14 @@ private fun LiveBanner(text: String, onStop: () -> Unit) {
 @Composable
 private fun rememberControlServiceOn(): Boolean {
     val resumed = LocalResumeCount.current
-    val on by produceState(ControlService.instance != null, resumed) {
-        while (true) {
-            value = ControlService.instance != null
-            delay(1000)
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    val on by produceState(ControlService.instance != null, resumed, owner) {
+        // Only while on screen: in the background nobody reads it, and the next start reads it again at once.
+        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) {
+                value = ControlService.instance != null
+                delay(1000)
+            }
         }
     }
     return on

@@ -275,6 +275,7 @@
             </intent-filter>
         </receiver>
         <receiver android:name=".CopyReceiver" android:exported="false" />
+        <receiver android:name=".ClipDropReceiver" android:exported="false" />
         <receiver android:name=".OfferReceiver" android:exported="false" />
         <receiver android:name=".ScreenReceiver" android:exported="false" />
         <receiver android:name=".CameraReceiver" android:exported="false" />
