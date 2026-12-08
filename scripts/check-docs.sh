@@ -75,5 +75,9 @@ if [ -f "$kt" ] && [ -f "$ffi" ] && [ -f "$tray" ]; then
         [ "$kt_ms" -gt "$retry_ms" ] || fail "AUDIO_GRACE_MS ($kt_ms ms) must outlast the PC's retries (RETRY_FOR_MS $retry_ms ms)"
     fi
 fi
+# 6. Pairing limits: the code blocks a source after 3 wrong tokens and burns the code after 10 in all (pairing.rs); a doc that says "burned after 3" is wrong.
+if grep -rqi "burned after 3" docs/WIRE_PROTOCOL.md docs/THREAT_MODEL.md; then
+    fail "docs/WIRE_PROTOCOL.md or docs/THREAT_MODEL.md says a code is \"burned after 3\" wrong tokens; pairing.rs blocks the source after 3 and burns the code after 10 from all sources"
+fi
 [ "$status" -eq 0 ] && echo "docs match the code"
 exit "$status"

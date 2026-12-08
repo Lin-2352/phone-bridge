@@ -189,11 +189,13 @@ fn paint(hwnd: HWND) {
 /// The three lines under the code: what to do, the countdowns, the rules.
 fn lines(new_code_in: Duration, closes_in: Duration) -> [String; 3] {
     let secs = closes_in.as_secs();
+    // Whole seconds left, rounded up, and never "0 s" while the refresh is a moment late.
+    let next = (new_code_in.as_secs() + u64::from(new_code_in.subsec_nanos() > 0)).max(1);
     [
         "Scan with Relay on your phone (\u{201c}Scan QR\u{201d}).".to_owned(),
         format!(
             "New code in {} s \u{2022} pairing closes in {}:{:02}",
-            new_code_in.as_secs() + 1,
+            next,
             secs / 60,
             secs % 60
         ),
@@ -436,5 +438,14 @@ mod tests {
     fn countdown_line_counts_up_to_the_next_second() {
         let [_, l, _] = lines(Duration::from_millis(29_400), Duration::from_secs(125));
         assert_eq!(l, "New code in 30 s \u{2022} pairing closes in 2:05");
+    }
+
+    /// Exactly 29 s left says 29, not 30; and a late refresh never shows "0 s".
+    #[test]
+    fn countdown_does_not_round_a_whole_second_up() {
+        let [_, l, _] = lines(Duration::from_secs(29), Duration::from_secs(125));
+        assert!(l.starts_with("New code in 29 s"), "{l}");
+        let [_, l, _] = lines(Duration::ZERO, Duration::from_secs(125));
+        assert!(l.starts_with("New code in 1 s"), "{l}");
     }
 }
