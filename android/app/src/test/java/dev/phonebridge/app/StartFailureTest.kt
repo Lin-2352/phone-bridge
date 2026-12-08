@@ -52,6 +52,9 @@ class StartFailureTest {
     fun opening_the_app_or_sharing_does_not_restart_relay_while_its_identity_is_lost() {
         assertTrue(startsOnOpen(enabled = true, identityLost = false))
         assertFalse(startsOnOpen(enabled = true, identityLost = true))
+        // Settings' switch refuses to turn on then: its line must say why.
+        assertTrue(relayRowLine(running = false, identityLost = true).contains("Reset"))
+        assertFalse(relayRowLine(running = false, identityLost = false).contains("Reset"))
         assertFalse(startsOnOpen(enabled = false, identityLost = false))
     }
 }

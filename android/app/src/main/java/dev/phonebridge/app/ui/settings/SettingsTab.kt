@@ -1082,7 +1082,7 @@ fun SettingsTab(onDone: () -> Unit) {
                             RelayCard {
                                 RelayRow(
                                     title = APP_NAME,
-                                    supporting = if (Bridge.running.value) "On: your PC can reach this phone. Quick Settings tile turns it off" else "Off: your PC cannot reach this phone",
+                                    supporting = dev.phonebridge.app.relayRowLine(Bridge.running.value, dev.phonebridge.app.Prefs(ctx).identityLost),
                                     checked = Bridge.running.value,
                                     onChecked = { setBridgeEnabled(ctx, it) },
                                 )

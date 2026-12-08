@@ -30,3 +30,10 @@ fun identityLostAfter(was: Boolean, failure: StartFailure?): Boolean = when (fai
 
 /** Whether opening the app or sharing to it starts Relay: not while its identity is lost, as that start can only fail again. */
 fun startsOnOpen(enabled: Boolean, identityLost: Boolean): Boolean = enabled && !identityLost
+
+/** The line under Settings' master switch. */
+fun relayRowLine(running: Boolean, identityLost: Boolean): String = when {
+    running -> "On: your PC can reach this phone. Quick Settings tile turns it off"
+    identityLost -> "Off: $APP_NAME can't open its keys. Reset and pair again from Home"
+    else -> "Off: your PC cannot reach this phone"
+}

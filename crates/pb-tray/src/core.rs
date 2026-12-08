@@ -1216,6 +1216,11 @@ mod queue_file_tests {
         let (_, note, save_to) = load_queue_file(&f);
         assert!(note.is_some());
         assert_eq!(save_to, None);
+        assert!(
+            queue_notice(save_to.as_deref()).is_some(),
+            "the person is told"
+        );
+        assert!(queue_notice(Some(f.as_path())).is_none());
         assert_eq!(std::fs::read(&f).unwrap(), [0xFF, 0xFE, 0x00, 0x80]);
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -1422,6 +1427,9 @@ pub async fn run(
     }
     if let Some(n) = note {
         log.line(&n);
+    }
+    if let Some(t) = queue_notice(save_to.as_deref()) {
+        ui(UiEvent::Info(t.into()));
     }
     if let Some(f) = save_to {
         let _ = QUEUE_FILE.set(f);
@@ -1659,6 +1667,8 @@ pub async fn run(
                                 }
                             }
                         });
+                    } else if accept {
+                        ui(UiEvent::Info("Pairing was cancelled before your answer".into()));
                     }
                 }
                 Some(Cmd::Away(reason)) => {
@@ -2700,6 +2710,13 @@ fn save_queues() {
 
 /// A failed queue.txt save was reported (once per run).
 static QUEUE_SAVE_FAILED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// What the person is told when the queue will not be saved this run.
+fn queue_notice(save_to: Option<&std::path::Path>) -> Option<&'static str> {
+    save_to.is_none().then_some(
+        "Files waiting to send won't be remembered after Relay closes: queue.txt can't be read",
+    )
+}
 
 /// Reads queue.txt. One that exists but cannot be read is kept as queue.bad.txt (never overwritten by the next
 /// save), with a line saying so; a missing one is simply an empty queue.

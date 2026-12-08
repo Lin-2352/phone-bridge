@@ -264,7 +264,8 @@ class QuickPanelActivity : FragmentActivity() {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { finish() }) { Icon(Icons.Filled.Close, "Close") }
                 Text("$APP_NAME", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
-                Switch(on, { on = it; setBridgeEnabled(this@QuickPanelActivity, it) })
+                // With the keys lost nothing starts (Relay opens on the reset): the switch must not read on.
+                Switch(on, { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) })
             }
             Text(
                 when {
