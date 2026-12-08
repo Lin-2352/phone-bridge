@@ -876,5 +876,5 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - **Removing a device stops only its own audio share and reconnect attempts**, and deletes its half-received files and the record of what it sent.
 - **An input session ends after the session watchdog (15 s) of silence on the control channel**, close code 408, on both sides, so held keys and buttons are released without waiting for QUIC's 60 s idle timeout.
 - **With the unlock gate on, the notification's "Allow once" opens the question** instead of answering, so the answer passes the gate. Cost: one more tap while the gate is on.
-- **With the phone's identity keys lost, nothing starts Relay.** The tile, widget and Quick panel open it on the reset; Home, Remote and Settings say why instead of offering *Turn on*.
+- **With the phone's identity keys lost, nothing starts Relay.** The tile and Quick panel open it on the reset; Home, Remote and Settings say why instead of offering *Turn on*.
 - **A Hello prompt that ends in anything but Verified is still a plain refusal** (`hello::verify` returns `false`), even when the device went busy or the tries ran out mid-prompt. Treating those as a failed call would let *turning the gate off* go through after too many wrong PINs. Cost: a rare refusal with no message from Relay (Windows' own prompt shows its reason).
