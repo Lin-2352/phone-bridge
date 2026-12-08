@@ -958,12 +958,13 @@ mod tests {
     #[test]
     fn relay_primary_is_line_blue() {
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
-        assert_eq!(t.relay_light.primary, 0x2446C9);
+        assert_eq!(t.relay_light.primary, 0x1F3FBE);
     }
 
     #[test]
     fn relay_tables_are_the_redesign_values() {
-        // REDESIGN-2026-12 section 3.1. Status colours are Native's.
+        // REDESIGN-2026-12 section 3.1, with the inks, accent and pane colours of REDESIGN-COMBINED. Status colours
+        // are Native's.
         let t = load(include_str!("../../../design/tokens.toml")).unwrap();
         let names = [
             "surface",
@@ -985,14 +986,14 @@ mod tests {
         assert_eq!(
             names.map(|n| colour(&t.relay_light, n)),
             [
-                0xF4F6FC, 0xFCFDFF, 0xDCE0EF, 0x6B7294, 0x10142A, 0x4D5473, 0x2446C9, 0xFFFFFF,
+                0xF4F6FC, 0xFFFFFF, 0xDCE0EF, 0x6B7294, 0x0B1030, 0x28305A, 0x1F3FBE, 0xFFFFFF,
                 0xE1E7FF, 0x0B1B66, 0xE8EAF4, 0x1A1E36, 0xFFDAD6, 0x410002, 0xFFFFFF
             ]
         );
         assert_eq!(
             names.map(|n| colour(&t.relay_dark, n)),
             [
-                0x0F1222, 0x181C33, 0x2B3052, 0x7F87AE, 0xF2F4FF, 0xB9BFDD, 0xB4C0FF, 0x0A1660,
+                0x0F1222, 0x1A2248, 0x2B3052, 0x7F87AE, 0xF5F7FF, 0xD3D9F6, 0xB9C6FF, 0x0A1458,
                 0x273468, 0xE1E7FF, 0x303554, 0xE3E6F7, 0x93000A, 0xFFDAD6, 0x690005
             ]
         );
