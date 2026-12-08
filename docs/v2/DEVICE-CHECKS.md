@@ -356,4 +356,4 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - **Control:** hold a mouse button from the phone, then cut the phone's Wi-Fi: the button is released within about 15 s and the PC stops saying it is controlled.
 - **Control notification:** with the unlock gate on, *Allow once* on the notification opens the question and asks for the unlock.
 - **Camera consent:** after allowing the camera, turn the screen off and on: PC mouse and keyboard still work.
-- **Lost keys:** with the identity-lost state, the tile, widget and panel switch open Relay on *Reset and pair again* and do not sound the notification again.
+- **Lost keys:** with the identity-lost state, the tile and the panel switch open Relay on *Reset and pair again* and do not sound the notification again.
