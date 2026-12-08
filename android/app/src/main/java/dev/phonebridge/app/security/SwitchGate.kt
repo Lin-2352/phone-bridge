@@ -47,7 +47,7 @@ fun Context.flipSwitch(key: SwitchKey, on: Boolean, apply: () -> Unit) {
     val guard = gateFor(key, on) ?: return apply()
     // No window to ask from: a switch that needs the unlock stays as it was rather than turning on unasked.
     val activity = fragmentActivity() ?: return
-    activity.gated(guard, switchReason(key), apply)
+    activity.gated(guard, switchReason(key), block = apply)
 }
 
 /** The activity behind a (possibly wrapped) context, or null. */

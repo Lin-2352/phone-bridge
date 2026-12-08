@@ -398,6 +398,11 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("unlock_gate", dev.phonebridge.app.security.gateDefault(debugBuild))
         set(v) = sp.edit().putBoolean("unlock_gate", v).apply()
 
+    /** Accept on a file's notification asks for the unlock first (off by default; works only while [unlockGate] is on). */
+    var askUnlockForFiles: Boolean
+        get() = askUnlockForFilesOn(sp.all)
+        set(v) = sp.edit().putBoolean(ASK_UNLOCK_FILES_KEY, v).apply()
+
     /** Solid panels instead of see-through ones. */
     var reduceTransparency: Boolean
         get() = sp.getBoolean("reduce_transparency", false)

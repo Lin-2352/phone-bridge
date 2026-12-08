@@ -105,6 +105,13 @@
             </intent-filter>
         </activity>
         <!-- "Let <PC> control this phone?" when control is set to ask. -->
+        <!-- Accept on a file offer, behind the unlock when "Ask to unlock before accepting a file" is on. -->
+        <activity
+            android:name=".OfferAcceptActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Relay.Translucent" />
         <activity
             android:name=".ControlRequestActivity"
             android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"

@@ -871,6 +871,7 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - Cost: the new code is dead weight until 5.6 (`allow(dead_code)`).
 
 ### Code review fixes (2026-12-08)
+- **Accepting one file on the phone is behind the unlock only if the owner turns it on** (ruling 2026-12-08: not by default, but a switch). *Ask to unlock before accepting a file* is off by default and works only while the unlock gate is on; with both on, Accept on the offer's notification opens a screenless window that asks for the unlock and answers the offer once it passes. Turning the switch off takes one unlock, turning it on none. Cost: one more tap per file while it is on.
 - **An open pairing comparison ends when Relay pauses** (Pause, Disconnect everything, sleep): the PC refuses it and says why. A confirm that arrives while paused is refused.
 - **A queue file that can neither be read nor set aside is not saved over.** The queue then lives only in memory until the next start. Cost: files queued in that run are not remembered; the old file is kept.
 - **Removing a device stops only its own audio share and reconnect attempts**, and deletes its half-received files and the record of what it sent.

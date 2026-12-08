@@ -992,6 +992,21 @@ fun SettingsTab(onDone: () -> Unit) {
                                     },
                                 )
                                 RowDivider()
+                                var askFiles by remember { mutableStateOf(prefs.askUnlockForFiles) }
+                                RelayRow(
+                                    title = "Ask to unlock before accepting a file",
+                                    supporting = if (gateOn) "Accept on a file's notification asks for your fingerprint or screen lock" else "Needs the unlock above to be on",
+                                    checked = askFiles,
+                                    switchEnabled = gateOn,
+                                    onChecked = { on ->
+                                        val apply = { askFiles = on; prefs.askUnlockForFiles = on }
+                                        val a = (ctx as? androidx.fragment.app.FragmentActivity)
+                                        // Turning it off lets files in with a tap, so it takes one unlock; turning it on needs none.
+                                        if (!on && a != null) a.gated(Guarded.GateOff, "Stop asking to unlock before accepting a file") { apply() }
+                                        else if (on) apply()
+                                    },
+                                )
+                                RowDivider()
                                 RelayRow(
                                     title = "Disconnect everything",
                                     supporting = "Closes every connection, stops every share, turns every \"always allow\" off and pauses $APP_NAME until you turn it on again",
