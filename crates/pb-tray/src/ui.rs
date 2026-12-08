@@ -2021,7 +2021,7 @@ fn show_shared_text_toast(hwnd: HWND, from: &str, text: String) {
             when_ms: now_ms(),
             launch: copy.clone(),
             buttons: vec![("Copy".into(), copy)],
-            tag,
+            tag: crate::shared_text::toast_tag(&tag),
             popup: true,
             ..Default::default()
         };
@@ -3818,7 +3818,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Catches what changes without a message (a session or
             // connection ending, timeline adds from the core, "5 min ago");
             // the window repaints only if its model changed.
-            let main_open = crate::main_window::is_open();
+            let main_open = crate::main_window::is_looked_at();
             if main_open {
                 crate::main_window::refresh();
             }

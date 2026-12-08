@@ -55,6 +55,13 @@ pub struct Pending {
 
 const KEEP: usize = 8;
 
+/// The Windows toast for a pending text's `tag`: one of [`KEEP`] places, so a newer text replaces the toast whose
+/// text is no longer kept. The Copy button still carries the text's own tag.
+pub fn toast_tag(tag: &str) -> String {
+    let n: u64 = tag.trim_start_matches("txt-").parse().unwrap_or(0);
+    format!("txt-{}", n % KEEP as u64)
+}
+
 impl Pending {
     pub const fn new() -> Self {
         Self {
@@ -194,6 +201,17 @@ mod tests {
         assert_eq!(p.take(&tags[9]), None, "taken once");
         assert_eq!(p.take(&tags[2]).as_deref(), Some("t2"));
     }
+    /// Each text had its own toast: with automatic removal off they piled up to Windows' limit of 20, after which
+    /// no dismissal was synced to the phone and mirrored notifications were pushed out.
+    #[test]
+    fn shared_text_toasts_never_pile_up() {
+        let mut p = Pending::default();
+        let toasts: std::collections::HashSet<String> = (0..30)
+            .map(|i| toast_tag(&p.insert(format!("t{i}"))))
+            .collect();
+        assert_eq!(toasts.len(), KEEP, "a newer text replaces the oldest toast");
+    }
+
     #[test]
     fn only_inline_text_and_links_bypass_the_file_prompt() {
         use pb_protocol::control::OfferKind;

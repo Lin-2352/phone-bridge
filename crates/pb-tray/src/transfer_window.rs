@@ -221,6 +221,8 @@ struct Ui {
     dragged: bool,
     /// The person is dragging the window right now.
     moving: bool,
+    /// The scale changed during the drag: the window is sized again when it ends.
+    replace_owed: bool,
     /// The 250 ms timer is running.
     ticking: bool,
 }
@@ -460,6 +462,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     match msg {
         // Another monitor's scale: size to the rows again at the new scale, in its corner.
         WM_DPICHANGED => {
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                u.replace_owed |= u.moving;
+            });
             place(hwnd, false);
             // SAFETY: repaint our own window.
             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
@@ -571,11 +577,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         // The person moved the window: it stays where they put it.
         WM_EXITSIZEMOVE => {
-            UI.with(|u| {
+            let owed = UI.with(|u| {
                 let mut u = u.borrow_mut();
                 u.moving = false;
                 u.dragged = true;
+                std::mem::take(&mut u.replace_owed)
             });
+            if owed {
+                place(hwnd, false);
+            }
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -806,6 +816,22 @@ mod tests {
         let _ = wndproc(HWND::default(), WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
         assert!(!being_dragged());
         assert!(UI.with(|u| u.borrow().dragged));
+    }
+
+    /// A window dragged to a screen with another scale kept its old pixel size until something new arrived.
+    #[test]
+    fn a_scale_change_during_a_drag_is_applied_when_it_ends() {
+        let send = |m| {
+            let _ = wndproc(HWND::default(), m, WPARAM(0), LPARAM(0));
+        };
+        send(WM_ENTERSIZEMOVE);
+        send(WM_DPICHANGED);
+        assert!(
+            UI.with(|u| u.borrow().replace_owed),
+            "owed until the drag ends"
+        );
+        send(WM_EXITSIZEMOVE);
+        assert!(!UI.with(|u| u.borrow().replace_owed), "applied");
     }
 
     /// A failed row stays until dismissed; the window repainted four times a second for as long as it did.

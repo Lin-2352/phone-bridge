@@ -485,6 +485,20 @@ pub fn is_open() -> bool {
     current().is_some()
 }
 
+/// Whether someone can be looking at the window: a minimized one needs no ticking and no phone checks.
+fn looked_at(open: bool, minimized: bool) -> bool {
+    open && !minimized
+}
+
+/// The window is open and not minimized.
+pub fn is_looked_at() -> bool {
+    // SAFETY: a query on our own window.
+    looked_at(
+        is_open(),
+        current().is_some_and(|h| unsafe { IsIconic(h) }.as_bool()),
+    )
+}
+
 /// Whether the Settings page is showing (the tray builds its rows only then).
 pub fn shows_settings() -> bool {
     STATE.with(|cell| {
@@ -1935,6 +1949,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_SIZE => {
             if wparam.0 == SIZE_RESTORED as usize {
                 note_normal(hwnd);
+            }
+            // Back from the taskbar: the tray's one-second refresh stopped while it was minimized.
+            if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
+                crate::ui::wake_timeline();
             }
             {
                 let mut r = RECT::default();
@@ -3401,5 +3419,16 @@ mod tests {
             assert!(scroll_key(k.0));
         }
         assert!(!scroll_key(VK_TAB.0) && !scroll_key(VK_RETURN.0));
+    }
+}
+
+#[cfg(test)]
+mod looked_at_tests {
+    /// A minimized window kept a one-second timer running and dialled an absent phone every 30 s, all day.
+    #[test]
+    fn a_minimized_window_is_not_looked_at() {
+        assert!(super::looked_at(true, false));
+        assert!(!super::looked_at(true, true));
+        assert!(!super::looked_at(false, false));
     }
 }
