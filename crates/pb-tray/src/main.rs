@@ -416,6 +416,13 @@ fn main() {
     let settings: core::SharedSettings = Arc::new(Mutex::new(
         settings::Settings::load_and_migrate(&settings_path, &migrate_cx),
     ));
+    #[cfg(windows)]
+    if let Ok(s) = settings.lock() {
+        toast::set_own_expiry(toast_xml::own_toast_secs(
+            s.note_expire,
+            s.note_expire_after,
+        ));
+    }
     if settings.lock().map(|s| s.save_blocked).unwrap_or(false) {
         log.line("SETTINGS couldn't be read: running on defaults, settings.txt left unchanged");
     }

@@ -15,6 +15,8 @@ pub enum Key {
     ToastShowText,
     /// Announce received files with a toast that carries their count.
     AnnounceReceived,
+    /// Relay's own toasts leave the notification centre by themselves.
+    NoteExpire,
     /// Open a link from the phone in the browser at once (Hello to turn on).
     OpenLinks,
     /// Ask the phone for its screen at full resolution instead of at most 1920 px.
@@ -50,6 +52,8 @@ pub enum ChoiceKey {
     Content,
     /// Follow the phone / always alert / always quiet.
     Sound,
+    /// How long Relay's own toasts stay.
+    NoteTime,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -65,6 +69,8 @@ pub struct Model {
     pub auto_copy_text: bool,
     pub toast_show_text: bool,
     pub announce_received: bool,
+    pub note_expire: bool,
+    pub note_expire_after: u8,
     pub open_links: bool,
     pub screen_sharp: bool,
     pub auto: bool,
@@ -126,6 +132,7 @@ impl Model {
             Key::AutoCopyText => self.auto_copy_text,
             Key::ToastShowText => self.toast_show_text,
             Key::AnnounceReceived => self.announce_received,
+            Key::NoteExpire => self.note_expire,
             Key::OpenLinks => self.open_links,
             Key::ScreenSharp => self.screen_sharp,
             Key::Auto => self.auto,
@@ -152,6 +159,15 @@ impl Model {
         match k {
             ChoiceKey::Content => self.content,
             ChoiceKey::Sound => self.sound,
+            ChoiceKey::NoteTime => self.note_expire_after,
+        }
+    }
+
+    /// Whether a choice row can be changed: each follows the switch it belongs to.
+    pub fn choice_on(&self, k: ChoiceKey) -> bool {
+        match k {
+            ChoiceKey::Content | ChoiceKey::Sound => self.notify,
+            ChoiceKey::NoteTime => self.note_expire,
         }
     }
 }
@@ -299,6 +315,17 @@ pub fn rows(m: &Model) -> Vec<Row> {
             Key::NotifyQuietMirror,
             "Quiet while the phone screen is open",
             "Toasts still go to the notification centre",
+        ),
+        Row::Header("Relay\u{2019}s notifications"),
+        Row::Toggle(
+            Key::NoteExpire,
+            "Remove Relay\u{2019}s notifications automatically",
+            "Off: they stay in the notification centre until you dismiss them",
+        ),
+        Row::Choice(
+            ChoiceKey::NoteTime,
+            "Remove them after",
+            ["30 seconds", "2 minutes", "10 minutes"],
         ),
     ];
     v.extend([
@@ -482,6 +509,9 @@ mod tests {
                 "Clicking opens it on the phone",
                 "Copy one-time codes automatically",
                 "Quiet while the phone screen is open",
+                "# Relay\u{2019}s notifications",
+                "Remove Relay\u{2019}s notifications automatically",
+                "Remove them after",
                 "# Phone screen",
                 "Sharp phone screen",
                 "# Camera",

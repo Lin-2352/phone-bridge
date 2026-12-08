@@ -79,9 +79,7 @@ class ChoosePcActivity : FragmentActivity() {
                 val rows = pickerRows(
                     peers,
                     live = Bridge.links.value.filterValues { it.state == LinkState.Connected }.keys,
-                    lastSeen = peers.associate { it.id to prefs.pcLastSeenMs(it.id) },
                     defaultId = Bridge.defaultPeer(this)?.id,
-                    nowMs = System.currentTimeMillis(),
                     names = names,
                 )
                 DevicePickerSheet(

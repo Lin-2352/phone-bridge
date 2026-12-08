@@ -13,9 +13,7 @@ class DevicePickerTest {
         val rows = pickerRows(
             peers = listOf(peer("a", "Alpha"), peer("b", "Bravo")),
             live = setOf("a", "b"),
-            lastSeen = emptyMap(),
             defaultId = "b",
-            nowMs = 0,
         )
         assertEquals("b", rows.first().id)
         assertTrue(rows.first().isDefault)
@@ -26,9 +24,7 @@ class DevicePickerTest {
         val rows = pickerRows(
             peers = listOf(peer("a", "Alpha"), peer("b", "Bravo")),
             live = setOf("b"),
-            lastSeen = emptyMap(),
             defaultId = null,
-            nowMs = 0,
         )
         assertEquals(listOf("b", "a"), rows.map { it.id })
     }
@@ -38,9 +34,7 @@ class DevicePickerTest {
         val rows = pickerRows(
             peers = listOf(peer("1", "bravo"), peer("2", "Alpha"), peer("3", "charlie")),
             live = emptySet(),
-            lastSeen = emptyMap(),
             defaultId = null,
-            nowMs = 0,
         )
         assertEquals(listOf("Alpha", "bravo", "charlie"), rows.map { it.label })
     }
@@ -50,9 +44,7 @@ class DevicePickerTest {
         val rows = pickerRows(
             peers = listOf(peer("1", "Pixel", "1A2B3C4D"), peer("2", "Pixel", "9Z8Y7X6W")),
             live = emptySet(),
-            lastSeen = emptyMap(),
             defaultId = null,
-            nowMs = 0,
         )
         assertEquals(setOf("Pixel (1A2B)", "Pixel (9Z8Y)"), rows.map { it.label }.toSet())
     }
@@ -62,24 +54,19 @@ class DevicePickerTest {
         val rows = pickerRows(
             peers = listOf(peer("a", "Alpha"), peer("b", "Bravo")),
             live = emptySet(),
-            lastSeen = emptyMap(),
             defaultId = null,
-            nowMs = 0,
             names = mapOf("a" to "Desk"),
         )
         assertEquals(listOf("Bravo", "Desk"), rows.map { it.label })
     }
 
     @Test
-    fun a_zero_last_seen_reads_not_seen_yet() {
+    fun a_pc_that_is_away_never_says_when_it_was_last_seen() {
         val rows = pickerRows(
             peers = listOf(peer("a", "Alpha")),
             live = emptySet(),
-            lastSeen = mapOf("a" to 0L),
             defaultId = null,
-            nowMs = 10_000_000_000L,
-            names = emptyMap(),
         )
-        assertEquals("Not seen yet", rows.single().status)
+        assertEquals("Not connected", rows.single().status)
     }
 }

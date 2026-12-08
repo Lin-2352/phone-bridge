@@ -1063,6 +1063,16 @@ fn tell_save_failure(ok: bool, failing: &std::sync::atomic::AtomicBool) -> bool 
     }
 }
 
+/// Hands the toast module the person's choice for Relay's own toasts.
+fn apply_note_expiry(st: &State) {
+    if let Ok(s) = st.settings.lock() {
+        crate::toast::set_own_expiry(crate::toast_xml::own_toast_secs(
+            s.note_expire,
+            s.note_expire_after,
+        ));
+    }
+}
+
 fn save_settings(st: &State) {
     let Ok(s) = st.settings.lock() else { return };
     let res = s.save(&st.settings_path);
@@ -2240,11 +2250,13 @@ fn show_phone_notification(
                 },
             );
             // Windows removes the toast by itself at its expiry: that is not the person clearing it (audit b1).
-            ns.mirror.set_expiry(
-                &tag,
-                std::time::Instant::now()
-                    + std::time::Duration::from_secs(crate::toast_xml::expiry_secs(&spec)),
-            );
+            // A mirrored toast always has an expiry: Relay's own-toast setting does not touch it.
+            if let Some(secs) = crate::toast_xml::expiry_secs(&spec, None) {
+                ns.mirror.set_expiry(
+                    &tag,
+                    std::time::Instant::now() + std::time::Duration::from_secs(secs),
+                );
+            }
             // Home presents it again under the settings of the moment; it
             // needs the text only, not the picture bytes.
             ns.mirror.set_note(
@@ -2721,6 +2733,8 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         auto_copy_text: n.auto_copy_shared_text,
         toast_show_text: n.toast_show_text,
         announce_received: n.announce_received,
+        note_expire: n.note_expire,
+        note_expire_after: n.note_expire_after,
         open_links: n.open_links_now,
         screen_sharp: n.screen_sharp,
         auto,
@@ -2957,7 +2971,9 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             let _ = st.settings.lock().map(|mut s| match k {
                 ChoiceKey::Content => s.notify_content = i.min(2),
                 ChoiceKey::Sound => s.notify_sound = i.min(2),
+                ChoiceKey::NoteTime => s.note_expire_after = i.min(2),
             });
+            apply_note_expiry(st);
             save_settings(st);
         }
         Action::Mute(i) => {
@@ -3006,6 +3022,14 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 .settings
                 .lock()
                 .map(|mut s| s.screen_sharp = !s.screen_sharp);
+            save_settings(st);
+        }
+        Action::Toggle(Key::NoteExpire) => {
+            let _ = st
+                .settings
+                .lock()
+                .map(|mut s| s.note_expire = !s.note_expire);
+            apply_note_expiry(st);
             save_settings(st);
         }
         Action::Toggle(Key::AnnounceReceived) => {

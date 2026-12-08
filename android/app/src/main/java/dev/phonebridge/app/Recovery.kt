@@ -116,6 +116,7 @@ fun notifyStopped(ctx: Context) {
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle("$APP_NAME is not running")
         .setContentText("Android stopped it in the background. Tap to turn it on")
+        .setStyle(android.app.Notification.BigTextStyle().bigText("Android stopped it in the background. Tap to turn it on"))
         .setContentIntent(start)
         .setAutoCancel(true)
         .build()

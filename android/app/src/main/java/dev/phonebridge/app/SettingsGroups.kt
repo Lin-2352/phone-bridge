@@ -32,6 +32,7 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Screen, "Keep Control on between sessions", "Don't switch Relay control off after each session"),
     SettingEntry(Group.Notifications, "Notifications on PC", "Show this phone's notifications on your PC"),
     SettingEntry(Group.Notifications, "Apps on your PC", "Choose which apps may show notifications on your PC; banking apps are blocked by default"),
+    SettingEntry(Group.Notifications, "Remove information notifications automatically", "Received files, links and other $APP_NAME notes that only tell you something"),
     SettingEntry(Group.Screen, "Instant screen", "Skip Android's prompt after the first share"),
     SettingEntry(Group.Screen, "Show my screen on my PC without asking", "Skip the question before your screen is shared"),
     SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
@@ -79,7 +80,7 @@ fun pageSummary(g: Group): String = when (g) {
     Group.Camera -> "Which PCs may use this phone's camera"
     Group.Screen -> "Control and screen sharing with your PC"
     Group.Audio -> "Sharing this phone's audio and playing your PC's"
-    Group.Notifications -> "Show this phone's notifications on your PC"
+    Group.Notifications -> "This phone's notifications on your PC, and how long $APP_NAME's own stay"
     Group.Files -> "Accepting files and where they are saved"
     Group.Settings -> "Theme, clipboard, background and logs"
 }

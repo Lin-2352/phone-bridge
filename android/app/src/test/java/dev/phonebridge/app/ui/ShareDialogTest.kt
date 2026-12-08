@@ -50,11 +50,11 @@ class ShareDialogTest {
         assertEquals(listOf("a"), m.rows.filter { it.isDefault }.map { it.id })
     }
 
-    @Test fun a_row_says_connected_or_when_it_was_last_seen() {
+    @Test fun a_row_says_connected_or_not_connected() {
         val m = shareDialogModel(
             listOf(alpha, bravo, charlie), "a", names(alpha, bravo, charlie),
-            live = setOf("a"), lastSeen = mapOf("b" to 0L, "c" to 1_000L), nowMs = 1_000L + 5 * 60_000L,
+            live = setOf("a"),
         )
-        assertEquals(listOf("Connected", "Not seen yet", "Last seen 5 min ago"), m.rows.map { it.status })
+        assertEquals(listOf("Connected", "Not connected", "Not connected"), m.rows.map { it.status })
     }
 }

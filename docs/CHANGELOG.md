@@ -3,6 +3,8 @@
 ## 0.3.0 (not released yet)
 
 ### Added
+- **Notifications that go by themselves.** The phone has a new switch, off by default, that removes Relay's information notifications (received files, links, clipboard and "did not start" notes) after a time you pick, from 10 seconds to 60 minutes. Questions, running shares and anything that needs you stay. Their text now expands. On the PC, Settings, Notifications, picks how long Relay's own notifications stay (30 seconds, 2 minutes as before, 10 minutes) or keeps them until you dismiss them.
+- **"Last seen" is on Home only.** The phone's PC picker now says *Connected* or *Not connected*.
 - **Ask to unlock before accepting a file** (phone, off by default, Settings under Security). With it on, Accept on a file's notification asks for your fingerprint or screen lock first.
 - **Files that stop part-way continue.** If the link drops during a transfer, the receiving device keeps what arrived (up to a day, within a size limit) and the sender sends only the rest. After a dropped link the PC retries by itself while each attempt gets somewhere (up to three times); on the phone the *Retry* button on the notification continues the transfer. Relay 0.2.0 devices still work; they just start over.
 - **Send queue.** Files wait in line per device (up to 64). *Pause queue* on the PC's Transfers page stops the file being sent and keeps its place, so *Resume* sends only the rest; waiting files are listed with a *Remove* button, and after a restart they come back paused.

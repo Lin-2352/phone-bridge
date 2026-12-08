@@ -1,5 +1,9 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.NoteUnit
+import dev.phonebridge.app.infoTimeoutMs
+import dev.phonebridge.app.noteAmount
+import dev.phonebridge.app.noteTimeText
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -474,6 +478,50 @@ private fun NotificationsOnPc() {
     )
 }
 
+/** Whether Relay's own information notes remove themselves, and after how long. */
+@Composable
+private fun NoteTimeout() {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    var on by remember { mutableStateOf(prefs.noteTimeoutOn) }
+    var unit by remember { mutableStateOf(prefs.noteTimeoutUnit) }
+    var amount by remember { mutableStateOf(prefs.noteTimeoutAmount) }
+    var typed by remember { mutableStateOf(amount.toString()) }
+    RelayRow(
+        title = "Remove information notifications automatically",
+        supporting = infoTimeoutMs(on, amount, unit)
+            ?.let { "Files, clipboard, links and other notes go after ${noteTimeText(it)}. Questions and anything that needs you stay." }
+            ?: "Off: $APP_NAME's file, link and clipboard notes stay until you swipe them away",
+        checked = on,
+        onChecked = { on = it; prefs.noteTimeoutOn = it },
+    )
+    if (!on) return
+    RowDivider()
+    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        androidx.compose.material3.OutlinedTextField(
+            value = typed,
+            onValueChange = { v ->
+                typed = v.filter(Char::isDigit).take(4)
+                amount = noteAmount(typed, amount)
+                prefs.noteTimeoutAmount = amount
+            },
+            label = { Text("Remove after (10 seconds to 60 minutes)") },
+            singleLine = true,
+            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+            NoteUnit.entries.forEachIndexed { i, u ->
+                SegmentedButton(
+                    selected = unit == u,
+                    onClick = { unit = u; prefs.noteTimeoutUnit = u },
+                    shape = SegmentedButtonDefaults.itemShape(i, NoteUnit.entries.size),
+                ) { Text(u.name) }
+            }
+        }
+    }
+}
+
 private val GroupIcon: Map<Group, ImageVector> = mapOf(
     Group.Connection to Icons.Filled.Link,
     Group.Camera to Icons.Filled.PhotoCamera,
@@ -888,7 +936,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         item { SectionHeader("Audio") }
                         item { RelayCard { AudioToPc() } }
                     }
-                    Group.Notifications -> { item { RelayCard { NotificationsOnPc() } }; item { RelayCard { NotifyBlockRow() } } } // F7 (features agent): per-app block row, ui/settings/NotifyBlockRow.kt
+                    Group.Notifications -> { item { RelayCard { NotificationsOnPc() } }; item { RelayCard { NotifyBlockRow() } }; item { RelayCard { NoteTimeout() } } } // F7 (features agent): per-app block row, ui/settings/NotifyBlockRow.kt
                     Group.Files -> {
                         item { SectionHeader("Receiving") }
                         item {

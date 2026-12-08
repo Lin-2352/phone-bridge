@@ -403,6 +403,19 @@ class Prefs(context: Context) {
         get() = askUnlockForFilesOn(sp.all)
         set(v) = sp.edit().putBoolean(ASK_UNLOCK_FILES_KEY, v).apply()
 
+    /** Relay's information notes remove themselves (off by default: they stay until swiped). See [infoTimeoutMs]. */
+    var noteTimeoutOn: Boolean
+        get() = sp.getBoolean("note_timeout_on", false)
+        set(v) = sp.edit().putBoolean("note_timeout_on", v).apply()
+
+    var noteTimeoutAmount: Int
+        get() = sp.getInt("note_timeout_amount", 5)
+        set(v) = sp.edit().putInt("note_timeout_amount", v).apply()
+
+    var noteTimeoutUnit: NoteUnit
+        get() = NoteUnit.entries.getOrElse(sp.getInt("note_timeout_unit", NoteUnit.Minutes.ordinal)) { NoteUnit.Minutes }
+        set(v) = sp.edit().putInt("note_timeout_unit", v.ordinal).apply()
+
     /** Solid panels instead of see-through ones. */
     var reduceTransparency: Boolean
         get() = sp.getBoolean("reduce_transparency", false)
