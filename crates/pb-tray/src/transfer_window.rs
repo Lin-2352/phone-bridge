@@ -26,9 +26,10 @@ use windows::{
                 GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
                 RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
                 IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WM_APP, WM_CAPTURECHANGED,
-                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER,
-                WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
+                WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -218,6 +219,8 @@ struct Ui {
     pressed: Option<(u64, Action)>,
     /// The person dragged the window: ticks resize it and leave its place.
     dragged: bool,
+    /// The person is dragging the window right now.
+    moving: bool,
     /// The 250 ms timer is running.
     ticking: bool,
 }
@@ -356,6 +359,10 @@ fn window_rect(corner: RECT, kept: Option<(i32, i32)>, work: RECT) -> RECT {
     fluent::fit_in(rect(x, y, x + w, y + h), work)
 }
 
+fn being_dragged() -> bool {
+    UI.with(|u| u.borrow().moving)
+}
+
 /// Whether time alone can still change what is shown: a running row moves, a finished one is pruned.
 fn needs_timer(rows: &[Row]) -> bool {
     rows.iter()
@@ -365,6 +372,9 @@ fn needs_timer(rows: &[Row]) -> bool {
 /// Size to the rows and sit at the bottom right of the work area, without
 /// taking focus.
 fn place(hwnd: HWND, opening: bool) {
+    if being_dragged() && !opening {
+        return;
+    }
     let s = fluent::scale(hwnd);
     let (_, ch) = layout(s, &shown_rows());
     let mut r = rect(0, 0, px(s, WIDTH), ch.max(px(s, 60)));
@@ -386,6 +396,7 @@ fn place(hwnd: HWND, opening: bool) {
         let dragged = UI.with(|u| {
             let mut u = u.borrow_mut();
             u.dragged &= !opening;
+            u.moving &= !opening;
             u.dragged
         });
         let mut now = RECT::default();
@@ -553,9 +564,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             LRESULT(0)
         }
+        // A drag is under way: the timer keeps running inside Windows' move loop and must not place the window.
+        WM_ENTERSIZEMOVE => {
+            UI.with(|u| u.borrow_mut().moving = true);
+            LRESULT(0)
+        }
         // The person moved the window: it stays where they put it.
         WM_EXITSIZEMOVE => {
-            UI.with(|u| u.borrow_mut().dragged = true);
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                u.moving = false;
+                u.dragged = true;
+            });
             LRESULT(0)
         }
         WM_KEYDOWN => {
@@ -776,6 +796,16 @@ mod tests {
             window_rect(corner, Some((100, 900)), work),
             rect(100, 820, 500, 1040)
         );
+    }
+
+    /// The 250 ms tick put the window back in its corner in the middle of its first drag.
+    #[test]
+    fn the_window_is_not_placed_while_it_is_being_dragged() {
+        let _ = wndproc(HWND::default(), WM_ENTERSIZEMOVE, WPARAM(0), LPARAM(0));
+        assert!(being_dragged());
+        let _ = wndproc(HWND::default(), WM_EXITSIZEMOVE, WPARAM(0), LPARAM(0));
+        assert!(!being_dragged());
+        assert!(UI.with(|u| u.borrow().dragged));
     }
 
     /// A failed row stays until dismissed; the window repainted four times a second for as long as it did.

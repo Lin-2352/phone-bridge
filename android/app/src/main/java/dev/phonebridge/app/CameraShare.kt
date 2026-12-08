@@ -519,9 +519,13 @@ object CameraShare : CameraListener {
         return true
     }
 
+    /** On the main thread, where [stop] runs: a late redraw must not bring back the notice of a share that ended. */
     private fun notice(reconnecting: Boolean) {
-        val service = PbService.instance ?: return
-        ask?.let { notifyCamera(service, it.peer, reconnecting) }
+        main.post {
+            if (capture == null) return@post
+            val service = PbService.instance ?: return@post
+            ask?.let { notifyCamera(service, it.peer, reconnecting) }
+        }
     }
 
     fun switchLens() {

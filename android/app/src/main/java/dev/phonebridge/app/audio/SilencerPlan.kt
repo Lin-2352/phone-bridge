@@ -60,6 +60,9 @@ fun volumeGoesBack(savedOnEarphones: Boolean, earphonesOn: Boolean): Boolean = s
  */
 fun staleHoldGoesBack(wasMuted: Boolean, indexAfterUnmute: Int, held: Int): Boolean = wasMuted && indexAfterUnmute == held
 
+/** Whether a stream that is not walked back gets its mute again: it was unmuted only to read its step. */
+fun mutesAgain(wasMuted: Boolean, walkedBack: Boolean): Boolean = wasMuted && !walkedBack
+
 /** The most the capture thread waits for an encoded packet: far longer than encoding takes. */
 const val ENCODER_WAIT_US = 5_000L
 
