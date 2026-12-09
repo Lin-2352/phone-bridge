@@ -1060,7 +1060,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                     },
                                 )
                                 RowDivider()
-                                BankingAppsRow()
+                                BankingAppsRow(onSwitchedOff = { touchPush = false })
                                 RowDivider()
                                 RelayRow(
                                     title = "Disconnect everything",
@@ -1341,7 +1341,7 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
 
 /** One tap that switches off what Relay has on that banking apps commonly refuse (see [bankingLine]). */
 @Composable
-private fun BankingAppsRow() {
+private fun BankingAppsRow(onSwitchedOff: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val resumed = LocalResumeCount.current
@@ -1370,6 +1370,7 @@ private fun BankingAppsRow() {
                 Bridge.node?.stopControl()
                 it.disableSelf()
             }
+            onSwitchedOff()
             tapped++
         },
     )
