@@ -79,7 +79,7 @@ pub const DARK: Colors = Colors {
 
 pub const RELAY_LIGHT_COLORS: Colors = Colors {
     surface: 0xF4F6FC,
-    surface_variant: 0xFFFFFF,
+    surface_variant: 0xFCFDFF,
     outline: 0xDCE0EF,
     outline_strong: 0x6B7294,
     text: 0x0B1030,

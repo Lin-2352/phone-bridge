@@ -3,6 +3,9 @@ package dev.phonebridge.app.ui.components
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import dev.phonebridge.app.ui.Look
+import dev.phonebridge.app.ui.tokensFor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -98,7 +101,7 @@ fun RelayTopBar(
         },
         navigationIcon = navigationIcon,
         actions = actions,
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor(), scrolledContainerColor = pageColor()),
     )
 }
 
@@ -118,8 +121,14 @@ fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifie
 
 /** The filled card colour: one step above the page, a touch brighter in light mode so it reads on the grey page. */
 @Composable
-fun cardColor(): Color =
-    if (isDark()) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+fun cardColor(): Color {
+    val dark = isDark()
+    // Frosted over the light: the card's own colour lets it through, unless transparency is turned down.
+    if (LocalLit.current && !LocalModes.current.reducedTransparency) {
+        return tokensFor(Look.Relay, dark).surfaceVariant.copy(alpha = paneAlpha(dark))
+    }
+    return if (dark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+}
 
 /** A section header: sentence case, quiet, above its card. */
 @Composable
@@ -143,7 +152,11 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .clip(RoundedCornerShape(Radius.card))
-            .background(cardColor()),
+            .background(cardColor())
+            .then(
+                if (LocalLit.current) Modifier.border(1.dp, paneRim(isDark()), RoundedCornerShape(Radius.card))
+                else Modifier,
+            ),
     ) { content() }
 }
 

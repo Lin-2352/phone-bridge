@@ -11,6 +11,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -241,6 +242,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val handler = rememberEntryHandler(snack)
     val zone = ZoneId.systemDefault()
     Scaffold(
+        containerColor = dev.phonebridge.app.ui.components.pageColor(),
         snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
             // No Settings button here: the bottom bar's Settings tab is the one way in.
@@ -316,7 +318,8 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.hero))
-            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .background(cardColor())
+            .then(frostRim(Radius.hero))
             .animateContentSize()
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -457,6 +460,11 @@ private fun QuickCard(tile: QuickTile, modifier: Modifier, onClick: () -> Unit) 
         onClick = onClick,
         shape = RoundedCornerShape(Radius.card),
         colors = colors,
+        border = if (dev.phonebridge.app.ui.components.LocalLit.current) {
+            androidx.compose.foundation.BorderStroke(1.dp, dev.phonebridge.app.ui.components.paneRim(dev.phonebridge.app.ui.isDark()))
+        } else {
+            null
+        },
         modifier = modifier.animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
             .semantics { if (!tile.enabled) stateDescription = "Unavailable" },
     ) {
@@ -552,3 +560,12 @@ private fun needsContainer(needs: List<Need>) =
 @Composable
 private fun needsContent(needs: List<Need>) =
     if (Need.PcForgotPhone in needs) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
+
+/** The lit rim of a frosted card; nothing in the Native look. */
+@Composable
+private fun frostRim(corner: androidx.compose.ui.unit.Dp): Modifier =
+    if (dev.phonebridge.app.ui.components.LocalLit.current) {
+        Modifier.border(1.dp, dev.phonebridge.app.ui.components.paneRim(dev.phonebridge.app.ui.isDark()), RoundedCornerShape(corner))
+    } else {
+        Modifier
+    }

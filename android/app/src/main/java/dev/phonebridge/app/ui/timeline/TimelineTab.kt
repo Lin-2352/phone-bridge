@@ -143,6 +143,7 @@ fun TimelineTab() {
     fun expandedOf(d: Day, count: Int) = isDayExpanded(d.dayKey, d.isToday, count, overrides)
 
     Scaffold(
+        containerColor = dev.phonebridge.app.ui.components.pageColor(),
         topBar = {
             RelayTopBar(
                 title = "History",
