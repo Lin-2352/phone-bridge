@@ -281,8 +281,82 @@ fn layout(s: f32) -> Layout {
     }
 }
 
+/// Where a tile's icon and label go. Native keeps its corner layout; the Relay look centres both on the
+/// tile's centre line, as Home's quick tiles do.
+fn tile_content(r: RectF, s: f32, relay: bool) -> (RectF, RectF) {
+    if !relay {
+        return (
+            rectf(
+                r.left + 12.0 * s,
+                r.top + 10.0 * s,
+                r.left + 36.0 * s,
+                r.top + 34.0 * s,
+            ),
+            rectf(
+                r.left + 12.0 * s,
+                r.top + 38.0 * s,
+                r.right - 6.0 * s,
+                r.bottom - 4.0 * s,
+            ),
+        );
+    }
+    let cx = (r.left + r.right) / 2.0;
+    (
+        rectf(
+            cx - 12.0 * s,
+            r.top + 14.0 * s,
+            cx + 12.0 * s,
+            r.top + 38.0 * s,
+        ),
+        rectf(
+            r.left + 4.0 * s,
+            r.top + 38.0 * s,
+            r.right - 4.0 * s,
+            r.bottom - 10.0 * s,
+        ),
+    )
+}
+
+/// The drop zone's icon and hint. Native: the icon at the left, the hint after it. Relay: the two are one
+/// group, with a hint `text_w` wide, centred in the zone.
+fn drop_content(drop: RectF, s: f32, relay: bool, text_w: f32) -> (RectF, RectF) {
+    if !relay {
+        let ic = rectf(
+            drop.left + 16.0 * s,
+            drop.top,
+            drop.left + 44.0 * s,
+            drop.bottom,
+        );
+        return (
+            ic,
+            rectf(
+                ic.right + 8.0 * s,
+                drop.top,
+                drop.right - 12.0 * s,
+                drop.bottom,
+            ),
+        );
+    }
+    let room = (drop.right - drop.left) - 2.0 * 16.0 * s - 36.0 * s;
+    let group = 28.0 * s + 8.0 * s + text_w.min(room.max(0.0));
+    let start = (drop.left + drop.right) / 2.0 - group / 2.0;
+    let ic = rectf(start, drop.top, start + 28.0 * s, drop.bottom);
+    (
+        ic,
+        // A little slack past the measured width, so the last letter is never trimmed.
+        rectf(
+            ic.right + 8.0 * s,
+            drop.top,
+            start + group + 2.0 * s,
+            drop.bottom,
+        ),
+    )
+}
+
 /// What `paint` needs, copied out of the state.
 struct Snapshot {
+    /// The Relay look: its tiles and drop zone centre their content.
+    relay: bool,
     model: Model,
     focus: Option<Hit>,
     hover_t: [f32; SLOTS],
@@ -294,6 +368,7 @@ fn paint(hwnd: HWND) {
         g.as_ref()
             .filter(|st| st.hwnd == hwnd.0 as isize)
             .map(|st| Snapshot {
+                relay: crate::frost::lit(fluent::look(), false),
                 model: st.model.clone(),
                 focus: st.focus,
                 hover_t: st.hover_t,
@@ -436,20 +511,10 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         (p.hover, p.stroke),
     );
     round_rect(c, &drop, None, Some(p.text2), big, true);
-    let ic = rectf(
-        drop.left + 16.0 * s,
-        drop.top,
-        drop.left + 44.0 * s,
-        drop.bottom,
-    );
-    fluent::icon_sized(c, Font::IconLarge, glyph::UPLOAD, ic, p.text2);
     let label = drop_label(m);
-    let lr = rectf(
-        ic.right + 8.0 * s,
-        drop.top,
-        drop.right - 12.0 * s,
-        drop.bottom,
-    );
+    let width = fluent::text_width(c, Font::Caption, &label);
+    let (ic, lr) = drop_content(drop, s, snap.relay, width);
+    fluent::icon_sized(c, Font::IconLarge, glyph::UPLOAD, ic, p.text2);
     text(c, Font::Caption, &label, lr, p.text2, Align::Left);
 
     // Group captions and dividers.
@@ -499,12 +564,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             TileKind::Pair if m.peer.is_some() => glyph::KEYBOARD,
             TileKind::Pair => glyph::ADD,
         };
-        let ir = rectf(
-            r.left + 12.0 * s,
-            r.top + 10.0 * s,
-            r.left + 36.0 * s,
-            r.top + 34.0 * s,
-        );
+        let (ir, tr) = tile_content(r, s, snap.relay);
         fluent::icon(c, g, ir, fg);
         if t.kind == TileKind::Camera {
             // The camera status window stays reachable even while the
@@ -518,13 +578,11 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             let cf = if t.enabled { fg } else { p.text2 };
             fluent::icon_sized(c, Font::IconSmall, CHEVRON, ci, cf);
         }
-        let tr = rectf(
-            r.left + 12.0 * s,
-            r.top + 38.0 * s,
-            r.right - 6.0 * s,
-            r.bottom - 4.0 * s,
-        );
-        text_wrapped(c, Font::Caption, &t.label, tr, fg);
+        if snap.relay {
+            text(c, Font::Caption, &t.label, tr, fg, Align::Center);
+        } else {
+            text_wrapped(c, Font::Caption, &t.label, tr, fg);
+        }
     }
 
     // Footer: the phone and the last activity, and "Open Relay".
@@ -1381,6 +1439,7 @@ mod tests {
         ];
         for phone in phones {
             let snap = Snapshot {
+                relay: false,
                 model: Model {
                     peer: phone.as_ref().map(|c| c.name.clone()),
                     phone,
@@ -1448,6 +1507,7 @@ mod tests {
                     dwm_backdrop_ok: true,
                 };
                 let snap = Snapshot {
+                    relay: shot.look == crate::look::Look::Relay,
                     model: model.clone(),
                     focus: None,
                     hover_t: [0.0; SLOTS],
@@ -1456,6 +1516,108 @@ mod tests {
                 draw(c, &snap, card_alpha(shot.look, sys));
             },
         );
+    }
+
+    /// Native keeps today's numbers; the Relay look puts a tile's icon and label on the tile's centre line.
+    #[test]
+    fn a_tiles_icon_and_label_share_the_tiles_centre_in_relay_only() {
+        for s in [1.0, 1.25, 1.5] {
+            let r = rectf(16.0 * s, 158.0 * s, 120.0 * s, 234.0 * s);
+            let (icon, label) = tile_content(r, s, false);
+            assert_eq!(icon.left, r.left + 12.0 * s);
+            assert_eq!(label.left, r.left + 12.0 * s);
+            let (icon, label) = tile_content(r, s, true);
+            let cx = (r.left + r.right) / 2.0;
+            assert!(
+                ((icon.left + icon.right) / 2.0 - cx).abs() <= 0.5,
+                "scale {s}"
+            );
+            assert!(
+                ((label.left + label.right) / 2.0 - cx).abs() <= 0.5,
+                "scale {s}"
+            );
+            assert!(
+                label.top >= icon.bottom - 1.0 && label.bottom <= r.bottom,
+                "scale {s}"
+            );
+            // The group sits level: what is above the icon is about what is below the label's line.
+            assert!(((icon.top - r.top) - (r.bottom - label.bottom - 2.0 * s)).abs() <= 8.0 * s);
+        }
+    }
+
+    /// Every label a tile can show fits its centred box on one line, at every scale (the Relay look draws
+    /// the label on one line, centred).
+    #[cfg(windows)]
+    #[test]
+    fn every_tile_label_fits_its_centred_box_on_one_line() {
+        use crate::{
+            d2d::{render_surface, Shot},
+            look::{Look, SurfaceKind},
+        };
+        let labels = [
+            "Camera, 99 fps",
+            "Camera on",
+            "Cancel start",
+            "Phone screen",
+            "Phone audio",
+            "Reconnecting\u{2026}",
+            "Stop audio",
+            "Clipboard",
+            "Send files",
+            "Control phone",
+            "Pair a phone",
+        ];
+        for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
+            let l = layout(s);
+            let shot = Shot {
+                look: Look::Relay,
+                dark: false,
+                high_contrast: false,
+                s,
+            };
+            for t in &l.tiles {
+                let (_, label) = tile_content(from_rect(*t), s, true);
+                render_surface(SurfaceKind::Flyout, shot, 8, 8, |c, _| {
+                    for text in labels {
+                        let w = fluent::text_width(c, Font::Caption, text);
+                        assert!(
+                            w <= label.right - label.left,
+                            "{text:?} is {w} px at scale {s}"
+                        );
+                    }
+                });
+            }
+        }
+    }
+
+    /// The camera tile's chevron stays clear of the centred icon.
+    #[test]
+    fn the_camera_chevron_does_not_touch_the_centred_icon() {
+        let s = 1.0;
+        let l = layout(s);
+        let cam = from_rect(l.tiles[0]);
+        let (icon, _) = tile_content(cam, s, true);
+        let ci = from_rect(l.camera_info);
+        assert!(icon.right < ci.left, "{} vs {}", icon.right, ci.left);
+    }
+
+    /// The drop zone's icon and hint are one group, centred in the zone in Relay and unchanged in Native.
+    #[test]
+    fn the_drop_zones_icon_and_hint_are_centred_together_in_relay() {
+        for s in [1.0, 1.25] {
+            let drop = from_rect(layout(s).drop);
+            let (ic, lr) = drop_content(drop, s, false, 120.0 * s);
+            assert_eq!(ic.left, drop.left + 16.0 * s);
+            assert_eq!(lr.right, drop.right - 12.0 * s);
+            let (ic, lr) = drop_content(drop, s, true, 120.0 * s);
+            // The box has 2 px of slack past the text; the visible group ends before it.
+            let (before, after) = (ic.left - drop.left, drop.right - (lr.right - 2.0 * s));
+            assert!(
+                (before - after).abs() <= 1.0,
+                "scale {s}: {before} vs {after}"
+            );
+            assert!(lr.left >= ic.right);
+        }
     }
 
     #[test]

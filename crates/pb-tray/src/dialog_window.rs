@@ -1028,6 +1028,52 @@ mod tests {
     use super::*;
     use std::cell::Cell;
 
+    /// Review renders of a consent question, a pairing comparison and a notice, both looks, light and dark:
+    /// `cargo test -p pb-tray -- --ignored review_pngs`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_dialog_review_pngs() {
+        let consent = Dialog::consent(
+            "Let Pixel 8 control this PC?".into(),
+            "It can move the pointer and type until you stop it.".into(),
+            "Allow once",
+            "Always allow",
+            "Don't allow",
+        );
+        let pairing = Dialog {
+            code: Some("428 119".into()),
+            ..Dialog::question(
+                "Pair with Pixel 8?".into(),
+                "Check that the phone shows the same code.".into(),
+                "Pair",
+                "Cancel",
+            )
+        };
+        let notice = Dialog::notice("Sent".into(), "itinerary.pdf reached Pixel 8.".into());
+        for (stem, dlg) in [
+            ("dialog-consent", consent),
+            ("dialog-pairing", pairing),
+            ("dialog-notice", notice),
+        ] {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::Dialog,
+                stem,
+                |s| (px(s, WIDTH) as u32, measure(s, &dlg).height as u32),
+                |c, _, _| {
+                    let view = View {
+                        dialog: &dlg,
+                        layout: measure(c.s, &dlg),
+                        hover: [0.0; 3],
+                        focus: None,
+                        pressed: None,
+                    };
+                    paint_dialog(c, &view);
+                },
+            );
+        }
+    }
+
     fn lum(rgb: u32) -> f64 {
         let ch = |sh: u32| {
             let c = ((rgb >> sh) & 0xFF) as f64 / 255.0;

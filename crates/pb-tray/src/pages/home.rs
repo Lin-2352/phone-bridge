@@ -709,11 +709,18 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
                 take(TILE_H)
             })
             .collect();
-        let w = ((right - left - gap * (cols as f32 - 1.0)) / cols as f32).max(0.0);
         quick = (0..total)
             .map(|k| {
                 let row = &row_rects[k / cols];
-                let l = row.left + (k % cols) as f32 * (w + gap);
+                let first = k - k % cols;
+                // Relay: a short last row shares the whole width, so no empty slot is left beside it.
+                let n = if m.relay {
+                    (total - first).min(cols)
+                } else {
+                    cols
+                };
+                let w = ((right - left - gap * (n as f32 - 1.0)) / n as f32).max(0.0);
+                let l = row.left + (k - first) as f32 * (w + gap);
                 rectf(l, row.top, l + w, row.bottom)
             })
             .collect();
@@ -739,9 +746,10 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
             .collect();
         live = Some(card);
     }
-    // The second column starts level with the phone card; one column goes on downwards.
+    // The second column's first card starts level with the phone card (its heading on the title's line);
+    // one column goes on downwards.
     let (nl, nr, mut ny) = if two {
-        (edge - side, edge, hero.top)
+        (edge - side, edge, hero.top - HEAD_H * s)
     } else {
         (left, edge, y)
     };
@@ -1508,6 +1516,59 @@ mod tests {
             assert!(p.see_all.left >= p.notes.left);
             assert!(p.bottom >= p.activity.bottom && p.bottom >= p.quick.last().unwrap().bottom);
         }
+    }
+
+    /// Symmetry: the second column's first card starts where the phone card starts, so its heading sits
+    /// on the page title's line instead of floating below the card's top.
+    #[test]
+    fn the_second_columns_cards_start_level_with_the_phone_card() {
+        for s in [1.0, 1.25, 1.5] {
+            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
+            let p = parts(r, s, &relay_model());
+            assert!((p.notes.top - p.hero.top).abs() <= 1.0, "scale {s}");
+            assert!(p.notes_head.top >= r.top, "scale {s}");
+        }
+    }
+
+    /// No empty slot beside the last quick tiles: every row spans the whole width with equal gaps.
+    #[test]
+    fn every_row_of_relay_quick_tiles_fills_the_width() {
+        for s in [1.0, 1.25] {
+            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
+            let p = parts(r, s, &relay_model());
+            let mut rows: Vec<Vec<RectF>> = Vec::new();
+            for q in &p.quick {
+                match rows.last_mut() {
+                    Some(row) if (row[0].top - q.top).abs() < 1.0 => row.push(*q),
+                    _ => rows.push(vec![*q]),
+                }
+            }
+            assert!(rows.len() >= 2, "the test needs two rows");
+            for row in &rows {
+                assert!((row[0].left - p.hero.left).abs() <= 1.0, "scale {s}");
+                assert!(
+                    (row.last().unwrap().right - p.hero.right).abs() <= 1.0,
+                    "scale {s}"
+                );
+                for w in row.windows(2) {
+                    assert!(
+                        (w[1].left - w[0].right - SPACE[1] * s).abs() <= 1.0,
+                        "scale {s}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Native keeps its grid, empty slot included (the Native look does not change).
+    #[test]
+    fn native_quick_tiles_keep_one_tile_width_per_grid() {
+        let p = parts(rectf(0.0, 0.0, 752.0, 600.0), 1.0, &paired_model(false));
+        let w0 = p.quick[0].right - p.quick[0].left;
+        assert!(p
+            .quick
+            .iter()
+            .all(|q| ((q.right - q.left) - w0).abs() < 0.5));
     }
 
     #[test]
