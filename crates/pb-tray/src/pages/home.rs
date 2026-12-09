@@ -72,6 +72,10 @@ pub struct NoteRow {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeModel {
+    /// The Relay look: Home draws the contact, and puts what passed beside the stage when wide.
+    pub relay: bool,
+    /// A file on its way, shown as the dot on the contact.
+    pub passing: Option<crate::contact_line::Passing>,
     pub phone: Option<PhoneCard>,
     pub sessions: Vec<Session>,
     pub notes: Vec<NoteRow>,
@@ -275,6 +279,8 @@ pub fn build(i: Inputs) -> HomeModel {
         .take(RECENT)
         .collect();
     HomeModel {
+        relay: false,
+        passing: None,
         phone,
         sessions,
         notes,
@@ -375,6 +381,9 @@ pub fn status_line(c: &PhoneCard, now: u64) -> String {
 pub fn notes_empty_text(m: &HomeModel) -> &'static str {
     if m.notes_hidden {
         "Hidden while this PC is locked"
+    } else if m.relay {
+        // The Relay look puts this in a narrower column.
+        "Nothing from your phone right now"
     } else {
         "No notifications from your phone right now"
     }
@@ -563,6 +572,9 @@ const NONE_H: f32 = 48.0;
 const BUTTON_W: f32 = 88.0;
 const BUTTON_H: f32 = 32.0;
 const SEE_ALL_W: f32 = 64.0;
+/// The contact's row, and the narrowest Home that holds two columns (logical px).
+const SCENE_H: f32 = 64.0;
+const TWO_COLUMNS_FROM: f32 = 660.0;
 
 /// How many quick tiles share a row: all of them while each keeps room for
 /// its label, otherwise two rows.
@@ -582,6 +594,8 @@ struct Parts {
     title: RectF,
     hero: RectF,
     warn: Option<RectF>,
+    /// The contact between this PC and the phone (Relay look).
+    scene: Option<RectF>,
     pair: Option<RectF>,
     /// Resume, while Relay is paused (replaces Pair on an empty Home).
     resume: Option<RectF>,
@@ -608,7 +622,19 @@ fn rows(n: usize) -> f32 {
 }
 
 fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
-    let (left, right) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
+    let (left, edge) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
+    // Two columns: the stage on the left, what passed on the right.
+    let two = m.relay && m.phone.is_some() && edge - left >= TWO_COLUMNS_FROM * s;
+    let side = if two {
+        ((edge - left) * 0.40).clamp(260.0 * s, 360.0 * s)
+    } else {
+        0.0
+    };
+    let right = if two {
+        edge - side - SPACE[3] * s
+    } else {
+        edge
+    };
     let mut y = r.top + PAD * s;
     let mut take = |h: f32| {
         let b = rectf(left, y, right, y + h * s);
@@ -667,6 +693,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
             )
         }
     });
+    let scene = (m.relay && m.phone.is_some()).then(|| take(SCENE_H));
     let (mut quick_head, mut quick) = (None, Vec::new());
     if m.phone.is_some() {
         quick_head = Some(take(HEAD_H));
@@ -712,20 +739,33 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
             .collect();
         live = Some(card);
     }
-    let notes_head = take(HEAD_H);
-    let notes = take(rows(m.notes.len()));
-    let activity_head = take(HEAD_H);
+    // The second column starts level with the phone card; one column goes on downwards.
+    let (nl, nr, mut ny) = if two {
+        (edge - side, edge, hero.top)
+    } else {
+        (left, edge, y)
+    };
+    let mut line = |h: f32| {
+        let b = rectf(nl, ny, nr, ny + h * s);
+        ny += h * s;
+        b
+    };
+    let notes_head = line(HEAD_H);
+    let notes = line(rows(m.notes.len()));
+    let activity_head = line(HEAD_H);
     let see_all = rectf(
         (activity_head.right - SEE_ALL_W * s).max(activity_head.left),
         activity_head.top + SPACE[3] * s,
         activity_head.right,
         activity_head.bottom - SPACE[1] * s,
     );
-    let activity = take(rows(m.recent.len()));
+    let activity = line(rows(m.recent.len()));
+    let bottom = if two { y.max(ny) } else { ny };
     Parts {
         title,
         hero,
         warn,
+        scene,
         pair,
         resume,
         quick_head,
@@ -738,7 +778,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
         activity_head,
         see_all,
         activity,
-        bottom: y + PAD * s,
+        bottom: bottom + PAD * s,
     }
 }
 
@@ -773,6 +813,20 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
     hits
 }
 
+/// The wire between this PC and the phone, from what Home already knows.
+fn contact(m: &HomeModel) -> crate::contact_line::ContactDraw {
+    use pb_transport::presence::Link;
+    let link = m.phone.as_ref().and_then(|p| {
+        if p.connected {
+            Some(Link::Connected)
+        } else {
+            p.link.filter(|l| *l != Link::Connected)
+        }
+    });
+    let wire = crate::contact_line::wire_for(m.phone.is_some(), m.error.is_some(), m.paused, link);
+    crate::contact_line::model(wire, m.passing)
+}
+
 /// `width` in pixels; the height in logical px.
 pub fn content_height(width: f32, s: f32, m: &HomeModel) -> f32 {
     parts(rectf(0.0, 0.0, width, 0.0), s, m).bottom / s
@@ -792,6 +846,17 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
         );
         text(c, Font::BodyStrong, label, t, pal.text, Align::Left);
     };
+
+    if let Some(r) = p.scene {
+        let inset = SPACE[4] * s;
+        let wire = rectf(
+            r.left + inset,
+            r.top,
+            (r.right - inset).max(r.left + inset),
+            r.bottom,
+        );
+        crate::contact_line::draw::paint(c, wire, &contact(m));
+    }
 
     // The phone hero card, or the empty state with Pair.
     widgets::card(c, p.hero);
@@ -1415,6 +1480,73 @@ mod tests {
         assert_eq!(m.notes[0].title, "Mom");
         assert!(m.notes[0].line.is_empty());
         assert!(!format!("{:?}", m).contains("See you"));
+    }
+
+    fn relay_model() -> HomeModel {
+        HomeModel {
+            relay: true,
+            ..paired_model(false)
+        }
+    }
+
+    /// REDESIGN-COMBINED: wide, the stage (the phone, the contact, what you can start) sits left of what passed.
+    #[test]
+    fn the_wide_relay_home_puts_what_passed_beside_the_stage() {
+        for s in [1.0, 1.5] {
+            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
+            let p = parts(r, s, &relay_model());
+            let scene = p.scene.expect("the contact");
+            assert!(scene.top >= p.hero.bottom && p.quick[0].top >= scene.bottom);
+            for q in &p.quick {
+                assert!(
+                    q.right <= p.notes.left && q.right - q.left >= 88.0 * s,
+                    "scale {s}"
+                );
+            }
+            assert!(p.notes_head.top <= p.hero.top + 1.0 && p.activity.right <= r.right);
+            assert!(p.activity.right - p.activity.left >= 260.0 * s);
+            assert!(p.see_all.left >= p.notes.left);
+            assert!(p.bottom >= p.activity.bottom && p.bottom >= p.quick.last().unwrap().bottom);
+        }
+    }
+
+    #[test]
+    fn the_narrow_relay_home_is_one_column_and_native_has_no_contact() {
+        let r = rectf(0.0, 0.0, 560.0, 600.0);
+        let p = parts(r, 1.0, &relay_model());
+        assert!(p.scene.is_some());
+        assert!(p.notes_head.top >= p.quick.last().unwrap().bottom);
+        let n = parts(rectf(0.0, 0.0, 752.0, 600.0), 1.0, &paired_model(false));
+        assert!(n.scene.is_none());
+        assert!(n.notes_head.top >= n.quick.last().unwrap().bottom);
+    }
+
+    /// The contact says what the link is, and carries a file only over a closed line.
+    #[test]
+    fn the_contact_follows_the_link() {
+        use crate::contact_line::{PassState, Passing, Way, Wire};
+        let mut m = relay_model();
+        m.passing = Some(Passing {
+            way: Way::Sending,
+            progress: 0.5,
+            state: PassState::Moving,
+        });
+        m.phone.as_mut().unwrap().connected = true;
+        assert_eq!(notes_empty_text(&m), "Nothing from your phone right now");
+        let d = contact(&m);
+        assert_eq!(d.wire, Wire::Closed);
+        assert_eq!(d.dot.map(|d| d.at), Some(0.5));
+        m.paused = true;
+        assert_eq!(contact(&m).wire, Wire::Paused);
+        assert_eq!(contact(&m).dot, None);
+        m.paused = false;
+        m.error = Some("x".into());
+        assert_eq!(contact(&m).wire, Wire::Open);
+        m.error = None;
+        let card = m.phone.as_mut().unwrap();
+        card.connected = false;
+        card.link = Some(pb_transport::presence::Link::Connecting);
+        assert_eq!(contact(&m).wire, Wire::Half);
     }
 
     fn paired_model(paused: bool) -> HomeModel {
