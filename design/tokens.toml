@@ -53,7 +53,7 @@ on_error = "#690005"
 # [light] and [dark] are the Native look; [relay.*] is Relay's own (redesign 2026-12, section 3).
 [relay.light]
 surface = "#F4F6FC"
-surface_variant = "#FFFFFF"
+surface_variant = "#FCFDFF"
 outline = "#DCE0EF"
 outline_strong = "#6B7294"
 text = "#0B1030"

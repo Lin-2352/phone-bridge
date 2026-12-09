@@ -793,7 +793,7 @@ fun SettingsTab(onDone: () -> Unit) {
     }
     val fadeMs = if (animationsEnabled(ctx)) 160 else 0
     Scaffold(
-        containerColor = MaterialTheme.colorScheme.surface,
+        containerColor = dev.phonebridge.app.ui.components.pageColor(),
         snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
             RelayTopBar(

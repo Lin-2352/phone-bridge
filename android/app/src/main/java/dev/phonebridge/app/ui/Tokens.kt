@@ -97,7 +97,7 @@ object Tokens {
 
     val RelayLight = TokenColors(
         surface = Color(0xFFF4F6FC),
-        surfaceVariant = Color(0xFFFFFFFF),
+        surfaceVariant = Color(0xFFFCFDFF),
         outline = Color(0xFFDCE0EF),
         outlineStrong = Color(0xFF6B7294),
         text = Color(0xFF0B1030),

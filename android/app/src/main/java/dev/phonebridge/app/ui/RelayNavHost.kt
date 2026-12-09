@@ -3,6 +3,13 @@ package dev.phonebridge.app.ui
 import android.content.Intent
 import androidx.compose.animation.fadeIn
 import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.cardColor
+import dev.phonebridge.app.ui.components.moodFor
+import dev.phonebridge.app.ui.components.relayLight
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -89,11 +96,26 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
             restoreState = true
         }
     }
+    // The Relay look sits on its light; the Native look is as before.
+    val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
+    val dark = isDark()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val mood = moodFor(
+        running = dev.phonebridge.app.Bridge.running.value,
+        link = dev.phonebridge.app.Bridge.links.value[dev.phonebridge.app.Bridge.defaultPeer(ctx)?.id ?: ""]?.state,
+        passing = Transfers.items.any { it.state == TransferState.Running },
+    )
+    val light = if (lit) Modifier.relayLight(mood, dark) else Modifier
+    CompositionLocalProvider(LocalLit provides lit) {
     Scaffold(
+        modifier = light,
+        containerColor = if (lit) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
+        // A clear container names no text colour, which left black text on the dark light.
+        contentColor = MaterialTheme.colorScheme.onSurface,
         // The tabs' own Scaffolds handle the status bar and their top app bars.
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
-            NavigationBar {
+            NavigationBar(containerColor = if (lit) cardColor() else NavigationBarDefaults.containerColor) {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = current == t,
@@ -128,5 +150,6 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
                 if (start != current) go(start)
             }
         }
+    }
     }
 }

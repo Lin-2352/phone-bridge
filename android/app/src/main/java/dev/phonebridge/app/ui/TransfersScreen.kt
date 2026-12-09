@@ -31,6 +31,7 @@ fun TransfersScreen(onBack: () -> Unit) {
     val rows = transferRows(Transfers.items.toList())
     val sizes = Transfers.items.associate { it.id to (it.done to it.size) }
     Scaffold(
+        containerColor = dev.phonebridge.app.ui.components.pageColor(),
         topBar = {
             TopAppBar(
                 title = { Text("Transfers") },
