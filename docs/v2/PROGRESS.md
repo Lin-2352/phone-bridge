@@ -374,3 +374,8 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 - Redesign: research and three clickable directions are ready (local, not committed). No app screen changes until the owner picks one.
 - Not done: everything that needs the owner or a device; screens the redesign will redraw; Phase 7; M15; M16.
 - Owed: DEVICE-CHECKS "Owed after Part 17".
+
+## Part 18 (2026-12-09, owner asleep)
+- Done: the Relay look's light and frost on every PC window and phone tab; the PC sidebar; the contact and two columns on PC Home; review renders for the phone (`ShotTest`); bug fixes with a failing test first where one is possible; *Make way for banking apps*.
+- Not built: the merged conversation, composer and large phone on Home; the phone's own Home redraw; the device list in the PC sidebar; the light on the phone's separate screens (Touchpad, Quick panel, share and consent screens, widget); new motion.
+- Owed: DEVICE-CHECKS "Owed after Part 18".

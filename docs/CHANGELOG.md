@@ -3,6 +3,9 @@
 ## 0.3.0 (not released yet)
 
 ### Added
+- **A new Relay look.** With Look set to *Relay*, both apps sit on a soft light whose colour says what the connection is doing (connected, sending, connecting, paused, off), with frosted cards on top. On the PC a wide window names its pages in a sidebar, and Home draws the line between PC and phone and puts what passed beside it. *Native* is unchanged.
+- **Make way for banking apps** (phone, Settings, General). One tap switches off what Relay has on that banking apps often refuse to run beside, and names what only you can switch off. It cannot promise a particular bank will open.
+- **Fixed:** Accept on a file's notification now works when *Ask to unlock before accepting a file* is on; a "Tap to open" note stays until you use it; a clipboard note you dismiss is forgotten; the PC no longer redraws on a timer while minimised, shared-text notices no longer pile up, and the transfer window is resized after being dragged to a screen with another scale.
 - **Notifications that go by themselves.** The phone has a new switch, off by default, that removes Relay's information notifications (received files, links, clipboard and "did not start" notes) after a time you pick, from 10 seconds to 60 minutes. Questions, running shares and anything that needs you stay. Their text now expands. On the PC, Settings, Notifications, picks how long Relay's own notifications stay (30 seconds, 2 minutes as before, 10 minutes) or keeps them until you dismiss them.
 - **"Last seen" is on Home only.** The phone's PC picker now says *Connected* or *Not connected*.
 - **Ask to unlock before accepting a file** (phone, off by default, Settings under Security). With it on, Accept on a file's notification asks for your fingerprint or screen lock first.
