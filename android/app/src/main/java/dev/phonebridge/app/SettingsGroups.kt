@@ -46,6 +46,7 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Settings, "Theme", "System, Light or Dark"),
     SettingEntry(Group.Settings, "Ask for unlock before sensitive actions", "Allowing, always-allow and pairing ask for your fingerprint or screen lock"),
     SettingEntry(Group.Settings, "Ask to unlock before accepting a file", "Accept on a file's notification asks for your fingerprint or screen lock; needs the unlock above"),
+    SettingEntry(Group.Settings, "Make way for banking apps", "Switch off what $APP_NAME has on that banking apps often refuse"),
     SettingEntry(Group.Settings, "Disconnect everything", "Close every connection, stop every share and turn every always allow off"),
     SettingEntry(Group.Settings, "Share clipboard", "Share what you copy with your paired PC"),
     SettingEntry(Group.Settings, "Allow clipboard requests from PC", "Let a paired PC ask for this phone's clipboard"),

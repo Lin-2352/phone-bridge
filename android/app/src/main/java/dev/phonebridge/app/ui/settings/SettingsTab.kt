@@ -1060,6 +1060,8 @@ fun SettingsTab(onDone: () -> Unit) {
                                     },
                                 )
                                 RowDivider()
+                                BankingAppsRow()
+                                RowDivider()
                                 RelayRow(
                                     title = "Disconnect everything",
                                     supporting = "Closes every connection, stops every share, turns every \"always allow\" off and pauses $APP_NAME until you turn it on again",
@@ -1333,6 +1335,42 @@ private fun LogRows(say: (String, String?, () -> Unit) -> Unit) {
             refresh()
             if (rowAction(RowId.ClearAllLogs) is RowAction.Confirm) confirming = true
             else if (!AppLog.clearAll()) note = "Couldn't clear the logs" else refresh()
+        },
+    )
+}
+
+/** One tap that switches off what Relay has on that banking apps commonly refuse (see [bankingLine]). */
+@Composable
+private fun BankingAppsRow() {
+    val ctx = LocalContext.current
+    val prefs = remember { Prefs(ctx) }
+    val resumed = LocalResumeCount.current
+    val control = rememberControlServiceOn()
+    var tapped by remember { mutableStateOf(0) }
+    val relay = remember(control, resumed, tapped) {
+        dev.phonebridge.app.relayThingsOn(control, prefs.keepControlOn, prefs.audioKeysViaControl, prefs.clipboardTouchPush)
+    }
+    val phone = remember(resumed) {
+        fun on(name: String) = android.provider.Settings.Global.getInt(ctx.contentResolver, name, 0) == 1
+        dev.phonebridge.app.phoneThingsOn(
+            usbDebugging = on(android.provider.Settings.Global.ADB_ENABLED),
+            developerOptions = on(android.provider.Settings.Global.DEVELOPMENT_SETTINGS_ENABLED),
+            overlay = android.provider.Settings.canDrawOverlays(ctx),
+        )
+    }
+    RelayRow(
+        title = "Make way for banking apps",
+        supporting = dev.phonebridge.app.bankingLine(relay, phone),
+        onClick = {
+            prefs.keepControlOn = false
+            prefs.audioKeysViaControl = false
+            prefs.clipboardTouchPush = false
+            dev.phonebridge.app.syncTouchWatch(ctx)
+            ControlService.instance?.let {
+                Bridge.node?.stopControl()
+                it.disableSelf()
+            }
+            tapped++
         },
     )
 }
