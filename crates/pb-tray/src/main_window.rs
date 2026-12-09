@@ -3079,7 +3079,11 @@ mod tests {
                     let snap = Snapshot {
                         look: shot.look,
                         page,
-                        model: crate::review_samples::main_model(),
+                        model: {
+                            let mut m = crate::review_samples::main_model();
+                            m.home.relay = shot.look == crate::look::Look::Relay;
+                            m
+                        },
                         active: true,
                         maximized: false,
                         cap_hover: None,

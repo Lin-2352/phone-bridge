@@ -1028,13 +1028,22 @@ fn page_model(st: &State) -> crate::pages::Model {
     });
     home_model.error = core_error();
     let transfers = crate::pages::transfers::TransfersModel::from_registry();
-    set_light(
-        &home_model,
-        transfers
-            .rows
-            .iter()
-            .any(|r| r.kind == crate::pages::transfers::Kind::Running),
-    );
+    let running = transfers
+        .rows
+        .iter()
+        .find(|r| r.kind == crate::pages::transfers::Kind::Running);
+    set_light(&home_model, running.is_some());
+    home_model.relay = crate::fluent::look() == crate::look::Look::Relay;
+    home_model.passing = running.map(|r| crate::contact_line::Passing {
+        // This PC is on the left: sending goes left to right.
+        way: if r.outgoing {
+            crate::contact_line::Way::Sending
+        } else {
+            crate::contact_line::Way::Receiving
+        },
+        progress: r.percent as f32 / 100.0,
+        state: crate::contact_line::PassState::Moving,
+    });
     crate::pages::Model {
         home: home_model,
         timeline,

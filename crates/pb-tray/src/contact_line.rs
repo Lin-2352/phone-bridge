@@ -1,7 +1,7 @@
 //! The contact (redesign 5.3, `docs/v2/design/REDESIGN-2026-12.md` section 5): the wire between this device (always
 //! on the left) and the other one. One pure model decides what is drawn; one painter draws it. Nothing here reads a
 //! clock or the link, so every state can be tested and rendered offscreen.
-// Not on a screen yet: Home and the flyout take it in 5.6, once the design gate (5.5) has passed.
+// On Home (Relay look); the flyout takes it later.
 #![allow(dead_code, unsafe_code)]
 
 use pb_transport::presence::Link;
