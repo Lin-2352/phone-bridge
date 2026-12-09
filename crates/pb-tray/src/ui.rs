@@ -579,12 +579,14 @@ fn flyout_model(st: &State) -> crate::flyout::Model {
 /// Keeps an open flyout (header, tiles, drop zone, footer) in step with
 /// the tray: a phone paired or removed, a session started or ended.
 fn refresh_flyout(st: &State) {
+    refresh_light(st);
     if crate::flyout::is_open() {
         crate::flyout::update(flyout_model(st));
     }
 }
 
 fn open_flyout(hwnd: HWND, st: &State) {
+    refresh_light(st);
     let model = flyout_model(st);
     let raw = hwnd.0 as isize;
     let cmds = st.cmds.clone();
@@ -1032,7 +1034,7 @@ fn page_model(st: &State) -> crate::pages::Model {
         .rows
         .iter()
         .find(|r| r.kind == crate::pages::transfers::Kind::Running);
-    set_light(&home_model, running.is_some());
+    refresh_light(st);
     home_model.relay = crate::fluent::look() == crate::look::Look::Relay;
     home_model.passing = running.map(|r| crate::contact_line::Passing {
         // This PC is on the left: sending goes left to right.
@@ -1065,14 +1067,31 @@ fn page_model(st: &State) -> crate::pages::Model {
     }
 }
 
-/// The colour of every window's light follows the connection; a change repaints them all.
-fn set_light(home: &crate::pages::home::HomeModel, passing: bool) {
-    let phone = home.phone.as_ref();
+/// The colour of every window's light follows the connection; a change repaints them all. Cheap enough to run
+/// after every batch of events, so it is right whether or not the main window is open.
+fn refresh_light(st: &State) {
+    use crate::pages::{home, transfers};
+    let (paused, default) = st
+        .settings
+        .lock()
+        .map(|s| (s.paused, s.default_device.clone()))
+        .unwrap_or_default();
+    let phone = st
+        .peers
+        .lock()
+        .ok()
+        .and_then(|g| home::shown_phone(&g, &default))
+        .map(phone_in)
+        .map(|p| home::phone_card(p, false));
+    let passing = transfers::TransfersModel::from_registry()
+        .rows
+        .iter()
+        .any(|r| r.kind == transfers::Kind::Running);
     let mood = crate::frost::mood_for(
-        home.paused,
-        home.error.is_some(),
-        phone.is_some_and(|p| p.connected),
-        phone.and_then(|p| p.link),
+        paused,
+        core_error().is_some(),
+        phone.as_ref().is_some_and(|p| p.connected),
+        phone.as_ref().and_then(|p| p.link),
         passing,
     );
     if crate::frost::set_mood(mood) {
@@ -4542,5 +4561,24 @@ mod tests {
         balloon(none, "Relay", "something else");
         assert_eq!(link(), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod light_tests {
+    /// The light is every window's, so it follows the link even while the main window is closed: it is set on the
+    /// path that runs after every batch of events, not only where the main window's pages are built.
+    #[test]
+    fn the_light_follows_the_link_with_the_main_window_closed() {
+        let src = include_str!("ui.rs").replace("\r\n", "\n");
+        let body = |head: &str| {
+            let from = src.find(head).expect(head);
+            src[from..from + src[from..].find("\n}").expect("end")].to_string()
+        };
+        assert!(body("fn refresh_flyout(st: &State)").contains("refresh_light(st)"));
+        assert!(body("fn open_flyout(").contains("refresh_light(st)"));
+        assert!(body("fn page_model(st: &State)").contains("refresh_light(st)"));
+        // One rule only: two would disagree and repaint each other every second.
+        assert_eq!(src.matches(concat!("frost::", "mood_for(")).count(), 1);
     }
 }
