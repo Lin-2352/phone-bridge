@@ -329,6 +329,7 @@ mod tests {
     }
 
     /// The alpha that is drawn, not only the token, meets the floor (finding PC-5).
+    #[cfg(windows)]
     #[test]
     fn the_drawn_relay_glass_tint_meets_the_text_floor() {
         for sys in all_states() {

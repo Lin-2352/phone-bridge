@@ -69,6 +69,7 @@ mod flyout;
 mod flyout_tiles;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod focus;
+#[cfg(windows)]
 mod frost;
 #[cfg(windows)]
 mod ipc;
@@ -111,6 +112,7 @@ mod queue;
 mod receive_batch;
 #[cfg(windows)]
 mod relaunch;
+#[cfg(windows)]
 mod run_entry;
 #[cfg(windows)]
 mod screen_decode;
@@ -596,11 +598,12 @@ mod test_hooks_absent {
 
 /// A `--send` argument as the path handed on: whole, from the folder this launch was made in, because a running
 /// Relay that receives it has another one.
+#[cfg(windows)]
 fn send_path(arg: String) -> std::path::PathBuf {
     std::path::absolute(&arg).unwrap_or_else(|_| std::path::PathBuf::from(arg))
 }
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 mod send_path_tests {
     use super::*;
 
