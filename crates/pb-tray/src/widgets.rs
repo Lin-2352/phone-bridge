@@ -143,7 +143,9 @@ pub fn visible_range(offset: f32, view: f32, row_h: f32, count: usize) -> Range<
 /// positions do not depend on `_selected` (selecting never shifts the
 /// layout); callers pass the selection to `draw_nav_item`.
 pub fn nav_rail(r: RectF, s: f32, items: &[&str], _selected: usize) -> Vec<(RectF, usize)> {
-    let (margin, h, gap) = (SPACE[1] * s, 56.0 * s, SPACE[0] * s);
+    // A sidebar (words beside the icons) has shorter rows than the icon rail.
+    let row = if is_side(r, s) { 44.0 } else { 56.0 };
+    let (margin, h, gap) = (SPACE[1] * s, row * s, SPACE[0] * s);
     (0..items.len())
         .map(|i| {
             let top = r.top + margin + i as f32 * (h + gap);
@@ -152,7 +154,12 @@ pub fn nav_rail(r: RectF, s: f32, items: &[&str], _selected: usize) -> Vec<(Rect
         .collect()
 }
 
-/// One nav rail item: a pill and accent bar when selected, glyph over caption.
+/// Whether a nav area or item is wide enough to put the words beside the icon.
+fn is_side(r: RectF, s: f32) -> bool {
+    r.right - r.left > 100.0 * s
+}
+
+/// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
     let p = c.p;
     let radius = tokens::RADIUS[1] * c.s;
@@ -172,6 +179,25 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             fluent::pill(&bar),
             false,
         );
+    }
+    if is_side(r, c.s) {
+        let g = rectf(r.left + 12.0 * c.s, r.top, r.left + 36.0 * c.s, r.bottom);
+        icon_sized(
+            c,
+            Font::IconLarge,
+            glyph,
+            g,
+            if selected { p.primary } else { p.text2 },
+        );
+        let l = rectf(
+            g.right + SPACE[2] * c.s,
+            r.top,
+            r.right - 8.0 * c.s,
+            r.bottom,
+        );
+        let rgb = if selected { p.text } else { p.text2 };
+        text(c, Font::Body, label, l, rgb, Align::Left);
+        return;
     }
     let g = rectf(r.left, r.top + 8.0 * c.s, r.right, r.top + 30.0 * c.s);
     icon_sized(
