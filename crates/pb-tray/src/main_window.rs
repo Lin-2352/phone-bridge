@@ -86,6 +86,9 @@ const DEFAULT_H: f32 = 700.0;
 const MIN_W: f32 = 640.0;
 const MIN_H: f32 = 480.0;
 const RAIL_W: f32 = 80.0;
+/// The Relay look names its pages beside the icons from this window width up.
+const SIDE_W: f32 = 200.0;
+const SIDE_FROM: f32 = 900.0;
 /// Frame timer: about 60 fps, only while something animates.
 const FRAME_TIMER: usize = 1;
 const FRAME_MS: u32 = 16;
@@ -220,9 +223,14 @@ struct Frame {
 }
 
 fn frame(w: f32, h: f32, s: f32) -> Frame {
+    frame_for(fluent::look(), w, h, s)
+}
+
+fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
     let cap = titlebar::layout(w, s);
     let top = cap.close.bottom;
-    let rail = rectf(0.0, top, RAIL_W * s, h);
+    let wide = look == crate::look::Look::Relay && w >= SIDE_FROM * s;
+    let rail = rectf(0.0, top, if wide { SIDE_W } else { RAIL_W } * s, h);
     let pane = rectf(rail.right, top, w.max(rail.right), h.max(top));
     let pad = SPACE[4] * s;
     let content = rectf(
@@ -232,10 +240,18 @@ fn frame(w: f32, h: f32, s: f32) -> Frame {
         (pane.bottom - pad).max(pane.top + pad),
     );
     let labels = Page::ALL.map(Page::label);
-    let nav = widgets::nav_rail(rail, s, &labels, 0)
+    let mut nav: Vec<(RectF, Page)> = widgets::nav_rail(rail, s, &labels, 0)
         .into_iter()
         .map(|(r, i)| (r, Page::ALL[i]))
         .collect();
+    // In the sidebar the last page (Settings) sits at the foot.
+    if wide {
+        if let Some((r, _)) = nav.last_mut() {
+            let high = r.bottom - r.top;
+            r.bottom = h - SPACE[1] * s;
+            r.top = r.bottom - high;
+        }
+    }
     Frame {
         cap,
         pane,
@@ -1340,6 +1356,7 @@ fn activate(hwnd: HWND, t: Target) {
 
 /// What `paint` needs, copied out of the state.
 struct Snapshot {
+    look: crate::look::Look,
     page: Page,
     model: Model,
     active: bool,
@@ -1365,6 +1382,7 @@ fn paint(hwnd: HWND) {
     // SAFETY: plain query on our own window.
     let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
     let snap = with(hwnd, |st| Snapshot {
+        look: fluent::look(),
         page: st.page,
         model: st.model.clone(),
         active: st.active,
@@ -1435,7 +1453,7 @@ use fluent::focus_ring;
 
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
-    let f = frame(area.right, area.bottom, s);
+    let f = frame_for(snap.look, area.right, area.bottom, s);
 
     // Content layer: a rounded top-left corner and a hairline edge; its right
     // and bottom edges sit outside the window. Over Mica it is translucent.
@@ -2854,9 +2872,42 @@ mod tests {
         assert_eq!(min_size(1.5), (960, 720));
     }
 
+    /// REDESIGN-COMBINED B10: the Relay look names its pages beside the icons where there is room for it.
+    #[test]
+    fn the_relay_look_has_a_sidebar_with_words_when_wide() {
+        for s in [1.0, 1.25, 1.5, 1.75] {
+            let wide = frame_for(crate::look::Look::Relay, 900.0 * s, 700.0 * s, s);
+            assert_eq!(wide.pane.left, SIDE_W * s, "scale {s}");
+            let narrow = frame_for(crate::look::Look::Relay, 899.0 * s, 700.0 * s, s);
+            assert_eq!(narrow.pane.left, RAIL_W * s, "scale {s}");
+            let native = frame_for(crate::look::Look::Native, 1600.0 * s, 700.0 * s, s);
+            assert_eq!(native.pane.left, RAIL_W * s, "scale {s}");
+        }
+    }
+
+    /// Settings sits at the foot of the sidebar, and every row is a full target in reading order.
+    #[test]
+    fn the_sidebar_rows_are_in_reading_order_with_settings_at_the_foot() {
+        for (h, s) in [(480.0, 1.0), (700.0, 1.0), (480.0, 1.75)] {
+            let f = frame_for(crate::look::Look::Relay, 1000.0 * s, h * s, s);
+            assert_eq!(f.nav.len(), Page::ALL.len());
+            for pair in f.nav.windows(2) {
+                assert!(pair[0].0.bottom <= pair[1].0.top, "height {h} scale {s}");
+            }
+            for (r, _) in &f.nav {
+                assert!(
+                    r.bottom - r.top >= 44.0 * s && r.right <= f.pane.left && r.bottom <= h * s
+                );
+            }
+            let (last, page) = f.nav[f.nav.len() - 1];
+            assert_eq!(page, Page::Settings);
+            assert_eq!(last.bottom, h * s - SPACE[1] * s);
+        }
+    }
+
     #[test]
     fn frame_has_rail_left_of_pane_under_caption() {
-        let f = frame(1000.0, 700.0, 1.0);
+        let f = frame_for(crate::look::Look::Native, 1000.0, 700.0, 1.0);
         assert_eq!(f.pane.top, f.cap.close.bottom);
         assert_eq!(f.pane.left, RAIL_W);
         assert_eq!(f.nav.len(), Page::ALL.len());
@@ -2885,6 +2936,7 @@ mod tests {
     ) -> Vec<u8> {
         let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
         let snap = Snapshot {
+            look: crate::look::Look::Native,
             page,
             model: Model::default(),
             active: true,
@@ -3023,8 +3075,9 @@ mod tests {
                 crate::look::SurfaceKind::MainWindow,
                 &stem,
                 |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
-                |c, area, _shot| {
+                |c, area, shot| {
                     let snap = Snapshot {
+                        look: shot.look,
                         page,
                         model: crate::review_samples::main_model(),
                         active: true,
@@ -3335,6 +3388,7 @@ mod tests {
             let t1 = Instant::now();
             let (w, h) = client_size(hwnd);
             let snap = Snapshot {
+                look: crate::look::Look::Native,
                 page: Page::Home,
                 model: Model::default(),
                 active: true,
@@ -3381,6 +3435,7 @@ mod tests {
         sc.offset = 700.0;
         for (t, look) in [(0.0, Look::Idle), (1.0, Look::Hover), (1.0, Look::Pressed)] {
             let snap = Snapshot {
+                look: crate::look::Look::Native,
                 page: Page::Timeline,
                 model: Model::default(),
                 active: true,
