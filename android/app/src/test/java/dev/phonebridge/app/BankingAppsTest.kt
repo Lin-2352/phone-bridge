@@ -46,4 +46,13 @@ class BankingAppsTest {
             bankingLine(emptyList(), listOf("USB debugging")),
         )
     }
+
+    /** The switch it turns off on the same page must say so at once. */
+    @Test
+    fun the_switch_beside_the_row_follows_it() {
+        val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it, "dev/phonebridge/app/ui/settings/SettingsTab.kt") }
+            .first { it.isFile }.readText()
+        assertTrue("BankingAppsRow(onSwitchedOff = { touchPush = false })" in src)
+        assertTrue("onSwitchedOff()" in src)
+    }
 }
