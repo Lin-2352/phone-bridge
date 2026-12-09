@@ -34,6 +34,9 @@ fun TransfersScreen(onBack: () -> Unit) {
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         topBar = {
             TopAppBar(
+                colors = androidx.compose.material3.TopAppBarDefaults.topAppBarColors(
+                    containerColor = dev.phonebridge.app.ui.components.pageColor(MaterialTheme.colorScheme.surface),
+                ),
                 title = { Text("Transfers") },
                 navigationIcon = {
                     IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }

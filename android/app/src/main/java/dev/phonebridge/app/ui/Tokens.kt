@@ -102,7 +102,7 @@ object Tokens {
         outlineStrong = Color(0xFF6B7294),
         text = Color(0xFF0B1030),
         textMuted = Color(0xFF28305A),
-        primary = Color(0xFF1F3FBE),
+        primary = Color(0xFF1A33A6),
         onPrimary = Color(0xFFFFFFFF),
         attention = Color(0xFF955700),
         success = Color(0xFF0F7B0F),

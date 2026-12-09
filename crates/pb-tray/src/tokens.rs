@@ -84,7 +84,7 @@ pub const RELAY_LIGHT_COLORS: Colors = Colors {
     outline_strong: 0x6B7294,
     text: 0x0B1030,
     text_muted: 0x28305A,
-    primary: 0x1F3FBE,
+    primary: 0x1A33A6,
     on_primary: 0xFFFFFF,
     attention: 0x955700,
     success: 0x0F7B0F,

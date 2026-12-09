@@ -10,6 +10,8 @@ import dev.phonebridge.app.ui.components.relayLight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
@@ -100,10 +102,12 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
     val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
     val dark = isDark()
     val ctx = androidx.compose.ui.platform.LocalContext.current
+    // Derived: every progress step rewrites the list, and only "is anything moving" matters here.
+    val passing by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Running } } }
     val mood = moodFor(
         running = dev.phonebridge.app.Bridge.running.value,
         link = dev.phonebridge.app.Bridge.links.value[dev.phonebridge.app.Bridge.defaultPeer(ctx)?.id ?: ""]?.state,
-        passing = Transfers.items.any { it.state == TransferState.Running },
+        passing = passing,
     )
     val light = if (lit) Modifier.relayLight(mood, dark) else Modifier
     CompositionLocalProvider(LocalLit provides lit) {
@@ -111,7 +115,7 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
         modifier = light,
         containerColor = if (lit) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
         // A clear container names no text colour, which left black text on the dark light.
-        contentColor = MaterialTheme.colorScheme.onSurface,
+        contentColor = if (lit) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onBackground,
         // The tabs' own Scaffolds handle the status bar and their top app bars.
         contentWindowInsets = WindowInsets(0),
         bottomBar = {

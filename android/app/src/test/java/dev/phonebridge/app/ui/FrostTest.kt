@@ -34,7 +34,7 @@ class FrostTest {
                     for (bg in listOf(bare, pane)) {
                         assertTrue("text $mood dark=$dark", ratio(t.text, bg) >= 4.5f)
                         assertTrue("muted $mood dark=$dark", ratio(t.textMuted, bg) >= 4.5f)
-                        assertTrue("accent $mood dark=$dark", ratio(t.primary, bg) >= 3f)
+                        assertTrue("accent $mood dark=$dark", ratio(t.primary, bg) >= 4.5f)
                     }
                 }
             }

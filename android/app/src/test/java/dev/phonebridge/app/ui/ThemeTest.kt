@@ -15,7 +15,7 @@ class ThemeTest {
     }
 
     @Test fun relay_primary_is_line_blue() {
-        assertEquals(Color(0xFF1F3FBE), relayLightScheme().primary)
+        assertEquals(Color(0xFF1A33A6), relayLightScheme().primary)
     }
 
     @Test fun each_scheme_reads_its_looks_table() {

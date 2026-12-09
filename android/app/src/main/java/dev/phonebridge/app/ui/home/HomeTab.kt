@@ -318,7 +318,7 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
         Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(Radius.hero))
-            .background(cardColor())
+            .background(if (dev.phonebridge.app.ui.components.LocalLit.current) cardColor() else MaterialTheme.colorScheme.surfaceContainer)
             .then(frostRim(Radius.hero))
             .animateContentSize()
             .padding(20.dp),

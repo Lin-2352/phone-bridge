@@ -57,7 +57,7 @@ val LocalLit = staticCompositionLocalOf { false }
 
 /** A page's own fill: clear where the light is painted behind it. */
 @Composable
-fun pageColor(): Color = if (LocalLit.current) Color.Transparent else MaterialTheme.colorScheme.surface
+fun pageColor(unlit: Color = MaterialTheme.colorScheme.background): Color = if (LocalLit.current) Color.Transparent else unlit
 
 /** The light behind everything. A change of state glides, or jumps when animations are off. */
 @Composable
