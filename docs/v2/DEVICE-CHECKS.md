@@ -364,3 +364,10 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - With a consent question on screen, switch dark mode: the question stays and its answer still works.
 - Drop the Wi-Fi during a webcam session: the notice reads "Reconnecting the camera to …", then back.
 - PC: move the transfer window, let more files arrive: it stays where you put it and inside the screen.
+
+## Owed after Part 18 (2026-12-09)
+- [ ] The Relay look by eye on the real PC and phone, in each state: connected, a file moving, reconnecting, paused, phone away.
+- [ ] PC: the window dragged narrower than 900 px and back (sidebar to icon rail), and across two screens with different scales.
+- [ ] Phone: *Make way for banking apps* with Relay control on, then open a banking app and Google Pay.
+- [ ] Phone: Accept a file with *Ask to unlock before accepting a file* on.
+- [ ] The per-app volume test (probes are in the debug APK): sound playing in two or three apps, volume stays at 1.
