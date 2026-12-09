@@ -101,7 +101,7 @@ fun RelayTopBar(
         },
         navigationIcon = navigationIcon,
         actions = actions,
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor(), scrolledContainerColor = pageColor()),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor(MaterialTheme.colorScheme.surface)),
     )
 }
 
