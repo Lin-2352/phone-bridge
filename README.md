@@ -62,7 +62,7 @@ Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerabili
 
 ### Banking apps
 
-Some banking apps refuse to open while Android's accessibility service or USB debugging is on. Relay doesn't ask for developer settings, though this hasn't yet been tried with them switched off and a banking app open. Its *Control* feature does use an accessibility service. You turn it on in Android's Accessibility settings, and Relay switches it off after the session unless *Keep Control on between sessions* is on. *Volume keys in every app*, if you turn it on, uses the same service. Relay does not try to hide any of this from those apps.
+Some banking apps refuse to open while Android's accessibility service or USB debugging is on. Relay doesn't ask for developer settings, though this hasn't yet been tried with them switched off and a banking app open. Its *Control* feature does use an accessibility service. You turn it on in Android's Accessibility settings, and Relay switches it off after the session unless *Keep Control on between sessions* is on. *Volume keys in every app*, if you turn it on, uses the same service. Relay does not try to hide any of this from those apps. On the phone, *Settings, General, Make way for banking apps* switches off what Relay itself has on (Relay control, *Keep Control on between sessions*, *Volume keys in every app*, *Send copies right away*) and names what only you can switch off, such as USB debugging. It cannot promise that a particular bank will then open.
 
 ## Questions
 
