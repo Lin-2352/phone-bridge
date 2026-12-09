@@ -1105,7 +1105,7 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
         relay_glass,
         bg: p.bg,
         glass: &glass,
-        light: light_for(look(), sys),
+        light: light_for(look(), sys, crate::frost::mood()),
     };
     let _ = surface.draw(|dc| {
         begin_frame(dc, &start);
@@ -1122,13 +1122,10 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
 pub(crate) fn light_for(
     look: crate::look::Look,
     sys: crate::look::SysState,
+    mood: crate::frost::Mood,
 ) -> Option<(crate::frost::Light, bool)> {
-    crate::frost::lit(look, sys.high_contrast).then(|| {
-        (
-            crate::frost::light(crate::frost::mood(), sys.dark),
-            sys.dark,
-        )
-    })
+    crate::frost::lit(look, sys.high_contrast)
+        .then(|| (crate::frost::light(mood, sys.dark), sys.dark))
 }
 
 /// What a frame needs before its screen's own painter runs.

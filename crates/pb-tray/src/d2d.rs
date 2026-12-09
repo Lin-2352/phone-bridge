@@ -1189,7 +1189,8 @@ pub(crate) fn render_surface(
     if crate::frost::lit(shot.look, shot.high_contrast) {
         p.frost = Some(shot.dark);
     }
-    let light = fluent::light_for(shot.look, sys);
+    // Offscreen pictures take a fixed light: the live one is a global that other tests change while they draw.
+    let light = fluent::light_for(shot.look, sys, crate::frost::Mood::On);
     let material = crate::look::material_for(kind, shot.look, sys);
     let glass = crate::look::surface_glass(kind, shot.look, sys);
     let start = fluent::FrameStart {
