@@ -696,7 +696,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
             )
         }
     });
-    let scene = (m.relay && m.phone.is_some()).then(|| take(SCENE_H));
+    let scene = m.relay.then(|| take(SCENE_H));
     let (mut quick_head, mut quick) = (None, Vec::new());
     if m.phone.is_some() {
         quick_head = Some(take(HEAD_H));

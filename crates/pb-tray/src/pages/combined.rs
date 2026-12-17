@@ -13,10 +13,28 @@ use crate::{
 /// How many history entries the conversation may take.
 pub const LINE_ROWS: usize = 12;
 
-/// Whether Home is the combined screen: the Relay look with a phone to show.
+/// Whether Home is the combined screen: the Relay look. With no phone paired it shows the same stage with the
+/// wire open and Pair a phone where Pause is.
 pub fn applies(m: &HomeModel) -> bool {
-    m.relay && m.phone.is_some()
+    m.relay
 }
+
+/// The card the head draws while nothing is paired.
+fn unpaired() -> super::home::PhoneCard {
+    super::home::PhoneCard {
+        name: "No phone yet".to_owned(),
+        fingerprint: String::new(),
+        connected: false,
+        last_seen: None,
+        path: super::home::Path::Network,
+        changed: false,
+        link: None,
+        here: false,
+        own_vpn: false,
+    }
+}
+
+const PAIR: u32 = 1;
 
 const PAUSE: u32 = 3;
 const RESUME: u32 = 2;
@@ -88,8 +106,9 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     let head = rectf(r.left, r.top, mid_r, r.top + head_h);
     let pause_h = 40.0 * s;
     let cy = (head.top + head.bottom) / 2.0;
+    let pause_w = if m.phone.is_some() { 108.0 } else { 160.0 };
     let pause = rectf(
-        head.right - 108.0 * s,
+        head.right - pause_w * s,
         cy - pause_h / 2.0,
         head.right - 12.0 * s,
         cy + pause_h / 2.0,
@@ -269,7 +288,12 @@ fn state_word(q: Quick, m: &HomeModel) -> &'static str {
 pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
     let p = parts(r, s, m);
     let mut hits = Vec::new();
-    if m.paused || m.error.is_some() {
+    if m.phone.is_none() {
+        hits.push(Hit {
+            id: PAIR,
+            r: p.pause,
+        });
+    } else if m.paused || m.error.is_some() {
         hits.push(Hit {
             id: RESUME,
             r: p.pause,
@@ -322,6 +346,7 @@ fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
 pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
     let path = |id: u32| entry(m, id).and_then(|e| e.path.clone());
     match hit.id {
+        PAIR => Some(Action::Flyout(flyout::Action::Pair)),
         PAUSE => Some(Action::Pause),
         RESUME if m.error.is_some() => Some(Action::Restart),
         RESUME => Some(Action::Resume),
@@ -337,6 +362,7 @@ pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
 pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
     let file = |id: u32| entry(m, id).map(timeline::summary);
     let name = match hit.id {
+        PAIR => crate::strings::PAIR_DEVICE.to_owned(),
         PAUSE => "Pause Relay".to_owned(),
         RESUME => format!("{} Relay", resume_label(m)),
         SEND => "Send files".to_owned(),
@@ -475,6 +501,9 @@ fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
     if m.paused {
         return ("Paused".into(), "Nothing moves until you resume", None);
     }
+    if m.phone.is_none() {
+        return ("No phone yet".into(), "Pair one to begin", None);
+    }
     if !connected {
         return ("Out of reach".into(), "Files wait for it", None);
     }
@@ -505,9 +534,8 @@ fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
 
 pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     let (s, pal) = (c.s, c.p);
-    let Some(card) = &m.phone else {
-        return;
-    };
+    let placeholder = unpaired();
+    let card = m.phone.as_ref().unwrap_or(&placeholder);
     let p = parts(r, s, m);
     let pane = |c: &mut Canvas, r: RectF, radius: f32| {
         round_rect(
@@ -560,6 +588,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     );
     let status = match &m.error {
         Some(e) => format!("Relay stopped: {e}"),
+        None if m.phone.is_none() => "Pair it to begin".to_owned(),
         None => status_text(card, m.now, m.paused),
     };
     let line = rectf(
@@ -570,12 +599,16 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     );
     text(c, Font::Body, &status, line, pal.text2, Align::Left);
     let resume = m.paused || m.error.is_some();
-    button(
-        c,
-        p.pause,
-        if resume { resume_label(m) } else { "Pause" },
-        resume,
-    );
+    if m.phone.is_none() {
+        button(c, p.pause, crate::strings::PAIR_DEVICE, true);
+    } else {
+        button(
+            c,
+            p.pause,
+            if resume { resume_label(m) } else { "Pause" },
+            resume,
+        );
+    }
 
     // The drawn phone runs on under the dock, for the dock's glass to bend.
     let reach = p.dock.top + (p.dock.bottom - p.dock.top) * 0.6;
@@ -1040,6 +1073,31 @@ mod tests {
     fn content(w: f32, h: f32, s: f32) -> RectF {
         let side = if w >= 900.0 { 200.0 } else { 80.0 };
         rectf((side + 16.0) * s, 48.0 * s, (w - 16.0) * s, (h - 16.0) * s)
+    }
+
+    #[test]
+    fn with_no_phone_the_one_thing_to_do_is_pair() {
+        let mut m = crate::review_samples::main_model().home;
+        m.relay = true;
+        m.phone = None;
+        m.recent.clear();
+        for (w, h) in [(640.0, 480.0), (1000.0, 700.0)] {
+            let r = content(w, h, 1.0);
+            let hits = layout(r, 1.0, &m);
+            assert_eq!(
+                hits.len(),
+                1,
+                "{w}x{h}: only Pair is live, not the dock or Send"
+            );
+            assert_eq!(
+                click(&hits[0], &m),
+                Some(Action::Flyout(flyout::Action::Pair))
+            );
+            assert_eq!(
+                describe(&hits[0], &m).map(|d| d.name),
+                Some(crate::strings::PAIR_DEVICE.to_owned())
+            );
+        }
     }
 
     #[test]
