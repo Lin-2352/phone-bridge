@@ -1140,7 +1140,7 @@ fn glass_pane(
         let size = dc.GetSize();
         let (win_w, win_h) = (size.width, size.height);
         // Three material levels: the main pane is frost only, a card is full glass, a small control is flat.
-        let main = w * h > 0.30 * win_w * win_h;
+        let main = w * h > 0.50 * win_w * win_h;
         let ctrl = w.min(h) < 56.0 * s && !(w.min(h) >= 36.0 * s && w > 120.0 * s);
         let full = !main && !ctrl;
         let fill = |brush: &ID2D1Brush, inset: f32| {
