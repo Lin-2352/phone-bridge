@@ -885,6 +885,30 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
     }
 }
 
+/// A row that sits inside a section card (a header does not).
+fn is_card_row(i: &Item) -> bool {
+    matches!(i, Item::Row(r) if !matches!(r, Row::Header(_)))
+}
+
+/// First and last index of each run of neighbouring rows that share one section card in the Relay look.
+fn card_runs(items: &[(Item, RectF)]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut k = 0;
+    while k < items.len() {
+        if !is_card_row(&items[k].0) {
+            k += 1;
+            continue;
+        }
+        let mut e = k;
+        while e + 1 < items.len() && is_card_row(&items[e + 1].0) {
+            e += 1;
+        }
+        out.push((k, e));
+        k = e + 1;
+    }
+    out
+}
+
 /// The title, the page links and the rows in view. The window draws the
 /// search box's frame (it knows the focus) and owns the edit inside it.
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[Hit]) {
@@ -933,18 +957,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     // The Relay look groups a run of rows into one section card split by hairlines; the row rects stay the same.
     let grouped = p.frost.is_some();
     if grouped {
-        let mut k = 0;
-        while k < items.len() {
-            if !matches!(&items[k].0, Item::Row(row) if !matches!(row, Row::Header(_))) {
-                k += 1;
-                continue;
-            }
-            let mut e = k;
-            while e + 1 < items.len()
-                && matches!(&items[e + 1].0, Item::Row(row) if !matches!(row, Row::Header(_)))
-            {
-                e += 1;
-            }
+        for (k, e) in card_runs(&items) {
             widgets::card(
                 c,
                 rectf(
@@ -954,15 +967,11 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
                     items[e].1.bottom,
                 ),
             );
-            k = e + 1;
         }
     }
     let mut prev_row = false;
     for (n, (item, card)) in items.into_iter().enumerate() {
-        let was_row = std::mem::replace(
-            &mut prev_row,
-            matches!(&item, Item::Row(r) if !matches!(r, Row::Header(_))),
-        );
+        let was_row = std::mem::replace(&mut prev_row, is_card_row(&item));
         if card.bottom <= area.top || card.top >= area.bottom {
             continue;
         }
@@ -1007,6 +1016,23 @@ mod tests {
         settings_groups::{label_of, pages, OPTIONS},
         settings_rows::{rows, Action as SAction, CameraAct, ChoiceKey, Key, Model, Row},
     };
+
+    #[test]
+    fn rows_share_one_card_until_a_header_or_caption_splits_them() {
+        let r = rectf(0.0, 0.0, 10.0, 10.0);
+        let row = || Item::Row(Row::Theme);
+        let items = vec![
+            (Item::Caption("Settings"), r),
+            (row(), r),
+            (row(), r),
+            (Item::Row(Row::Header("More")), r),
+            (row(), r),
+            (Item::Message("none"), r),
+            (row(), r),
+        ];
+        assert_eq!(card_runs(&items), vec![(1, 2), (4, 4), (6, 6)]);
+        assert!(card_runs(&[]).is_empty());
+    }
 
     #[test]
     fn every_hit_on_every_page_has_a_unique_name_and_role() {

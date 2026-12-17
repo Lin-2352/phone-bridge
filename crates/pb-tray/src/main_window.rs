@@ -3215,8 +3215,13 @@ mod tests {
         for e in &mut full.home.recent {
             e.path = e.name.clone();
         }
+        // First launch after a re-pair: no phone yet.
+        let mut fresh = base();
+        fresh.home.phone = None;
+        fresh.home.recent.clear();
         let dir = crate::d2d::eyes_dir();
         for (name, model) in [
+            ("fresh", fresh),
             ("on", base()),
             ("sending", sending),
             ("audio", audio),
