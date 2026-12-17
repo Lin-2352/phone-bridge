@@ -6,6 +6,10 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import dev.phonebridge.app.LinkState
 import dev.phonebridge.app.ui.components.Mood
+import dev.phonebridge.app.ui.components.Tier
+import dev.phonebridge.app.ui.components.calmed
+import dev.phonebridge.app.ui.components.contentFill
+import dev.phonebridge.app.ui.components.tierShadowAlpha
 import dev.phonebridge.app.ui.components.lightColors
 import dev.phonebridge.app.ui.components.lightWash
 import dev.phonebridge.app.ui.components.moodFor
@@ -63,6 +67,41 @@ class FrostTest {
                 val l = lightColors(mood, dark)
                 assertEquals("$mood dark=$dark", pc, listOf(l.base, l.c1, l.c2, l.c3).map { it.toArgb() and 0xFFFFFF })
             }
+        }
+    }
+
+    @Test
+    fun content_casts_no_shadow_and_only_floating_things_cast_the_token() {
+        for (dark in listOf(false, true)) {
+            assertEquals(null, tierShadowAlpha(Tier.Content, dark))
+            val a = tierShadowAlpha(Tier.Floating, dark)!!
+            assertTrue(a > 0f && a <= 0.35f)
+        }
+    }
+
+    @Test
+    fun text_on_a_content_row_holds_4_5_to_1_over_the_worst_light() {
+        for (dark in listOf(false, true)) {
+            val t = if (dark) Tokens.RelayDark else Tokens.RelayLight
+            for (mood in Mood.entries) {
+                val l = calmed(lightColors(mood, dark))
+                for (c in listOf(l.base, l.c1, l.c2, l.c3)) {
+                    val row = contentFill(dark).compositeOver(lightWash(dark).compositeOver(c))
+                    assertTrue("text $mood dark=$dark", ratio(t.text, row) >= 4.5f)
+                    assertTrue("muted $mood dark=$dark", ratio(t.textMuted, row) >= 4.5f)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun the_calm_light_keeps_hue_but_not_full_saturation() {
+        fun sat(c: Color) = maxOf(c.red, c.green, c.blue) - minOf(c.red, c.green, c.blue)
+        for (dark in listOf(false, true)) for (mood in Mood.entries) {
+            val l = lightColors(mood, dark)
+            val k = calmed(l)
+            assertTrue("$mood dark=$dark", sat(k.c1) < sat(l.c1) || sat(l.c1) == 0f)
+            assertTrue("$mood dark=$dark lost its colour", sat(k.c1) >= sat(l.base) - 0.001f)
         }
     }
 }

@@ -37,26 +37,32 @@ pub struct Blob {
 pub struct Light {
     pub base: u32,
     pub blobs: [Blob; 4],
+    /// The drops of light behind the glass: `x`, `y` the centre and `r` the radius, as fractions of the
+    /// window (the radius of its width).
+    pub orbs: [Blob; 4],
 }
 
 /// The base and the three colours of the approved mockup, per state: (base, c1, c2, c3).
 const fn colours(mood: Mood, dark: bool) -> (u32, u32, u32, u32) {
     match (mood, dark) {
-        (Mood::On, false) => (0xBFCDFB, 0x6F8DFF, 0x43CFD0, 0xA78BFA),
+        (Mood::On, false) => (0xDCE3F8, 0x6F8DFF, 0x43CFD0, 0xA78BFA),
         (Mood::On, true) => (0x090D22, 0x2A46C6, 0x0D6A74, 0x4A2F9C),
-        (Mood::Sending, false) => (0xF1D6C6, 0xFFAE4D, 0x7F9CFF, 0xFF8F8F),
+        (Mood::Sending, false) => (0xF1E2D8, 0xFFAE4D, 0x7F9CFF, 0xFF8F8F),
         (Mood::Sending, true) => (0x160F0B, 0x8A5210, 0x2440B0, 0x7C2F3D),
-        (Mood::Connecting, false) => (0xC8D2F4, 0x7F9CFF, 0x9AB4D8, 0xB0A4EC),
+        (Mood::Connecting, false) => (0xDCE1F4, 0x7F9CFF, 0x9AB4D8, 0xB0A4EC),
         (Mood::Connecting, true) => (0x090C1E, 0x263C9C, 0x1F3A56, 0x392C78),
-        (Mood::Paused, false) => (0xC6CBDC, 0x8F9AC4, 0x8BBCC4, 0xA79FC4),
+        (Mood::Paused, false) => (0xDDE0EA, 0x8F9AC4, 0x8BBCC4, 0xA79FC4),
         (Mood::Paused, true) => (0x0B0D18, 0x333D68, 0x1D4048, 0x3A3358),
-        (Mood::Off, false) => (0xCDD1DC, 0xAAB2C6, 0xC3C8D4, 0xB6BCCB),
+        (Mood::Off, false) => (0xE1E3EA, 0xAAB2C6, 0xC3C8D4, 0xB6BCCB),
         (Mood::Off, true) => (0x0B0C12, 0x2C3142, 0x1D212C, 0x262A38),
     }
 }
 
 pub fn light(mood: Mood, dark: bool) -> Light {
     let (base, c1, c2, c3) = colours(mood, dark);
+    // Calm: each drop keeps its hue but only 25 % of its distance from the base, so a page never turns from
+    // violet to cyan under its rows (the colour says the state, it does not recolour the page).
+    let (c1, c2, c3) = (calm(base, c1), calm(base, c2), calm(base, c3));
     // Away and paused: the drops sink and shrink, as in the mockup.
     let (sink, size) = match mood {
         Mood::Off | Mood::Paused => (0.07, 0.86),
@@ -75,6 +81,7 @@ pub fn light(mood: Mood, dark: bool) -> Light {
     };
     Light {
         base,
+        orbs: orbs(mood, (c1, c2, c3)),
         blobs: [
             blob(c1, 0.10, 0.04, 0.52),
             blob(c2, 0.94, 0.94, 0.50),
@@ -82,6 +89,104 @@ pub fn light(mood: Mood, dark: bool) -> Light {
             blob(c1, 0.34, 0.84, 0.28),
         ],
     }
+}
+
+/// `rgb` pulled 75 % back toward `base`.
+const fn calm(base: u32, rgb: u32) -> u32 {
+    const fn ch(base: u32, rgb: u32, sh: u32) -> u32 {
+        let (b, c) = ((base >> sh) & 0xFF, (rgb >> sh) & 0xFF);
+        (b * 75 + c * 25 + 50) / 100
+    }
+    ch(base, rgb, 16) << 16 | ch(base, rgb, 8) << 8 | ch(base, rgb, 0)
+}
+
+/// The two tiers of the calm glass that a surface can be: content (groups, rows, bubbles) is a near-opaque
+/// tonal fill with a hairline and casts no shadow; a floating layer casts the one shadow token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tier {
+    Content,
+    Floating,
+}
+
+/// The shadow a tier casts: offset y, blur (logical px), colour and alpha. Content casts none.
+pub fn tier_shadow(t: Tier, dark: bool) -> Option<(f32, f32, u32, f32)> {
+    match t {
+        Tier::Content => None,
+        Tier::Floating => Some((4.0, 24.0, 0x000000, if dark { 0.35 } else { 0.12 })),
+    }
+}
+
+/// The rings of one soft shadow, outermost first: (distance beyond the pane, alpha of that ring). Stacked in order
+/// they build a cosine falloff from the token's alpha at the pane's edge to nothing at `blur`, in steps of under two
+/// 8-bit levels, so the shadow has no bands and no edge of its own.
+pub fn shadow_rings(blur: f32, alpha: f32) -> Vec<(f32, f32)> {
+    // Enough rings that the steepest step is under 1.5 levels of 8 bits.
+    let n = ((alpha * std::f32::consts::FRAC_PI_2 / (1.5 / 255.0)).ceil() as usize).max(8);
+    let target = |x: f32| alpha * 0.5 * (1.0 + (std::f32::consts::PI * x / blur).cos());
+    let mut out = Vec::with_capacity(n);
+    let mut outer = 0.0f32; // opacity already built by the rings further out
+    for k in (0..n).rev() {
+        let grow = blur * k as f32 / n as f32;
+        let want = target(grow);
+        out.push((grow, (1.0 - (1.0 - want) / (1.0 - outer)).max(0.0)));
+        outer = want.max(outer);
+    }
+    out
+}
+
+/// The fill of a content surface: colour and alpha.
+pub const fn content_fill(dark: bool) -> (u32, f32) {
+    if dark {
+        (0x171B2E, 0.92)
+    } else {
+        (0xFFFFFF, 0.88)
+    }
+}
+
+/// The opaque tonal fill of a secondary control (Remove, Make default, a chip): one look for every such button.
+pub const fn control_fill(dark: bool) -> u32 {
+    if dark {
+        0x262D4A
+    } else {
+        0xEBEEF8
+    }
+}
+
+/// The 1 px edge of a content surface: colour and alpha.
+pub const fn hairline(dark: bool) -> (u32, f32) {
+    if dark {
+        (0xFFFFFF, 0.10)
+    } else {
+        (0x000000, 0.08)
+    }
+}
+
+/// The mockup's four orbs on its 1000 by 700 page: where each rests, and how it moves with the state.
+fn orbs(mood: Mood, (c1, c2, c3): (u32, u32, u32)) -> [Blob; 4] {
+    let rest = [
+        (c1, 285.0, 75.0, 165.0),
+        (c3, 490.0, 452.0, 130.0),
+        (c2, 900.0, 630.0, 180.0),
+        (c1, 35.0, 549.0, 95.0),
+    ];
+    std::array::from_fn(|k| {
+        let (rgb, x, y, r): (u32, f32, f32, f32) = rest[k];
+        let (dx, dy, size) = match (mood, k) {
+            (Mood::Off | Mood::Paused, _) => (0.0, 46.0, 0.86),
+            (Mood::Sending, 0) => (70.0, 40.0, 1.08),
+            (Mood::Sending, 1) => (60.0, -50.0, 1.0),
+            (Mood::Sending, 2) => (-80.0, -30.0, 1.1),
+            (Mood::Connecting, 0) => (-40.0, 30.0, 1.0),
+            (Mood::Connecting, 1) => (-30.0, 30.0, 0.9),
+            _ => (0.0, 0.0, 1.0),
+        };
+        Blob {
+            rgb,
+            x: (x + dx) / 1000.0,
+            y: (y + dy) / 700.0,
+            r: r * size / 1000.0,
+        }
+    })
 }
 
 /// A white (light theme) or black (dark theme) wash over the light, so text that sits straight on it stays readable.
@@ -269,5 +374,92 @@ mod tests {
         assert!(!set_mood(Mood::Paused));
         assert_eq!(mood(), Mood::Paused);
         set_mood(Mood::On);
+    }
+
+    #[test]
+    fn content_casts_no_shadow_and_only_floating_things_cast_the_token() {
+        for dark in [false, true] {
+            assert_eq!(tier_shadow(Tier::Content, dark), None);
+            let (dy, blur, _, a) = tier_shadow(Tier::Floating, dark).unwrap();
+            assert_eq!((dy, blur), (4.0, 24.0));
+            assert!(a > 0.0 && a <= 0.35);
+        }
+    }
+
+    #[test]
+    fn a_shadow_falls_off_without_steps() {
+        for dark in [false, true] {
+            let (_, blur, _, a) = tier_shadow(Tier::Floating, dark).unwrap();
+            let rings = shadow_rings(blur, a);
+            // Stack the rings outermost first, as the painter does, and read the opacity at each ring's edge.
+            let mut seen = 1.0f32;
+            let mut profile = Vec::new();
+            for &(grow, ra) in &rings {
+                seen *= 1.0 - ra;
+                profile.push((grow, 1.0 - seen));
+            }
+            // It rises toward the pane, never falls, and no step is more than two 8-bit levels.
+            for w in profile.windows(2) {
+                assert!(w[1].1 >= w[0].1 - 1e-6, "not monotonic: {w:?}");
+                assert!(w[1].1 - w[0].1 <= 2.0 / 255.0, "a visible step: {w:?}");
+            }
+            // The edge of the pane holds the whole token alpha, and the outer end fades to nothing.
+            assert!((profile.last().unwrap().1 - a).abs() < 1.0 / 255.0);
+            assert!(profile[0].1 <= 2.0 / 255.0);
+        }
+    }
+
+    #[test]
+    fn text_on_a_content_row_holds_4_5_to_1_over_the_worst_light() {
+        for dark in [false, true] {
+            let p = palette_for(Look::Relay, dark);
+            let (wc, wa) = wash(dark);
+            let (fc, fa) = content_fill(dark);
+            for m in MOODS {
+                let l = light(m, dark);
+                for rgb in l.blobs.iter().map(|b| b.rgb).chain([l.base]) {
+                    let row = over(fc, fa, over(wc, wa, rgb));
+                    assert!(
+                        ratio(p.text, row) >= 4.5,
+                        "text {m:?} dark {dark} {row:06X}"
+                    );
+                    assert!(
+                        ratio(p.text2, row) >= 4.5,
+                        "muted {m:?} dark {dark} {row:06X}: {}",
+                        ratio(p.text2, row)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_calm_light_keeps_each_states_hue_but_not_its_full_saturation() {
+        let sat = |rgb: u32| {
+            let ch = |s: u32| ((rgb >> s) & 0xFF) as f32;
+            ch(16).max(ch(8)).max(ch(0)) - ch(16).min(ch(8)).min(ch(0))
+        };
+        for dark in [false, true] {
+            for m in MOODS {
+                let (base, c1, _, _) = colours(m, dark);
+                let b = light(m, dark).blobs[0].rgb;
+                assert!(sat(b) < sat(c1) || sat(c1) == 0.0, "{m:?} dark {dark}");
+                assert!(sat(b) >= sat(base), "{m:?} dark {dark} lost its colour");
+            }
+        }
+    }
+
+    #[test]
+    fn a_secondary_control_is_opaque_tonal_and_its_text_holds_4_5_to_1() {
+        for dark in [false, true] {
+            let p = palette_for(Look::Relay, dark);
+            let c = control_fill(dark);
+            assert!(ratio(p.text, c) >= 4.5, "text dark {dark}");
+            assert!(
+                ratio(p.danger, c) >= 4.5,
+                "danger text dark {dark}: {}",
+                ratio(p.danger, c)
+            );
+        }
     }
 }

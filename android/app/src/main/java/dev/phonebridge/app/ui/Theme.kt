@@ -152,6 +152,9 @@ fun isDark(choice: ThemeChoice = ThemeChoice): Boolean = when (choice.mode.intVa
     else -> isSystemInDarkTheme()
 }
 
+/** The look in force under [RelayTheme]. */
+val LocalLook = androidx.compose.runtime.staticCompositionLocalOf { Look.Native }
+
 /**
  * The app's theme: the colour scheme for the chosen look (Native glass takes the system's dynamic colour from
  * Android 12), and the glass material and modes the components read through `LocalGlass` and `LocalModes`.
@@ -177,7 +180,7 @@ fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Uni
     )
     val glass = resolve(materialFor(look, dark), modes)
     val haze = remember { HazeState() }
-    CompositionLocalProvider(LocalGlass provides glass, LocalModes provides modes, LocalHazeState provides haze, LocalSlowFrames provides slowFrames) {
+    CompositionLocalProvider(LocalGlass provides glass, LocalModes provides modes, LocalHazeState provides haze, LocalSlowFrames provides slowFrames, LocalLook provides look) {
         MaterialTheme(
             colorScheme = scheme,
             typography = RelayTypography,

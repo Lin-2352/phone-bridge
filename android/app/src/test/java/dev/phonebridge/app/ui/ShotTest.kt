@@ -17,6 +17,8 @@ import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.phonebridge.app.ui.home.HomeTab
 import org.junit.Assume.assumeTrue
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.onNodeWithText
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -56,6 +58,90 @@ class ShotTest {
                 compose.onRoot().captureRoboImage("$dir/${t.name.lowercase()}-$name.png")
             }
         }
+    }
+
+    /** The combined Home with a PC to talk to, faked: connected and out of reach, tall and at large text. */
+    @Test
+    fun combined_home() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        val choice = ThemeChoice
+        choice.look.intValue = 1
+        choice.mode.intValue = 1
+        val bridge = dev.phonebridge.app.Bridge
+        bridge.running.value = true
+        bridge.nodeReady.value = true
+        bridge.linked.value = "Studio PC"
+        val link = { s: dev.phonebridge.app.LinkState -> bridge.links.value = mapOf("" to dev.phonebridge.app.PcLink(s)) }
+        link(dev.phonebridge.app.LinkState.Connected)
+        val at = System.currentTimeMillis()
+        val Pc = "Studio PC"
+        dev.phonebridge.app.Timeline.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPhone, Pc, at - 3_600_000, "Invoice-October.pdf", 340_000))
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.ClipText, dev.phonebridge.app.TlDir.ToPc, Pc, at - 600_000, chars = 14))
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPc, Pc, at - 60_000, "IMG_2041.jpg", 2_100_000))
+        // The "needs attention" card has its own scene; elsewhere it would hide the conversation.
+        val prefs = dev.phonebridge.app.Prefs(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        prefs.notifyToPc = false
+        compose.mainClock.autoAdvance = false
+        // Composed afresh for each scene: a scene must not inherit the last one's scroll.
+        val scene = androidx.compose.runtime.mutableStateOf(0)
+        val fontScale = androidx.compose.runtime.mutableStateOf(1f)
+        compose.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density, fontScale.value)) {
+                androidx.compose.runtime.key(scene.value) { RelayTheme { RelayNavHost(Tab.Home) } }
+            }
+        }
+        fun shot(name: String) {
+            change { scene.value++ }
+            for ((mode, theme) in listOf(1 to "light", 2 to "dark")) {
+                change { choice.mode.intValue = mode }
+                compose.mainClock.advanceTimeBy(2_000)
+                compose.onRoot().captureRoboImage("$dir/combined-$name-$theme.png")
+            }
+        }
+        fun state(s: dev.phonebridge.app.LinkState) = change { link(s) }
+        shot("on")
+        state(dev.phonebridge.app.LinkState.Connecting)
+        shot("connecting")
+        state(dev.phonebridge.app.LinkState.Away)
+        shot("away")
+        state(dev.phonebridge.app.LinkState.Connected)
+        change { bridge.running.value = false }
+        shot("paused")
+        change { bridge.running.value = true }
+        change { dev.phonebridge.app.AudioShare.sharingWith.value = Pc }
+        dev.phonebridge.app.ui.Transfers.items.add(dev.phonebridge.app.ui.TransferItem(1, "", Pc, "Holiday.mp4", 148_000_000, 62_000_000, true, dev.phonebridge.app.ui.TransferState.Running))
+        shot("sending")
+        change { dev.phonebridge.app.AudioShare.sharingWith.value = null }
+        dev.phonebridge.app.ui.Transfers.items.clear()
+        for (i in 1..14) dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, if (i % 3 == 0) dev.phonebridge.app.TlDir.ToPhone else dev.phonebridge.app.TlDir.ToPc, Pc, at - 1_000L * i, "photo-$i.jpg", 1_000_000))
+        prefs.notifyToPc = true
+        shot("full")
+        // Scrolled back, so that the newest lines lie under the dock: what the lens bends.
+        prefs.notifyToPc = false
+        change { scene.value++ }
+        change { choice.mode.intValue = 1 }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onNodeWithText("photo-2.jpg, 1.0 MB").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 330f), 400); up() }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onRoot().captureRoboImage("$dir/combined-scrolled-light.png")
+        change { choice.mode.intValue = 2 }
+        compose.mainClock.advanceTimeBy(2_000)
+        compose.onRoot().captureRoboImage("$dir/combined-scrolled-dark.png")
+        prefs.notifyToPc = true
+        prefs.notifyToPc = false
+        change { choice.reduceTransparency.value = true }
+        shot("solid")
+        change { choice.reduceTransparency.value = false }
+        change { fontScale.value = 1.3f }
+        shot("large")
+        change { fontScale.value = 1f }
+        bridge.running.value = false
+        bridge.linked.value = null
+        bridge.links.value = emptyMap()
+        dev.phonebridge.app.Timeline.clear()
     }
 
     /** The Native look is not meant to change: these are for comparing before and after a redraw. */

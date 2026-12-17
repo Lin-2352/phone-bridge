@@ -371,3 +371,9 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - [ ] Phone: *Make way for banking apps* with Relay control on, then open a banking app and Google Pay.
 - [ ] Phone: Accept a file with *Ask to unlock before accepting a file* on.
 - [ ] The per-app volume test (probes are in the debug APK): sound playing in two or three apps, volume stays at 1.
+
+## 2026-12-14 device round (owner away)
+- Phone PHONE-SERIAL was attached, awake, no keyguard, no Relay accessibility service, volume 1, installed Relay 0.3.0 (base.apk `8829fbc17b42`, saved as `local/releases/Relay-installed-20261207-8829fbc17b42.apk`).
+- **Blocked:** the PC's Relay stopped at start with `FATAL this device's identity could not be unsealed (0x8009000B)`. Same failure from a plain DPAPI call in the owner's session with Relay's entropy; a fresh protect/unprotect round trip works. The account's password had been changed, the PC rebooted 05:19, Relay's log ended 05:16. So the master key that sealed `identity.sealed` (timeline.sealed not tested) can no longer be opened (inferred from timing, not proven). The PC has no in-app reset for this; the files are untouched.
+- Not done because of it: phone install, PC-phone link, test sends, real-phone captures of p18 and the spike, the AGSL check (`lens_shader_refused`). The phone's install was left as found.
+- Done: r6 renders (PC review pngs 7 ok, combined scenes 1 ok, phone ShotTest successful), Native byte-equal (PC 42/42, phone 8/8), spike APK built (`local/releases/Relay-spike-r6-debug-def68c978f4c.apk`), merged checklist and inventory in `.superpowers/sdd/zesty-seeking-star-of-28f570b8-2d7f-4fb3-9cd5-a4f420a70861/`, page `local/test-pc/out/eyes/design-2026-12-14.html`.

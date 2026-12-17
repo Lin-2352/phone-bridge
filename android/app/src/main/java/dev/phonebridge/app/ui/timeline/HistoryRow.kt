@@ -228,7 +228,7 @@ private fun kindTint(k: TlKind) = when (k) {
     TlKind.Audio -> RelayTint.Attention
 }
 
-private fun actionLabel(a: EntryAction) = when (a) {
+internal fun actionLabel(a: EntryAction) = when (a) {
     EntryAction.Open -> "Open"
     EntryAction.ShareAgain -> "Share again"
     EntryAction.CopyName -> "Copy file name"

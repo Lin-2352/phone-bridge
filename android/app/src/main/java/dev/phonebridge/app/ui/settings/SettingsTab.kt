@@ -687,7 +687,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         title = name,
                         supporting = if (key == "clipboard_sync" && !on) "Off for this PC. Enable here and in Relay on the PC to share copies" else null,
                         trailing = {
-                            androidx.compose.material3.Switch(checked = on, onCheckedChange = { v ->
+                            dev.phonebridge.app.ui.components.RelaySwitch(checked = on, onCheckedChange = { v ->
                                 val apply = { prefs.setPcFlag(p.id, key, v); Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v); tick++ }
                                 // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
                                 val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }

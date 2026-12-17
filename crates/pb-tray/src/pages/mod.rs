@@ -4,6 +4,7 @@
 //! owns the frame, the nav rail, scrolling, keyboard focus and the Settings
 //! search box (a native child it places at `settings::search_rect`).
 
+pub mod combined;
 pub mod devices;
 pub mod home;
 pub mod settings;
@@ -56,6 +57,8 @@ pub enum Action {
     Restart,
     /// Resume Relay after a pause (the tray menu's Resume).
     Resume,
+    /// Pause Relay (the tray menu's Pause).
+    Pause,
     /// End a running session the way the tray menu does.
     Stop(home::SessionKind),
     /// Remove the paired device at this index (the tray asks first).
@@ -153,6 +156,9 @@ impl Desc {
 
 /// The description of `hit` on `page`.
 pub fn describe(page: Page, hit: &Hit, m: &Model) -> Option<Desc> {
+    if combined::is_side(hit) {
+        return combined::side_describe(hit, &m.devices);
+    }
     match page {
         Page::Home => home::describe(hit, &m.home),
         Page::Timeline => timeline::describe(hit, &m.timeline),
@@ -211,6 +217,9 @@ pub fn draw(page: Page, c: &mut Canvas, r: RectF, view: RectF, m: &Model, hits: 
 
 /// The action for a click (or Enter / Space) on `hit`.
 pub fn click(page: Page, hit: &Hit, m: &Model) -> Option<Action> {
+    if combined::is_side(hit) {
+        return combined::side_click(hit, &m.devices);
+    }
     match page {
         Page::Home => home::click(hit, &m.home),
         Page::Timeline => timeline::click_with(hit, &m.timeline, &timeline::files::lookup),

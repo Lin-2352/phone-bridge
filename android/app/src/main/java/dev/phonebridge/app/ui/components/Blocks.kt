@@ -28,7 +28,10 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -151,10 +154,11 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
         modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
+            .glass(Radius.card)
             .clip(RoundedCornerShape(Radius.card))
-            .background(cardColor())
+            .background(if (glassOn()) Color.Transparent else cardColor())
             .then(
-                if (LocalLit.current) Modifier.border(1.dp, paneRim(isDark()), RoundedCornerShape(Radius.card))
+                if (LocalLit.current && !glassOn()) Modifier.border(1.dp, paneRim(isDark()), RoundedCornerShape(Radius.card))
                 else Modifier,
             ),
     ) { content() }
@@ -226,13 +230,52 @@ fun RelayRow(
             {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     trailing?.invoke()
-                    if (checked != null) Switch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
+                    if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
                 }
             }
         } else null,
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = if (rowToggles) m else m.semantics(mergeDescendants = true) {},
     )
+}
+
+/** The colours of one switch state. */
+data class SwitchInk(val track: Color, val border: Color, val thumb: Color)
+
+/**
+ * Relay's switch inks. Material's own put a white track on a white card and fade a disabled switch almost away;
+ * here every state keeps its edge and its knob at 3:1.
+ */
+fun switchInk(s: ColorScheme, on: Boolean, enabled: Boolean): SwitchInk {
+    val card = s.surfaceVariant
+    val dim = lerp(card, s.onSurfaceVariant, 0.70f)
+    val off = lerp(card, s.onSurface, 0.10f)
+    return when {
+        on && enabled -> SwitchInk(s.primary, s.primary, s.onPrimary)
+        on -> SwitchInk(dim, dim, card)
+        enabled -> SwitchInk(off, s.onSurfaceVariant, s.onSurfaceVariant)
+        else -> SwitchInk(off, dim, dim)
+    }
+}
+
+/** Every switch in the app. Native keeps Material's colours. */
+@Composable
+fun RelaySwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    val s = MaterialTheme.colorScheme
+    // Gated on the look, not on LocalLit: the Quick panel is Relay without the light behind it.
+    val colors = if (dev.phonebridge.app.ui.LocalLook.current == Look.Relay) {
+        val (on, off) = switchInk(s, true, true) to switchInk(s, false, true)
+        val (dOn, dOff) = switchInk(s, true, false) to switchInk(s, false, false)
+        SwitchDefaults.colors(
+            checkedTrackColor = on.track, checkedBorderColor = on.border, checkedThumbColor = on.thumb,
+            uncheckedTrackColor = off.track, uncheckedBorderColor = off.border, uncheckedThumbColor = off.thumb,
+            disabledCheckedTrackColor = dOn.track, disabledCheckedBorderColor = dOn.border, disabledCheckedThumbColor = dOn.thumb,
+            disabledUncheckedTrackColor = dOff.track, disabledUncheckedBorderColor = dOff.border, disabledUncheckedThumbColor = dOff.thumb,
+        )
+    } else {
+        SwitchDefaults.colors()
+    }
+    Switch(checked, onCheckedChange, modifier, enabled = enabled, colors = colors)
 }
 
 /** A top-level category entry: tinted icon, title, live status, chevron. */

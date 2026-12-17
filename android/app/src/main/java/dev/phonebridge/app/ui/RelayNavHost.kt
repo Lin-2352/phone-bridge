@@ -9,6 +9,9 @@ import dev.phonebridge.app.ui.components.moodFor
 import dev.phonebridge.app.ui.components.relayLight
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
+import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.derivedStateOf
@@ -16,6 +19,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import dev.phonebridge.app.ui.components.glass
+import dev.phonebridge.app.ui.components.lens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -110,7 +119,8 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
         passing = passing,
     )
     val light = if (lit) Modifier.relayLight(mood, dark) else Modifier
-    CompositionLocalProvider(LocalLit provides lit) {
+    val lens = androidx.compose.runtime.remember { dev.phonebridge.app.ui.components.LensSource() }
+    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood) {
     Scaffold(
         modifier = light,
         containerColor = if (lit) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
@@ -119,15 +129,36 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
         // The tabs' own Scaffolds handle the status bar and their top app bars.
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
-            NavigationBar(containerColor = if (lit) cardColor() else NavigationBarDefaults.containerColor) {
+            val tabs: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 Tab.entries.forEach { t ->
+                    val colors = MaterialTheme.colorScheme
+                    // Bare words on glass take the strongest ink.
                     NavigationBarItem(
+                        // The selected tab is a solid pill in the Relay look.
+                        colors = if (lit) NavigationBarItemDefaults.colors(indicatorColor = colors.primary, selectedIconColor = colors.onPrimary, selectedTextColor = colors.onSurface, unselectedIconColor = colors.onSurface, unselectedTextColor = colors.onSurface) else NavigationBarItemDefaults.colors(),
                         selected = current == t,
                         onClick = { go(t) },
                         icon = { Icon(t.icon(), null) },
                         label = { Text(t.label) },
                     )
                 }
+            }
+            if (lit) {
+                // The floating bar of the combined design.
+                val shape = RoundedCornerShape(32.dp)
+                NavigationBar(
+                    Modifier
+                        .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                        .padding(horizontal = 24.dp, vertical = 6.dp)
+                        .glass(32.dp, dev.phonebridge.app.ui.components.Tier.Floating)
+                        .lens(lens, 32.dp)
+                        .clip(shape),
+                    containerColor = if (dev.phonebridge.app.ui.components.glassOn()) androidx.compose.ui.graphics.Color.Transparent else cardColor(),
+                    windowInsets = WindowInsets(0),
+                    content = tabs,
+                )
+            } else {
+                NavigationBar(containerColor = NavigationBarDefaults.containerColor, content = tabs)
             }
         },
     ) { pad ->
@@ -136,15 +167,20 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
             nav,
             startDestination = Tab.Home.route,
             // The bar's height (with the gesture inset) is consumed, so the tabs do not pad for it twice.
-            modifier = Modifier.padding(pad).consumeWindowInsets(pad),
+            // The Relay look lays its floating bar over the screens: they take the room themselves, below.
+            modifier = if (lit) Modifier else Modifier.padding(pad).consumeWindowInsets(pad),
             enterTransition = { fadeIn(tokenSpec(Tokens.Springs.Standard, modes)) },
             exitTransition = { fadeOut(tokenSpec(Tokens.Springs.Standard, modes)) },
         ) {
-            composable(Tab.Home.route) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }) }
-            composable(TRANSFERS_ROUTE) { TransfersScreen(onBack = { nav.popBackStack() }) }
-            composable(Tab.Timeline.route) { TimelineTab() }
-            composable(Tab.Remote.route) { RemoteTab() }
-            composable(Tab.Settings.route) { SettingsTab(onDone = { go(Tab.Home) }) }
+            composable(Tab.Home.route) {
+                CompositionLocalProvider(LocalBarInset provides if (lit) pad.calculateBottomPadding() else 0.dp, dev.phonebridge.app.ui.components.LocalLens provides lens.takeIf { lit }) {
+                    HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) })
+                }
+            }
+            composable(TRANSFERS_ROUTE) { Above(lit, pad) { TransfersScreen(onBack = { nav.popBackStack() }) } }
+            composable(Tab.Timeline.route) { Above(lit, pad) { TimelineTab() } }
+            composable(Tab.Remote.route) { Above(lit, pad) { RemoteTab() } }
+            composable(Tab.Settings.route) { Above(lit, pad) { SettingsTab(onDone = { go(Tab.Home) }) } }
         }
         // After the NavHost so its graph is set when this runs.
         var handled by rememberSaveable { mutableIntStateOf(-1) }
@@ -156,4 +192,13 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
         }
     }
     }
+}
+
+/** The room the floating tab bar takes at the bottom of a screen that lies under it. */
+val LocalBarInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
+
+/** A screen that stays above the bar. The Native look's screens are padded by the host already. */
+@Composable
+private fun Above(lit: Boolean, pad: PaddingValues, screen: @Composable () -> Unit) {
+    if (lit) Box(Modifier.padding(pad).consumeWindowInsets(pad)) { screen() } else screen()
 }

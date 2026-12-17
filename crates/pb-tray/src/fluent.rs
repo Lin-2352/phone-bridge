@@ -162,6 +162,8 @@ pub struct Palette {
     /// Relay's frost: panes (`card` fills) are translucent over the window's light, in the dark or the light
     /// theme. None: solid (Native, high contrast, transparency off).
     pub frost: Option<bool>,
+    /// Relay's own look (solid or frosted). Native and high contrast keep their own control colours.
+    pub relay: bool,
 }
 
 // GetSysColor indices (winuser.h).
@@ -192,6 +194,7 @@ pub fn hc_palette(get: impl Fn(i32) -> u32) -> Palette {
         warning: rgb(SYS_WINDOWTEXT),
         attention: rgb(SYS_WINDOWTEXT),
         frost: None,
+        relay: false,
     }
 }
 
@@ -247,6 +250,7 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         warning: t.warning,
         attention: t.attention,
         frost: None,
+        relay: look == Look::Relay,
     }
 }
 
@@ -996,6 +1000,14 @@ pub fn round_rect(
         let frost =
             c.p.frost
                 .filter(|_| fill.is_some_and(|(rgb, _)| rgb == c.p.card));
+        if let (Some(dark), Some(_)) = (frost, fill) {
+            if w.min(h) >= 28.0 * c.s && !dashed {
+                if let Some((light, _)) = FRAME_LIGHT.with(|l| l.get()) {
+                    glass_pane(c, r, radius, dark, stroke, &rounded, &light);
+                    return;
+                }
+            }
+        }
         if let Some((rgb, alpha)) = fill {
             let alpha = frost.map_or(alpha, |dark| alpha * crate::frost::pane_alpha(dark));
             if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) {
@@ -1018,9 +1030,317 @@ pub fn round_rect(
     }
 }
 
+/// A linear gradient from `a` to `b` through `stops` (position, colour, alpha).
+fn linear(
+    dc: &ID2D1DeviceContext,
+    a: (f32, f32),
+    b: (f32, f32),
+    stops: &[(f32, u32, f32)],
+) -> Option<windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
+    use windows::Win32::Graphics::Direct2D::{
+        Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    };
+    let rt: &ID2D1RenderTarget = dc;
+    let stops: Vec<D2D1_GRADIENT_STOP> = stops
+        .iter()
+        .map(|&(position, rgb, alpha)| D2D1_GRADIENT_STOP {
+            position,
+            color: color(rgb, alpha),
+        })
+        .collect();
+
+    let mut props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
+    props.startPoint.X = a.0;
+    props.startPoint.Y = a.1;
+    props.endPoint.X = b.0;
+    props.endPoint.Y = b.1; // SAFETY: brush objects made and used inside the frame.
+    unsafe {
+        let stops = rt
+            .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            .ok()?;
+        rt.CreateLinearGradientBrush(&props, None, &stops).ok()
+    }
+}
+
+/// The two ends of a CSS-style gradient line at `deg` across `r`.
+fn css_line(r: &RectF, deg: f32) -> ((f32, f32), (f32, f32)) {
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    let (sn, cs) = deg.to_radians().sin_cos();
+    let half = (w * sn.abs() + h * cs.abs()) / 2.0;
+    let (cx, cy) = (r.left + w / 2.0, r.top + h / 2.0);
+    let (dx, dy) = (sn, -cs);
+    (
+        (cx - dx * half, cy - dy * half),
+        (cx + dx * half, cy + dy * half),
+    )
+}
+
+/// A colour with its saturation scaled and lifted toward white (the frost body's own colour).
+fn frosted(rgb: u32, sat: f32, lift: f32) -> u32 {
+    let ch = |sh: u32| ((rgb >> sh) & 0xFF) as f32;
+    let (r, g, b) = (ch(16), ch(8), ch(0));
+    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let mix = |v: f32| {
+        let v = (l + (v - l) * sat).clamp(0.0, 255.0);
+        (v + (255.0 - v) * lift).round() as u32
+    };
+    mix(r) << 16 | mix(g) << 8 | mix(b)
+}
+
+/// The one soft shadow of a floating layer (`frost::tier_shadow`): cosine-stacked rings from `frost::shadow_rings`,
+/// so there are no bands and no edge of its own. Content casts none. Inside the surface's BeginDraw/EndDraw.
+pub fn paint_elevation(c: &Canvas, r: &RectF, radius: f32, tier: crate::frost::Tier, dark: bool) {
+    let Some((dy, blur, rgb, alpha)) = crate::frost::tier_shadow(tier, dark) else {
+        return;
+    };
+    // SAFETY: one brush, recoloured per ring, inside the surface's BeginDraw/EndDraw.
+    unsafe {
+        let Ok(b) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) else {
+            return;
+        };
+        for (grow, a) in crate::frost::shadow_rings(blur, alpha) {
+            let g = grow * c.s;
+            let q = D2D1_ROUNDED_RECT {
+                rect: rectf(
+                    r.left - g,
+                    r.top - g + dy * c.s,
+                    r.right + g,
+                    r.bottom + g + dy * c.s,
+                ),
+                radiusX: radius + g,
+                radiusY: radius + g,
+            };
+            b.SetColor(&color(rgb, a));
+            c.dc.FillRoundedRectangle(&q, &b);
+        }
+    }
+}
+
+/// One frosted, glossy glass pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, lit
+/// rim, specular line and grain. Inside the surface's BeginDraw/EndDraw.
+fn glass_pane(
+    c: &Canvas,
+    r: &RectF,
+    radius: f32,
+    dark: bool,
+    stroke: Option<u32>,
+    rounded: &dyn Fn(f32) -> D2D1_ROUNDED_RECT,
+    light: &crate::frost::Light,
+) {
+    use windows::Win32::Graphics::Direct2D::{
+        Common::D2D1_GRADIENT_STOP, ID2D1Brush, ID2D1RenderTarget, D2D1_BITMAP_BRUSH_PROPERTIES1,
+        D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_WRAP, D2D1_GAMMA_2_2,
+        D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    };
+    let (dc, s) = (c.dc, c.s);
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
+    unsafe {
+        let size = dc.GetSize();
+        let (win_w, win_h) = (size.width, size.height);
+        // Three material levels: the main pane is frost only, a card is full glass, a small control is flat.
+        let main = w * h > 0.30 * win_w * win_h;
+        let ctrl = w.min(h) < 56.0 * s && !(w.min(h) >= 36.0 * s && w > 120.0 * s);
+        let full = !main && !ctrl;
+        let fill = |brush: &ID2D1Brush, inset: f32| {
+            dc.FillRoundedRectangle(&rounded(inset), brush);
+        };
+        let solid = |rgb: u32, a: f32| dc.CreateSolidColorBrush(&color(rgb, a), None).ok();
+        // A content surface (a group, a row, a bubble): a near-opaque tonal fill and a hairline, no shadow, sheen,
+        // glow or grain. Glass is for the chrome (the window, the side bar, the dock), not for what is read.
+        if full {
+            paint_elevation(c, r, radius, crate::frost::Tier::Content, dark);
+            let (fc, fa) = crate::frost::content_fill(dark);
+            if let Some(b) = solid(fc, fa) {
+                fill(&b, 0.0);
+            }
+            let (hc, ha) = crate::frost::hairline(dark);
+            if let Some(b) = solid(hc, ha) {
+                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
+            }
+            return;
+        }
+        // A secondary control (Remove, Make default, a chip): one opaque tonal fill and a hairline, whatever page it is on.
+        if ctrl {
+            if let Some(b) = solid(crate::frost::control_fill(dark), 1.0) {
+                fill(&b, 0.0);
+            }
+            let (hc, ha) = crate::frost::hairline(dark);
+            if let Some(b) = solid(hc, ha * 1.5) {
+                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
+            }
+            return;
+        }
+        // 2. Frost body: the window's light repainted inside the pane, wider, more saturated, lifted.
+        let (sat, lift) = if dark { (1.6, 0.03) } else { (1.9, 0.05) };
+        if let Some(b) = solid(frosted(light.base, sat, lift), 1.0) {
+            fill(&b, 0.0);
+        }
+        for blob in &light.blobs {
+            let rgb = frosted(blob.rgb, sat, lift);
+            let stops =
+                [(0.0, 1.0), (0.60, 0.88), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP {
+                    position,
+                    color: color(rgb, a),
+                });
+            let rad = blob.r * win_w.max(win_h) * 1.1;
+            let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
+            props.center.X = blob.x * win_w;
+            props.center.Y = blob.y * win_h;
+            props.radiusX = rad;
+            props.radiusY = rad;
+            let rt: &ID2D1RenderTarget = dc;
+            if let Ok(coll) =
+                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+            {
+                if let Ok(b) = rt.CreateRadialGradientBrush(&props, None, &coll) {
+                    fill(&b, 0.0);
+                }
+            }
+        }
+        // 2b. The orbs behind the window, blurred: a wider, softer falloff.
+        for o in &light.orbs {
+            let rgb = frosted(o.rgb, sat, lift);
+            let alpha = if dark { 0.40 } else { 0.62 };
+            let pane = D2D1_ROUNDED_RECT {
+                rect: *r,
+                radiusX: radius,
+                radiusY: radius,
+            };
+            orb(
+                dc,
+                (o.x * win_w, o.y * win_h),
+                o.r * win_w * 1.3,
+                [(0.0, rgb, alpha), (0.5, rgb, alpha * 0.8), (1.0, rgb, 0.0)],
+                0.0,
+                &pane,
+            );
+        }
+        // 3. Tint: a 158 degree gradient.
+        let tk = if main { 0.55 } else { 1.0 }; // the main pane lets more of the backdrop through
+        let (t0, t1) = css_line(r, 158.0);
+        let tint: [(f32, u32, f32); 2] = if dark {
+            [(0.0, 0x1A2248, 0.66 * tk), (1.0, 0x0B1028, 0.60 * tk)]
+        } else {
+            [(0.0, 0xFFFFFF, 0.62 * tk), (1.0, 0xEAF0FF, 0.46 * tk)]
+        };
+        if let Some(b) = linear(dc, t0, t1, &tint) {
+            fill(&b, 0.0);
+        }
+        // 4. Gloss sheen, from ONE light source: the gradient runs across the whole window, so a pane takes the part
+        // of it that falls on that pane (bright top-left of the window, a cool pool bottom-right).
+        let (g0, g1) = css_line(&rectf(0.0, 0.0, win_w, win_h), 118.0);
+        // A glass reflection: a bright diagonal band that fades quickly, then clear, then a cool pool.
+        let sheen: [(f32, u32, f32); 5] = if dark {
+            [
+                (0.0, 0xDCE6FF, 0.18),
+                (0.30, 0xB4CDFF, 0.07),
+                (0.40, 0xB4CDFF, 0.0),
+                (0.72, 0x6A92FF, 0.0),
+                (1.0, 0x6A92FF, 0.18),
+            ]
+        } else {
+            [
+                (0.0, 0xFFFFFF, 0.72),
+                (0.30, 0xFFFFFF, 0.34),
+                (0.40, 0xFFFFFF, 0.0),
+                (0.72, 0xB0D0FF, 0.0),
+                (1.0, 0xB0D0FF, 0.34),
+            ]
+        };
+        if let (true, Some(b)) = (full, linear(dc, g0, g1, &sheen)) {
+            fill(&b, 0.0);
+        }
+        // 5. Inner glow: the bottom band glows, with a 1 px line along the bottom.
+        let (glow_rgb, glow_a, line_a) = if dark {
+            (0x6A92FF, 0.14, 0.40)
+        } else {
+            (0xFFFFFF, 0.34, 0.70)
+        };
+        let (glow_a, line_a) = if full { (glow_a, line_a) } else { (0.0, 0.0) };
+        let top = r.bottom - h * 0.28;
+        if let Some(b) = linear(
+            dc,
+            (0.0, top),
+            (0.0, r.bottom),
+            &[(0.0, glow_rgb, 0.0), (1.0, glow_rgb, glow_a)],
+        ) {
+            fill(&b, 0.0);
+        }
+        if let Some(b) = solid(if dark { 0xB4CDFF } else { 0xFFFFFF }, line_a) {
+            let inset = radius.min(h / 2.0);
+            let line = rectf(
+                r.left + inset,
+                r.bottom - 1.5,
+                r.right - inset,
+                r.bottom - 0.5,
+            );
+            dc.FillRectangle(&line, &b);
+        }
+        // 8. Grain, only inside the pane.
+        if let Some(bmp) = d2d::grain_bitmap(dc) {
+            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_WRAP,
+                extendModeY: D2D1_EXTEND_MODE_WRAP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+            };
+            if let Ok(b) = dc.CreateBitmapBrush(&bmp, Some(&props), None) {
+                b.SetOpacity(if dark { 0.045 } else { 0.035 });
+                fill(&b, 0.0);
+            }
+        }
+        // The control's own boundary, where one is asked for, softened under the lit rim.
+        if let Some(rgb) = stroke {
+            if let Some(b) = solid(rgb, 0.55) {
+                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
+            }
+        }
+        // 6. Lit rim: bright at the top-left, fading to the bottom-right.
+        let rim: [(f32, u32, f32); 2] = if dark {
+            [(0.0, 0xE4EEFF, 0.80), (1.0, 0xC4D8FF, 0.22)]
+        } else {
+            [(0.0, 0xFFFFFF, 0.95), (1.0, 0xFFFFFF, 0.35)]
+        };
+        let (m0, m1) = css_line(r, 135.0);
+        if let Some(b) = linear(dc, m0, m1, &rim) {
+            dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
+        }
+        // 7. Specular line: a short bright streak just inside the top edge.
+        let (x0, x1) = (r.left + w * 0.06, r.left + w * 0.62);
+        let spec_a = if !full {
+            0.0
+        } else if dark {
+            0.55
+        } else {
+            1.0
+        };
+        let streak = [
+            (0.0, 0xFFFFFF, 0.0),
+            (0.5, 0xFFFFFF, spec_a),
+            (1.0, 0xFFFFFF, 0.0),
+        ];
+        if let Some(b) = linear(dc, (x0, 0.0), (x1, 0.0), &streak) {
+            dc.FillRectangle(&rectf(x0, r.top + 1.0, x1, r.top + 2.0), &b);
+        }
+    }
+}
+
 /// The track, edge and knob colours of a toggle. An enabled "off" toggle draws its edge and knob in the
 /// muted text colour, which is 3:1 against the track and the page (a disabled one is exempt).
 pub fn toggle_colors(p: &Palette, on: bool, enabled: bool) -> (u32, Option<u32>, u32) {
+    if p.relay {
+        // On glass a `card` track is see-through and a `stroke` edge vanishes: the off track is its own solid
+        // fill, and a disabled toggle stays at 3:1 too.
+        let off = mix(p.card, p.text, 0.10);
+        let dim = mix(p.card, p.text2, 0.62);
+        return match (on, enabled) {
+            (true, true) => (p.primary, None, p.on_primary),
+            (true, false) => (dim, None, p.card),
+            (false, true) => (off, Some(p.text2), p.text2),
+            (false, false) => (off, Some(dim), dim),
+        };
+    }
     match (on, enabled) {
         (true, true) => (p.primary, None, p.on_primary),
         (false, true) => (p.card, Some(p.text2), p.text2),
@@ -1146,6 +1466,7 @@ pub(crate) struct FrameStart<'a> {
 /// a backdrop; otherwise the palette's background, which is the look's page colour or the system's in high
 /// contrast), the antialiasing modes and the Relay glass wash. Inside the surface's BeginDraw/EndDraw.
 pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
+    FRAME_LIGHT.with(|l| l.set(f.light));
     // SAFETY: state calls inside the caller's BeginDraw/EndDraw.
     unsafe {
         if let Some((light, _)) = &f.light {
@@ -1174,6 +1495,11 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
             glass_extras(dc, f.w, f.h, f.glass);
         }
     }
+}
+
+thread_local! {
+    /// The light this frame paints, so a glass pane can repaint it inside itself.
+    static FRAME_LIGHT: std::cell::Cell<Option<(crate::frost::Light, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The alpha the Relay glass tint is drawn with. Text sits on it, so it must meet the text-bearing glass
@@ -1261,7 +1587,94 @@ fn paint_light(dc: &ID2D1DeviceContext, w: f32, h: f32, light: &crate::frost::Li
         if let Ok(brush) = dc.CreateSolidColorBrush(&color(rgb, a), None) {
             dc.FillRectangle(&whole, &brush);
         }
+        // The orbs: lit from the top left, soft at the edge. The panes show them blurred.
+        for o in &light.orbs {
+            let at = (o.x * w, o.y * h);
+            let fade = if dark { 0.55 } else { 1.0 };
+            let shine = mix(o.rgb, 0xFFFFFF, if dark { 0.15 } else { 0.75 });
+            let stops = [
+                (0.0, shine, 0.85 * fade),
+                (0.62, o.rgb, 0.9 * fade),
+                (0.9, o.rgb, 0.5 * fade),
+                (1.0, o.rgb, 0.0),
+            ];
+            orb(
+                dc,
+                at,
+                o.r * w,
+                stops,
+                0.4,
+                &D2D1_ROUNDED_RECT {
+                    rect: whole,
+                    radiusX: 0.0,
+                    radiusY: 0.0,
+                },
+            );
+        }
     }
+}
+
+/// One drop of light: a round gradient of `radius` at `center` painted into `area`; `shine` moves its brightest
+/// point toward the top left (a fraction of the radius).
+fn orb<const N: usize>(
+    dc: &ID2D1DeviceContext,
+    center: (f32, f32),
+    radius: f32,
+    stops: [(f32, u32, f32); N],
+    shine: f32,
+    area: &D2D1_ROUNDED_RECT,
+) {
+    use windows::Win32::Graphics::Direct2D::{
+        Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+        D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
+    };
+    let stops = stops.map(|(position, rgb, a)| D2D1_GRADIENT_STOP {
+        position,
+        color: color(rgb, a),
+    });
+    let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
+    props.center.X = center.0;
+    props.center.Y = center.1;
+    props.gradientOriginOffset.X = -radius * shine;
+    props.gradientOriginOffset.Y = -radius * shine * 1.2;
+    props.radiusX = radius;
+    props.radiusY = radius;
+    let rt: &ID2D1RenderTarget = dc;
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; brushes are created and dropped here.
+    unsafe {
+        if let Ok(coll) =
+            rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+        {
+            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &coll) {
+                dc.FillRoundedRectangle(area, &brush);
+            }
+        }
+    }
+}
+
+/// A soft glow of `rgb` inside the rounded rectangle `r`: the light on the drawn phone's screen.
+pub fn glow(
+    c: &Canvas,
+    r: RectF,
+    corner: f32,
+    center: (f32, f32),
+    radius: f32,
+    rgb: u32,
+    alpha: f32,
+) {
+    let area = D2D1_ROUNDED_RECT {
+        rect: r,
+        radiusX: corner,
+        radiusY: corner,
+    };
+    orb(
+        c.dc,
+        center,
+        radius,
+        [(0.0, rgb, alpha), (0.5, rgb, alpha * 0.5), (1.0, rgb, 0.0)],
+        0.0,
+        &area,
+    );
 }
 
 /// Windows that repaint (and re-theme their frame) when the theme changes.
@@ -1491,6 +1904,44 @@ mod tests {
             assert!(ratio(edge, track) >= 3.0, "edge on track (dark {dark})");
             assert!(ratio(edge, p.bg) >= 3.0, "edge on the page (dark {dark})");
             assert!(ratio(dot, track) >= 3.0, "knob on track (dark {dark})");
+        }
+    }
+
+    #[test]
+    fn every_relay_toggle_state_can_be_seen() {
+        let lum = |c: u32| {
+            let ch = |sh: u32| {
+                let v = ((c >> sh) & 0xFF) as f32 / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(16) + 0.7152 * ch(8) + 0.0722 * ch(0)
+        };
+        let ratio = |a: u32, b: u32| (lum(a).max(lum(b)) + 0.05) / (lum(a).min(lum(b)) + 0.05);
+        use crate::look::Look;
+        for dark in [false, true] {
+            let p = palette_for(Look::Relay, dark);
+            for (on, enabled) in [(false, false), (false, true), (true, false), (true, true)] {
+                let (track, edge, dot) = toggle_colors(&p, on, enabled);
+                // What bounds the control: its edge, or the track itself when it has none.
+                let bound = edge.unwrap_or(track);
+                for under in [p.card, p.bg] {
+                    let r = ratio(bound, under);
+                    assert!(
+                        r >= 3.0,
+                        "bound {r:.2} (dark {dark} on {on} enabled {enabled})"
+                    );
+                }
+                let r = ratio(dot, track);
+                assert!(
+                    r >= 3.0,
+                    "knob {r:.2} (dark {dark} on {on} enabled {enabled})"
+                );
+                assert_ne!(track, p.card, "the track must not be a frosted card fill");
+            }
         }
     }
 

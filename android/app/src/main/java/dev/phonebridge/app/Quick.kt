@@ -37,7 +37,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -265,7 +264,7 @@ class QuickPanelActivity : FragmentActivity() {
                 IconButton(onClick = { finish() }) { Icon(Icons.Filled.Close, "Close") }
                 Text("$APP_NAME", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
                 // With the keys lost nothing starts (Relay opens on the reset): the switch must not read on.
-                Switch(on, { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) })
+                dev.phonebridge.app.ui.components.RelaySwitch(on, { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) })
             }
             Text(
                 when {
@@ -281,7 +280,7 @@ class QuickPanelActivity : FragmentActivity() {
                 headlineContent = { Text("Share clipboard") },
                 supportingContent = { Text("Copy on one device, paste on the other") },
                 trailingContent = {
-                    Switch(clipboard.checked, { v ->
+                    dev.phonebridge.app.ui.components.RelaySwitch(clipboard.checked, { v ->
                         // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
                         flipSwitch(SwitchKey.ShareClipboard, v) { clip = v; prefs.clipboardSync = v; Bridge.node?.setClipboardSync(v); requestClipboardOverlay(this@QuickPanelActivity, v) }
                     }, enabled = on)
@@ -296,13 +295,13 @@ class QuickPanelActivity : FragmentActivity() {
                 colors = itemColors,
                 headlineContent = { Text("Passwords and codes") },
                 supportingContent = { Text("Share them too. Kept out of clipboard history") },
-                trailingContent = { Switch(sens, { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } }, enabled = on && clip) },
+                trailingContent = { dev.phonebridge.app.ui.components.RelaySwitch(sens, { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } }, enabled = on && clip) },
             )
             ListItem(
                 colors = itemColors,
                 headlineContent = { Text("Accept files automatically") },
                 supportingContent = { Text("From your paired PC only") },
-                trailingContent = { Switch(auto, { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } }, enabled = on) },
+                trailingContent = { dev.phonebridge.app.ui.components.RelaySwitch(auto, { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } }, enabled = on) },
             )
             ListItem(
                 colors = itemColors,

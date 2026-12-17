@@ -35,7 +35,7 @@ pub fn file_state(path: &str) -> FileState {
 const DAY_SECS: i64 = 86_400;
 
 /// The local day number (days since 1970-01-01) of Unix time `at`.
-fn local_day(at: u64, tz_offset_s: i64) -> i64 {
+pub(crate) fn local_day(at: u64, tz_offset_s: i64) -> i64 {
     (at as i64 + tz_offset_s).div_euclid(DAY_SECS)
 }
 
@@ -53,7 +53,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 /// "Today", "Yesterday", else "Mon 27 Oct".
-fn day_label(day: i64, today: i64) -> String {
+pub(crate) fn day_label(day: i64, today: i64) -> String {
     const WEEK: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
     const MONTH: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -71,7 +71,7 @@ fn day_label(day: i64, today: i64) -> String {
 }
 
 /// Local "14:05" of Unix time `at`.
-fn clock(at: u64, tz_offset_s: i64) -> String {
+pub(crate) fn clock(at: u64, tz_offset_s: i64) -> String {
     let secs = (at as i64 + tz_offset_s).rem_euclid(DAY_SECS);
     format!("{:02}:{:02}", secs / 3600, secs / 60 % 60)
 }

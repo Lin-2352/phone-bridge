@@ -220,11 +220,16 @@ struct Frame {
     /// The pane minus its padding: what a page lays out into.
     content: RectF,
     nav: Vec<(RectF, Page)>,
+    /// The Relay side bar's devices block, above the pages.
+    side: Option<RectF>,
 }
 
 fn frame(w: f32, h: f32, s: f32) -> Frame {
     frame_for(fluent::look(), w, h, s)
 }
+
+/// The shortest window whose side bar holds the devices block (logical px).
+const SIDE_TALL: f32 = 600.0;
 
 fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
     let cap = titlebar::layout(w, s);
@@ -244,7 +249,18 @@ fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
         .into_iter()
         .map(|(r, i)| (r, Page::ALL[i]))
         .collect();
-    // In the sidebar the last page (Settings) sits at the foot.
+    // In the sidebar the last page (Settings) sits at the foot, and the devices sit above the pages.
+    let mut side = None;
+    if wide && h >= SIDE_TALL * s {
+        let held = pages::combined::SIDE_H * s;
+        side = nav
+            .first()
+            .map(|(r, _)| rectf(r.left, r.top, r.right, r.top + held));
+        for (r, _) in &mut nav {
+            r.top += held;
+            r.bottom += held;
+        }
+    }
     if wide {
         if let Some((r, _)) = nav.last_mut() {
             let high = r.bottom - r.top;
@@ -257,6 +273,7 @@ fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
         pane,
         content,
         nav,
+        side,
     }
 }
 
@@ -270,7 +287,8 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
     if let Some((_, p)) = f.nav.iter().find(|(r, _)| within(r, x, y)) {
         return Some(Target::Nav(*p));
     }
-    if !within(&f.pane, x, y) || search.is_some_and(|r| within(&r, x, y)) {
+    let on_side = f.side.is_some_and(|r| within(&r, x, y));
+    if !(within(&f.pane, x, y) || on_side) || search.is_some_and(|r| within(&r, x, y)) {
         return None;
     }
     hits.iter()
@@ -649,18 +667,25 @@ fn client_size(hwnd: HWND) -> (f32, f32) {
     ((r.right - r.left) as f32, (r.bottom - r.top) as f32)
 }
 
+/// The side bar's own hits (devices, Pair a phone): on every page, ahead of the page's.
+fn side_hits(f: &Frame, s: f32, m: &pages::Model) -> Vec<Hit> {
+    f.side
+        .map_or_else(Vec::new, |r| pages::combined::side_layout(r, s, &m.devices))
+}
+
 /// The frame and the current page's hits, from the live client size.
 fn layout_now(hwnd: HWND, st: &State) -> (Frame, Vec<Hit>) {
     let (w, h) = client_size(hwnd);
     let f = frame(w, h, st.scale);
     let sc = &st.scroll[st.page.index()];
-    let hits = pages::layout(
+    let mut hits = side_hits(&f, st.scale, &st.model);
+    hits.extend(pages::layout(
         st.page,
         scrolled(f.content, st.scale, sc),
         f.pane,
         st.scale,
         &st.model,
-    );
+    ));
     (f, hits)
 }
 
@@ -1466,14 +1491,18 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     );
     // The glass (Mica or Relay glass) shows behind the title bar and the rail; the pane is opaque, so
     // every page's text sits on a solid card.
-    round_rect(
-        c,
-        &layer,
-        Some((p.card, 1.0)),
-        Some(p.stroke),
-        RADIUS[1] * s,
-        false,
-    );
+    // The combined Home lays its own glass cards straight on the light.
+    let combined = snap.page == Page::Home && pages::combined::applies(&snap.model.home);
+    if !combined {
+        round_rect(
+            c,
+            &layer,
+            Some((p.card, 1.0)),
+            Some(p.stroke),
+            RADIUS[1] * s,
+            false,
+        );
+    }
 
     // Title bar: app name and the caption buttons.
     let title_rgb = if snap.active { p.text } else { p.text2 };
@@ -1493,6 +1522,41 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         snap.active,
     );
 
+    // The Relay side bar is a glass panel with the devices above the pages.
+    let side = side_hits(&f, s, &snap.model);
+    if let (Some(block), Some((last, _))) = (f.side, f.nav.last()) {
+        let panel = rectf(
+            block.left - 4.0 * s,
+            block.top - 8.0 * s,
+            block.right + 4.0 * s,
+            last.bottom + 6.0 * s,
+        );
+        if !crate::lens::bar(
+            c,
+            panel,
+            12.0,
+            crate::lens::tint_bare(crate::fluent::dark()),
+        ) {
+            round_rect(
+                c,
+                &panel,
+                Some((p.card, 1.0)),
+                Some(p.stroke),
+                RADIUS[3] * s,
+                false,
+            );
+        }
+        pages::combined::side_draw(c, block, &snap.model);
+        for h in &side {
+            if snap.hover == Some(Target::Hit(h.id)) {
+                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[2] * s, false);
+            }
+            if snap.focus == Some(focus_id(Target::Hit(h.id))) {
+                focus_ring(c, h.r);
+            }
+        }
+    }
+
     // Nav rail.
     for (r, page) in &f.nav {
         let selected = *page == snap.page;
@@ -1509,9 +1573,13 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // The page, clipped to the pane, with an overlay scrollbar.
     let pr = scrolled(f.content, s, &snap.scroll);
     let hits = pages::layout(snap.page, pr, f.pane, s, &snap.model);
+    // The combined Home does not scroll, and its dock's lens does not run inside a clip.
+    let clipped = !(snap.page == Page::Home && pages::combined::applies(&snap.model.home));
     // SAFETY: clip push/pop pair inside the surface's BeginDraw/EndDraw.
     unsafe {
-        c.dc.PushAxisAlignedClip(&f.pane, D2D1_ANTIALIAS_MODE_ALIASED)
+        if clipped {
+            c.dc.PushAxisAlignedClip(&f.pane, D2D1_ANTIALIAS_MODE_ALIASED)
+        }
     };
     pages::draw(snap.page, c, pr, f.pane, &snap.model, &hits);
     // Hover and pressed fill for any clickable row or button: a tint of the
@@ -1555,7 +1623,11 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     }
     draw_scrollbar(c, &f, snap);
     // SAFETY: pops the clip pushed above.
-    unsafe { c.dc.PopAxisAlignedClip() };
+    unsafe {
+        if clipped {
+            c.dc.PopAxisAlignedClip()
+        }
+    };
 }
 
 /// The scrollbar: a thin track and thumb that widen on hover or drag. It is
@@ -3101,6 +3173,112 @@ mod tests {
                     draw(c, area, &snap);
                 },
             );
+        }
+    }
+
+    /// The combined Home in the states the mockup shows, at both window sizes: `scene-*.png`.
+    /// `cargo test -p pb-tray -- --ignored combined_scenes`.
+    #[test]
+    #[ignore]
+    fn write_combined_scenes() {
+        use crate::contact_line::{PassState, Passing, Way};
+        use crate::pages::home::{Session, SessionKind};
+        let base = || {
+            let mut m = crate::review_samples::main_model();
+            m.home.relay = true;
+            m
+        };
+        let mut sending = base();
+        sending.home.passing = Some(Passing {
+            way: Way::Sending,
+            progress: 0.42,
+            state: PassState::Moving,
+        });
+        let mut audio = base();
+        audio.home.sessions = vec![Session {
+            kind: SessionKind::PhoneAudio,
+            stop: pages::Action::Stop(SessionKind::PhoneAudio),
+            live: true,
+        }];
+        let mut paused = base();
+        paused.home.paused = true;
+        let mut away = base();
+        away.home.phone.as_mut().expect("phone").connected = false;
+        let mut full = base();
+        let one = full.home.recent.clone();
+        full.home.recent = one
+            .iter()
+            .cloned()
+            .cycle()
+            .take(pages::combined::LINE_ROWS)
+            .collect();
+        for e in &mut full.home.recent {
+            e.path = e.name.clone();
+        }
+        let dir = crate::d2d::eyes_dir();
+        for (name, model) in [
+            ("on", base()),
+            ("sending", sending),
+            ("audio", audio),
+            ("paused", paused),
+            ("away", away),
+            ("full", full),
+            ("solid", base()),
+        ] {
+            for (w, h, sc) in [
+                (1000, 700, 1.0f32),
+                (640, 480, 1.0),
+                (1000, 700, 1.25),
+                (1000, 1000, 1.0),
+                (1920, 1040, 1.0),
+            ] {
+                for dark in [false, true] {
+                    let shot = crate::d2d::Shot {
+                        look: crate::look::Look::Relay,
+                        dark,
+                        high_contrast: false,
+                        s: sc,
+                    };
+                    let (pw, ph) = ((w as f32 * sc) as u32, (h as f32 * sc) as u32);
+                    let px = crate::d2d::render_surface(
+                        crate::look::SurfaceKind::MainWindow,
+                        shot,
+                        pw,
+                        ph,
+                        |c, area| {
+                            // Approximates "transparency off": no frost anywhere on the canvas.
+                            if name == "solid" {
+                                c.p.frost = None;
+                            }
+                            draw(
+                                c,
+                                area,
+                                &Snapshot {
+                                    look: crate::look::Look::Relay,
+                                    page: Page::Home,
+                                    model: model.clone(),
+                                    active: true,
+                                    maximized: false,
+                                    cap_hover: None,
+                                    cap_pressed: None,
+                                    nav_t: [0.0; 5],
+                                    focus: None,
+                                    scroll: Scroll::new(0.0, 0.0),
+                                    bar_t: 0.0,
+                                    bar_look: Look::Idle,
+                                    hover: None,
+                                    pressed: None,
+                                    undo: 0,
+                                    search: None,
+                                },
+                            );
+                        },
+                    );
+                    let theme = if dark { "dark" } else { "light" };
+                    let file = format!("scene-{name}-{w}x{h}-{theme}-x{sc}.png");
+                    crate::d2d::write_png(&dir.join(file), pw, ph, &px);
+                }
+            }
         }
     }
 

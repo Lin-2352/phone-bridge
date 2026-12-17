@@ -664,11 +664,11 @@ fn left_of(il: f32, x: f32, s: f32) -> f32 {
     (x - SPACE[2] * s).max(il)
 }
 
-fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
+fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
     let (s, p) = (c.s, c.p);
     let (il, ir) = inner(card, s);
     let cy = (card.top + card.bottom) / 2.0;
-    if !matches!(row, Row::Header(_)) {
+    if !grouped && !matches!(row, Row::Header(_)) {
         widgets::card(c, card);
     }
     match row {
@@ -757,7 +757,9 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model) {
             text(c, Font::Caption, &note, n, rgb, Align::Left);
             let radius = RADIUS[0] * s;
             round_rect(c, &b, Some((p.card, 1.0)), Some(p.stroke), radius, false);
-            text(c, Font::Body, "Remove", b, p.danger, Align::Center);
+            // Red is for the warning, not for a button that asks again before it removes anything.
+            let ink = if p.frost.is_some() { p.text } else { p.danger };
+            text(c, Font::Body, "Remove", b, ink, Align::Center);
         }
         Row::Pair => {
             let b = right_button(card, s, 128.0, 14.0);
@@ -927,7 +929,40 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
         )
     };
-    for (item, card) in placed(r, s, m) {
+    let items = placed(r, s, m);
+    // The Relay look groups a run of rows into one section card split by hairlines; the row rects stay the same.
+    let grouped = p.frost.is_some();
+    if grouped {
+        let mut k = 0;
+        while k < items.len() {
+            if !matches!(&items[k].0, Item::Row(row) if !matches!(row, Row::Header(_))) {
+                k += 1;
+                continue;
+            }
+            let mut e = k;
+            while e + 1 < items.len()
+                && matches!(&items[e + 1].0, Item::Row(row) if !matches!(row, Row::Header(_)))
+            {
+                e += 1;
+            }
+            widgets::card(
+                c,
+                rectf(
+                    items[k].1.left,
+                    items[k].1.top,
+                    items[e].1.right,
+                    items[e].1.bottom,
+                ),
+            );
+            k = e + 1;
+        }
+    }
+    let mut prev_row = false;
+    for (n, (item, card)) in items.into_iter().enumerate() {
+        let was_row = std::mem::replace(
+            &mut prev_row,
+            matches!(&item, Item::Row(r) if !matches!(r, Row::Header(_))),
+        );
         if card.bottom <= area.top || card.top >= area.bottom {
             continue;
         }
@@ -938,7 +973,26 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
                 text(c, Font::Caption, t, tr, p.text2, Align::Left);
             }
             Item::Message(t) => text(c, Font::Body, t, card, p.text2, Align::Left),
-            Item::Row(row) => draw_row(c, &row, card, &m.rows),
+            Item::Row(row) => {
+                draw_row(c, &row, card, &m.rows, grouped);
+                if grouped && n > 0 && !matches!(row, Row::Header(_)) && was_row {
+                    let y = card.top - ITEM_GAP * s / 2.0;
+                    let (hc, ha) = crate::frost::hairline(p.frost == Some(true));
+                    round_rect(
+                        c,
+                        &rectf(
+                            card.left + SPACE[2] * s,
+                            y,
+                            card.right - SPACE[2] * s,
+                            y + 1.0,
+                        ),
+                        Some((hc, ha)),
+                        None,
+                        0.0,
+                        false,
+                    );
+                }
+            }
         }
     }
     // SAFETY: pops the clip pushed above.

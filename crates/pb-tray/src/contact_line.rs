@@ -166,11 +166,6 @@ pub mod draw {
             area.left + icon_box + ICON_PAD * s,
             area.right - icon_box - ICON_PAD * s,
         );
-        let ink = if d.wire == Wire::Closed {
-            p.primary
-        } else {
-            p.outline_strong
-        };
         icon_sized(
             c,
             Font::IconLarge,
@@ -207,6 +202,23 @@ pub mod draw {
         } else {
             icon_sized(c, Font::IconLarge, glyph::PHONE, right, p.text2);
         }
+        paint_wire(c, left_end, right_start, cy, d);
+    }
+
+    /// The wire alone, from `left_end` to `right_start`: for a stage that draws its own two devices.
+    pub fn paint_wire(
+        c: &crate::fluent::Canvas,
+        left_end: f32,
+        right_start: f32,
+        cy: f32,
+        d: &ContactDraw,
+    ) {
+        let (s, p) = (c.s, c.p);
+        let ink = if d.wire == Wire::Closed {
+            p.primary
+        } else {
+            p.outline_strong
+        };
         if right_start <= left_end {
             return;
         }

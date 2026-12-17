@@ -13,7 +13,9 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -98,7 +100,10 @@ import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.IconBadge
 import dev.phonebridge.app.ui.components.RelayTint
 import dev.phonebridge.app.ui.components.RelayTopBar
+import androidx.compose.ui.graphics.Color
 import dev.phonebridge.app.ui.components.cardColor
+import dev.phonebridge.app.ui.components.glass
+import dev.phonebridge.app.ui.components.glassOn
 import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.components.LinkIndicator
 import dev.phonebridge.app.ui.components.LocalModes
@@ -241,7 +246,77 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val recent = keyed.take(3)
     val handler = rememberEntryHandler(snack)
     val zone = ZoneId.systemDefault()
+    val fix: (Need) -> Unit = { need ->
+        when (need) {
+            Need.IdentityLost -> confirmReset = true
+            Need.NotificationAccess -> accessOpener(dev.phonebridge.app.ui.settings.SpecialAccess.Notifications)
+            Need.PhotosPermission -> askPhotos.launch(ClipImages.imagePermissions)
+            Need.ControlOff -> accessOpener(dev.phonebridge.app.ui.settings.SpecialAccess.Control)
+            Need.PcForgotPhone -> forgetNames = forgottenPcNames()
+            Need.VpnOn -> openSettings(ctx, Intent(Settings.ACTION_VPN_SETTINGS))
+            Need.AppNotificationsOff -> openSettings(
+                ctx,
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
+            )
+        }
+    }
+    // The Relay look's Home is the combined screen once there is a PC to talk to.
+    val highContrast = dev.phonebridge.app.ui.components.LocalModes.current.highContrast
+    val combinedPc = shown.name.takeIf { dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost }
+    val barInset = dev.phonebridge.app.ui.LocalBarInset.current
+    if (combinedPc != null) {
+        val sessions = buildList {
+            controller?.let { add(LiveSession("$it is controlling this phone", "Its mouse and keyboard work here") { Bridge.node?.stopControl() }) }
+            screenTo?.let { add(LiveSession("Sharing your screen with $it", "Everything on this screen shows on your PC") { ScreenShare.stop(userStopped = true) }) }
+            cameraTo?.let { add(LiveSession("$it is using the camera", "This phone is your PC's webcam") { CameraShare.stop(userStopped = true) }) }
+            audioOut?.let { val card = dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it); add(LiveSession(card.first, card.second) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+            AudioShare.heldFor.value?.let { add(LiveSession("Waiting for $it", "The connection was lost. Phone audio goes on by itself when it is back; Stop ends it") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+            audioIn?.let { add(LiveSession("Playing audio from $it", "Your PC's sound plays on this phone") { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
+        }
+        val moving = dev.phonebridge.app.ui.Transfers.items.firstOrNull { it.state == dev.phonebridge.app.ui.TransferState.Running }
+        val passing = moving?.let { if (it.size > 0) it.done.toFloat() / it.size else 0f }
+        val mood = when {
+            running && !ready -> dev.phonebridge.app.ui.components.Mood.Connecting
+            else -> dev.phonebridge.app.ui.components.moodFor(running, homeLink?.state, passing != null)
+        }
+        Box(Modifier.fillMaxSize()) {
+            CombinedHome(
+                pc = combinedPc,
+                status = when {
+                    !running -> "$APP_NAME is off"
+                    !ready -> "Starting…"
+                    else -> pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)
+                },
+                mood = mood,
+                passing = passing,
+                keyed = keyed,
+                historyOn = historyOn,
+                now = now,
+                handler = handler,
+                sessions = sessions,
+                actions = DockActions(
+                    sendFiles = { pickFiles.launch(arrayOf("*/*")) },
+                    sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
+                    touchpad = { ctx.startActivity(Intent(ctx, TouchpadActivity::class.java)) },
+                    stopAudio = when {
+                        audioOut != null -> ({ AudioShare.stop(AudioDirection.PHONE_TO_PC) })
+                        audioIn != null -> ({ AudioShare.stop(AudioDirection.PC_TO_PHONE) })
+                        else -> null
+                    },
+                ),
+                // The old tiles' rule: nothing to send to until Relay runs with a PC.
+                canSend = running && pc != null,
+                turnOn = { setBridgeEnabled(ctx, true) },
+                onTransfers = onTransfers,
+                needs = if (list.isEmpty()) null else ({ NeedsCard(list, Modifier, fix) }),
+            )
+            RelaySnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = barInset))
+        }
+        EntryDetails(handler, keyed, zone)
+        return
+    }
     Scaffold(
+        modifier = Modifier.padding(bottom = barInset),
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
@@ -256,20 +331,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
-                    NeedsCard(list, Modifier.animateItem()) { need ->
-                        when (need) {
-                            Need.IdentityLost -> confirmReset = true
-                            Need.NotificationAccess -> accessOpener(dev.phonebridge.app.ui.settings.SpecialAccess.Notifications)
-                            Need.PhotosPermission -> askPhotos.launch(ClipImages.imagePermissions)
-                            Need.ControlOff -> accessOpener(dev.phonebridge.app.ui.settings.SpecialAccess.Control)
-                            Need.PcForgotPhone -> forgetNames = forgottenPcNames()
-                            Need.VpnOn -> openSettings(ctx, Intent(Settings.ACTION_VPN_SETTINGS))
-                            Need.AppNotificationsOff -> openSettings(
-                                ctx,
-                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, ctx.packageName),
-                            )
-                        }
-                    }
+                    NeedsCard(list, Modifier.animateItem(), fix)
                 }
             }
             item(key = "grid") {
@@ -317,9 +379,10 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
     Column(
         Modifier
             .fillMaxWidth()
+            .glass(Radius.hero)
             .clip(RoundedCornerShape(Radius.hero))
-            .background(if (dev.phonebridge.app.ui.components.LocalLit.current) cardColor() else MaterialTheme.colorScheme.surfaceContainer)
-            .then(frostRim(Radius.hero))
+            .background(if (glassOn()) Color.Transparent else if (dev.phonebridge.app.ui.components.LocalLit.current) cardColor() else MaterialTheme.colorScheme.surfaceContainer)
+            .then(if (glassOn()) Modifier else frostRim(Radius.hero))
             .animateContentSize()
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -355,7 +418,7 @@ private fun HeroText(title: String, body: String?, accent: Boolean = false) {
 
 /** The single "Needs attention" card: one row per [needs] entry, each with its fix. */
 @Composable
-private fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> Unit) {
+internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> Unit) {
     Card(
         shape = RoundedCornerShape(Radius.card),
         colors = CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
@@ -454,18 +517,18 @@ private fun QuickCard(tile: QuickTile, modifier: Modifier, onClick: () -> Unit) 
     val colors = if (tile.on) {
         CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
     } else {
-        CardDefaults.cardColors(containerColor = cardColor(), contentColor = MaterialTheme.colorScheme.onSurface)
+        CardDefaults.cardColors(containerColor = if (glassOn()) Color.Transparent else cardColor(), contentColor = MaterialTheme.colorScheme.onSurface)
     }
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(Radius.card),
         colors = colors,
-        border = if (dev.phonebridge.app.ui.components.LocalLit.current) {
+        border = if (dev.phonebridge.app.ui.components.LocalLit.current && !glassOn()) {
             androidx.compose.foundation.BorderStroke(1.dp, dev.phonebridge.app.ui.components.paneRim(dev.phonebridge.app.ui.isDark()))
         } else {
             null
         },
-        modifier = modifier.animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
+        modifier = modifier.glass(Radius.card).animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
             .semantics { if (!tile.enabled) stateDescription = "Unavailable" },
     ) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -500,7 +563,7 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
 /** What only the PC can start, in one card: there is nothing here to tap, so nothing answers with a toast. */
 @Composable
 private fun StartFromPcCard() {
-    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = cardColor(), contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth()) {
+    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = if (glassOn()) Color.Transparent else cardColor(), contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().glass(Radius.card)) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Text(START_FROM_PC_TITLE, style = MaterialTheme.typography.titleMedium)
             startFromPcRows().forEach { row ->

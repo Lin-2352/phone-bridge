@@ -76,6 +76,8 @@ pub struct HomeModel {
     pub relay: bool,
     /// A file on its way, shown as the dot on the contact.
     pub passing: Option<crate::contact_line::Passing>,
+    /// Local time minus UTC in seconds, for the day labels.
+    pub tz: i64,
     pub phone: Option<PhoneCard>,
     pub sessions: Vec<Session>,
     pub notes: Vec<NoteRow>,
@@ -281,6 +283,7 @@ pub fn build(i: Inputs) -> HomeModel {
     HomeModel {
         relay: false,
         passing: None,
+        tz: 0,
         phone,
         sessions,
         notes,
@@ -428,7 +431,7 @@ impl Quick {
 
     /// The tile's label; a camera request that waits for the phone offers
     /// an explicit Cancel so a second click is a decision, not an accident.
-    fn label_for(self, m: &HomeModel) -> &'static str {
+    pub(super) fn label_for(self, m: &HomeModel) -> &'static str {
         if self.waiting(m) {
             return "Cancel start";
         }
@@ -452,7 +455,7 @@ impl Quick {
     }
 
     /// A request for this tile still waits for the phone: the tile cancels it.
-    fn waiting(self, m: &HomeModel) -> bool {
+    pub(super) fn waiting(self, m: &HomeModel) -> bool {
         match self {
             Quick::Camera => m.camera_pending,
             Quick::Screen => m.screen_pending,
@@ -481,7 +484,7 @@ impl Quick {
         }
     }
 
-    fn glyph(self) -> char {
+    pub(super) fn glyph(self) -> char {
         match self {
             Quick::SendFile => fluent::glyph::SEND,
             Quick::Clipboard => fluent::glyph::CLIPBOARD,
@@ -494,7 +497,7 @@ impl Quick {
     }
 
     /// Drawn in the accent fill: its session runs.
-    fn on(self, m: &HomeModel) -> bool {
+    pub(super) fn on(self, m: &HomeModel) -> bool {
         let running = |k| m.sessions.iter().any(|x| x.kind == k);
         match self {
             _ if self.waiting(m) => true,
@@ -543,7 +546,7 @@ impl Session {
 
 /// The button that replaces Pair when Relay cannot work: Restart when its
 /// core stopped, Resume while paused.
-fn resume_label(m: &HomeModel) -> &'static str {
+pub(super) fn resume_label(m: &HomeModel) -> &'static str {
     if m.error.is_some() {
         "Restart"
     } else {
@@ -791,6 +794,9 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
 }
 
 pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
+    if super::combined::applies(m) {
+        return super::combined::layout(r, s, m);
+    }
     let p = parts(r, s, m);
     let mut hits = Vec::new();
     if let Some(r) = p.pair {
@@ -822,7 +828,7 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
 }
 
 /// The wire between this PC and the phone, from what Home already knows.
-fn contact(m: &HomeModel) -> crate::contact_line::ContactDraw {
+pub(super) fn contact(m: &HomeModel) -> crate::contact_line::ContactDraw {
     use pb_transport::presence::Link;
     let link = m.phone.as_ref().and_then(|p| {
         if p.connected {
@@ -837,11 +843,18 @@ fn contact(m: &HomeModel) -> crate::contact_line::ContactDraw {
 
 /// `width` in pixels; the height in logical px.
 pub fn content_height(width: f32, s: f32, m: &HomeModel) -> f32 {
+    // The combined Home fits its window and never scrolls.
+    if super::combined::applies(m) {
+        return 0.0;
+    }
     parts(rectf(0.0, 0.0, width, 0.0), s, m).bottom / s
 }
 
 pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
     let _ = hits;
+    if super::combined::applies(m) {
+        return super::combined::draw(c, r, m);
+    }
     let (s, pal) = (c.s, c.p);
     let p = parts(r, s, m);
     text(c, Font::Title, "Home", p.title, pal.text, Align::Left);
@@ -1075,6 +1088,9 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
 
 pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
     use super::{Desc, Role};
+    if super::combined::applies(m) {
+        return super::combined::describe(hit, m);
+    }
     let id = hit.id;
     Some(match id {
         PAIR => Desc::new(crate::strings::PAIR_DEVICE, Role::Button),
@@ -1092,6 +1108,9 @@ pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
 }
 
 pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
+    if super::combined::applies(m) {
+        return super::combined::click(hit, m);
+    }
     match hit.id {
         RESUME if m.error.is_some() => Some(Action::Restart),
         RESUME if m.paused => Some(Action::Resume),

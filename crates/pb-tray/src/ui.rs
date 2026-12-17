@@ -664,7 +664,9 @@ fn page_action(a: crate::pages::Action) {
         Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
         Action::Restart => restart_app(raw),
         // The page only offers Resume while paused, so the menu's toggle resumes.
-        Action::Resume => post_command(raw, crate::menu_model::ID_PAUSE),
+        // Set, not toggled: a page drawn before the state changed cannot flip it back.
+        Action::Resume => post_command(raw, ID_RESUME_SET),
+        Action::Pause => post_command(raw, ID_PAUSE_SET),
         Action::Stop(SessionKind::Screen) => post_command(raw, ID_SCREEN_HIDE),
         Action::Stop(SessionKind::Camera) => post_command(raw, ID_CAMERA_STOP),
         Action::Stop(SessionKind::Control) => post_command(raw, ID_CONTROL_STOP),
@@ -1035,7 +1037,18 @@ fn page_model(st: &State) -> crate::pages::Model {
         .iter()
         .find(|r| r.kind == crate::pages::transfers::Kind::Running);
     refresh_light(st);
-    home_model.relay = crate::fluent::look() == crate::look::Look::Relay;
+    // High contrast keeps the plain page: the drawn phone and glass have colours of their own.
+    home_model.relay =
+        crate::fluent::look() == crate::look::Look::Relay && !crate::fluent::high_contrast();
+    // The combined Home draws a conversation, so it takes more than the five the old list shows.
+    if home_model.relay {
+        home_model.recent = recent
+            .iter()
+            .take(crate::pages::combined::LINE_ROWS)
+            .cloned()
+            .collect();
+    }
+    home_model.tz = local_offset_s();
     home_model.passing = running.map(|r| crate::contact_line::Passing {
         // This PC is on the left: sending goes left to right.
         way: if r.outgoing {
