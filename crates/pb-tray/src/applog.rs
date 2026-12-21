@@ -234,6 +234,10 @@ pub fn map_line(msg: &str) -> Option<Ev> {
         return Some(pairing_code(r.split(' ').next()?.parse().ok()?));
     }
     if let Some(r) = msg.strip_prefix("PAIRING ") {
+        // A question on screen or answered is not an ending, and its line names the phone.
+        if r.starts_with("prompt ") && (r.contains(" opening for ") || r.contains(" answered ")) {
+            return None;
+        }
         return Some(if r.starts_with("window closed") {
             pairing_end("closed", "")
         } else if r.starts_with("window expired") {
@@ -540,6 +544,15 @@ mod tests {
         assert_eq!(field(&c, "why"), Some(&Value::s("connection lost")));
         // The device name is never recorded.
         assert!(!format!("{o:?}{c:?}").contains("Pixel"));
+    }
+
+    #[test]
+    fn an_open_pairing_question_is_not_a_failed_pairing() {
+        // It used to log "pairing_end failed" the moment the question appeared, with the end of a name like this one.
+        assert!(map_line("PAIRING prompt 1 opening for \"My phone: blue\"").is_none());
+        assert!(map_line("PAIRING prompt 1 answered yes").is_none());
+        assert!(map_line("PAIRING prompt 1 withdrawn by the phone").is_some());
+        assert!(map_line("PAIRING prompt 1 refused: Relay is going away").is_some());
     }
 
     #[test]
