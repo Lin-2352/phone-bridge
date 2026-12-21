@@ -19,9 +19,6 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
@@ -100,10 +97,13 @@ half4 main(float2 p) {
 }
 """
 
-/** Draws the lens inside a bar with corners of [corner]. Put it after the bar's own frost. */
+/** Whether this phone draws the lens at all: the blur needs Android 12. */
+fun lensAvailable(): Boolean = Build.VERSION.SDK_INT >= 31
+
+/** Draws the lens inside a bar with corners of [corner], and the bar's edge over it. Put it after the bar's own frost. */
 @Composable
 fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Modifier {
-    if (source == null || !glassOn() || LocalModes.current.highContrast || Build.VERSION.SDK_INT < 31) return this
+    if (source == null || !glassOn() || LocalModes.current.highContrast || !lensAvailable()) return this
     val copy = rememberGraphicsLayer()
     val dark = dev.phonebridge.app.ui.isDark()
     val tint = lensTint(dark, tintAlpha ?: tintBare(dark))
@@ -125,7 +125,7 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
     }.drawBehind {
         val radius = corner.toPx()
         val shape = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(radius))) }
-        // On a screen where nothing scrolls under the bar, only the tint and the rim: one bar on every tab.
+        // On a screen where nothing scrolls under the bar, only the tint and the edge: one bar on every tab.
         val under = source.layer
         if (under != null) {
         source.bars[key]?.let { if (it.second != radius) source.bars[key] = it.first to radius }
@@ -144,11 +144,6 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
             clipPath(shape) { drawLayer(copy) }
         }
         clipPath(shape) { drawRect(tint) }
-        // The rim goes over the tint: bright where the light comes from, faint below.
-        val px = 1.dp.toPx()
-        drawRoundRect(
-            Brush.verticalGradient(0f to Color.White.copy(alpha = 0.75f), 0.45f to Color.White.copy(alpha = 0.16f), 1f to Color.White.copy(alpha = 0.38f)),
-            Offset(px / 2, px / 2), Size(size.width - px, size.height - px), CornerRadius(radius), style = Stroke(px),
-        )
+        floatingEdge(radius, dark)
     }
 }

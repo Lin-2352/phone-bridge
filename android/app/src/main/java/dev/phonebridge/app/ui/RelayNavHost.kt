@@ -7,6 +7,7 @@ import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.cardColor
 import dev.phonebridge.app.ui.components.moodFor
 import dev.phonebridge.app.ui.components.relayLight
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItemDefaults
@@ -43,6 +44,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -79,6 +81,15 @@ const val TRANSFERS_ROUTE = "transfers"
 
 /** Bumped by MainActivity on every resume: rows showing system settings re-read them. */
 val LocalResumeCount = compositionLocalOf { 0 }
+
+/**
+ * The Relay look's tab colours, its one selected style (THEME-FINAL rule 6): the open tab is a tonal pill, the accent
+ * at 0.12, with its icon in the accent. Every word stays in the text colour, as M3 does: on glass the accent falls to
+ * 4.1:1 over a bright message.
+ */
+data class TabInk(val indicator: Color, val icon: Color, val word: Color)
+
+fun tabInk(s: ColorScheme): TabInk = TabInk(indicator = s.primary.copy(alpha = 0.12f), icon = s.primary, word = s.onSurface)
 
 private fun Tab.icon(): ImageVector = when (this) {
     Tab.Home -> Icons.Filled.Home
@@ -132,10 +143,9 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
             val tabs: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 Tab.entries.forEach { t ->
                     val colors = MaterialTheme.colorScheme
-                    // Bare words on glass take the strongest ink.
+                    val ink = tabInk(colors)
                     NavigationBarItem(
-                        // The selected tab is a solid pill in the Relay look.
-                        colors = if (lit) NavigationBarItemDefaults.colors(indicatorColor = colors.primary, selectedIconColor = colors.onPrimary, selectedTextColor = colors.onSurface, unselectedIconColor = colors.onSurface, unselectedTextColor = colors.onSurface) else NavigationBarItemDefaults.colors(),
+                        colors = if (lit) NavigationBarItemDefaults.colors(indicatorColor = ink.indicator, selectedIconColor = ink.icon, selectedTextColor = ink.word, unselectedIconColor = ink.word, unselectedTextColor = ink.word) else NavigationBarItemDefaults.colors(),
                         selected = current == t,
                         onClick = { go(t) },
                         icon = { Icon(t.icon(), null) },

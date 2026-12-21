@@ -20,8 +20,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import dev.phonebridge.app.ui.Tokens
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.ui.isDark
@@ -60,14 +67,20 @@ fun calmed(l: LightColors): LightColors {
 /** The tiers of the calm glass: content (groups, rows, bubbles) casts no shadow; a floating layer casts the one token. */
 enum class Tier { Content, Floating }
 
-/** The alpha of the one shadow a tier casts (offset 4, blur 24 as on the PC); content casts none. */
+/** Which of a `Tokens.Surface` [light, dark] pair to take. */
+private fun side(dark: Boolean) = if (dark) 1 else 0
+
+/** The alpha of the one shadow a tier casts (`Tokens.Surface`, the PC's values); content casts none. */
 fun tierShadowAlpha(t: Tier, dark: Boolean): Float? = when (t) {
     Tier.Content -> null
-    Tier.Floating -> if (dark) 0.35f else 0.12f
+    Tier.Floating -> Tokens.Surface.ShadowAlpha[side(dark)]
 }
 
+/** The colour of the floating shadow. */
+fun shadowColor(dark: Boolean): Color = Color(Tokens.Surface.ShadowRgb[side(dark)])
+
 /** The token's blur radius in dp: how far the floating shadow reaches (the PC's 24). */
-const val FloatingShadowBlur = 24f
+const val FloatingShadowBlur = Tokens.Surface.ShadowBlur
 
 /**
  * The rings of one soft shadow, outermost first: (distance beyond the pane in dp, alpha of that ring). Stacked in
@@ -90,8 +103,26 @@ fun shadowRings(blur: Float, alpha: Float): List<Pair<Float, Float>> {
 /** A content surface's fill: near opaque and tonal. */
 fun contentFill(dark: Boolean): Color = if (dark) Color(0xFF171B2E).copy(alpha = 0.92f) else Color.White.copy(alpha = 0.88f)
 
-/** A content surface's 1 px edge. */
-fun contentHairline(dark: Boolean): Color = if (dark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.08f)
+/** A content surface's 1 px edge, and a floating pane's. */
+fun contentHairline(dark: Boolean): Color =
+    Color(Tokens.Surface.HairlineRgb[side(dark)]).copy(alpha = Tokens.Surface.HairlineAlpha[side(dark)])
+
+/** The white along the top of a floating bar's edge, at its brightest. */
+fun edgeHighlight(dark: Boolean): Float = Tokens.Surface.HighlightAlpha[side(dark)]
+
+/**
+ * The edge of a floating pane, as the PC's `lens::edge` draws it: the hairline all round, then a 1 px white highlight
+ * from the top that is gone by 45 % of the height. Nothing on a bar is brighter.
+ */
+fun DrawScope.floatingEdge(corner: Float, dark: Boolean) {
+    val px = 1.dp.toPx()
+    val at = Offset(px / 2, px / 2)
+    val box = Size(size.width - px, size.height - px)
+    val cr = CornerRadius(corner - px / 2)
+    drawRoundRect(contentHairline(dark), at, box, cr, style = Stroke(px))
+    val lit = Brush.verticalGradient(0f to Color.White.copy(alpha = edgeHighlight(dark)), 0.45f to Color.White.copy(alpha = 0f))
+    drawRoundRect(lit, at, box, cr, style = Stroke(px))
+}
 
 /** The size of the screen's light, so a pane can find where the sharp shapes sit behind it. */
 object LightRoot { var size by mutableStateOf(Size.Zero) }
@@ -156,8 +187,8 @@ private fun cssLine(w: Float, h: Float, deg: Float): Pair<Offset, Offset> {
 }
 
 /**
- * Frosted, glossy glass for a pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, lit rim,
- * specular line. Nothing in the Native look or with transparency turned down.
+ * Frosted, glossy glass for a pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, and the
+ * floating edge where no lens draws it. Nothing in the Native look or with transparency turned down.
  */
 @Composable
 fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
@@ -182,16 +213,18 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
         val h = size.height
         val cr = CornerRadius(corner.toPx())
         val px = 1.dp.toPx()
-        // 1. The one shadow token of a floating layer (the PC's 0, 4, 24): a smooth cosine falloff, no bands.
-        val shadow = if (dark) Color.Black else Color(0xFF102068)
-        for ((grow, a) in shadowRings(FloatingShadowBlur, tierShadowAlpha(Tier.Floating, dark) ?: 0f)) {
-            val g = grow * px
-            drawRoundRect(
-                shadow.copy(alpha = a),
-                Offset(-g, -g + 4f * px),
-                Size(w + 2 * g, h + 2 * g),
-                CornerRadius(cr.x + g),
-            )
+        // 1. The one shadow token, only outside the pane: under glass it would show through as a grey smear.
+        val shadow = shadowColor(dark)
+        clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), cr)) }, ClipOp.Difference) {
+            for ((grow, a) in shadowRings(FloatingShadowBlur, tierShadowAlpha(Tier.Floating, dark) ?: 0f)) {
+                val g = grow * px
+                drawRoundRect(
+                    shadow.copy(alpha = a),
+                    Offset(-g, -g + Tokens.Surface.ShadowDy * px),
+                    Size(w + 2 * g, h + 2 * g),
+                    CornerRadius(cr.x + g),
+                )
+            }
         }
         fun fill(b: Brush) = drawRoundRect(b, Offset.Zero, size, cr)
         // 2. Frost body: the light repainted inside the pane, wider, more saturated, lifted.
@@ -257,7 +290,7 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
                 start = g0, end = g1,
             ),
         )
-        // 5. Inner glow: the bottom band glows, with a line along the bottom.
+        // 5. Inner glow: the bottom band glows.
         fill(
             Brush.verticalGradient(
                 0f to hi.copy(alpha = 0f),
@@ -265,29 +298,8 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
                 startY = h * 0.72f, endY = h,
             ),
         )
-        drawRect(hi.copy(alpha = if (dark) 0.40f else 0.70f), Offset(cr.x, h - 1.5f * px), Size(w - 2 * cr.x, px))
-        // 6. Lit rim, bright top-left fading to the bottom-right.
-        val (m0, m1) = cssLine(w, h, 135f)
-        val rimColor = if (dark) Color(0xFFE4EEFF) else Color.White
-        drawRoundRect(
-            Brush.linearGradient(
-                *arrayOf(0f to rimColor.copy(alpha = if (dark) 0.80f else 0.95f), 1f to rimColor.copy(alpha = if (dark) 0.22f else 0.35f)),
-                start = m0, end = m1,
-            ),
-            Offset(px / 2, px / 2), Size(w - px, h - px), cr, style = Stroke(px),
-        )
-        // 7. Specular line, a short streak just inside the top edge.
-        val x0 = w * 0.06f
-        val x1 = w * 0.62f
-        drawRect(
-            Brush.horizontalGradient(
-                0f to Color.White.copy(alpha = 0f),
-                0.5f to Color.White.copy(alpha = if (dark) 0.55f else 1f),
-                1f to Color.White.copy(alpha = 0f),
-                startX = x0, endX = x1,
-            ),
-            Offset(x0, px), Size(x1 - x0, px),
-        )
+        // 6. The edge. Where the lens is drawn it draws the edge over its own tint: drawn twice, the highlight doubles.
+        if (!lensAvailable()) floatingEdge(cr.x, dark)
     }
 }
 

@@ -23,6 +23,7 @@ import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.ui.LocalBarInset
 import dev.phonebridge.app.ui.components.LocalLens
 import dev.phonebridge.app.ui.components.TINT_BUTTONS
+import dev.phonebridge.app.ui.components.Tier
 import dev.phonebridge.app.ui.components.lens
 import dev.phonebridge.app.ui.components.lensSource
 import dev.phonebridge.app.ui.components.Mood
@@ -96,9 +97,6 @@ class LiveSession(val title: String, val body: String, val onStop: () -> Unit)
 /** What the send dock does; [stopAudio] is null while no audio is shared. */
 class DockActions(val sendFiles: () -> Unit, val sendClipboard: () -> Unit, val touchpad: () -> Unit, val stopAudio: (() -> Unit)?)
 
-/** The drawn PC's screen: a navy that white text holds 4.5:1 on. */
-private val Screen = Color(0xFF161D4D)
-
 /** How much of its own surface a dock button lays on the glass. */
 internal const val BUTTON_FILL = 0.55f
 
@@ -106,8 +104,8 @@ internal const val BUTTON_FILL = 0.55f
 private const val ROWS = 30
 
 @Composable
-private fun Modifier.pane(corner: androidx.compose.ui.unit.Dp): Modifier =
-    glass(corner).clip(RoundedCornerShape(corner)).background(if (glassOn()) Color.Transparent else cardColor())
+private fun Modifier.pane(corner: androidx.compose.ui.unit.Dp, tier: Tier = Tier.Content): Modifier =
+    glass(corner, tier).clip(RoundedCornerShape(corner)).background(if (glassOn()) Color.Transparent else cardColor())
 
 /**
  * The combined Home of the Relay look (spike, round five): the head bar, the PC drawn on its stand with the
@@ -165,12 +163,14 @@ fun CombinedHome(
             val list = rememberLazyListState()
             // A new line at the bottom is followed: the list would otherwise hold on to what was newest before.
             LaunchedEffect(keyed.firstOrNull()?.first, sessions.map { it.title }, connected) { list.scrollToItem(0) }
+            // The list ends above the dock's rounded lower corners: below them a message would show in the gap beside it.
+            val foot = 28.dp
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).lensSource(lens),
+                Modifier.fillMaxWidth().weight(1f).padding(bottom = barInset + 4.dp + foot).lensSource(lens),
                 state = list,
                 reverseLayout = true,
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-                contentPadding = PaddingValues(bottom = dockHeight + barInset + 8.dp),
+                contentPadding = PaddingValues(bottom = (dockHeight - foot + 8.dp).coerceAtLeast(8.dp)),
             ) {
                 // Newest at the bottom: the list is laid out from the bottom up.
                 items(sessions, key = { it.title }) { SessionLine(it) }
@@ -195,7 +195,8 @@ fun CombinedHome(
                 .padding(bottom = barInset + 4.dp)
                 .onSizeChanged { dockHeight = with(density) { it.height.toDp() } + 4.dp }
                 .fillMaxWidth()
-                .pane(28.dp)
+                // The dock floats as the tab bar does: it casts the one shadow (THEME-FINAL rule 1).
+                .pane(28.dp, Tier.Floating)
                 .lens(lens, 28.dp, TINT_BUTTONS)
                 .padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -220,12 +221,15 @@ fun CombinedHome(
     }
 }
 
-/** The PC drawn on its stand, with the contact running down to this phone. */
+/**
+ * The PC drawn on its stand, with the contact running down to this phone. It is an outline in the text colour over the
+ * page, not a slab (THEME-FINAL rule 2): only its words sit on a surface, so it never outweighs the conversation.
+ */
 @Composable
 private fun DrawnPc(pc: String, mood: Mood, passing: Float?, session: String?) {
     val colors = MaterialTheme.colorScheme
     val connected = mood == Mood.On || mood == Mood.Sending
-    val edge = if (glassOn()) Color.White.copy(alpha = 0.55f) else colors.outline
+    val edge = colors.onSurface.copy(alpha = 0.35f)
     val title = when {
         mood == Mood.Paused -> "$APP_NAME is off"
         mood == Mood.Connecting -> "Connecting…"
@@ -244,19 +248,16 @@ private fun DrawnPc(pc: String, mood: Mood, passing: Float?, session: String?) {
             Modifier
                 .fillMaxWidth(0.86f)
                 .heightIn(min = 92.dp)
-                .background(edge, RoundedCornerShape(20.dp))
-                .padding(7.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(Brush.linearGradient(listOf(Color(0xFF3A47A8), Screen, Color(0xFF176E78)))),
+                .border(1.5.dp, edge, RoundedCornerShape(20.dp)),
             contentAlignment = Alignment.Center,
         ) {
             Column(
-                Modifier.padding(8.dp).background(Color(0x992B3470), RoundedCornerShape(14.dp)).padding(horizontal = 16.dp, vertical = 8.dp),
+                Modifier.padding(8.dp).pane(14.dp).padding(horizontal = 16.dp, vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(title, color = Color.White, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+                Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
                 if (sub != null) {
-                    Text(sub, color = Color(0xFFD5DCFF), style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+                    Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
                 }
             }
         }

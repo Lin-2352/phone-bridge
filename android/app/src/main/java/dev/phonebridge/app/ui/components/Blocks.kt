@@ -108,15 +108,26 @@ fun RelayTopBar(
     )
 }
 
-/** An empty or waiting state: one line of what is going on, optional hint, optional action slot. */
+/**
+ * An empty or waiting state: one line of what is going on, optional hint, optional action slot. In the Relay look it
+ * opens with [icon] in a tonal square and says its line large (THEME-FINAL rule 5).
+ */
 @Composable
-fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifier, icon: ImageVector? = null, action: (@Composable () -> Unit)? = null) {
+    val lit = LocalLit.current
     Column(
         modifier.fillMaxWidth().padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
+        if (lit && icon != null) {
+            val accent = MaterialTheme.colorScheme.primary
+            Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, tint = accent)
+            }
+        }
+        val line = if (lit) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
+        Text(title, style = line, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
         if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         action?.invoke()
     }

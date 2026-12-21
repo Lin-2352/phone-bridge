@@ -17,6 +17,18 @@ class LensTintTest {
     }
 
     @Test
+    fun a_tabs_word_holds_on_the_bar_over_anything() {
+        // The word sits on the bar itself, beside the tonal pill: a bright message may scroll behind it.
+        for (dark in listOf(false, true)) {
+            val s = if (dark) relayDarkScheme() else relayLightScheme()
+            for (under in listOf(Color.Black, Color.White, s.primary)) {
+                val word = ratio(tabInk(s).word, lensTint(dark).compositeOver(under))
+                assertTrue("dark=$dark under=$under: $word", word >= 4.5f)
+            }
+        }
+    }
+
+    @Test
     fun the_quiet_words_hold_over_black_and_white() {
         for (dark in listOf(false, true)) {
             val s = if (dark) relayDarkScheme() else relayLightScheme()

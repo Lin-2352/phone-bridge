@@ -68,6 +68,13 @@ class TimelineGroupingTest {
         assertEquals("Nothing yet. Files and clipboard you send or receive show up here.", emptyText(true))
     }
 
+    @Test fun an_empty_history_splits_into_a_title_and_a_hint() {
+        // The Relay look sets the first sentence large and the rest as one quiet line; the words do not change.
+        assertEquals("History is off" to "Turn it on to see what you send and receive.", titleAndHint(emptyText(false)))
+        assertEquals("Nothing yet" to "Files and clipboard you send or receive show up here.", titleAndHint(emptyText(true)))
+        assertEquals("One sentence only" to null, titleAndHint("One sentence only"))
+    }
+
     @Test fun same_entries_regroup_when_now_crosses_midnight() {
         val zone = ZoneId.of("Asia/Kolkata")
         val list = listOf(e(ms("2026-11-02T10:00:00Z"))) // 15:30 on 2 Nov

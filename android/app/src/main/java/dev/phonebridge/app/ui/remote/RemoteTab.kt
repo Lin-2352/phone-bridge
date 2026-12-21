@@ -6,6 +6,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Scaffold
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.RelayTopBar
@@ -50,15 +54,15 @@ fun RemoteTab() {
     Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         when (state) {
             RemoteState.Ready -> TouchpadPad(Modifier.weight(1f).fillMaxSize())
-            else -> Box(Modifier.weight(1f).fillMaxSize(), contentAlignment = Alignment.Center) {
+            else -> Box(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
                 when (state) {
                     RemoteState.Off -> if (dev.phonebridge.app.Prefs(ctx).identityLost) {
-                        EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.")
-                    } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.") {
+                        EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.", icon = Icons.Filled.TouchApp)
+                    } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.", icon = Icons.Filled.TouchApp) {
                         Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
                     }
-                    RemoteState.Starting -> EmptyState("Starting\u2026")
-                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.") {
+                    RemoteState.Starting -> EmptyState("Starting\u2026", icon = Icons.Filled.TouchApp)
+                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.", icon = Icons.Filled.TouchApp) {
                         Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
                     }
                 }

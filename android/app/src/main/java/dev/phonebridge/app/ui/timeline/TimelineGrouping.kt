@@ -62,6 +62,12 @@ fun emptyText(historyOn: Boolean): String =
     if (historyOn) "Nothing yet. Files and clipboard you send or receive show up here."
     else "History is off. Turn it on to see what you send and receive."
 
+/** The first sentence as a title (without its full stop) and the rest as one quiet line, or null when there is none. */
+fun titleAndHint(text: String): Pair<String, String?> {
+    val end = text.indexOf(". ")
+    return if (end < 0) text to null else text.substring(0, end) to text.substring(end + 2)
+}
+
 /*
  * Collapsible day groups. [overrides] holds only what the user chose; everything else follows the default:
  * all days open up to three days, otherwise only Today.

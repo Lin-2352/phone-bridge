@@ -9,6 +9,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.listSaver
@@ -17,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.animationsEnabled
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -186,7 +189,13 @@ fun TimelineTab() {
             }
             if (grouped.isEmpty()) {
                 item(key = "empty") {
-                    EmptyState(emptyText(historyOn))
+                    if (LocalLit.current) {
+                        // Centred in the space under the switch, not tucked beneath it.
+                        val (title, hint) = titleAndHint(emptyText(historyOn))
+                        EmptyState(title, hint, Modifier.heightIn(min = 320.dp).wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History)
+                    } else {
+                        EmptyState(emptyText(historyOn))
+                    }
                 }
             }
             for (day in grouped) {
