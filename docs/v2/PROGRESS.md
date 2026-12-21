@@ -379,3 +379,22 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 - Done: the Relay look's light and frost on every PC window and phone tab; the PC sidebar; the contact and two columns on PC Home; review renders for the phone (`ShotTest`); bug fixes with a failing test first where one is possible; *Make way for banking apps*.
 - Not built: the merged conversation, composer and large phone on Home; the phone's own Home redraw; the device list in the PC sidebar; the light on the phone's separate screens (Touchpad, Quick panel, share and consent screens, widget); new motion.
 - Owed: DEVICE-CHECKS "Owed after Part 18".
+
+## Part 22 (2026-12-22, owner away)
+- Done:
+  - The final Relay theme (`docs/v2/design/THEME-FINAL-2026-12.md`), judged first as a daily app user. It has:
+    - one elevation system with the shadow outside the pane;
+    - quiet edges;
+    - an outlined drawn device;
+    - tonal row marks and empty states;
+    - one selected style;
+    - Fluent's control fill on chips.
+  - Tabular figures on live counters (M5, the figures half).
+  - Surface tokens shared by both apps (`[surface]`).
+  - Installed on both devices and paired again: `LINK Connected` on both sides. The glass shader runs on the real phone.
+  - An open pairing question is no longer logged as a failed pairing (after the installed build).
+- Not done:
+  - M7.4 (a feature, deferred by ruling) and M6.2 (the Quick panel's blur setting).
+  - The M5 font fallback (only Windows 11 is supported).
+  - Windows Hello boxes opening behind other windows: found while pairing, fix planned, needs one try with the owner.
+- Results and what is still owed: DEVICE-CHECKS "Part 22".

@@ -382,3 +382,15 @@ Owed (the phone was not on adb; the new APK is built, not installed):
 - PC: Relay p21 started from the install in session 1 on a NEW identity (old keys moved to `local/test-pc/out/snap/p21/keys/`, owner-approved). `tray.log`: `tray started`, `READY id=3e095504...`. No link: the phone must scan the new QR (owed, needs the owner's hands).
 - Phone: p21 APK built (`local/releases/Relay-p21-debug-f6f5c02.apk`), NOT installed (no device on adb). Owed: install, volume read (stays 1), `LINK Connected` both sides, real-screen look of the light and the shadow on the tab bar, the AGSL bend (`lens_shader_refused`).
 - Not run: per-row device checks from "Owed after Part 18", M7.4, M9.3, M5, M6.2 code items.
+
+## Part 22 (2026-12-22): the final theme on both devices, and a new pairing
+Builds: PC `d9d57f4eb407` (zip `3d4b1bc01a89`), phone `b39955c901f2`, both from `6adf036`. Phone: realme RMX3561, Android 13, on mobile data, sharing its internet with the PC over USB (tethering). The PC ran Proton VPN.
+- [x] PC: p22 installed over p21 (data copied to `local/test-pc/out/snap/p22`), started, `READY`.
+- [x] Phone: p22 installed over the 2026-12-07 build, Relay turned on with its own button, `SERVICE node started`.
+- [x] Pairing with the PC's new identity. The code was handed over by adb (`TestHookReceiver`), the six digits were compared by a script on both sides and matched, and the owner answered Windows Hello. `PAIRED`, then `LINK Connected` on both sides. The phone's old PC entry was replaced.
+- [x] The link after `--pause` and `--resume`: the phone read Away, then Connected 0.2 s after resuming.
+- [x] The glass on a real phone, for the first time: `lens_shader_refused` 0 times. Scrolling Home under the glass dock: 313 frames, 19 janky (6.07 %), 90th percentile 16 ms, 99th 53 ms.
+- [x] The new look on the real phone, light theme: Home connected, Remote and Settings captured (`local/test-pc/out/eyes/phone/device-p22/`). The dark theme was only seen in renders.
+- **Found: Windows Hello can open unseen.** In all three pairing attempts the Hello box was at 0,0 behind the other windows, so the pairing waited until it timed out. A small test with a plain hidden owner window opened centred and in front, so the hidden tray window alone does not explain it. Not isolated further: no program can close a Hello box, so every try leaves one on the screen. To try with the owner present: a visible owner window in the middle of the screen, in front, that keeps pumping messages while the box is up. Draft test: `hello-draft.rs` in the Part 22 ledger folder.
+- Not run, on purpose, because the PC speaker was on (21 %) at night and an arriving file chimes: a file each way, a test notification, clipboard both ways. They last passed on 2026-12-07 and this round changed no transfer code.
+- Still needs hands: everything in "Owed after Part 15", "Owed after Part 17" and "Owed after Part 18" (the camera, a headset, held mouse button, Wi-Fi drops, fingerprint for *Accept*, banking apps, the per-app volume test, dragging the PC window across screens), and the look on his own wallpaper.
