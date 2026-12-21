@@ -174,12 +174,12 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
             row.left + pad + 20.0 * s,
             cy + 10.0 * s,
         );
-        fluent::icon(
-            c,
-            fluent::glyph::PHONE,
-            g,
-            if warn { pal.danger } else { pal.text2 },
-        );
+        let (tone, plain) = if warn {
+            (pal.danger, pal.danger)
+        } else {
+            (pal.primary, pal.text2)
+        };
+        widgets::lead_icon(c, fluent::glyph::PHONE, g, tone, plain);
         let tx = g.right + SPACE[2] * s;
         let tr = if m.can_make_default(k) {
             mk.left

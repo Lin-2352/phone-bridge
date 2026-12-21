@@ -159,12 +159,24 @@ fn is_side(r: RectF, s: f32) -> bool {
     r.right - r.left > 100.0 * s
 }
 
+/// How a selection is marked: its fill and the colour of its label and icon. In the Relay look every selection
+/// (side bar, Settings sub-nav, the chosen phone) is a tonal accent fill with the label in the accent; Native keeps
+/// the system's hover fill and plain text.
+pub fn selected_style(p: &fluent::Palette) -> ((u32, f32), u32) {
+    if p.relay {
+        ((p.primary, 0.12), p.primary)
+    } else {
+        ((p.hover, 1.0), p.text)
+    }
+}
+
 /// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
     let p = c.p;
     let radius = tokens::RADIUS[1] * c.s;
+    let (fill, ink) = selected_style(&p);
     if selected {
-        round_rect(c, &r, Some((p.hover, 1.0)), None, radius, false);
+        round_rect(c, &r, Some(fill), None, radius, false);
         let bar = rectf(
             r.left,
             r.top + 16.0 * c.s,
@@ -195,7 +207,7 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             r.right - 8.0 * c.s,
             r.bottom,
         );
-        let rgb = if selected { p.text } else { p.text2 };
+        let rgb = if selected { ink } else { p.text2 };
         text(c, Font::Body, label, l, rgb, Align::Left);
         return;
     }
@@ -252,7 +264,7 @@ pub fn row(c: &Canvas, r: RectF, glyph: char, title: &str, meta: &str, trailing:
     let p = c.p;
     let trailing_w = text_width(c, Font::Caption, trailing).ceil() + 1.0;
     let (icon_r, mut title_r, meta_r, trail_r) = row_layout(r, c.s, trailing_w);
-    icon(c, glyph, icon_r, p.text2);
+    lead_icon(c, glyph, icon_r, p.primary, p.text2);
     if meta.is_empty() {
         // One line: the title takes the whole text block, centred.
         title_r.bottom = meta_r.bottom;
@@ -260,6 +272,29 @@ pub fn row(c: &Canvas, r: RectF, glyph: char, title: &str, meta: &str, trailing:
     text(c, Font::Body, title, title_r, p.text, Align::Left);
     text(c, Font::Caption, meta, meta_r, p.text2, Align::Left);
     text(c, Font::Caption, trailing, trail_r, p.text2, Align::Right);
+}
+
+/// A row's leading glyph in the 20 px box `g`: in the Relay look in a 28 px tonal square in `tone`, so every list
+/// opens with the same mark; elsewhere the plain glyph in `plain`.
+pub fn lead_icon(c: &Canvas, glyph: char, g: RectF, tone: u32, plain: u32) {
+    if !c.p.relay {
+        return icon(c, glyph, g, plain);
+    }
+    let (cx, cy, h) = (
+        (g.left + g.right) / 2.0,
+        (g.top + g.bottom) / 2.0,
+        14.0 * c.s,
+    );
+    let square = rectf(cx - h, cy - h, cx + h, cy + h);
+    round_rect(
+        c,
+        &square,
+        Some((tone, 0.10)),
+        None,
+        tokens::RADIUS[1] * c.s,
+        false,
+    );
+    icon(c, glyph, g, tone);
 }
 
 /// Card surface: token card fill, 1 px stroke, 8 px corners.
@@ -309,6 +344,32 @@ pub fn info_bar(c: &Canvas, r: RectF, kind: InfoKind, message: &str) {
 /// Centred glyph, title and body, as one block centred in `r`.
 pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     let p = c.p;
+    if p.relay {
+        let s = c.s;
+        let (ih, th, bh, gap) = (40.0 * s, 28.0 * s, 20.0 * s, SPACE[2] * s);
+        let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
+        let cx = (r.left + r.right) / 2.0;
+        let square = rectf(cx - ih / 2.0, top, cx + ih / 2.0, top + ih);
+        round_rect(
+            c,
+            &square,
+            Some((p.primary, 0.10)),
+            None,
+            tokens::RADIUS[2] * s,
+            false,
+        );
+        icon_sized(c, Font::IconLarge, glyph, square, p.primary);
+        let t = rectf(
+            r.left,
+            square.bottom + gap,
+            r.right,
+            square.bottom + gap + th,
+        );
+        text(c, Font::Title, title, t, p.text, Align::Center);
+        let b = rectf(r.left, t.bottom, r.right, t.bottom + bh);
+        text(c, Font::Body, body, b, p.text2, Align::Center);
+        return;
+    }
     let (ih, th, bh, gap) = (32.0 * c.s, 24.0 * c.s, 20.0 * c.s, SPACE[1] * c.s);
     let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
     let g = rectf(r.left, top, r.right, top + ih);
@@ -400,6 +461,58 @@ mod tests {
         s.clamp();
         assert_eq!(s.offset, 1600.0);
     }
+    #[test]
+    fn live_figures_keep_one_width() {
+        // Sizes and progress change digit by digit: proportional figures would make the line jitter (M5).
+        let shot = crate::d2d::Shot {
+            look: crate::look::Look::Relay,
+            dark: false,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let mut w = [(0.0f32, 0.0f32); 2];
+        crate::d2d::render_surface(
+            crate::look::SurfaceKind::MainWindow,
+            shot,
+            120,
+            40,
+            |c, _| {
+                for (k, font) in [Font::Caption, Font::Body].into_iter().enumerate() {
+                    w[k] = (
+                        crate::fluent::figures_width(c, font, "1111"),
+                        crate::fluent::figures_width(c, font, "8888"),
+                    );
+                }
+            },
+        );
+        for (a, b) in w {
+            assert!(
+                a > 0.0 && (a - b).abs() < 0.5,
+                "1111 is {a} px, 8888 is {b} px"
+            );
+        }
+    }
+
+    #[test]
+    fn one_selected_style_in_the_relay_look() {
+        // The side bar, the Settings sub-nav and the chosen phone chip all mark a selection the same way: a tonal
+        // accent fill with the label and icon in the accent. Native keeps the system's hover fill and plain text.
+        for dark in [false, true] {
+            let relay = crate::fluent::palette_for(crate::look::Look::Relay, dark);
+            assert_eq!(
+                selected_style(&relay),
+                ((relay.primary, 0.12), relay.primary),
+                "dark={dark}"
+            );
+            let native = crate::fluent::palette_for(crate::look::Look::Native, dark);
+            assert_eq!(
+                selected_style(&native),
+                ((native.hover, 1.0), native.text),
+                "dark={dark}"
+            );
+        }
+    }
+
     #[test]
     fn long_titles_never_reach_the_trailing_column() {
         let (_, title, _, trail) = row_layout(rectf(0., 0., 360., 48.), 1.0, 90.0);

@@ -551,6 +551,78 @@ pub fn text(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32, align: Align) {
     }
 }
 
+/// A text layout of `s` in `font` (box `w` by `h`) with tabular figures: every digit takes one width.
+fn figures_layout(
+    font: Font,
+    s: f32,
+    t: &str,
+    align: Align,
+    w: f32,
+    h: f32,
+) -> Option<windows::Win32::Graphics::DirectWrite::IDWriteTextLayout> {
+    use windows::Win32::Graphics::DirectWrite::{
+        DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+    };
+    let f = format(font, s, align)?;
+    let (_, dwrite) = d2d::factories();
+    let chars = utf16(t);
+    // SAFETY: a text layout and a typography made here and owned by the returned layout.
+    unsafe {
+        let layout = dwrite.CreateTextLayout(&chars, &f, w, h).ok()?;
+        let typo = dwrite.CreateTypography().ok()?;
+        typo.AddFontFeature(DWRITE_FONT_FEATURE {
+            nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES,
+            parameter: 1,
+        })
+        .ok()?;
+        let all = DWRITE_TEXT_RANGE {
+            startPosition: 0,
+            length: chars.len() as u32,
+        };
+        layout.SetTypography(&typo, all).ok()?;
+        Some(layout)
+    }
+}
+
+/// One line of `s` in `r` like `text`, with tabular figures, for a live counter (a size, a percentage): the digits
+/// keep one width, so the line does not jitter as it counts.
+pub fn text_figures(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32, align: Align) {
+    if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
+        return;
+    }
+    let Some(layout) = figures_layout(font, c.s, s, align, r.right - r.left, r.bottom - r.top)
+    else {
+        return text(c, font, s, r, rgb, align);
+    };
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
+    unsafe {
+        let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, 1.0), None) else {
+            return;
+        };
+        c.dc.DrawTextLayout(
+            windows_numerics::Vector2 {
+                X: r.left,
+                Y: r.top,
+            },
+            &layout,
+            &brush,
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,
+        );
+    }
+}
+
+/// The width `text_figures` gives `s`.
+#[cfg(test)]
+pub fn figures_width(c: &Canvas, font: Font, s: &str) -> f32 {
+    let Some(layout) = figures_layout(font, c.s, s, Align::Left, f32::MAX / 4.0, f32::MAX / 4.0)
+    else {
+        return 0.0;
+    };
+    let mut m = DWRITE_TEXT_METRICS::default();
+    // SAFETY: a metrics query on the layout made above.
+    unsafe { layout.GetMetrics(&mut m) }.map_or(0.0, |()| m.widthIncludingTrailingWhitespace)
+}
+
 /// One line of `s` in `r` like `text`, with `trailing` extra pixels after
 /// every character (letter spacing, e.g. for a code to compare).
 pub fn text_spaced(
@@ -964,6 +1036,22 @@ fn dash_style(s: f32) -> Option<ID2D1StrokeStyle> {
     })
 }
 
+/// A plain rounded outline in `rgb` at `alpha`, `width` px wide, inside `r`. Inside the surface's BeginDraw/EndDraw.
+pub fn outline(c: &Canvas, r: &RectF, radius: f32, rgb: u32, alpha: f32, width: f32) {
+    let half = width / 2.0;
+    let q = D2D1_ROUNDED_RECT {
+        rect: rectf(r.left + half, r.top + half, r.right - half, r.bottom - half),
+        radiusX: (radius - half).max(0.0),
+        radiusY: (radius - half).max(0.0),
+    };
+    // SAFETY: one brush and one stroke inside the surface's BeginDraw/EndDraw.
+    unsafe {
+        if let Ok(b) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) {
+            c.dc.DrawRoundedRectangle(&q, &b, width, None);
+        }
+    }
+}
+
 /// Rounded rectangle, anti-aliased. `fill` is a colour with its alpha
 /// (0..=1), `stroke` a 1 px outline drawn inside the edge. `radius` is the
 /// corner radius in pixels.
@@ -1089,16 +1177,40 @@ fn frosted(rgb: u32, sat: f32, lift: f32) -> u32 {
 }
 
 /// The one soft shadow of a floating layer (`frost::tier_shadow`): cosine-stacked rings from `frost::shadow_rings`,
-/// so there are no bands and no edge of its own. Content casts none. Inside the surface's BeginDraw/EndDraw.
+/// so there are no bands and no edge of its own. Content casts none. It falls only outside the pane: under glass
+/// it would show through as a grey smear. Inside the surface's BeginDraw/EndDraw.
 pub fn paint_elevation(c: &Canvas, r: &RectF, radius: f32, tier: crate::frost::Tier, dark: bool) {
+    use windows::Win32::Graphics::Direct2D::{
+        ID2D1Layer, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
+    };
     let Some((dy, blur, rgb, alpha)) = crate::frost::tier_shadow(tier, dark) else {
         return;
     };
-    // SAFETY: one brush, recoloured per ring, inside the surface's BeginDraw/EndDraw.
+    // SAFETY: one brush, recoloured per ring, and one layer pushed and popped here, inside the surface's
+    // BeginDraw/EndDraw.
     unsafe {
         let Ok(b) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) else {
             return;
         };
+        let reach = (blur + dy.abs()) * c.s + 1.0;
+        let Some(mask) = outside(c.dc, r, radius, reach) else {
+            return;
+        };
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rectf(
+                f32::NEG_INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::INFINITY,
+            ),
+            geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: windows_numerics::Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: std::mem::ManuallyDrop::new(None),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        c.dc.PushLayer(&layer, None::<&ID2D1Layer>);
         for (grow, a) in crate::frost::shadow_rings(blur, alpha) {
             let g = grow * c.s;
             let q = D2D1_ROUNDED_RECT {
@@ -1114,6 +1226,55 @@ pub fn paint_elevation(c: &Canvas, r: &RectF, radius: f32, tier: crate::frost::T
             b.SetColor(&color(rgb, a));
             c.dc.FillRoundedRectangle(&q, &b);
         }
+        c.dc.PopLayer();
+        drop(std::mem::ManuallyDrop::into_inner(layer.geometricMask));
+    }
+}
+
+/// Everything within `reach` of the rounded pane `r` except the pane itself: the mask a shadow is painted through.
+///
+/// # Safety
+/// Direct2D calls on the surface's device context.
+unsafe fn outside(
+    dc: &ID2D1DeviceContext,
+    r: &RectF,
+    radius: f32,
+    reach: f32,
+) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Geometry> {
+    use windows::Win32::Graphics::Direct2D::{
+        D2D1_COMBINE_MODE_EXCLUDE, D2D1_DEFAULT_FLATTENING_TOLERANCE,
+    };
+    // SAFETY: plain factory and geometry calls; the sink is closed before the geometry is used.
+    unsafe {
+        let f = dc.GetFactory().ok()?;
+        let outer = f
+            .CreateRectangleGeometry(&rectf(
+                r.left - reach,
+                r.top - reach,
+                r.right + reach,
+                r.bottom + reach,
+            ))
+            .ok()?;
+        let pane = f
+            .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
+                rect: *r,
+                radiusX: radius,
+                radiusY: radius,
+            })
+            .ok()?;
+        let path = f.CreatePathGeometry().ok()?;
+        let sink = path.Open().ok()?;
+        outer
+            .CombineWithGeometry(
+                &pane,
+                D2D1_COMBINE_MODE_EXCLUDE,
+                None,
+                D2D1_DEFAULT_FLATTENING_TOLERANCE,
+                &sink,
+            )
+            .ok()?;
+        sink.Close().ok()?;
+        path.cast().ok()
     }
 }
 
@@ -1172,8 +1333,9 @@ fn glass_pane(
             }
             return;
         }
-        // 2. Frost body: the window's light repainted inside the pane, wider, more saturated, lifted.
-        let (sat, lift) = if dark { (1.6, 0.03) } else { (1.9, 0.05) };
+        // 2. Frost body: the window's own light repainted inside the pane, wider, with no colour added: this is the
+        // big content pane, and a page must not be louder than Home.
+        let (sat, lift) = (1.0, 0.0);
         if let Some(b) = solid(frosted(light.base, sat, lift), 1.0) {
             fill(&b, 0.0);
         }
@@ -1650,31 +1812,6 @@ fn orb<const N: usize>(
             }
         }
     }
-}
-
-/// A soft glow of `rgb` inside the rounded rectangle `r`: the light on the drawn phone's screen.
-pub fn glow(
-    c: &Canvas,
-    r: RectF,
-    corner: f32,
-    center: (f32, f32),
-    radius: f32,
-    rgb: u32,
-    alpha: f32,
-) {
-    let area = D2D1_ROUNDED_RECT {
-        rect: r,
-        radiusX: corner,
-        radiusY: corner,
-    };
-    orb(
-        c.dc,
-        center,
-        radius,
-        [(0.0, rgb, alpha), (0.5, rgb, alpha * 0.5), (1.0, rgb, 0.0)],
-        0.0,
-        &area,
-    );
 }
 
 /// Windows that repaint (and re-theme their frame) when the theme changes.
@@ -2351,5 +2488,47 @@ mod tests",
     fn spacing_constants_are_on_the_4px_grid() {
         assert_eq!(GROUP_GAP % 4, 0);
         assert_eq!(ROW_PAD % 4, 0);
+    }
+
+    #[test]
+    fn a_page_is_never_louder_than_home() {
+        // Transfers, History, Devices and Settings sit in one big pane; Home sits on the bare light. A pane that
+        // repaints the light with more saturation makes every other page look like another product.
+        for dark in [false, true] {
+            let shot = crate::d2d::Shot {
+                look: crate::look::Look::Relay,
+                dark,
+                high_contrast: false,
+                s: 1.0,
+            };
+            let corner = |pane: bool| {
+                let px = crate::d2d::render_surface(
+                    crate::look::SurfaceKind::MainWindow,
+                    shot,
+                    1000,
+                    700,
+                    |c, _| {
+                        if pane {
+                            round_rect(
+                                c,
+                                &rectf(200.0, 40.0, 1000.0, 700.0),
+                                Some((c.p.card, 1.0)),
+                                None,
+                                tokens::RADIUS[1],
+                                false,
+                            );
+                        }
+                    },
+                );
+                let i = (660 * 1000 + 960) * 4;
+                let ch = &px[i..i + 3];
+                i32::from(*ch.iter().max().unwrap()) - i32::from(*ch.iter().min().unwrap())
+            };
+            let (page, home) = (corner(true), corner(false));
+            assert!(
+                page <= home,
+                "dark={dark}: chroma {page} on a page, {home} on Home"
+            );
+        }
     }
 }

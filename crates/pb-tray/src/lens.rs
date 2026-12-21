@@ -78,9 +78,9 @@ pub(crate) const TINT_BUTTONS: f32 = 0.45;
 /// A floating bar in glass over what is painted so far. False where there is no glass (Native, high contrast,
 /// transparency off) or the effect failed: the caller then paints its frost. No clip may be pushed.
 pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tint: f32) -> bool {
-    if c.p.frost.is_none() {
+    let Some(dark) = c.p.frost else {
         return false;
-    }
+    };
     let s = c.s;
     let glass = Glass {
         radius: radius * s,
@@ -89,7 +89,8 @@ pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tin
         bend: 26.0 * s,
         tint: (c.p.card, tint),
     };
-    match draw(c.dc, r, glass) {
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw, after the lens.
+    match draw(c.dc, r, glass).and_then(|()| unsafe { edge(c.dc, r, radius * s, dark) }) {
         Ok(()) => true,
         Err(e) => {
             // Once: this runs on every frame.
@@ -98,6 +99,73 @@ pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tin
             false
         }
     }
+}
+
+/// A floating bar: the glass and the one soft shadow a floating layer casts. The glass copies what is under the bar
+/// first; the shadow comes after, around the bar only. False where there is no glass; the caller then paints its
+/// frost. No clip may be pushed.
+pub(crate) fn floating(
+    c: &mut crate::fluent::Canvas,
+    r: D2D_RECT_F,
+    radius: f32,
+    tint: f32,
+) -> bool {
+    let glass = bar(c, r, radius, tint);
+    if let Some(dark) = c.p.frost {
+        crate::fluent::paint_elevation(c, &r, radius * c.s, crate::frost::Tier::Floating, dark);
+    }
+    glass
+}
+
+/// The edge of a floating bar: the hairline all round and a faint highlight along the top that is gone by 45 % of
+/// the height. Nothing brighter (`tokens::surface`).
+///
+/// # Safety
+/// Drawing calls inside the surface's BeginDraw/EndDraw.
+unsafe fn edge(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radius: f32, dark: bool) -> Result<()> {
+    use crate::tokens::surface::{HAIRLINE_ALPHA, HAIRLINE_RGB, HIGHLIGHT_ALPHA};
+    let d = usize::from(dark);
+    let line = D2D1_ROUNDED_RECT {
+        rect: D2D_RECT_F {
+            left: r.left + 0.5,
+            top: r.top + 0.5,
+            right: r.right - 0.5,
+            bottom: r.bottom - 0.5,
+        },
+        radiusX: radius - 0.5,
+        radiusY: radius - 0.5,
+    };
+    // SAFETY: as the caller's.
+    unsafe {
+        let hair =
+            dc.CreateSolidColorBrush(&crate::d2d::color(HAIRLINE_RGB[d], HAIRLINE_ALPHA[d]), None)?;
+        dc.DrawRoundedRectangle(&line, &hair, 1.0, None);
+        let white = |position: f32, a: f32| D2D1_GRADIENT_STOP {
+            position,
+            color: crate::d2d::color(0xFFFFFF, a),
+        };
+        let stops = dc.CreateGradientStopCollection(
+            &[white(0.0, HIGHLIGHT_ALPHA[d]), white(0.45, 0.0)],
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_COLOR_SPACE_SRGB,
+            D2D1_BUFFER_PRECISION_8BPC_UNORM,
+            D2D1_EXTEND_MODE_CLAMP,
+            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
+        )?;
+        let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+            startPoint: windows_numerics::Vector2 {
+                X: r.left,
+                Y: r.top,
+            },
+            endPoint: windows_numerics::Vector2 {
+                X: r.left,
+                Y: r.bottom,
+            },
+        };
+        let lit = dc.CreateLinearGradientBrush(&ends, None, &stops)?;
+        dc.DrawRoundedRectangle(&line, &lit, 1.0, None);
+    }
+    Ok(())
 }
 
 /// Draws the lens over `r` of what the target holds now. No clip or layer may be pushed when this is called.
@@ -224,46 +292,6 @@ pub(crate) fn draw(dc: &ID2D1DeviceContext, r: D2D_RECT_F, g: Glass) -> Result<(
             dc.FillRoundedRectangle(&shape, &dc.CreateSolidColorBrush(&tint, None)?);
         }
 
-        // The lit rim: bright where the light comes from (top), faint below.
-        let stop = |position: f32, a: f32| D2D1_GRADIENT_STOP {
-            position,
-            color: D2D1_COLOR_F {
-                r: 1.0,
-                g: 1.0,
-                b: 1.0,
-                a,
-            },
-        };
-        let stops = dc.CreateGradientStopCollection(
-            &[stop(0.0, 0.75), stop(0.45, 0.16), stop(1.0, 0.38)],
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_BUFFER_PRECISION_8BPC_UNORM,
-            D2D1_EXTEND_MODE_CLAMP,
-            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-        )?;
-        let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: windows_numerics::Vector2 {
-                X: r.left,
-                Y: r.top,
-            },
-            endPoint: windows_numerics::Vector2 {
-                X: r.left,
-                Y: r.bottom,
-            },
-        };
-        let lit = dc.CreateLinearGradientBrush(&ends, None, &stops)?;
-        let rim = D2D1_ROUNDED_RECT {
-            rect: D2D_RECT_F {
-                left: r.left + 0.5,
-                top: r.top + 0.5,
-                right: r.right - 0.5,
-                bottom: r.bottom - 0.5,
-            },
-            radiusX: g.radius - 0.5,
-            radiusY: g.radius - 0.5,
-        };
-        dc.DrawRoundedRectangle(&rim, &lit, 1.0, None);
         Ok(())
     }
 }
@@ -585,6 +613,95 @@ mod tests {
                 },
             );
             assert_eq!(took, want, "{look:?}");
+        }
+    }
+
+    #[test]
+    fn a_dark_bar_has_no_bright_rim() {
+        // The old lit rim was white at 0.75 at the top and 0.38 at the bottom: a bright outline on every dark bar.
+        // The edge is now the hairline plus a faint top highlight.
+        let bar = crate::fluent::rectf(40.0, 60.0, 360.0, 140.0);
+        let shot = crate::d2d::Shot {
+            look: crate::look::Look::Relay,
+            dark: true,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let px = crate::d2d::render_surface(
+            crate::look::SurfaceKind::MainWindow,
+            shot,
+            400,
+            200,
+            |c, _| {
+                super::bar(c, bar, 32.0, super::TINT_BUTTONS);
+            },
+        );
+        let at = |x: usize, y: usize| {
+            let i = (y * 400 + x) * 4;
+            (0..3).map(|k| px[i + k] as i32).max().unwrap()
+        };
+        for x in [120, 200, 280] {
+            let (top, below) = (at(x, 60), at(x, 64));
+            assert!(
+                top - below <= 48,
+                "top edge at x={x}: {top} vs {below} just inside"
+            );
+            let (bottom, above) = (at(x, 139), at(x, 135));
+            assert!(
+                bottom - above <= 32,
+                "bottom edge at x={x}: {bottom} vs {above} just inside"
+            );
+        }
+    }
+
+    #[test]
+    fn a_floating_shadow_never_darkens_its_bar() {
+        // The shadow belongs outside the bar. Painted before the glass copies what is under the bar, it would be
+        // blurred into the bar itself: a grey smear inside the dock.
+        let bar = crate::fluent::rectf(40.0, 60.0, 360.0, 140.0);
+        for dark in [false, true] {
+            let shot = crate::d2d::Shot {
+                look: crate::look::Look::Relay,
+                dark,
+                high_contrast: false,
+                s: 1.0,
+            };
+            let draw = |shadow: bool| {
+                crate::d2d::render_surface(
+                    crate::look::SurfaceKind::MainWindow,
+                    shot,
+                    400,
+                    200,
+                    |c, _| {
+                        if shadow {
+                            super::floating(c, bar, 32.0, super::TINT_BUTTONS);
+                        } else {
+                            super::bar(c, bar, 32.0, super::TINT_BUTTONS);
+                        }
+                    },
+                )
+            };
+            let (with, without) = (draw(true), draw(false));
+            let at = |px: &[u8], x: usize, y: usize| {
+                let i = (y * 400 + x) * 4;
+                [px[i], px[i + 1], px[i + 2]]
+            };
+            for (x, y) in [(200, 100), (64, 100), (336, 100), (200, 72), (200, 128)] {
+                let (a, b) = (at(&with, x, y), at(&without, x, y));
+                let off = (0..3)
+                    .map(|k| (a[k] as i32 - b[k] as i32).abs())
+                    .max()
+                    .unwrap();
+                assert!(
+                    off <= 1,
+                    "dark={dark} ({x},{y}): {a:?} with the shadow, {b:?} without"
+                );
+            }
+            let (a, b) = (at(&with, 200, 152), at(&without, 200, 152));
+            assert!(
+                a[1] < b[1],
+                "dark={dark}: no shadow below the bar ({a:?} vs {b:?})"
+            );
         }
     }
 }

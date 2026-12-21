@@ -665,13 +665,24 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &TransfersModel) {
         } else {
             fluent::glyph::SEND
         };
-        fluent::icon(c, glyph, g, if bad { pal.danger } else { pal.text2 });
+        let (tone, plain) = if bad {
+            (pal.danger, pal.danger)
+        } else {
+            (pal.primary, pal.text2)
+        };
+        widgets::lead_icon(c, glyph, g, tone, plain);
         let tx = g.right + SPACE[2] * s;
         let tr = (rp.btns.first().map_or(row.right, |b| b.left) - SPACE[2] * s).max(tx);
         let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
         text(c, Font::Body, &name, name_r, pal.text, Align::Left);
         let meta = rectf(tx, name_r.bottom, tr, name_r.bottom + 18.0 * s);
-        text(
+        // A live counter in the Relay look: tabular figures, so "44% · 62 MB" does not jitter as it counts.
+        let caption = if pal.relay {
+            fluent::text_figures
+        } else {
+            text
+        };
+        caption(
             c,
             Font::Caption,
             &line,

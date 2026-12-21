@@ -449,15 +449,13 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
     let (rows, pair) = side_parts(r, s, &m.devices);
     for (row, i) in rows {
         let chosen = m.devices.default == Some(i);
-        let fill = if chosen { pal.hover } else { pal.bg };
-        round_rect(
-            c,
-            &row,
-            Some((fill, 1.0)),
-            Some(pal.stroke),
-            RADIUS[3] * s,
-            false,
-        );
+        // Not the page colour: it is a black hole in dark.
+        let fill = if chosen {
+            crate::widgets::selected_style(&pal).0
+        } else {
+            quiet_fill(c)
+        };
+        round_rect(c, &row, Some(fill), Some(pal.stroke), RADIUS[3] * s, false);
         let name = &m.devices.devices[i].0;
         // Only the phone Home describes has a known state here.
         let state = match &m.home.phone {
@@ -491,9 +489,6 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
     let rule = rectf(r.left + 12.0 * s, y, r.right - 12.0 * s, y + 1.0 * s);
     round_rect(c, &rule, Some((pal.stroke, 1.0)), None, 0.0, false);
 }
-
-/// The drawn phone's screen, a navy that white text holds 4.5:1 on.
-const SCREEN: u32 = 0x161D4D;
 
 /// What the drawn phone says: a title, a line under it and the progress of what is passing.
 fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
@@ -610,16 +605,11 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         );
     }
 
-    // The drawn phone runs on under the dock, for the dock's glass to bend.
-    let reach = p.dock.top + (p.dock.bottom - p.dock.top) * 0.6;
-    stage(c, p.stage, m, reach);
+    stage(c, p.stage, m);
 
     // Dock: round start buttons with their state word; a running one fills solid, Control sits apart.
     // The dock is the one floating layer on Home: it casts the one soft shadow.
-    if let Some(dark) = pal.frost {
-        fluent::paint_elevation(c, &p.dock, 32.0 * s, crate::frost::Tier::Floating, dark);
-    }
-    let glass = crate::lens::bar(c, p.dock, 32.0, crate::lens::TINT_BUTTONS);
+    let glass = crate::lens::floating(c, p.dock, 32.0, crate::lens::TINT_BUTTONS);
     if !glass {
         pane(c, p.dock, 32.0);
     }
@@ -667,19 +657,15 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
             mid + d / 2.0,
             cell.top + drop + d,
         );
+        // The same tonal mark as a list row's icon; solid only while the action runs.
         let (fill, glyph_ink) = if on {
-            (pal.primary, pal.on_primary)
+            ((pal.primary, 1.0), pal.on_primary)
+        } else if start_action(*q, m).is_some() {
+            ((pal.primary, 0.10), pal.primary)
         } else {
-            (pal.bg, ink)
+            ((pal.primary, 0.06), pal.text2)
         };
-        round_rect(
-            c,
-            &circle,
-            Some((fill, 1.0)),
-            Some(if on { pal.primary } else { pal.stroke }),
-            fluent::pill(&circle),
-            false,
-        );
+        round_rect(c, &circle, Some(fill), None, fluent::pill(&circle), false);
         fluent::icon_sized(c, Font::IconLarge, q.glyph(), circle, glyph_ink);
         let word = rectf(
             cell.left,
@@ -801,18 +787,28 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     }
 }
 
+/// The fill every quiet chip and button shares over glass: Fluent's control fill, a white veil (0.70 in light, 0.06 in
+/// dark) that always sits a step lighter than what is under it, never the page colour (a black hole in dark). The
+/// card colour without glass.
+fn quiet_fill(c: &Canvas) -> (u32, f32) {
+    match c.p.frost {
+        Some(dark) => (0xFFFFFF, if dark { 0.06 } else { 0.70 }),
+        None => (c.p.card, 1.0),
+    }
+}
+
 /// A pill button.
 fn button(c: &Canvas, r: RectF, label: &str, solid: bool) {
     let p = c.p;
     let (fill, ink) = if solid {
-        (p.primary, p.on_primary)
+        ((p.primary, 1.0), p.on_primary)
     } else {
-        (p.bg, p.text)
+        (quiet_fill(c), p.text)
     };
     round_rect(
         c,
         &r,
-        Some((fill, 1.0)),
+        Some(fill),
         Some(if solid { p.primary } else { p.stroke }),
         fluent::pill(&r),
         false,
@@ -820,17 +816,20 @@ fn button(c: &Canvas, r: RectF, label: &str, solid: bool) {
     text(c, Font::Body, label, r, ink, Align::Center);
 }
 
-/// This PC, the contact, and the phone drawn large with what is happening on it.
-fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
-    let (s, pal) = (c.s, c.p);
+/// The part of the stage the two devices use: on a wide window they stay together in the middle.
+fn fit_stage(area: RectF, s: f32) -> RectF {
+    let spare = (area.right - area.left - 760.0 * s).max(0.0) / 2.0;
+    rectf(area.left + spare, area.top, area.right - spare, area.bottom)
+}
+
+/// Where the drawn phone sits on the stage, and whether it lies on its side (a short stage).
+fn drawn_phone(area: RectF, s: f32) -> (RectF, bool) {
     let (w, h) = (area.right - area.left, area.bottom - area.top);
-    if h < 60.0 * s || w < 160.0 * s {
-        return;
-    }
     let cy = (area.top + area.bottom) / 2.0;
     // A short stage lays the phone on its side, so its words stay whole.
     let flat = h < 230.0 * s;
-    let ph = h.min(680.0 * s);
+    // Capped so a tall window does not turn the drawing into the page: the actions are what Home is for.
+    let ph = h.min(520.0 * s);
     let pw = (ph * 204.0 / 380.0).min(w * 0.56);
     let ph = pw * 380.0 / 204.0;
     let (pw, ph) = if flat {
@@ -839,7 +838,20 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
         (pw, ph)
     };
     let right = area.right - 8.0 * s;
-    let phone = rectf(right - pw, cy - ph / 2.0, right, cy + ph / 2.0);
+    (rectf(right - pw, cy - ph / 2.0, right, cy + ph / 2.0), flat)
+}
+
+/// This PC, the contact, and the phone drawn large with what is happening on it.
+fn stage(c: &mut Canvas, area: RectF, m: &HomeModel) {
+    let (s, pal) = (c.s, c.p);
+    let area = fit_stage(area, s);
+    let (w, h) = (area.right - area.left, area.bottom - area.top);
+    if h < 60.0 * s || w < 160.0 * s {
+        return;
+    }
+    let cy = (area.top + area.bottom) / 2.0;
+    let (phone, flat) = drawn_phone(area, s);
+    let pw = phone.right - phone.left;
     let d = 56.0 * s;
     let pc = rectf(
         area.left + 4.0 * s,
@@ -865,50 +877,9 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
     );
 
     let round = (pw * 0.2).min(40.0 * s);
-    // The body may run past the stage; the words stay where the stage puts them.
-    let body = if flat {
-        phone
-    } else {
-        rectf(phone.left, phone.top, phone.right, phone.bottom.max(reach))
-    };
-    round_rect(
-        c,
-        &body,
-        Some((pal.card, 1.0)),
-        Some(pal.outline_strong),
-        round,
-        false,
-    );
+    // Outline only, so the drawing never outweighs the actions.
+    fluent::outline(c, &phone, round, pal.text, 0.35, 1.5 * s);
     let words = grow(phone, 7.0 * s);
-    let screen = grow(body, 7.0 * s);
-    round_rect(
-        c,
-        &screen,
-        Some((SCREEN, 1.0)),
-        None,
-        round - 7.0 * s,
-        false,
-    );
-    let (w2, h2) = (screen.right - screen.left, screen.bottom - screen.top);
-    let corner = round - 7.0 * s;
-    fluent::glow(
-        c,
-        screen,
-        corner,
-        (screen.left + w2 * 0.2, screen.top + h2 * 0.12),
-        w2 * 1.0,
-        0x5B6CFF,
-        0.5,
-    );
-    fluent::glow(
-        c,
-        screen,
-        corner,
-        (screen.right - w2 * 0.1, screen.bottom - h2 * 0.1),
-        w2 * 0.9,
-        0x1FA7A0,
-        0.4,
-    );
     let (title, sub, progress) = screen_words(m);
     let inset = rectf(
         words.left + 7.0 * s,
@@ -920,8 +891,8 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
         round_rect(
             c,
             &inset,
-            Some((0x2B3470, 0.78)),
-            Some(0x6C76B8),
+            Some((pal.card, 1.0)),
+            Some(pal.stroke),
             RADIUS[3] * s,
             false,
         );
@@ -933,8 +904,8 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
         round_rect(
             c,
             &inset,
-            Some((0x2B3470, 0.78)),
-            Some(0x6C76B8),
+            Some((pal.card, 1.0)),
+            Some(pal.stroke),
             RADIUS[2] * s,
             false,
         );
@@ -950,9 +921,10 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
     } else {
         Font::BodyStrong
     };
-    text(c, font, &title, t, 0xFFFFFF, Align::Center);
+    // "Sending 42%" counts up: tabular figures keep it still.
+    fluent::text_figures(c, font, &title, t, pal.text, Align::Center);
     let u = rectf(t.left, t.bottom + 2.0 * s, t.right, t.bottom + 20.0 * s);
-    text(c, Font::Caption, sub, u, 0xD5DCFF, Align::Center);
+    text(c, Font::Caption, sub, u, pal.text2, Align::Center);
     if let Some(at) = progress.filter(|_| !flat) {
         // The ring above the card, filled clockwise from the top.
         const DOTS: i32 = 48;
@@ -962,9 +934,9 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
             let (x, y) = (cx + 26.0 * s * a.sin(), cy - 26.0 * s * a.cos());
             let dot = rectf(x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s);
             let rgb = if (k as f32) < at * DOTS as f32 {
-                0xFFFFFF
+                pal.primary
             } else {
-                0x5A639C
+                pal.stroke
             };
             round_rect(c, &dot, Some((rgb, 1.0)), None, fluent::pill(&dot), false);
         }
@@ -980,7 +952,7 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
         round_rect(
             c,
             &track,
-            Some((0x5A639C, 1.0)),
+            Some((pal.stroke, 1.0)),
             None,
             fluent::pill(&track),
             false,
@@ -994,7 +966,7 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel, reach: f32) {
         round_rect(
             c,
             &done,
-            Some((0xFFFFFF, 1.0)),
+            Some((pal.primary, 1.0)),
             None,
             fluent::pill(&done),
             false,
@@ -1063,6 +1035,40 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_window_keeps_the_two_devices_together() {
+        // Maximised, the wire used to run more than a thousand pixels between this PC and the phone.
+        assert_eq!(
+            fit_stage(rectf(0.0, 100.0, 1330.0, 700.0), 1.0),
+            rectf(285.0, 100.0, 1045.0, 700.0)
+        );
+        assert_eq!(
+            fit_stage(rectf(0.0, 100.0, 1330.0, 700.0), 1.25),
+            rectf(190.0, 100.0, 1140.0, 700.0)
+        );
+        let narrow = rectf(200.0, 100.0, 640.0, 500.0);
+        assert_eq!(fit_stage(narrow, 1.0), narrow);
+    }
+
+    #[test]
+    fn the_drawn_phone_stays_on_its_stage_and_keeps_a_modest_size() {
+        // The actions are the point of Home: the drawing never runs under the dock and never fills a tall window.
+        for (h, s) in [(400.0, 1.0), (760.0, 1.0), (520.0, 1.25), (180.0, 1.0)] {
+            let area = rectf(300.0, 100.0, 900.0, 100.0 + h);
+            let (body, flat) = drawn_phone(area, s);
+            assert!(
+                body.top >= area.top && body.bottom <= area.bottom,
+                "h={h} s={s}: {body:?}"
+            );
+            assert!(
+                body.bottom - body.top <= 520.0 * s + 0.5,
+                "h={h} s={s}: {}",
+                body.bottom - body.top
+            );
+            assert_eq!(flat, h < 230.0 * s, "h={h} s={s}");
+        }
+    }
 
     fn overlap(a: &RectF, b: &RectF) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom

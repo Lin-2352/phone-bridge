@@ -110,9 +110,11 @@ pub enum Tier {
 
 /// The shadow a tier casts: offset y, blur (logical px), colour and alpha. Content casts none.
 pub fn tier_shadow(t: Tier, dark: bool) -> Option<(f32, f32, u32, f32)> {
+    use crate::tokens::surface::{SHADOW_ALPHA, SHADOW_BLUR, SHADOW_DY, SHADOW_RGB};
+    let d = usize::from(dark);
     match t {
         Tier::Content => None,
-        Tier::Floating => Some((4.0, 24.0, 0x000000, if dark { 0.35 } else { 0.12 })),
+        Tier::Floating => Some((SHADOW_DY, SHADOW_BLUR, SHADOW_RGB[d], SHADOW_ALPHA[d])),
     }
 }
 
@@ -154,11 +156,9 @@ pub const fn control_fill(dark: bool) -> u32 {
 
 /// The 1 px edge of a content surface: colour and alpha.
 pub const fn hairline(dark: bool) -> (u32, f32) {
-    if dark {
-        (0xFFFFFF, 0.10)
-    } else {
-        (0x000000, 0.08)
-    }
+    use crate::tokens::surface::{HAIRLINE_ALPHA, HAIRLINE_RGB};
+    let d = if dark { 1 } else { 0 };
+    (HAIRLINE_RGB[d], HAIRLINE_ALPHA[d])
 }
 
 /// The mockup's four orbs on its 1000 by 700 page: where each rests, and how it moves with the state.

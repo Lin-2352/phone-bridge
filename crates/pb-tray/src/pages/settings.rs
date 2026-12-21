@@ -747,7 +747,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             let b = right_button(card, s, 88.0, 16.0);
             let g = rectf(il, cy - 10.0 * s, il + 20.0 * s, cy + 10.0 * s);
             let tint = if *changed { p.danger } else { p.primary };
-            fluent::icon(c, fluent::glyph::PHONE, g, tint);
+            widgets::lead_icon(c, fluent::glyph::PHONE, g, tint, tint);
             let (l, right) = (g.right + SPACE[2] * s, left_of(g.right, b.left, s));
             let t = rectf(l, card.top + 11.0 * s, right, card.top + 33.0 * s);
             text(c, Font::Body, name, t, p.text, Align::Left);
@@ -921,8 +921,9 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     for (k, (page, name)) in pages().iter().enumerate() {
         let lr = link_rect(r, view, s, k);
         let on = *page == m.sub && !searching;
+        let (fill, ink) = crate::widgets::selected_style(&p);
         if on {
-            round_rect(c, &lr, Some((p.hover, 1.0)), None, RADIUS[1] * s, false);
+            round_rect(c, &lr, Some(fill), None, RADIUS[1] * s, false);
             let bar = rectf(
                 lr.left,
                 lr.top + 10.0 * s,
@@ -939,7 +940,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             );
         }
         let t = rectf(lr.left + 16.0 * s, lr.top, lr.right, lr.bottom);
-        let rgb = if on { p.text } else { p.text2 };
+        let rgb = if on { ink } else { p.text2 };
         text(c, Font::Body, name, t, rgb, Align::Left);
     }
     let area = list_area(r, view, s);
