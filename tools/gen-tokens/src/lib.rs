@@ -98,6 +98,45 @@ pub struct Tokens {
     pub elevation_alpha: [f32; 4],
     pub springs: [SpringTok; 4],
     pub easing: [[f32; 4]; 3],
+    pub surface: Surface,
+}
+
+/// The Relay look's surfaces: content has a hairline and no shadow; a floating layer casts the one shadow, outside
+/// itself only, and has the hairline plus a top highlight. Pairs are [light, dark].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Surface {
+    pub hairline_rgb: [u32; 2],
+    pub hairline_alpha: [f32; 2],
+    pub highlight_alpha: [f32; 2],
+    pub shadow_rgb: [u32; 2],
+    pub shadow_alpha: [f32; 2],
+    pub shadow_dy: f32,
+    pub shadow_blur: f32,
+}
+
+fn surface(root: &Table) -> Result<Surface, String> {
+    let t = table(root, "surface")?;
+    let pair = |key: &str| -> Result<[u32; 2], String> {
+        let arr = t
+            .get(key)
+            .and_then(Value::as_array)
+            .filter(|a| a.len() == 2)
+            .ok_or_else(|| format!("[surface] {key} needs two colours"))?;
+        let mut out = [0u32; 2];
+        for (slot, v) in out.iter_mut().zip(arr) {
+            *slot = hex(v.as_str().unwrap_or(""), &format!("[surface] {key}"))?;
+        }
+        Ok(out)
+    };
+    Ok(Surface {
+        hairline_rgb: pair("hairline_rgb")?,
+        hairline_alpha: floats::<2>(t, "surface", "hairline_alpha")?,
+        highlight_alpha: floats::<2>(t, "surface", "highlight_alpha")?,
+        shadow_rgb: pair("shadow_rgb")?,
+        shadow_alpha: floats::<2>(t, "surface", "shadow_alpha")?,
+        shadow_dy: float(t, "surface", "shadow_dy")?,
+        shadow_blur: float(t, "surface", "shadow_blur")?,
+    })
 }
 
 fn table<'a>(root: &'a Table, name: &str) -> Result<&'a Table, String> {
@@ -270,6 +309,7 @@ pub fn load(src: &str) -> Result<Tokens, String> {
         elevation_alpha: floats::<4>(el, "elevation", "alpha")?,
         springs,
         easing,
+        surface: surface(&root)?,
         light,
         dark,
         relay_light,
@@ -433,6 +473,19 @@ pub fn render_rust(t: &Tokens) -> String {
         ));
     }
     s.push_str("}\n");
+    let u = &t.surface;
+    s.push_str(&format!(
+        "\n/// The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the\n/// one shadow (offset y, blur in logical px), outside itself only, and has the hairline plus a top highlight.\npub mod surface {{\n    pub const HAIRLINE_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const HAIRLINE_ALPHA: [f32; 2] = [{}];\n    pub const HIGHLIGHT_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const SHADOW_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_DY: f32 = {};\n    pub const SHADOW_BLUR: f32 = {};\n}}\n",
+        u.hairline_rgb[0],
+        u.hairline_rgb[1],
+        rf_list(&u.hairline_alpha),
+        rf_list(&u.highlight_alpha),
+        u.shadow_rgb[0],
+        u.shadow_rgb[1],
+        rf_list(&u.shadow_alpha),
+        rf(u.shadow_dy),
+        rf(u.shadow_blur)
+    ));
     s
 }
 
@@ -526,7 +579,19 @@ pub fn render_kotlin(t: &Tokens) -> String {
             kf_list(&c)
         ));
     }
-    s.push_str("    }\n}\n");
+    let u = &t.surface;
+    s.push_str(&format!(
+        "    }}\n\n    /** The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the\n     *  one shadow (offset y, blur in dp), outside itself only, and has the hairline plus a top highlight. */\n    object Surface {{\n        val HairlineRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val HairlineAlpha: List<Float> = listOf({})\n        val HighlightAlpha: List<Float> = listOf({})\n        val ShadowRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val ShadowAlpha: List<Float> = listOf({})\n        const val ShadowDy: Float = {}f\n        const val ShadowBlur: Float = {}f\n    }}\n}}\n",
+        u.hairline_rgb[0],
+        u.hairline_rgb[1],
+        kf_list(&u.hairline_alpha),
+        kf_list(&u.highlight_alpha),
+        u.shadow_rgb[0],
+        u.shadow_rgb[1],
+        kf_list(&u.shadow_alpha),
+        rf(u.shadow_dy),
+        rf(u.shadow_blur)
+    ));
     s
 }
 
@@ -670,6 +735,23 @@ mod tests {
     /// Checkouts with `core.autocrlf` turn `\n` into `\r\n`; compare without that.
     fn lf(s: &str) -> String {
         s.replace("\r\n", "\n")
+    }
+
+    #[test]
+    fn surfaces_have_one_shadow_and_a_quiet_edge() {
+        let t = load(include_str!("../../../design/tokens.toml")).unwrap();
+        let s = t.surface;
+        assert_eq!((s.shadow_dy, s.shadow_blur), (4.0, 24.0));
+        for i in 0..2 {
+            assert!(s.shadow_alpha[i] > 0.0 && s.shadow_alpha[i] <= 0.35, "{i}");
+            assert!(
+                s.hairline_alpha[i] > 0.0 && s.hairline_alpha[i] <= 0.12,
+                "{i}"
+            );
+        }
+        // In dark, no edge outshines a faint top highlight: the old lit rim was white at 0.75.
+        assert!(s.highlight_alpha[1] <= 0.16);
+        assert!(s.highlight_alpha[0] <= 0.80);
     }
 
     #[test]

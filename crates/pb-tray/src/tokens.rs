@@ -235,3 +235,15 @@ pub mod easing {
     pub const DECELERATE: [f32; 4] = [0.0, 0.0, 0.0, 1.0];
     pub const ACCELERATE: [f32; 4] = [1.0, 0.0, 1.0, 1.0];
 }
+
+/// The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the
+/// one shadow (offset y, blur in logical px), outside itself only, and has the hairline plus a top highlight.
+pub mod surface {
+    pub const HAIRLINE_RGB: [u32; 2] = [0x000000, 0xFFFFFF];
+    pub const HAIRLINE_ALPHA: [f32; 2] = [0.08, 0.1];
+    pub const HIGHLIGHT_ALPHA: [f32; 2] = [0.7, 0.14];
+    pub const SHADOW_RGB: [u32; 2] = [0x102068, 0x000000];
+    pub const SHADOW_ALPHA: [f32; 2] = [0.12, 0.35];
+    pub const SHADOW_DY: f32 = 4.0;
+    pub const SHADOW_BLUR: f32 = 24.0;
+}
