@@ -73,6 +73,7 @@ mod focus;
 mod frost;
 #[cfg(windows)]
 mod ipc;
+#[cfg(windows)]
 mod lens;
 #[cfg(windows)]
 mod link_open;
