@@ -40,6 +40,8 @@ Each rule is checked by a test where a test can see it; the test is named in bra
 4. One empty state per platform (`EmptyState`): a title, one line of hint, an optional action. Search with no results uses the same part ("No results for “x”").
 5. One "live now" banner per platform for a share in progress: what is shared, with whom, and Stop.
 6. Android touch targets 48 dp or more; PC click targets 32 px or more.
+7. In the Relay look a row's leading icon sits in a tonal square: accent at 0.10 with the icon in the accent, red for a failure (PC 28 px around the 20 px icon box, so rows keep their height and click targets; `widgets::lead_icon`). The empty state opens with a 40 px tonal square and puts its sentence at Title 20 (`widgets::empty_state`; the phone's `EmptyState`). Rules 4 and 5 of `THEME-FINAL-2026-12.md`.
+8. One selected style per platform in the Relay look: a tonal accent fill (0.12) with the label and icon in the accent, for the PC side bar, the Settings sub-nav and the chosen phone (`widgets::selected_style`, test `one_selected_style_in_the_relay_look`) and for the phone's tab bar. A tile is solid only while its action is on.
 
 ## C6 Focus, hover, pressed, keys (PC)
 1. Every control that takes the keyboard shows one focus ring: 2 px, `primary`, radius of the control plus 2, drawn only after keyboard use (Tab, arrows), never after a click.
@@ -54,11 +56,14 @@ Each rule is checked by a test where a test can see it; the test is named in bra
 3. Solid surfaces use the look's own page colour, its `surface`: Relay paper or night, Native its neutral grey (test `relay_solid_is_the_relay_page_not_native_grey`). The Relay tint is only the glass wash.
 4. The main window follows the Windows transparency switch while it is open, as the flyout does.
 5. Android ships no glass at present: no setting may promise it.
+6. Elevation in the Relay look has two tiers, from `design/tokens.toml` `[surface]` on both apps. Content (groups, rows, bubbles) is a fill and a hairline with no shadow. A floating layer (the PC dock, the phone dock and tab bar) casts the one shadow, painted outside the pane only, because under glass it would show through as a smear (test `a_floating_shadow_never_darkens_its_bar`). Its edge is the hairline plus a top highlight, nothing brighter (test `a_dark_bar_has_no_bright_rim`).
+7. Drawn devices (the phone on PC Home, the PC on phone Home) are outlines in the text colour at 0.35, with their words on a content card and a capped size (test `the_drawn_phone_stays_on_its_stage_and_keeps_a_modest_size`).
 
 ## C8 Numbers and time
 1. One size formatter per app, decimal units: "820 B", "20 KB", "9.5 MB", "1.2 GB" (one decimal under 10, none above).
 2. Times follow the device's 12/24-hour setting; "Today", "Yesterday", then the date in the device's format.
 3. Counts in words people use: "3 files", "1 file".
+4. On the PC, live counters (a size or a percentage that changes while you watch) use tabular figures in the Relay look, so the line does not jitter: Segoe UI Variable's figures are proportional by default (`fluent::text_figures`, test `live_figures_keep_one_width`).
 
 ## C9 Words
 1. **History** is the name of the record of what passed between the devices, on both apps (navigation, page title, settings, menus); Home's short list is **Recent** (ruling R11.4).

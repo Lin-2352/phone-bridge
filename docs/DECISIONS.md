@@ -896,3 +896,12 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - **PC Settings and Devices group their rows into one section card split by hairlines** in the Relay look; row rects and click targets are unchanged.
 - **React Bits is a reference only** (parameters for blur, border, opacity), not a dependency; neither app can run it.
 - **Not done in this round (open):** the same grouping on the phone Settings, History and Remote; PC Transfers and History pages; the flyout's single selected style; the first-launch screens (empty PC, QR, "PC unreachable"); the Android phone re-render of the Relay-look secondary screens; the `[elevation]` tokens; the perf box for `shadow_rings` (about 94 rings at alpha 0.35, only on the dock now).
+
+### Final theme, Part 22 (2026-12-22, owner away)
+- **Judged first, as a daily app user (advisor), then fixed:** the Part 21 look was calmer but not yet professional. A drawn device dominated Home, edges followed four recipes, the secondary pages looked basic, there were four selected styles, and dark chips showed as black holes. The rules and values are in `docs/v2/design/THEME-FINAL-2026-12.md`; research notes are in `local/wiki/theme/raw/` (Fluent 2 and WinUI, Material 3 tokens, React Bits sources).
+- **The dock's grey smear was a real defect:** the floating shadow was painted under the glass, and the glass then copied it in. The middle of the bar measured 17 levels darker. Now the shadow is painted after the glass and only outside the pane (a Direct2D layer with a geometric mask on the PC, `ClipOp.Difference` on the phone).
+- **One source for surfaces:** `[surface]` in `design/tokens.toml` (hairline, top highlight, the one shadow) is generated into `tokens.rs` and `Tokens.kt`. The PC's light shadow was black while the phone's was navy; both are now `#102068`.
+- **React Bits stays a reference.** Taken: the Dock's quiet 1 px edge and Counter's tabular figures (PC). AnimatedList's fade is the model for a later round. Rejected: refraction everywhere, magnification, bounces, the cursor spotlight, animated backgrounds.
+- **Not built, by ruling:**
+  - The Segoe UI Variable to Segoe UI fallback (M5). Relay supports Windows 11 22H2 and later, where the font always exists.
+  - M7.4 (*Disconnect everything* in the flyout, tile, notification and Home). It is a feature with its own consent design, not theme work.

@@ -3,6 +3,7 @@
 ## 0.3.0 (not released yet)
 
 ### Added
+- **A cleaner Relay look.** The dock and the phone's tab bar have a quiet edge and a shadow that stays outside them (it used to show through the glass as a grey smear). The drawn phone and PC on Home are light outlines instead of dark slabs. History, Transfers and Devices rows open with a tinted icon mark, empty screens say what to do at a readable size, a selection looks the same everywhere, and on the PC sizes and percentages no longer jitter as they count. Native is unchanged.
 - **A calmer Relay look.** Floating layers (the Home dock, the phone's tab bar) cast one soft shadow with no banding; cards and sheets have a hairline and no shadow. The coloured light is quieter. On the PC, Settings and Devices group their rows into one card. Native look is unchanged.
 - **A new Relay look.** With Look set to *Relay*, both apps sit on a soft light whose colour says what the connection is doing (connected, sending, connecting, paused, off), with frosted cards on top. On the PC a wide window names its pages in a sidebar, and Home draws the line between PC and phone and puts what passed beside it. *Native* is unchanged.
 - **Make way for banking apps** (phone, Settings, General). One tap switches off what Relay has on that banking apps often refuse to run beside, and names what only you can switch off. It cannot promise a particular bank will open.
