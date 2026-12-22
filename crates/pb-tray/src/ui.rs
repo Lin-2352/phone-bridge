@@ -1496,17 +1496,15 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 .lock()
                 .map(|g| g.iter().map(|(id, _)| *id).collect())
                 .unwrap_or_default();
-            let gone = {
-                let mut ns = notify_ui();
+            take_away(|m| {
                 let mut tags = Vec::new();
-                for p in ns.mirror.peers() {
+                for p in m.peers() {
                     if !paired.contains(&p) {
-                        tags.extend(ns.mirror.remove_peer(&p));
+                        tags.extend(m.remove_peer(&p));
                     }
                 }
-                forget(&mut ns, tags)
-            };
-            remove_toasts(gone);
+                tags
+            });
         }
         UiEvent::Code {
             code,
@@ -1746,10 +1744,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             peer_id,
             reply,
         } => {
-            let (settings, log) = (st.settings.clone(), st.log.clone());
-            let reply = crate::core::OfferReply::new(reply);
-            let alive = reply.clone();
-            crate::dialog_window::ask_guarded(
+            let settings = st.settings.clone();
+            ask_consent(
+                st,
                 Dialog::consent(
                     format!("Allow {from} to control this PC?"),
                     "It will be able to use this PC's mouse and keyboard. \"Always allow\" stops asking for this phone; Relay settings can take it back.".into(),
@@ -1757,18 +1754,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     "Always allow",
                     "Deny",
                 ),
-                crate::unlock::gate(
-                    crate::unlock::Guarded::AllowControl,
-                    settings.clone(),
-                    "Allow PC control",
-                ),
-                move || alive.alive(),
-                move |a| {
-                    log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
-                    answer_consent(&reply, a, || {
-                        crate::core::remember_always(&settings, &peer_id, true)
-                    });
-                },
+                (crate::unlock::Guarded::AllowControl, "Allow PC control"),
+                crate::core::OfferReply::new(reply),
+                move || crate::core::remember_always(&settings, &peer_id, true),
+                Some(format!("INPUT question for \"{from}\"")),
             );
         }
         UiEvent::IncomingOffer {
@@ -1780,50 +1769,37 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             folder,
             reply,
         } => {
-            let alive = reply.clone();
             let heading = format!("{from} wants to send a file");
             let body = format!(
                 "{name} ({})\n\nSave it to {}?",
                 crate::transfers::fmt_bytes(size),
                 folder.display()
             );
-            let gate = crate::unlock::gate(
-                crate::unlock::Guarded::AllowFile,
-                st.settings.clone(),
-                "Save the incoming file",
-            );
-            if can_always {
-                // A third answer: ordinary files from this phone are saved without asking from now on. It is a
-                // standing grant, so it asks for Hello like the Settings switch (while the gate is on).
-                let (settings, log) = (st.settings.clone(), st.log.clone());
-                crate::dialog_window::ask_guarded(
-                    Dialog::consent(
-                        heading,
-                        format!(
-                            "{body}\n\n\"Always accept\" saves this phone's ordinary files without asking; programs and shortcuts still ask."
-                        ),
-                        "Accept",
-                        "Always accept from this phone",
-                        "Decline",
+            let d = if can_always {
+                Dialog::consent(
+                    heading,
+                    format!(
+                        "{body}\n\n\"Always accept\" saves this phone's ordinary files without asking; programs and shortcuts still ask."
                     ),
-                    gate,
-                    move || alive.alive(),
-                    move |a| {
-                        let waited = answer_consent(&reply, a, || {
-                            log.line("FILE always-accept stored for one phone");
-                            crate::core::remember_auto_accept(&settings, &peer_id);
-                        });
-                        offer_expired_note(waited, a);
-                    },
-                );
+                    "Accept",
+                    "Always accept from this phone",
+                    "Decline",
+                )
             } else {
-                crate::dialog_window::ask_guarded(
-                    Dialog::question(heading, body, "Accept", "Decline"),
-                    gate,
-                    move || alive.alive(),
-                    move |a| offer_expired_note(reply.answer(a.is_yes()), a),
-                );
-            }
+                Dialog::question(heading, body, "Accept", "Decline")
+            };
+            let (settings, log) = (st.settings.clone(), st.log.clone());
+            ask_consent(
+                st,
+                d,
+                (crate::unlock::Guarded::AllowFile, "Save the incoming file"),
+                reply,
+                move || {
+                    log.line("FILE always-accept stored for one phone");
+                    crate::core::remember_auto_accept(&settings, &peer_id);
+                },
+                None,
+            );
         }
         // Nothing to do here: the settings window is rebuilt after every event batch.
         // A phone's link or contact changed: what is drawn from it follows.
@@ -1844,23 +1820,15 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             peer_id,
             reply,
         } => {
-            let alive = reply.clone();
             let (title, body, once, always, no) = crate::audio_state::confirm_text(&from);
-            let (settings, log) = (st.settings.clone(), st.log.clone());
-            crate::dialog_window::ask_guarded(
+            let settings = st.settings.clone();
+            ask_consent(
+                st,
                 Dialog::consent(title, body, once, always, no),
-                crate::unlock::gate(
-                    crate::unlock::Guarded::AllowAudio,
-                    settings.clone(),
-                    "Allow audio sharing",
-                ),
-                move || alive.alive(),
-                move |a| {
-                    log.line(&format!("AUDIO question for \"{from}\" answered {a:?}"));
-                    answer_consent(&reply, a, || {
-                        crate::core::remember_always(&settings, &peer_id, false)
-                    });
-                },
+                (crate::unlock::Guarded::AllowAudio, "Allow audio sharing"),
+                reply,
+                move || crate::core::remember_always(&settings, &peer_id, false),
+                Some(format!("AUDIO question for \"{from}\"")),
             );
         }
         UiEvent::Info(msg) => {
@@ -1885,25 +1853,15 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             picture,
         } => show_phone_notification(hwnd, st, peer, &from, *n, logo, picture, false),
         UiEvent::NotifyRemoved { peer, key } => {
-            let gone = {
-                let mut ns = notify_ui();
-                let tags: Vec<String> = ns.mirror.remove_key(&peer, &key).into_iter().collect();
-                forget(&mut ns, tags)
-            };
-            remove_toasts(gone);
+            take_away(|m| m.remove_key(&peer, &key).into_iter().collect());
         }
-        UiEvent::NotifySync { peer, keys } => {
-            let gone = {
-                let mut ns = notify_ui();
-                let tags = if keys.is_empty() {
-                    ns.mirror.remove_peer(&peer)
-                } else {
-                    ns.mirror.retain_live(&peer, &keys)
-                };
-                forget(&mut ns, tags)
-            };
-            remove_toasts(gone);
-        }
+        UiEvent::NotifySync { peer, keys } => take_away(|m| {
+            if keys.is_empty() {
+                m.remove_peer(&peer)
+            } else {
+                m.retain_live(&peer, &keys)
+            }
+        }),
         UiEvent::ScreenShown => crate::status::close_if_asking(),
         UiEvent::ScreenPinned(p) => {
             let _ = st.settings.lock().map(|mut s| s.screen_pinned = p);
@@ -1931,30 +1889,53 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
     }
 }
 
-/// Forget these toasts; returns (tag, group, picture) to remove with
-/// [`remove_toasts`] once the lock is released (WinRT calls must not run
-/// under the lock: COM may dispatch our timers while waiting).
-fn forget(
-    ns: &mut NotifyUi,
-    tags: Vec<String>,
-) -> Vec<(String, String, Option<std::path::PathBuf>)> {
-    tags.into_iter()
-        .filter_map(|tag| {
-            ns.hidden.remove(&tag);
-            ns.meta
-                .remove(&tag)
-                .map(|(group, _, picture)| (tag, group, picture))
-        })
-        .collect()
-}
-
-fn remove_toasts(list: Vec<(String, String, Option<std::path::PathBuf>)>) {
-    for (tag, group, picture) in list {
+/// Drops the picked toasts from the list and takes them out of Windows, with their pictures. The lock is released
+/// before Windows is called: COM may dispatch our timers while it waits.
+fn take_away(pick: impl FnOnce(&mut crate::notify::Mirror) -> Vec<String>) {
+    let gone: Vec<_> = {
+        let mut ns = notify_ui();
+        pick(&mut ns.mirror)
+            .into_iter()
+            .filter_map(|tag| {
+                ns.hidden.remove(&tag);
+                ns.meta
+                    .remove(&tag)
+                    .map(|(group, _, picture)| (tag, group, picture))
+            })
+            .collect()
+    };
+    for (tag, group, picture) in gone {
         crate::toast::remove(&tag, &group);
         if let Some(p) = picture {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+/// Asks whether a phone may do something. The yes passes Windows Hello (while that gate is on), the question closes
+/// when the request ends, and `always` keeps the standing grant. `asked` names the question in the log.
+fn ask_consent(
+    st: &State,
+    d: Dialog,
+    (area, hello): (crate::unlock::Guarded, &'static str),
+    reply: crate::core::OfferReply,
+    always: impl FnOnce() + Send + 'static,
+    asked: Option<String>,
+) {
+    let (alive, log) = (reply.clone(), st.log.clone());
+    crate::dialog_window::ask_guarded(
+        d,
+        crate::unlock::gate(area, st.settings.clone(), hello),
+        move || alive.alive(),
+        move |a| {
+            if let Some(q) = asked {
+                log.line(&format!("{q} answered {a:?}"));
+            }
+            if !answer_consent(&reply, a, always) && a.is_yes() {
+                pill("That request expired. Try again from the phone", 8);
+            }
+        },
+    );
 }
 
 /// Hands a consent answer to the request waiting for it, and stores the standing grant ("Always") only if that
@@ -1969,13 +1950,6 @@ fn answer_consent(
         store();
     }
     waited
-}
-
-/// A yes to an offer that timed out while its question was open.
-fn offer_expired_note(waited: bool, a: crate::dialog_window::Answer) {
-    if !waited && a.is_yes() {
-        crate::ui::pill("That request expired. Send it again from the phone.", 8);
-    }
 }
 
 /// How long since the last key or mouse input in this session (it reports that input happened, never which).
@@ -2183,10 +2157,7 @@ fn show_phone_notification(
     picture: Option<std::path::PathBuf>,
     refresh: bool,
 ) {
-    use crate::{
-        notify::{present, Ctx, Entry},
-        toast_xml::{args_with, ToastArgs, ToastCtx, ToastSpec},
-    };
+    use crate::notify::{present, Ctx, Entry};
     let app = if n.app_name.is_empty() {
         n.package.clone()
     } else {
@@ -2225,61 +2196,9 @@ fn show_phone_notification(
     }
     let tag = crate::notify::tag(&peer, &n.key);
     let group = crate::notify::group(&peer, &n);
-    let reply_index = n.actions.iter().position(|a| a.reply).map(|i| i as u32);
-    let tctx = ToastCtx::of(peer.to_string(), &n, reply_index);
-    let a = |args: ToastArgs| args_with(&args, &tctx);
-    let mut buttons = Vec::new();
-    if let Some(label) = &p.otp_label {
-        buttons.push((label.clone(), a(ToastArgs::CopyOtp { tag: tag.clone() })));
-    }
-    for (i, act) in n.actions.iter().enumerate() {
-        if !act.reply && !act.label.is_empty() {
-            buttons.push((
-                act.label.clone(),
-                a(ToastArgs::Button {
-                    tag: tag.clone(),
-                    index: i as u32,
-                }),
-            ));
-        }
-    }
     remember_full(&tag, &p.title, &p.lines);
-    if crate::toast_xml::is_long(&p.lines) {
-        buttons.push((
-            "Read in full".into(),
-            a(ToastArgs::Full { tag: tag.clone() }),
-        ));
-    }
-    if n.call {
-        // Answer and Decline are the dialer's own buttons, above.
-        buttons.push(("Silence".into(), a(ToastArgs::Silence { tag: tag.clone() })));
-    }
-    let spec = ToastSpec {
-        tag: tag.clone(),
-        group: group.clone(),
-        attribution: app.clone(),
-        title: p.title.clone(),
-        lines: p.lines.clone(),
-        logo: logo.clone(),
-        picture: picture.clone().filter(|_| p.show_picture),
-        when_ms: n.when_ms,
-        launch: a(ToastArgs::Open { tag: tag.clone() }),
-        buttons,
-        reply: reply_index.map(|_| {
-            (
-                format!("Reply to {}", p.title),
-                a(ToastArgs::Reply { tag: tag.clone() }),
-            )
-        }),
-        menu: vec![(
-            format!("Stop showing from {app}"),
-            a(ToastArgs::Mute { tag: tag.clone() }),
-        )],
-        // A refresh at unlock replaces the toast in place, without a pop-up.
-        popup: p.popup && !refresh,
-        silent: p.silent || refresh,
-        call: n.call,
-    };
+    let reply_index = crate::notify::reply_index(&n);
+    let spec = crate::notify::toast(&n, &p, &peer, &app, logo.clone(), picture.clone(), refresh);
     // An update, a quiet re-send (the sync at start) or a refresh at unlock
     // of a toast already shown is not a new Timeline event. Checked before
     // the mirror takes this one.
@@ -2368,7 +2287,7 @@ fn refresh_hidden(hwnd: HWND, st: &State) {
 /// A click, button, reply or dismissal on one of our toasts.
 fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
     use crate::{
-        notify::Entry,
+        notify::{click, Click, Entry},
         toast_xml::{parse_args, parse_ctx, ToastArgs},
     };
     use pb_protocol::control::NotifyActionKind as K;
@@ -2382,16 +2301,7 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
     match ev {
         ToastEvent::Activated(raw, reply) => {
             let Some(a) = parse_args(&raw) else { return };
-            let tag = match &a {
-                ToastArgs::Open { tag }
-                | ToastArgs::Button { tag, .. }
-                | ToastArgs::Reply { tag }
-                | ToastArgs::CopyOtp { tag }
-                | ToastArgs::CopyText { tag }
-                | ToastArgs::Mute { tag }
-                | ToastArgs::Silence { tag }
-                | ToastArgs::Full { tag } => tag.clone(),
-            };
+            let tag = a.tag().to_owned();
             if matches!(a, ToastArgs::CopyText { .. }) {
                 copy_shared_text(hwnd, st, &tag);
                 return;
@@ -2435,37 +2345,22 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
             let Some(e) = entry.filter(|e| paired(&e.peer)) else {
                 return;
             };
-            let send = |kind: K, index: u32, text: String| {
-                let _ = st.cmds.send(Cmd::NotifyAction {
-                    peer: e.peer,
-                    key: e.key.clone(),
-                    kind,
-                    index,
-                    text,
-                });
-            };
-            match a {
-                ToastArgs::Open { .. } => {
-                    if settings.notify_open_on_phone {
-                        send(K::Open, 0, String::new());
-                    }
+            match click(&a, &e, reply_index, reply, settings.notify_open_on_phone) {
+                Click::Nothing => {}
+                Click::Send(kind, index, text) => {
+                    let _ = st.cmds.send(Cmd::NotifyAction {
+                        peer: e.peer,
+                        key: e.key,
+                        kind,
+                        index,
+                        text,
+                    });
                 }
-                ToastArgs::Button { index, .. } => send(K::Button, index, String::new()),
-                ToastArgs::Reply { .. } => {
-                    if let (Some(i), Some(text)) =
-                        (reply_index, reply.filter(|t| !t.trim().is_empty()))
-                    {
-                        send(K::Reply, i, text);
-                    }
-                }
-                ToastArgs::Silence { .. } => send(K::Silence, 0, String::new()),
-                // Kept in memory only: gone after a restart until the phone sends the notification again.
-                ToastArgs::CopyOtp { .. } if e.otp.is_empty() => {
+                Click::CodeGone => {
                     crate::status::show("Relay no longer has that code. Read it on the phone", 6)
                 }
-                ToastArgs::CopyOtp { .. } => copy_otp(hwnd, &e.otp),
-                ToastArgs::CopyText { .. } | ToastArgs::Full { .. } => {}
-                ToastArgs::Mute { .. } => {
+                Click::CopyCode => copy_otp(hwnd, &e.otp),
+                Click::Mute => {
                     let _ = st.settings.lock().map(|mut s| {
                         match s.notify_apps.iter_mut().find(|(p, _, _)| *p == e.package) {
                             Some(app) => app.2 = true,
@@ -2476,12 +2371,7 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
                         }
                     });
                     save_settings(st);
-                    let gone = {
-                        let mut ns = notify_ui();
-                        let tags = ns.mirror.remove_package(&e.package);
-                        forget(&mut ns, tags)
-                    };
-                    remove_toasts(gone);
+                    take_away(|m| m.remove_package(&e.package));
                 }
             }
         }
@@ -2758,82 +2648,24 @@ fn pause_for_an_hour(hwnd: HWND, st: &State) {
 /// Snapshot of everything the Settings page shows.
 fn settings_model(st: &State) -> crate::settings_rows::Model {
     let n = st.settings.lock().map(|s| s.clone()).unwrap_or_default();
-    let (theme, share, share_images, passwords, keep, auto, save_dir, control) = st
-        .settings
-        .lock()
-        .map(|s| {
-            (
-                s.theme,
-                s.universal_clipboard,
-                s.share_images,
-                !s.skip_private,
-                s.keep_in_history,
-                s.auto_accept,
-                s.save_dir.display().to_string(),
-                s.allow_control,
-            )
-        })
-        .unwrap_or_default();
     let avail = crate::unlock::cached_availability();
+    let (update_note, update_open) =
+        crate::update_check::note(&crate::update_check::phase(), env!("CARGO_PKG_VERSION"));
     crate::settings_rows::Model {
-        theme,
         relay: crate::fluent::look() == crate::look::Look::Relay,
-        look: n.look,
-        unlock_gate: n.unlock_gate,
-        gate_files: n.gate_files,
-        gate_audio: n.gate_audio,
-        gate_control: n.gate_control,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
-        share,
-        share_images,
-        passwords,
-        keep,
-        auto_copy_text: n.auto_copy_shared_text,
-        toast_show_text: n.toast_show_text,
-        announce_received: n.announce_received,
-        note_expire: n.note_expire,
-        note_expire_after: n.note_expire_after,
-        open_links: n.open_links_now,
-        follow_removal: n.follow_removal,
-        screen_sharp: n.screen_sharp,
-        auto,
-        save_dir,
         sendto: sendto_enabled(),
         startup: startup_enabled(),
-        control,
-        keep_history: n.keep_history,
-        keep_logs: n.keep_logs,
-        audio_skip_confirm: n.audio_skip_confirm_pc_to_phone,
         log_dir: crate::applog::dir().display().to_string(),
         log_bytes: crate::applog::size_bytes(),
-        update_note: crate::update_check::note(
-            &crate::update_check::phase(),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .0,
-        update_open: crate::update_check::note(
-            &crate::update_check::phase(),
-            env!("CARGO_PKG_VERSION"),
-        )
-        .1,
+        update_note,
+        update_open,
         logs_failed: crate::applog::handle().is_none(),
         devices: paired_devices(st),
         my_fingerprint: MY_FINGERPRINT.lock().map(|f| f.clone()).unwrap_or_default(),
-        notify: n.notify_enabled,
-        notify_lock: n.notify_lock_screen,
-        notify_clear: n.notify_clear_on_phone,
-        notify_open: n.notify_open_on_phone,
-        notify_otp: n.notify_otp_autocopy,
-        notify_quiet_mirror: n.notify_quiet_mirroring,
-        content: n.notify_content,
-        sound: n.notify_sound,
-        apps: n
-            .notify_apps
-            .iter()
-            .map(|(_, name, muted)| (name.clone(), !muted))
-            .collect(),
         camera: crate::main_window::wants_camera().then(|| camera_summary(st)),
+        ..crate::settings_rows::Model::of(&n)
     }
 }
 
@@ -2892,45 +2724,6 @@ fn answered(asking: &mut Vec<crate::settings_rows::Action>, a: &crate::settings_
     asking.retain(|x| x != a);
 }
 
-fn gated_setting(
-    st: &State,
-    a: &crate::settings_rows::Action,
-) -> Option<(crate::unlock::Guarded, &'static str)> {
-    use crate::{
-        settings_rows::{Action, Key},
-        unlock::Guarded,
-    };
-    let s = st.settings.lock().ok()?;
-    match a {
-        Action::Toggle(Key::Control) if !s.allow_control => {
-            Some((Guarded::AlwaysAllow, "Let my phone control this PC"))
-        }
-        Action::Toggle(Key::OpenLinks) if !s.open_links_now => {
-            Some((Guarded::AlwaysAllow, "Open links from my phone right away"))
-        }
-        Action::Toggle(Key::Auto) if !s.auto_accept => {
-            Some((Guarded::AutoAccept, "Accept files automatically"))
-        }
-        Action::Toggle(Key::AudioSkipConfirm) if !s.audio_skip_confirm_pc_to_phone => {
-            Some((Guarded::AlwaysAllow, "Play PC audio without asking"))
-        }
-        Action::Toggle(Key::UnlockGate) if s.unlock_gate => {
-            Some((Guarded::GateOff, "Turn off the unlock gate"))
-        }
-        // Loosening one area is as sensitive as turning the gate off.
-        Action::Toggle(Key::GateFiles) if s.gate_files => {
-            Some((Guarded::GateOff, "Stop asking for Hello on files"))
-        }
-        Action::Toggle(Key::GateAudio) if s.gate_audio => {
-            Some((Guarded::GateOff, "Stop asking for Hello on audio"))
-        }
-        Action::Toggle(Key::GateControl) if s.gate_control => {
-            Some((Guarded::GateOff, "Stop asking for Hello on phone control"))
-        }
-        _ => None,
-    }
-}
-
 /// The window in front, when it is one of Relay's; the Hello box may then come in front of it.
 fn let_hello_come_forward() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::{
@@ -2953,7 +2746,12 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
     use crate::settings_rows::{Action, CameraAct, ChoiceKey, Key};
     // Guarded settings ask for Windows Hello first. Once the person unlocked (the grace then holds), the same
     // action is queued again and applied; a failed or cancelled unlock leaves the setting as it was.
-    if let Some((what, message)) = gated_setting(st, &a) {
+    let asks = st
+        .settings
+        .lock()
+        .ok()
+        .and_then(|s| crate::settings_rows::asks_hello(&s, &a));
+    if let Some((what, message)) = asks {
         let enabled = st.settings.lock().map(|s| s.unlock_gate).unwrap_or(false);
         if crate::unlock::would_prompt(enabled) {
             let raw = hwnd.0 as isize;
@@ -2978,22 +2776,26 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             return;
         }
     }
+    if let Action::Toggle(k) = a {
+        let flipped = st.settings.lock().ok().and_then(|mut s| k.flip(&mut s));
+        if let Some(on) = flipped {
+            match k {
+                Key::NoteExpire => apply_note_expiry(st),
+                Key::FollowRemoval => {
+                    let _ = st.cmds.send(Cmd::FollowRemoval(on));
+                }
+                // Off asks every phone again, also one that said "Always play" (ruling P5).
+                Key::AudioSkipConfirm if !on => {
+                    crate::core::update_devices(|d| d.clear_audio_skips());
+                }
+                Key::KeepLogs => crate::applog::set_enabled(on),
+                _ => {}
+            }
+            save_settings(st);
+            return;
+        }
+    }
     match a {
-        Action::Toggle(k @ (Key::GateFiles | Key::GateAudio | Key::GateControl)) => {
-            let _ = st.settings.lock().map(|mut s| match k {
-                Key::GateFiles => s.gate_files = !s.gate_files,
-                Key::GateAudio => s.gate_audio = !s.gate_audio,
-                _ => s.gate_control = !s.gate_control,
-            });
-            save_settings(st);
-        }
-        Action::Toggle(Key::UnlockGate) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.unlock_gate = !s.unlock_gate);
-            save_settings(st);
-        }
         Action::Theme(t) => {
             let _ = st.settings.lock().map(|mut s| s.theme = t);
             crate::fluent::set_theme(t);
@@ -3026,27 +2828,6 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 crate::core::stop_phone_control();
             }
         }
-        Action::Toggle(
-            k @ (Key::Notify
-            | Key::NotifyLock
-            | Key::NotifyClear
-            | Key::NotifyOpen
-            | Key::NotifyOtp
-            | Key::NotifyQuietMirror),
-        ) => {
-            let _ = st.settings.lock().map(|mut s| {
-                let field = match k {
-                    Key::Notify => &mut s.notify_enabled,
-                    Key::NotifyLock => &mut s.notify_lock_screen,
-                    Key::NotifyClear => &mut s.notify_clear_on_phone,
-                    Key::NotifyOpen => &mut s.notify_open_on_phone,
-                    Key::NotifyOtp => &mut s.notify_otp_autocopy,
-                    _ => &mut s.notify_quiet_mirroring,
-                };
-                *field = !*field;
-            });
-            save_settings(st);
-        }
         Action::Choice(k, i) => {
             let _ = st.settings.lock().map(|mut s| match k {
                 ChoiceKey::Content => s.notify_content = i.min(2),
@@ -3071,77 +2852,8 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             save_settings(st);
             // Muting takes the app's toasts away now.
             if let Some(package) = muted_now {
-                let mut ns = notify_ui();
-                let gone = ns.mirror.remove_package(&package);
-                forget(&mut ns, gone);
+                take_away(|m| m.remove_package(&package));
             }
-        }
-        Action::Toggle(Key::ShareImages) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.share_images = !s.share_images);
-            save_settings(st);
-        }
-        Action::Toggle(Key::Keep) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.keep_in_history = !s.keep_in_history);
-            save_settings(st);
-        }
-        Action::Toggle(Key::ToastShowText) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.toast_show_text = !s.toast_show_text);
-            save_settings(st);
-        }
-        Action::Toggle(Key::ScreenSharp) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.screen_sharp = !s.screen_sharp);
-            save_settings(st);
-        }
-        Action::Toggle(Key::NoteExpire) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.note_expire = !s.note_expire);
-            apply_note_expiry(st);
-            save_settings(st);
-        }
-        Action::Toggle(Key::AnnounceReceived) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.announce_received = !s.announce_received);
-            save_settings(st);
-        }
-        Action::Toggle(Key::OpenLinks) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.open_links_now = !s.open_links_now);
-            save_settings(st);
-        }
-        Action::Toggle(Key::FollowRemoval) => {
-            let on = st.settings.lock().map(|mut s| {
-                s.follow_removal = !s.follow_removal;
-                s.follow_removal
-            });
-            if let Ok(on) = on {
-                let _ = st.cmds.send(Cmd::FollowRemoval(on));
-            }
-            save_settings(st);
-        }
-        Action::Toggle(Key::AutoCopyText) => {
-            let _ = st
-                .settings
-                .lock()
-                .map(|mut s| s.auto_copy_shared_text = !s.auto_copy_shared_text);
-            save_settings(st);
         }
         // Off stops recording and deletes the stored history: asked first.
         Action::Toggle(Key::KeepHistory) => {
@@ -3186,34 +2898,6 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                     }
                 },
             );
-        }
-        // Read by the next PC audio request: no restart needed.
-        Action::Toggle(Key::AudioSkipConfirm) => {
-            let on = st
-                .settings
-                .lock()
-                .map(|mut s| {
-                    s.audio_skip_confirm_pc_to_phone = !s.audio_skip_confirm_pc_to_phone;
-                    s.audio_skip_confirm_pc_to_phone
-                })
-                .unwrap_or(false);
-            // Off asks every phone again, also one that said "Always play" (ruling P5).
-            if !on {
-                crate::core::update_devices(|d| d.clear_audio_skips());
-            }
-            save_settings(st);
-        }
-        Action::Toggle(Key::KeepLogs) => {
-            let on = st
-                .settings
-                .lock()
-                .map(|mut s| {
-                    s.keep_logs = !s.keep_logs;
-                    s.keep_logs
-                })
-                .unwrap_or(true);
-            crate::applog::set_enabled(on);
-            save_settings(st);
         }
         Action::CheckUpdates => {
             if let Some(url) = crate::update_check::open_url() {
@@ -3267,6 +2951,8 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 post_settings_action(raw);
             });
         }
+        // Every other switch was flipped above.
+        Action::Toggle(_) => {}
         Action::OpenFolder => command(hwnd, st, ID_OPEN_FOLDER),
         Action::Remove(i) => command(hwnd, st, ID_UNPAIR_BASE + i),
         Action::Pair => command(hwnd, st, ID_PAIR),
@@ -3521,6 +3207,14 @@ fn send(hwnd: HWND, st: &State, what: usize, to: Option<String>) {
     }
 }
 
+fn camera_toggle() -> Cmd {
+    if crate::camera::is_running() || crate::camera::pending() {
+        Cmd::StopCamera
+    } else {
+        Cmd::StartCamera
+    }
+}
+
 fn command(hwnd: HWND, st: &State, id: usize) {
     if matches!(id, ID_SEND_CLIPBOARD | ID_SEND_FILES | ID_SEND_DROPPED) {
         if !ask_send_target(hwnd, st, id) {
@@ -3689,13 +3383,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 }),
                 Box::new(move |a| {
                     let _ = cmds.send(match a {
-                        crate::camera_window::Action::Toggle => {
-                            if crate::camera::is_running() || crate::camera::pending() {
-                                Cmd::StopCamera
-                            } else {
-                                Cmd::StartCamera
-                            }
-                        }
+                        crate::camera_window::Action::Toggle => camera_toggle(),
                         crate::camera_window::Action::Lens => Cmd::SwitchCameraLens,
                         crate::camera_window::Action::Remove => Cmd::RemoveCamera,
                         crate::camera_window::Action::Repair => Cmd::RepairCamera,
@@ -3704,13 +3392,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             );
         }
         ID_CAMERA => {
-            let _ = st
-                .cmds
-                .send(if crate::camera::is_running() || crate::camera::pending() {
-                    Cmd::StopCamera
-                } else {
-                    Cmd::StartCamera
-                });
+            let _ = st.cmds.send(camera_toggle());
         }
         ID_SCREEN => {
             if crate::screen_window::is_open() {
@@ -3740,12 +3422,9 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             }
             // Running transfers end cleanly: the peers are told. Best effort,
             // the process exits right after.
-            let ended = crate::transfers::cancel_all(crate::transfers::CancelBy::Quit) > 0;
+            crate::transfers::cancel_all(crate::transfers::CancelBy::Quit);
             // Audio and the phone-screen window are stopped the same way, so the phone shows
             // "stopped" and not "lost the connection".
-            let audio = crate::audio_state::Dir::ALL
-                .iter()
-                .any(|d| crate::audio::phase(*d) == crate::audio_state::Phase::Running);
             crate::audio::stop_all();
             // The PC's speakers come back now, not when the share's task ends (the process is about to).
             crate::pc_mute::restore_now();
@@ -3754,7 +3433,6 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             crate::screen_window::close();
             // Long enough for the core to close the connections as "going away" (and for ended transfers and
             // audio to tell their peers).
-            let _ = (ended, audio);
             std::thread::sleep(std::time::Duration::from_millis(400));
             crate::camera_window::close();
             // Nothing of the camera stays behind: Stop, Remove, Shutdown.
@@ -4417,6 +4095,36 @@ mod tests {
     use super::*;
 
     /// Two clicks while Hello was still being asked both got approved, and the second flipped the switch back.
+    /// Muting an app in Settings dropped its toasts from Relay's list only: they stayed in Windows.
+    #[test]
+    fn a_toast_taken_away_leaves_the_list_and_deletes_its_picture() {
+        let dir = std::env::temp_dir().join(format!("relay-take-away-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let picture = dir.join("p.jpg");
+        std::fs::write(&picture, b"x").unwrap();
+        let entry = |package: &str| crate::notify::Entry {
+            peer: pb_identity::Identity::generate().unwrap().peer_id(),
+            key: "k".into(),
+            package: package.into(),
+            otp: String::new(),
+        };
+        {
+            let mut ns = notify_ui();
+            ns.mirror.insert("test-gone".into(), entry("test.gone"));
+            ns.mirror.insert("test-stays".into(), entry("test.stays"));
+            for t in ["test-gone", "test-stays"] {
+                let p = (t == "test-gone").then(|| picture.clone());
+                ns.meta.insert(t.into(), ("test".into(), None, p));
+            }
+        }
+        take_away(|m| m.remove_package("test.gone"));
+        let ns = notify_ui();
+        assert!(ns.mirror.get("test-gone").is_none() && !ns.meta.contains_key("test-gone"));
+        assert!(ns.mirror.get("test-stays").is_some() && ns.meta.contains_key("test-stays"));
+        assert!(!picture.exists());
+        let _ = std::fs::remove_dir(&dir);
+    }
+
     #[test]
     fn a_second_click_while_hello_is_asked_adds_nothing() {
         use crate::settings_rows::{Action, Key};

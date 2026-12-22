@@ -317,6 +317,21 @@ impl ToastCtx {
     }
 }
 
+impl ToastArgs {
+    pub fn tag(&self) -> &str {
+        match self {
+            Self::Open { tag }
+            | Self::Button { tag, .. }
+            | Self::Reply { tag }
+            | Self::CopyOtp { tag }
+            | Self::CopyText { tag }
+            | Self::Mute { tag }
+            | Self::Silence { tag }
+            | Self::Full { tag } => tag,
+        }
+    }
+}
+
 /// [`args`] plus the context: `&c=<peer>.<key>.<package>..<reply>`, each part percent-encoded. The fourth part stays
 /// empty: it held a one-time code, which Windows would keep in its notification history.
 pub fn args_with(a: &ToastArgs, ctx: &ToastCtx) -> String {

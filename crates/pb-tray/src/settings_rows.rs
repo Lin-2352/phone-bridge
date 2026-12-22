@@ -1,7 +1,7 @@
 //! What the Settings page shows, as plain data (tested on every
 //! platform); `pages::settings` draws it.
 
-use crate::camera_status::Summary;
+use crate::{camera_status::Summary, settings::Settings, unlock::Guarded};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
@@ -45,6 +45,78 @@ pub enum Key {
     GateFiles,
     GateAudio,
     GateControl,
+}
+
+impl Key {
+    /// Flips a switch that is one stored value and returns what it is now. None: the switch does more than that
+    /// (asks, reaches every paired phone, changes Windows), so the tray has its own way for it.
+    pub fn flip(self, s: &mut Settings) -> Option<bool> {
+        let on = match self {
+            Key::ShareImages => &mut s.share_images,
+            Key::Keep => &mut s.keep_in_history,
+            Key::AutoCopyText => &mut s.auto_copy_shared_text,
+            Key::ToastShowText => &mut s.toast_show_text,
+            Key::AnnounceReceived => &mut s.announce_received,
+            Key::NoteExpire => &mut s.note_expire,
+            Key::OpenLinks => &mut s.open_links_now,
+            Key::FollowRemoval => &mut s.follow_removal,
+            Key::ScreenSharp => &mut s.screen_sharp,
+            Key::Notify => &mut s.notify_enabled,
+            Key::NotifyLock => &mut s.notify_lock_screen,
+            Key::NotifyClear => &mut s.notify_clear_on_phone,
+            Key::NotifyOpen => &mut s.notify_open_on_phone,
+            Key::NotifyOtp => &mut s.notify_otp_autocopy,
+            Key::NotifyQuietMirror => &mut s.notify_quiet_mirroring,
+            Key::KeepLogs => &mut s.keep_logs,
+            Key::AudioSkipConfirm => &mut s.audio_skip_confirm_pc_to_phone,
+            Key::UnlockGate => &mut s.unlock_gate,
+            Key::GateFiles => &mut s.gate_files,
+            Key::GateAudio => &mut s.gate_audio,
+            Key::GateControl => &mut s.gate_control,
+            Key::Share
+            | Key::Passwords
+            | Key::Auto
+            | Key::SendTo
+            | Key::Startup
+            | Key::Control
+            | Key::KeepHistory => return None,
+        };
+        *on = !*on;
+        Some(*on)
+    }
+}
+
+/// What Windows Hello must confirm before this change is made, and the words it asks with: every change that lets a
+/// phone do more, or that makes Relay ask less.
+pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
+    match a {
+        Action::Toggle(Key::Control) if !s.allow_control => {
+            Some((Guarded::AlwaysAllow, "Let my phone control this PC"))
+        }
+        Action::Toggle(Key::OpenLinks) if !s.open_links_now => {
+            Some((Guarded::AlwaysAllow, "Open links from my phone right away"))
+        }
+        Action::Toggle(Key::Auto) if !s.auto_accept => {
+            Some((Guarded::AutoAccept, "Accept files automatically"))
+        }
+        Action::Toggle(Key::AudioSkipConfirm) if !s.audio_skip_confirm_pc_to_phone => {
+            Some((Guarded::AlwaysAllow, "Play PC audio without asking"))
+        }
+        Action::Toggle(Key::UnlockGate) if s.unlock_gate => {
+            Some((Guarded::GateOff, "Turn off the unlock gate"))
+        }
+        // Loosening one area is as sensitive as turning the gate off.
+        Action::Toggle(Key::GateFiles) if s.gate_files => {
+            Some((Guarded::GateOff, "Stop asking for Hello on files"))
+        }
+        Action::Toggle(Key::GateAudio) if s.gate_audio => {
+            Some((Guarded::GateOff, "Stop asking for Hello on audio"))
+        }
+        Action::Toggle(Key::GateControl) if s.gate_control => {
+            Some((Guarded::GateOff, "Stop asking for Hello on phone control"))
+        }
+        _ => None,
+    }
 }
 
 /// Three-way choices, painted as segmented buttons.
@@ -125,6 +197,50 @@ impl Model {
             "Can't write logs, so nothing is recorded".to_owned()
         } else {
             self.log_dir.clone()
+        }
+    }
+
+    /// What the settings file says; the rest (Windows' own state, phones, the camera) is the caller's.
+    pub fn of(s: &Settings) -> Self {
+        Self {
+            theme: s.theme,
+            look: s.look,
+            unlock_gate: s.unlock_gate,
+            gate_files: s.gate_files,
+            gate_audio: s.gate_audio,
+            gate_control: s.gate_control,
+            share: s.universal_clipboard,
+            share_images: s.share_images,
+            passwords: !s.skip_private,
+            keep: s.keep_in_history,
+            auto_copy_text: s.auto_copy_shared_text,
+            toast_show_text: s.toast_show_text,
+            announce_received: s.announce_received,
+            note_expire: s.note_expire,
+            note_expire_after: s.note_expire_after,
+            open_links: s.open_links_now,
+            follow_removal: s.follow_removal,
+            screen_sharp: s.screen_sharp,
+            auto: s.auto_accept,
+            save_dir: s.save_dir.display().to_string(),
+            control: s.allow_control,
+            keep_history: s.keep_history,
+            keep_logs: s.keep_logs,
+            audio_skip_confirm: s.audio_skip_confirm_pc_to_phone,
+            notify: s.notify_enabled,
+            notify_lock: s.notify_lock_screen,
+            notify_clear: s.notify_clear_on_phone,
+            notify_open: s.notify_open_on_phone,
+            notify_otp: s.notify_otp_autocopy,
+            notify_quiet_mirror: s.notify_quiet_mirroring,
+            content: s.notify_content,
+            sound: s.notify_sound,
+            apps: s
+                .notify_apps
+                .iter()
+                .map(|(_, name, muted)| (name.clone(), !muted))
+                .collect(),
+            ..Self::default()
         }
     }
 
@@ -452,6 +568,87 @@ pub fn device_note(fingerprint: &str, changed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn switches() -> Vec<Key> {
+        let all = rows(&Model::default());
+        all.iter()
+            .filter_map(|r| match r {
+                Row::Toggle(k, ..) => Some(*k),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A switch wired to another switch's setting would show one thing and do another.
+    #[test]
+    fn a_switch_changes_what_it_shows_and_nothing_else() {
+        let mut flipped = 0;
+        for k in switches() {
+            let mut s = Settings::default();
+            let before = Model::of(&s);
+            let Some(now) = k.flip(&mut s) else { continue };
+            flipped += 1;
+            let after = Model::of(&s);
+            assert_eq!(now, after.get(k), "{k:?}");
+            for other in switches() {
+                assert_eq!(
+                    before.get(other) != after.get(other),
+                    other == k,
+                    "{k:?} moved {other:?}"
+                );
+            }
+        }
+        assert_eq!(flipped, 21);
+    }
+
+    /// Each of these lets a phone do more, or makes Relay ask less. The way back never asks.
+    #[test]
+    fn hello_is_asked_for_what_loosens_and_never_for_what_tightens() {
+        let tight = Settings {
+            allow_control: false,
+            open_links_now: false,
+            auto_accept: false,
+            audio_skip_confirm_pc_to_phone: false,
+            unlock_gate: true,
+            gate_files: true,
+            gate_audio: true,
+            gate_control: true,
+            ..Settings::default()
+        };
+        let loose = Settings {
+            allow_control: true,
+            open_links_now: true,
+            auto_accept: true,
+            audio_skip_confirm_pc_to_phone: true,
+            unlock_gate: false,
+            gate_files: false,
+            gate_audio: false,
+            gate_control: false,
+            ..Settings::default()
+        };
+        let asking = |s: &Settings| {
+            let mut v: Vec<(Key, Guarded)> = switches()
+                .into_iter()
+                .filter_map(|k| Some((k, asks_hello(s, &Action::Toggle(k))?.0)))
+                .collect();
+            v.sort_by_key(|(k, _)| format!("{k:?}"));
+            v
+        };
+        assert_eq!(
+            asking(&tight),
+            [
+                (Key::AudioSkipConfirm, Guarded::AlwaysAllow),
+                (Key::Auto, Guarded::AutoAccept),
+                (Key::Control, Guarded::AlwaysAllow),
+                (Key::GateAudio, Guarded::GateOff),
+                (Key::GateControl, Guarded::GateOff),
+                (Key::GateFiles, Guarded::GateOff),
+                (Key::OpenLinks, Guarded::AlwaysAllow),
+                (Key::UnlockGate, Guarded::GateOff),
+            ]
+        );
+        assert_eq!(asking(&loose), []);
+    }
 
     #[test]
     fn a_device_that_was_reinstalled_says_so_instead_of_showing_a_fingerprint() {

@@ -2,13 +2,19 @@
 //! user's settings, and which toasts belong to which phone notification.
 //! Pure (no Win32), so it is tested on every platform.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    path::PathBuf,
+};
 
 use pb_identity::PeerId;
-use pb_protocol::control::Notification;
+use pb_protocol::control::{Notification, NotifyActionKind};
 use pb_transport::notify::key_hash;
 
-use crate::settings::Settings;
+use crate::{
+    settings::Settings,
+    toast_xml::{args_with, is_long, ToastArgs, ToastCtx, ToastSpec},
+};
 
 pub struct Ctx {
     pub locked: bool,
@@ -137,6 +143,112 @@ pub fn tag(peer: &PeerId, key: &str) -> String {
 /// toast by tag and group together).
 pub fn group(peer: &PeerId, n: &Notification) -> String {
     key_hash(&format!("{peer}|group|{}", n.key))
+}
+
+/// Which of the app's buttons takes a typed reply.
+pub fn reply_index(n: &Notification) -> Option<u32> {
+    n.actions.iter().position(|a| a.reply).map(|i| i as u32)
+}
+
+/// The toast for `n`. A `refresh` (at unlock) replaces the one shown, without a pop-up or a sound.
+pub fn toast(
+    n: &Notification,
+    p: &Presentation,
+    peer: &PeerId,
+    app: &str,
+    logo: Option<PathBuf>,
+    picture: Option<PathBuf>,
+    refresh: bool,
+) -> ToastSpec {
+    let tag = tag(peer, &n.key);
+    let reply = reply_index(n);
+    let ctx = ToastCtx::of(peer.to_string(), n, reply);
+    let a = |args: ToastArgs| args_with(&args, &ctx);
+    let mut buttons = Vec::new();
+    if let Some(label) = &p.otp_label {
+        buttons.push((label.clone(), a(ToastArgs::CopyOtp { tag: tag.clone() })));
+    }
+    for (i, act) in n.actions.iter().enumerate() {
+        if !act.reply && !act.label.is_empty() {
+            let (tag, index) = (tag.clone(), i as u32);
+            buttons.push((act.label.clone(), a(ToastArgs::Button { tag, index })));
+        }
+    }
+    if is_long(&p.lines) {
+        buttons.push((
+            "Read in full".into(),
+            a(ToastArgs::Full { tag: tag.clone() }),
+        ));
+    }
+    if n.call {
+        // Answer and Decline are the dialer's own buttons, above.
+        buttons.push(("Silence".into(), a(ToastArgs::Silence { tag: tag.clone() })));
+    }
+    ToastSpec {
+        group: group(peer, n),
+        attribution: app.to_owned(),
+        title: p.title.clone(),
+        lines: p.lines.clone(),
+        logo,
+        picture: picture.filter(|_| p.show_picture),
+        when_ms: n.when_ms,
+        launch: a(ToastArgs::Open { tag: tag.clone() }),
+        buttons,
+        reply: reply.map(|_| {
+            (
+                format!("Reply to {}", p.title),
+                a(ToastArgs::Reply { tag: tag.clone() }),
+            )
+        }),
+        menu: vec![(
+            format!("Stop showing from {app}"),
+            a(ToastArgs::Mute { tag: tag.clone() }),
+        )],
+        popup: p.popup && !refresh,
+        silent: p.silent || refresh,
+        call: n.call,
+        tag,
+    }
+}
+
+/// What a click on a phone notification's toast does.
+#[derive(Debug, PartialEq)]
+pub enum Click {
+    Nothing,
+    /// To the phone: what to do, which of the app's buttons, the typed reply.
+    Send(NotifyActionKind, u32, String),
+    CopyCode,
+    /// Codes are kept in memory only: gone after a restart until the phone sends the notification again.
+    CodeGone,
+    /// Stop showing this app.
+    Mute,
+}
+
+pub fn click(
+    a: &ToastArgs,
+    e: &Entry,
+    reply_index: Option<u32>,
+    typed: Option<String>,
+    open_on_phone: bool,
+) -> Click {
+    use NotifyActionKind as K;
+    let plain = |kind| Click::Send(kind, 0, String::new());
+    match a {
+        ToastArgs::Open { .. } if open_on_phone => plain(K::Open),
+        ToastArgs::Button { index, .. } => Click::Send(K::Button, *index, String::new()),
+        ToastArgs::Reply { .. } => match (reply_index, typed.filter(|t| !t.trim().is_empty())) {
+            (Some(i), Some(text)) => Click::Send(K::Reply, i, text),
+            _ => Click::Nothing,
+        },
+        ToastArgs::Silence { .. } => plain(K::Silence),
+        ToastArgs::CopyOtp { .. } if e.otp.is_empty() => Click::CodeGone,
+        ToastArgs::CopyOtp { .. } => Click::CopyCode,
+        ToastArgs::Mute { .. } => Click::Mute,
+        // The last two never leave this PC.
+        ToastArgs::Open { .. } | ToastArgs::CopyText { .. } | ToastArgs::Full { .. } => {
+            Click::Nothing
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -388,6 +500,115 @@ mod tests {
     use pb_identity::Identity;
 
     use super::*;
+
+    fn action(label: &str, reply: bool) -> pb_protocol::control::NotifyActionDesc {
+        pb_protocol::control::NotifyActionDesc {
+            label: label.into(),
+            reply,
+        }
+    }
+
+    #[test]
+    fn a_calls_toast_has_the_dialers_buttons_then_relays_and_a_refresh_is_quiet() {
+        let n = Notification {
+            key: "k".into(),
+            package: "com.dialer".into(),
+            title: "Ana".into(),
+            call: true,
+            actions: vec![
+                action("Answer", false),
+                action("Write", true),
+                action("", false),
+            ],
+            ..Default::default()
+        };
+        let p = Presentation {
+            title: "Ana".into(),
+            lines: vec!["x".repeat(200)],
+            popup: true,
+            silent: false,
+            otp_label: Some("Copy 123456".into()),
+            show_picture: false,
+            hidden: false,
+        };
+        let make = |refresh| {
+            toast(
+                &n,
+                &p,
+                &peer(1),
+                "Phone",
+                None,
+                Some("a.jpg".into()),
+                refresh,
+            )
+        };
+        let t = make(false);
+        let labels: Vec<_> = t.buttons.iter().map(|(l, _)| l.as_str()).collect();
+        assert_eq!(labels, ["Copy 123456", "Answer", "Read in full", "Silence"]);
+        assert_eq!(t.reply.as_ref().unwrap().0, "Reply to Ana");
+        assert_eq!(t.picture, None, "held back by the settings");
+        assert!(t.popup && !t.silent && t.call);
+        // Every button names this toast, and the reply goes to the app's own reply action.
+        for (_, args) in t.buttons.iter().chain(&t.reply).chain(&t.menu) {
+            assert_eq!(crate::toast_xml::parse_args(args).unwrap().tag(), t.tag);
+            assert_eq!(crate::toast_xml::parse_ctx(args).unwrap().reply, Some(1));
+            assert!(
+                !args.contains("123456"),
+                "a code never reaches Windows' history"
+            );
+        }
+        let again = make(true);
+        assert!(!again.popup && again.silent);
+        assert_eq!(again.tag, t.tag, "replaces the one shown");
+    }
+
+    #[test]
+    fn a_click_sends_the_phone_only_what_was_asked() {
+        use NotifyActionKind as K;
+        let e = entry(peer(1), "k", "p");
+        let tag = String::from("t");
+        let go = |a: ToastArgs, reply: Option<&str>, open| {
+            click(&a, &e, Some(2), reply.map(str::to_owned), open)
+        };
+        let open = ToastArgs::Open { tag: tag.clone() };
+        assert_eq!(
+            go(open.clone(), None, true),
+            Click::Send(K::Open, 0, String::new())
+        );
+        assert_eq!(go(open, None, false), Click::Nothing);
+        let button = ToastArgs::Button {
+            tag: tag.clone(),
+            index: 3,
+        };
+        assert_eq!(
+            go(button, None, false),
+            Click::Send(K::Button, 3, String::new())
+        );
+        let reply = ToastArgs::Reply { tag: tag.clone() };
+        assert_eq!(
+            go(reply.clone(), Some("hi"), false),
+            Click::Send(K::Reply, 2, "hi".into())
+        );
+        assert_eq!(go(reply.clone(), Some("  "), false), Click::Nothing);
+        assert_eq!(
+            click(&reply, &e, None, Some("hi".into()), false),
+            Click::Nothing
+        );
+        assert_eq!(
+            go(ToastArgs::Mute { tag: tag.clone() }, None, false),
+            Click::Mute
+        );
+        let copy = ToastArgs::CopyOtp { tag };
+        let with = |otp: &str| Entry {
+            otp: otp.into(),
+            ..e.clone()
+        };
+        assert_eq!(
+            click(&copy, &with("123456"), None, None, false),
+            Click::CopyCode
+        );
+        assert_eq!(click(&copy, &with(""), None, None, false), Click::CodeGone);
+    }
 
     fn peer(seed: u8) -> PeerId {
         Identity::from_seed([seed; 32]).peer_id()
