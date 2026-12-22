@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.NoteUnit
 import dev.phonebridge.app.infoTimeoutMs
 import dev.phonebridge.app.noteAmount
@@ -141,10 +142,10 @@ private fun LiveBanner(text: String, onStop: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
-            .padding(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 4.dp)
+            .padding(start = Spacing.md, end = Spacing.md, top = Spacing.md, bottom = Spacing.xs)
             .clip(RoundedCornerShape(Radius.chip))
             .background(MaterialTheme.colorScheme.primaryContainer)
-            .padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+            .padding(start = Spacing.lg, end = Spacing.sm, top = Spacing.sm, bottom = Spacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -503,7 +504,7 @@ private fun NoteTimeout() {
     )
     if (!on) return
     RowDivider()
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         androidx.compose.material3.OutlinedTextField(
             value = typed,
             onValueChange = { v ->
@@ -655,10 +656,10 @@ fun SettingsTab(onDone: () -> Unit) {
                         dev.phonebridge.app.devices.ConsentKind.Audio -> "Hear the audio"
                     }
                     // The three answers side by side, the one in effect chosen; a tap sets that answer (it used to cycle).
-                    Column(Modifier.padding(vertical = 8.dp)) {
+                    Column(Modifier.padding(vertical = Spacing.sm)) {
                         Text(label, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
                         val choices = permissionChoices(cur)
-                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = Spacing.sm)) {
                             choices.forEachIndexed { i, c ->
                                 SegmentedButton(
                                     selected = c.selected,
@@ -805,13 +806,13 @@ fun SettingsTab(onDone: () -> Unit) {
         },
     ) { pad ->
         Crossfade(targetState = nav.page, animationSpec = tween(fadeMs), label = "settings page", modifier = Modifier.padding(pad)) { page ->
-            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = Spacing.xl)) {
                 if (page == null) {
                     item { PillSearch(nav.query, { nav = nav.copy(query = it) }) }
                     if (nav.query.isNotBlank()) {
                         val hits = searchSettings(nav.query)
                         if (hits.isEmpty()) {
-                            item { Text("No settings match", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp)) }
+                            item { Text("No settings match", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(Spacing.lg)) }
                         } else {
                             item {
                                 RelayCard {
@@ -970,7 +971,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         item { SectionHeader("Appearance") }
                         item {
                             RelayCard {
-                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
+                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(Spacing.lg)) {
                                     listOf("System", "Light", "Dark").forEachIndexed { i, label ->
                                         SegmentedButton(
                                             selected = ThemeChoice.mode.intValue == i,
@@ -984,7 +985,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         }
                         item {
                             RelayCard {
-                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(16.dp)) {
+                                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(Spacing.lg)) {
                                     listOf("Wallpaper colours", "Relay colours").forEachIndexed { i, label ->
                                         SegmentedButton(
                                             selected = ThemeChoice.look.intValue == i,
@@ -1133,7 +1134,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                 "Android only lets a focused app read the clipboard. New text copied on this phone is shared when you open $APP_NAME. In its Quick Settings panel, tap Send clipboard now; opening the panel alone sends nothing. Use the Send clipboard tile for pictures. Copies from enabled PCs can arrive in the background.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 32.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = Spacing.xxl, vertical = Spacing.xs),
                             )
                         }
                         item { SectionHeader("Background") }

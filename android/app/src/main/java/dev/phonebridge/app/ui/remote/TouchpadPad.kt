@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.Spacing
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.background
@@ -225,7 +226,7 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
     }
     var keyboard by rememberSaveable { mutableStateOf(false) }
     Column(modifier.imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 session.status,
                 style = MaterialTheme.typography.bodySmall,
@@ -239,8 +240,8 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
         // The gesture area is full width (inside the horizontal safe insets) so a swipe that starts at the screen
         // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
         Pad(session, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
-        Column(Modifier.padding(horizontal = 16.dp)) {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(horizontal = Spacing.lg)) {
+            Row(Modifier.fillMaxWidth().height(56.dp).padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 MouseButton(session, "Left", 0, Modifier.weight(1f))
                 MouseButton(session, "Right", 1, Modifier.weight(1f))
             }
@@ -358,7 +359,7 @@ private fun Pad(session: TouchpadSession, modifier: Modifier) {
                     }
                 }
             }
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
             // TalkBack cannot swipe a pointer: the same moves and clicks as actions.
             .semantics {
                 contentDescription = "Touchpad. Use the actions menu to move the pointer, click, right-click and scroll."
@@ -383,7 +384,7 @@ private fun Pad(session: TouchpadSession, modifier: Modifier) {
                 "Move with one finger · tap to click\nTwo fingers to scroll · two-finger tap to right-click",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(24.dp),
+                modifier = Modifier.padding(Spacing.xl),
             )
         }
     }
@@ -420,7 +421,7 @@ private fun KeyboardRow(session: TouchpadSession) {
         Triple("↓", "Down arrow", Scan.DOWN), Triple("→", "Right arrow", Scan.RIGHT), Triple("Enter", "Enter", Scan.ENTER), Triple("⌫", "Backspace", Scan.BACKSPACE),
         Triple("Win", "Windows key", Scan.WIN), Triple("Vol −", "Volume down", Scan.VOL_DOWN), Triple("Vol +", "Volume up", Scan.VOL_UP), Triple("⏯", "Play or pause", Scan.PLAY),
     )
-    LazyRow(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    LazyRow(Modifier.fillMaxWidth().padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(keys) { (label, spoken, code) ->
             FilledTonalButton(onClick = { session.key(code) }, modifier = Modifier.semantics { contentDescription = spoken }) { Text(label) }
         }

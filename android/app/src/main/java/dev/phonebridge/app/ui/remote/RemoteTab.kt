@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.Spacing
 import android.content.Intent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -51,7 +52,7 @@ fun RemoteTab() {
     val peers by produceState<Int?>(null, ready, linked) { value = if (ready) withContext(Dispatchers.IO) { Bridge.node?.peers()?.size ?: 0 } else null }
     val state = remoteState(running, ready, peers)
     Scaffold(containerColor = dev.phonebridge.app.ui.components.pageColor(), topBar = { RelayTopBar("Remote", "Use this phone as your PC's touchpad and keyboard.") }) { pad ->
-    Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         when (state) {
             RemoteState.Ready -> TouchpadPad(Modifier.weight(1f).fillMaxSize())
             else -> Box(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {

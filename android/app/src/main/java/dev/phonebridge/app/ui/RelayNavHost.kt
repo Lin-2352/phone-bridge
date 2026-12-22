@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.Spacing
 import android.content.Intent
 import androidx.compose.animation.fadeIn
 import dev.phonebridge.app.ui.components.LocalModes
@@ -162,7 +163,7 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
                 NavigationBar(
                     Modifier
                         .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                        .padding(horizontal = dev.phonebridge.app.ui.home.HOME_MARGIN, vertical = 8.dp)
+                        .padding(horizontal = dev.phonebridge.app.ui.home.HOME_MARGIN, vertical = Spacing.sm)
                         // 64 dp at the default text size; it follows the words.
                         .height(48.dp + label)
                         .glass(corner, dev.phonebridge.app.ui.components.Tier.Floating)

@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.home
 
+import dev.phonebridge.app.Radius
+import dev.phonebridge.app.Spacing
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
@@ -100,10 +102,10 @@ class LiveSession(val title: String, val body: String, val onStop: () -> Unit)
 class DockActions(val sendFiles: () -> Unit, val sendClipboard: () -> Unit, val touchpad: () -> Unit, val stopAudio: (() -> Unit)?)
 
 /** The one margin of the page: the head, the dock and the tab bar share both edges. */
-val HOME_MARGIN = 16.dp
+val HOME_MARGIN = Spacing.lg
 
 /** The corner the head, the dock and the tab bar share. */
-val HOME_CORNER = 28.dp
+val HOME_CORNER = Radius.hero
 
 /** How much of its own surface a dock button lays on the glass. */
 internal const val BUTTON_FILL = 0.55f
@@ -149,10 +151,10 @@ fun CombinedHome(
     BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = HOME_MARGIN)) {
         // The drawn PC gives way first: to the card that needs attention, and on a short screen.
         val drawn = maxHeight >= if (needs != null) 760.dp else 560.dp
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).pane(HOME_CORNER).padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            Row(Modifier.fillMaxWidth().padding(top = Spacing.sm).pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md), verticalAlignment = Alignment.CenterVertically) {
                 Mark(Icons.Filled.Computer)
-                Column(Modifier.padding(start = 12.dp).weight(1f)) {
+                Column(Modifier.padding(start = Spacing.md).weight(1f)) {
                     Text(pc ?: if (pair != null) "No PC yet" else APP_NAME, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // On the first line, also when a reason follows under it.
@@ -165,7 +167,7 @@ fun CombinedHome(
                 if (mood == Mood.Paused) {
                     Button(onClick = turnOn, modifier = Modifier.semantics { contentDescription = "Turn on $APP_NAME" }) { Text("Turn on") }
                 } else if (pair != null) {
-                    Button(onClick = pair, modifier = Modifier.padding(end = 8.dp)) { Text("Pair a PC") }
+                    Button(onClick = pair, modifier = Modifier.padding(end = Spacing.sm)) { Text("Pair a PC") }
                 } else {
                     TextButton(onClick = onTransfers) { Text("Transfers") }
                 }
@@ -182,8 +184,8 @@ fun CombinedHome(
                 Modifier.fillMaxWidth().weight(1f).padding(bottom = barInset + foot).lensSource(lens),
                 state = list,
                 reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
-                contentPadding = PaddingValues(bottom = (dockHeight - foot + 8.dp).coerceAtLeast(8.dp)),
+                verticalArrangement = Arrangement.spacedBy(Spacing.sm, Alignment.Bottom),
+                contentPadding = PaddingValues(bottom = (dockHeight - foot + Spacing.sm).coerceAtLeast(Spacing.sm)),
             ) {
                 // Newest at the bottom: the list is laid out from the bottom up.
                 items(sessions, key = { it.title }) { SessionLine(it) }
@@ -213,8 +215,8 @@ fun CombinedHome(
                 // The dock floats as the tab bar does: it casts the one shadow (THEME-FINAL rule 1).
                 .pane(HOME_CORNER, Tier.Floating)
                 .lens(lens, HOME_CORNER, TINT_BUTTONS)
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(Spacing.sm),
+            verticalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             val on = canSend
             val why = when {
@@ -222,12 +224,12 @@ fun CombinedHome(
                 outOfReach -> "$pc is out of reach, so sending may fail."
                 else -> null
             }
-            if (why != null) Text(why, Modifier.fillMaxWidth().background(colors.surface.copy(alpha = BUTTON_FILL), RoundedCornerShape(12.dp)).padding(4.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (why != null) Text(why, Modifier.fillMaxWidth().background(colors.surface.copy(alpha = BUTTON_FILL), RoundedCornerShape(Radius.chip)).padding(Spacing.xs), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 DockButton("Send files", Icons.Filled.UploadFile, null, solid = true, Modifier.weight(1f), actions.sendFiles.takeIf { on })
                 DockButton("Send clipboard", Icons.Filled.ContentPaste, null, solid = false, Modifier.weight(1f), actions.sendClipboard.takeIf { on })
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 DockButton("Touchpad", Icons.Filled.TouchApp, null, solid = false, Modifier.weight(1f), actions.touchpad.takeIf { on })
                 val stop = actions.stopAudio
                 DockButton(if (stop != null) "Stop audio" else "Phone audio", Icons.AutoMirrored.Filled.VolumeUp, "Start it from the PC".takeIf { stop == null }, solid = false, Modifier.weight(1f), stop)
@@ -261,14 +263,14 @@ private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Bool
         connected && passing == null && session == null -> "Screen, camera and audio\nstart from the PC"
         else -> null
     }
-    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxWidth().padding(top = Spacing.sm), horizontalAlignment = Alignment.CenterHorizontally) {
         Column(
             Modifier
                 .widthIn(max = 260.dp)
                 .fillMaxWidth()
                 .heightIn(min = 88.dp)
-                .border(1.5.dp, edge, RoundedCornerShape(16.dp))
-                .padding(12.dp),
+                .border(1.5.dp, edge, RoundedCornerShape(Radius.card))
+                .padding(Spacing.md),
             Arrangement.Center,
             Alignment.CenterHorizontally,
         ) {
@@ -291,7 +293,7 @@ private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Bool
                 for (y in listOf(wide / 2, size.height - 4.dp.toPx())) drawLine(ink, Offset(x, y), Offset(x, y + 2.dp.toPx()), wide, StrokeCap.Round)
             }
         }
-        Box(Modifier.size(40.dp).pane(12.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhoneAndroid, "This phone", tint = colors.onSurface) }
+        Box(Modifier.size(40.dp).pane(Radius.chip), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhoneAndroid, "This phone", tint = colors.onSurface) }
     }
 }
 
@@ -309,7 +311,7 @@ private fun Message(key: String, e: TlEntry, zone: ZoneId, handler: EntryHandler
         Column(
             Modifier
                 .widthIn(max = 300.dp)
-                .then(if (mine) Modifier.clip(RoundedCornerShape(20.dp)).background(colors.primary) else Modifier.pane(20.dp))
+                .then(if (mine) Modifier.clip(RoundedCornerShape(Radius.banner)).background(colors.primary) else Modifier.pane(Radius.banner))
                 .combinedClickable(
                     onClickLabel = if (opens) "Open" else "Show details",
                     onClick = { handler.tap(key, e) },
@@ -337,7 +339,7 @@ private fun Message(key: String, e: TlEntry, zone: ZoneId, handler: EntryHandler
 
 @Composable
 private fun SessionLine(s: LiveSession) {
-    Row(Modifier.fillMaxWidth().pane(20.dp).padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().pane(Radius.banner).padding(start = 14.dp, top = Spacing.xs, bottom = Spacing.xs, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(s.title, style = MaterialTheme.typography.titleSmall)
             Text(s.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -350,7 +352,7 @@ private fun SessionLine(s: LiveSession) {
 @Composable
 private fun DockButton(label: String, icon: ImageVector, why: String?, solid: Boolean, modifier: Modifier, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(HOME_CORNER - 8.dp)
+    val shape = RoundedCornerShape(HOME_CORNER - Spacing.sm)
     val ink = when {
         onClick == null -> colors.onSurfaceVariant
         solid -> colors.onPrimary
@@ -365,8 +367,8 @@ private fun DockButton(label: String, icon: ImageVector, why: String?, solid: Bo
             .then(if (solid && onClick != null) Modifier else Modifier.border(1.dp, colors.outlineVariant, shape))
             .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
             .semantics { if (why != null) stateDescription = why }
-            .padding(horizontal = 8.dp),
-        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            .padding(horizontal = Spacing.sm),
+        Arrangement.spacedBy(Spacing.sm, Alignment.CenterHorizontally),
         Alignment.CenterVertically,
     ) {
         Icon(icon, null, Modifier.size(20.dp), tint = ink)

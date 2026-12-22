@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.components
 
+import dev.phonebridge.app.Spacing
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -73,7 +74,7 @@ fun LinkIndicator(phone: String, pc: String?, connected: Boolean, flowing: Boole
     Row(verticalAlignment = Alignment.Top, modifier = Modifier.fillMaxWidth()) {
         DeviceBadge(phone, badge, onBadge, isPhone = true)
         Box(Modifier.weight(1f).height(44.dp), contentAlignment = Alignment.Center) {
-            Canvas(Modifier.fillMaxWidth().height(4.dp).padding(horizontal = 8.dp)) {
+            Canvas(Modifier.fillMaxWidth().height(4.dp).padding(horizontal = Spacing.sm)) {
                 val dash = 4.dp.toPx()
                 val gap = 8.dp.toPx()
                 drawLine(

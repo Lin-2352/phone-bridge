@@ -1,5 +1,6 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.ui.Tokens
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,21 +28,22 @@ import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** The one spacing scale. */
+/** The spacing scale of `design/tokens.toml`, by name. */
 object Spacing {
-    val xs: Dp = 4.dp
-    val sm: Dp = 8.dp
-    val md: Dp = 12.dp
-    val lg: Dp = 16.dp
-    val xl: Dp = 24.dp
+    val xs: Dp = Tokens.Space[0]
+    val sm: Dp = Tokens.Space[1]
+    val md: Dp = Tokens.Space[2]
+    val lg: Dp = Tokens.Space[3]
+    val xl: Dp = Tokens.Space[4]
+    val xxl: Dp = Tokens.Space[5]
 }
 
-/** The corner radii: small chips, cards, banners, big home card and dialogs. */
+/** Its corner radii: small chips, cards, banners, big home card and dialogs. */
 object Radius {
-    val chip = 12.dp
-    val card = 16.dp
-    val banner = 20.dp
-    val hero = 28.dp
+    val chip: Dp = Tokens.Radius[2]
+    val card: Dp = Tokens.Shape.Card
+    val banner: Dp = Tokens.Radius[3]
+    val hero: Dp = Tokens.Shape.Sheet
 }
 
 /** The buttons a [RelayDialog] draws: [filled] is the main action on the right, [text] the dismiss as a text button. */

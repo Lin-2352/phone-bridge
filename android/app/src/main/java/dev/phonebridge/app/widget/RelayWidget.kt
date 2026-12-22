@@ -1,5 +1,6 @@
 package dev.phonebridge.app.widget
 
+import dev.phonebridge.app.Spacing
 import android.content.Context
 import android.content.Intent
 import android.util.Log
@@ -89,7 +90,7 @@ class RelayWidget : GlanceAppWidget() {
         ) {
             Text(
                 if (asOf != null && !compact) "$label \u00b7 $asOf" else label,
-                GlanceModifier.fillMaxWidth().padding(horizontal = 4.dp)
+                GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs)
                     .clickable(actionStartActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
                 style = TextStyle(
                     color = if (connected) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,

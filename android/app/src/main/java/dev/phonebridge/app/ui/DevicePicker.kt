@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.Spacing
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -103,12 +104,12 @@ fun DevicePickerSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         IgnoreObscuredTouches()
-        Column(Modifier.fillMaxWidth().padding(bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().padding(bottom = Spacing.xl)) {
             Text(
                 "Send to",
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.sm),
             )
             rows.forEach { row ->
                 Column(
@@ -117,7 +118,7 @@ fun DevicePickerSheet(
                         .heightIn(min = 48.dp)
                         .clickable(role = Role.Button) { onPick(row.id) }
                         .semantics(mergeDescendants = true) {}
-                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                        .padding(horizontal = Spacing.xl, vertical = Spacing.md),
                     verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
                     horizontalAlignment = Alignment.Start,
                 ) {

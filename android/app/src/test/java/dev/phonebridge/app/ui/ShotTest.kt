@@ -82,7 +82,8 @@ class ShotTest {
         bridge.linked.value = "Studio PC"
         val link = { s: dev.phonebridge.app.LinkState -> bridge.links.value = mapOf("" to dev.phonebridge.app.PcLink(s)) }
         link(dev.phonebridge.app.LinkState.Connected)
-        val at = System.currentTimeMillis()
+        // Yesterday at noon, so that a picture reads the same whenever it is taken.
+        val at = java.time.LocalDate.now().minusDays(1).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         val Pc = "Studio PC"
         dev.phonebridge.app.Timeline.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
         // The "needs attention" card has its own scene; elsewhere it would hide the conversation.

@@ -261,11 +261,11 @@ class QuickPanelActivity : FragmentActivity() {
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .clickable(remember { MutableInteractionSource() }, null) {}
                 .verticalScroll(rememberScrollState())
-                .padding(vertical = 16.dp),
+                .padding(vertical = Spacing.lg),
         ) {
-            Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconButton(onClick = { finish() }) { Icon(Icons.Filled.Close, "Close") }
-                Text("$APP_NAME", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = 8.dp))
+                Text("$APP_NAME", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = Spacing.sm))
                 // With the keys lost nothing starts (Relay opens on the reset): the switch must not read on.
                 dev.phonebridge.app.ui.components.RelaySwitch(on, { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) })
             }
@@ -276,7 +276,7 @@ class QuickPanelActivity : FragmentActivity() {
                 },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 72.dp, bottom = 8.dp),
+                modifier = Modifier.padding(start = 72.dp, bottom = Spacing.sm),
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Share clipboard",
@@ -321,7 +321,7 @@ class QuickPanelActivity : FragmentActivity() {
                     startActivity(Intent(this@QuickPanelActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 },
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = 8.dp),
+                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = Spacing.sm),
             ) { Text("MORE", style = MaterialTheme.typography.titleMedium) }
         }
     }

@@ -260,9 +260,9 @@ private fun DayHeader(label: String, count: Int, expanded: Boolean, animate: Boo
                 .heightIn(min = 48.dp)
                 .clickable(role = Role.Button, onClick = onToggle)
                 .semantics(mergeDescendants = true) { stateDescription = if (expanded) "Expanded" else "Collapsed" }
-                .padding(start = 24.dp, end = 24.dp),
+                .padding(start = Spacing.xl, end = Spacing.xl),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(Spacing.sm),
         ) {
             Icon(Icons.Filled.KeyboardArrowDown, null, Modifier.size(20.dp).rotate(turn), tint = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(label, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))

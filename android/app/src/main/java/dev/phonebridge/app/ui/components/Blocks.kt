@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.components
 
+import dev.phonebridge.app.Spacing
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.foundation.background
@@ -116,9 +117,9 @@ fun RelayTopBar(
 fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifier, icon: ImageVector? = null, action: (@Composable () -> Unit)? = null) {
     val lit = LocalLit.current
     Column(
-        modifier.fillMaxWidth().padding(24.dp),
+        modifier.fillMaxWidth().padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        verticalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
         if (lit && icon != null) Mark(icon)
         val line = if (lit) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
@@ -132,7 +133,7 @@ fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifie
 @Composable
 fun Mark(icon: ImageVector) {
     val accent = MaterialTheme.colorScheme.primary
-    Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+    Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.10f), RoundedCornerShape(Radius.chip)), contentAlignment = Alignment.Center) {
         Icon(icon, contentDescription = null, tint = accent)
     }
 }
@@ -157,7 +158,7 @@ fun SectionHeader(title: String) {
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(start = 32.dp, end = 16.dp, top = 16.dp, bottom = 8.dp)
+            .padding(start = Spacing.xxl, end = Spacing.lg, top = Spacing.lg, bottom = Spacing.sm)
             .semantics { heading() },
     )
 }
@@ -168,7 +169,7 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(
         modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
             .glass(Radius.card)
             .clip(RoundedCornerShape(Radius.card))
             .background(if (glassOn()) Color.Transparent else cardColor())
@@ -183,7 +184,7 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 @Composable
 fun RowDivider(inset: Boolean = false) {
     HorizontalDivider(
-        modifier = Modifier.padding(start = if (inset) 72.dp else 16.dp, end = 16.dp),
+        modifier = Modifier.padding(start = if (inset) 72.dp else Spacing.lg, end = Spacing.lg),
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
     )
 }
@@ -243,7 +244,7 @@ fun RelayRow(
         supportingContent = supporting?.let { { Text(it) } },
         trailingContent = if (trailing != null || checked != null) {
             {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     trailing?.invoke()
                     if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
                 }
@@ -302,11 +303,11 @@ fun CategoryRow(icon: ImageVector, tint: Color, title: String, status: String, o
             .heightIn(min = 72.dp)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics(mergeDescendants = true) { contentDescription = "$title. $status" }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
+            .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconBadge(icon, tint)
-        Column(Modifier.weight(1f).padding(horizontal = 16.dp)) {
+        Column(Modifier.weight(1f).padding(horizontal = Spacing.lg)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(
                 status,
@@ -340,6 +341,6 @@ fun PillSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifie
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp).heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).heightIn(min = 48.dp),
     )
 }

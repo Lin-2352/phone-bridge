@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.Spacing
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -60,15 +61,15 @@ fun TransfersScreen(onBack: () -> Unit) {
             Text(
                 emptyTransfersText(),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(pad).padding(24.dp),
+                modifier = Modifier.padding(pad).padding(Spacing.xl),
             )
             return@Scaffold
         }
-        LazyColumn(Modifier.padding(pad).fillMaxSize().padding(horizontal = 16.dp)) {
+        LazyColumn(Modifier.padding(pad).fillMaxSize().padding(horizontal = Spacing.lg)) {
             items(rows, key = { it.id }) { r ->
                 val (done, total) = sizes[r.id] ?: (0L to 0L)
                 Column(
-                    (if (lit) Modifier.padding(vertical = 4.dp).glass(Radius.card).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.fillMaxWidth().padding(vertical = 8.dp))
+                    (if (lit) Modifier.padding(vertical = Spacing.xs).glass(Radius.card).fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md) else Modifier.fillMaxWidth().padding(vertical = Spacing.sm))
                         .semantics(mergeDescendants = true) { contentDescription = "${r.title}, ${r.status}, ${r.percentText}" },
                 ) {
                     Text(r.title, style = MaterialTheme.typography.bodyLarge, color = if (lit) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Unspecified)
