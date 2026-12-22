@@ -539,7 +539,7 @@ fn main() {
     // Started by Explorer "Send to" (or with --send) while no tray ran:
     // queue the files; the core sends them once it is up.
     if !send_files.is_empty() {
-        let _ = cmd_tx.send(core::Cmd::SendFiles(send_files));
+        let _ = cmd_tx.send(core::Cmd::SendFiles(None, send_files));
     }
 
     let core_log = log.clone();

@@ -339,7 +339,7 @@ pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send +
                 Some(Request::Send(files)) => {
                     let files: Vec<_> = files.into_iter().filter(|f| f.is_file()).collect();
                     if !files.is_empty() {
-                        let _ = cmds.send(Cmd::SendFiles(files));
+                        let _ = cmds.send(Cmd::SendFiles(None, files));
                     }
                 }
                 Some(Request::Text { link, text }) => {

@@ -135,6 +135,20 @@ fn steady_progress_reads_as_its_rate() {
 }
 
 #[test]
+fn what_was_there_before_a_resume_is_not_speed() {
+    let t0 = Instant::now();
+    let mut m = Meter::new(t0);
+    for i in 1..=8u64 {
+        m.update(
+            t0 + Duration::from_millis(250 * i),
+            1_000_000_000 + 1_000_000 * i,
+        );
+    }
+    let v = m.speed(t0 + s(2)).expect("speed");
+    assert!((v - 4_000_000.0).abs() < 200_000.0, "{v}");
+}
+
+#[test]
 fn one_burst_does_not_make_the_speed_jump() {
     let t0 = Instant::now();
     let mut m = Meter::new(t0);
@@ -429,11 +443,10 @@ fn stopping_sends_never_touches_an_incoming_file() {
     let (out1, c1) = r.add(nt(Dir::Send, "a", None), now);
     let (out2, c2) = r.add(nt(Dir::Send, "b", None), now);
     let (inc, ci) = r.add(nt(Dir::Receive, "c", None), now);
-    // One outgoing file by its path (Pause on one row).
-    assert_eq!(
-        r.cancel_sending_path(std::path::Path::new("C:\\a"), CancelBy::Pause, now),
-        1
-    );
+    // One outgoing file by its phone and path (Pause on one row).
+    let a = std::path::Path::new("C:\\a");
+    assert_eq!(r.cancel_sending_path("phone-2", a, CancelBy::Pause, now), 0);
+    assert_eq!(r.cancel_sending_path("phone-1", a, CancelBy::Pause, now), 1);
     assert!(c1.is_cancelled() && !c2.is_cancelled() && !ci.is_cancelled());
     // Every outgoing file (Pause queue, Cancel all), never the incoming one.
     assert_eq!(r.cancel_all_sending(CancelBy::User, now), 1);
@@ -473,8 +486,8 @@ fn a_pause_marks_its_handle_as_a_pause_and_a_cancel_does_not() {
 #[cfg(windows)]
 fn pause_refuses_new_sends_and_quiet_commands_stay_quiet() {
     use crate::core::Cmd;
-    assert!(crate::pause::needs_network(&Cmd::SendFiles(vec![])));
-    assert!(!crate::pause::is_quiet(&Cmd::SendFiles(vec![])));
+    assert!(crate::pause::needs_network(&Cmd::SendFiles(None, vec![])));
+    assert!(!crate::pause::is_quiet(&Cmd::SendFiles(None, vec![])));
 }
 
 #[test]

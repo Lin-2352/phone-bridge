@@ -195,6 +195,13 @@ impl SendQueue {
         });
     }
 
+    /// Holds the file being sent from `path` (Pause on its Transfers row); false when it is not sending.
+    pub fn hold_sending_path(&mut self, path: &Path) -> bool {
+        let sending = |i: &&Item| i.state == QueueState::Sending && i.path == path;
+        let id = self.items.iter().find(sending).map(|i| i.id);
+        id.is_some_and(|id| self.hold(id))
+    }
+
     /// A file that was missing may be back (a USB stick, a share): Waiting again when `exists` finds it.
     pub fn recheck(&mut self, exists: impl Fn(&Path) -> bool) {
         for i in &mut self.items {
@@ -282,22 +289,6 @@ impl Queues {
         self.by_peer.remove(peer);
     }
 
-    /// Holds the file being sent from `path` in whichever queue has it; true when one was sending (the caller
-    /// stops its transfer).
-    pub fn hold_sending_path(&mut self, path: &Path) -> bool {
-        for q in self.by_peer.values_mut() {
-            let id = q
-                .items
-                .iter()
-                .find(|i| i.state == QueueState::Sending && i.path == path)
-                .map(|i| i.id);
-            if let Some(id) = id {
-                return q.hold(id);
-            }
-        }
-        false
-    }
-
     /// Cancel all: every phone's queue loses what has not started (held files too).
     pub fn clear_all_waiting(&mut self) {
         for q in self.by_peer.values_mut() {
@@ -344,6 +335,14 @@ impl Queues {
         for q in self.by_peer.values_mut() {
             q.recheck(&exists);
         }
+    }
+
+    /// The files that were not found, to look for again.
+    pub fn missing(&self) -> Vec<PathBuf> {
+        let all = self.by_peer.values().flat_map(|q| &q.items);
+        all.filter(|i| i.state == QueueState::NeedsFile)
+            .map(|i| i.path.clone())
+            .collect()
     }
 
     /// Phones that have an item ready to send (after Resume, each needs a worker).

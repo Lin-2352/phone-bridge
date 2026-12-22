@@ -75,6 +75,7 @@ fn transfer(
     TransferRow {
         id,
         name: format!("holiday-{id}.mp4"),
+        peer_id: String::new(),
         peer: "Pixel 8".into(),
         outgoing,
         kind,

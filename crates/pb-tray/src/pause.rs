@@ -70,8 +70,8 @@ pub fn needs_network(c: &Cmd) -> bool {
         Cmd::Pair
         | Cmd::CheckPeers
         | Cmd::NetworkChanged
-        | Cmd::SendClipboard(_)
-        | Cmd::SendFiles(_)
+        | Cmd::SendClipboard(..)
+        | Cmd::SendFiles(..)
         | Cmd::QueueResume
         | Cmd::QueueRelease { .. }
         | Cmd::ClipboardChanged { .. }
@@ -89,7 +89,7 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::QueuePause
         | Cmd::QueueRemove { .. }
         | Cmd::QueueHold { .. }
-        | Cmd::QueueHoldPath(_)
+        | Cmd::QueueHoldPath { .. }
         | Cmd::QueueCancelAll
         | Cmd::StopCamera
         | Cmd::CancelScreen
@@ -287,7 +287,7 @@ mod tests {
 
     #[test]
     fn sending_is_refused_but_stopping_and_unpairing_are_not() {
-        assert!(needs_network(&Cmd::SendFiles(vec![])));
+        assert!(needs_network(&Cmd::SendFiles(None, vec![])));
         assert!(needs_network(&Cmd::ShowScreen));
         assert!(needs_network(&Cmd::StartCamera));
         assert!(needs_network(&Cmd::ControlPhone));
@@ -313,7 +313,7 @@ mod tests {
             text: String::new(),
             sensitive: false
         }));
-        assert!(!is_quiet(&Cmd::SendFiles(vec![])));
+        assert!(!is_quiet(&Cmd::SendFiles(None, vec![])));
     }
 
     #[test]

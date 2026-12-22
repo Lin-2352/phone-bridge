@@ -35,6 +35,8 @@ pub enum SelKey {
 pub struct TransferRow {
     pub id: u64,
     pub name: String,
+    /// The other device's id (hex).
+    pub peer_id: String,
     pub peer: String,
     /// PC to phone.
     pub outgoing: bool,
@@ -55,6 +57,7 @@ impl From<&transfers::Row> for TransferRow {
         TransferRow {
             id: r.id,
             name: r.name.clone(),
+            peer_id: r.peer_id.clone(),
             peer: r.peer.clone(),
             outgoing: r.dir == transfers::Dir::Send,
             kind: match r.state {
@@ -299,7 +302,7 @@ fn name_at(m: &TransfersModel, p: usize) -> String {
 fn row_action(m: &TransfersModel, p: usize, b: RowBtn) -> Option<Action> {
     if let Some(t) = m.rows.get(p) {
         return match b {
-            RowBtn::Pause => t.path.clone().map(Action::TransferHold),
+            RowBtn::Pause => (t.path.clone()).map(|p| Action::TransferHold(t.peer_id.clone(), p)),
             RowBtn::Cancel => Some(Action::TransferCancel(t.id)),
             RowBtn::Retry => Some(Action::TransferRetry(t.id)),
             RowBtn::Remove => Some(Action::TransferDismiss(t.id)),
@@ -833,6 +836,7 @@ mod tests {
         TransferRow {
             id,
             name: format!("file{id}.bin"),
+            peer_id: "phone-1".into(),
             peer: "Pixel 8".into(),
             outgoing: true,
             kind,
@@ -968,7 +972,10 @@ mod tests {
         let a = |name: &str| click(&hit_for(&m, name), &m);
         assert_eq!(
             a("Pause file7.bin"),
-            Some(Action::TransferHold(PathBuf::from(r"C:\file7.bin")))
+            Some(Action::TransferHold(
+                "phone-1".into(),
+                PathBuf::from(r"C:\file7.bin")
+            ))
         );
         assert_eq!(a("Cancel file7.bin"), Some(Action::TransferCancel(7)));
         assert_eq!(a("Retry file9.bin"), Some(Action::TransferRetry(9)));
@@ -1058,7 +1065,7 @@ mod tests {
         assert_eq!(
             bulk_actions(&m, Bulk::Pause),
             vec![
-                Action::TransferHold(PathBuf::from(r"C:\file1.bin")),
+                Action::TransferHold("phone-1".into(), PathBuf::from(r"C:\file1.bin")),
                 Action::QueueHold("phone-1".into(), 5)
             ]
         );

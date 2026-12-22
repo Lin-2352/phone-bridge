@@ -82,10 +82,6 @@ const ID_UNPAIR_BASE: usize = 100;
 const ID_SEND_TO_BASE: usize = 10_000;
 /// The send the "Send to" menu was opened for (clipboard or files), run again once a phone is chosen.
 static PENDING_SEND: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Set when the person has chosen the phone for the send now running, so it does not ask again.
-static SEND_TARGET_CHOSEN: std::sync::atomic::AtomicBool =
-    std::sync::atomic::AtomicBool::new(false);
-
 struct State {
     cmds: UnboundedSender<Cmd>,
     peers: Peers,
@@ -257,8 +253,6 @@ struct NotifyUi {
     /// Real toasts work; otherwise the old balloons are used.
     toasts_ok: bool,
     own_counter: u64,
-    /// The own toast a click acts on (latest file or link).
-    last_own_tag: String,
     /// Toasts shown without content because the PC was locked, kept to be
     /// shown in full (quietly) at unlock.
     hidden: std::collections::HashMap<String, HiddenToast>,
@@ -287,12 +281,34 @@ fn now_ms() -> i64 {
 /// Clipboard sequence number right after our own write, so the listener
 /// does not send back what we just received.
 static OWN_SEQ: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-/// Last received file, opened when the user clicks the notification.
-static LAST_FILE: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+/// What a click on one of Relay's own messages opens.
+#[derive(Clone, Debug, PartialEq)]
+enum ClickTarget {
+    File(std::path::PathBuf),
+    Link(String),
+}
+/// The click target of each own toast, by its tag (there are only [`OWN_TOASTS`]); a balloon, which has no tag, uses
+/// the empty one.
+static CLICK_TARGETS: Mutex<std::collections::BTreeMap<String, ClickTarget>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+fn click_targets() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<String, ClickTarget>>
+{
+    CLICK_TARGETS.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Opens what the message `tag` is about; false when it is about neither a file nor a link.
+fn open_click_target(tag: &str) -> bool {
+    let target = click_targets().get(tag).cloned();
+    match target {
+        Some(ClickTarget::Link(u)) => open_link(&u),
+        Some(ClickTarget::File(p)) => reveal(&p),
+        None => return false,
+    }
+    true
+}
 /// Decides whether a received link opens by itself; holds the last time one did.
 static LINK_GATE: Mutex<crate::link_open::AutoOpen> = Mutex::new(crate::link_open::AutoOpen::new());
-/// Last received link; when set, a notification click opens it instead.
-static LAST_LINK: Mutex<Option<String>> = Mutex::new(None);
 
 /// `SessionFlags` of this session (0 locked, 1 unlocked), or None when Windows does not say.
 fn session_lock_flags() -> Option<i32> {
@@ -721,8 +737,8 @@ fn page_action(a: crate::pages::Action) {
         Action::QueueCancelAll => {
             let _ = st.cmds.send(Cmd::QueueCancelAll);
         }
-        Action::TransferHold(path) => {
-            let _ = st.cmds.send(Cmd::QueueHoldPath(path));
+        Action::TransferHold(peer, path) => {
+            let _ = st.cmds.send(Cmd::QueueHoldPath { peer, path });
         }
         Action::TransferDismiss(id) => {
             crate::transfers::dismiss(id);
@@ -1285,31 +1301,39 @@ fn show_full_text(tag: &str) -> bool {
 /// The open batch of received files per phone (see `receive_batch`).
 static RECEIVED: Mutex<crate::receive_batch::Batches> =
     Mutex::new(crate::receive_batch::Batches::new());
+/// The toast that announced each phone's open batch, by phone name.
+static BATCH_TOASTS: Mutex<std::collections::BTreeMap<String, String>> =
+    Mutex::new(std::collections::BTreeMap::new());
 
 fn balloon(hwnd: HWND, title: &str, text: &str) {
-    balloon_with(hwnd, title, text, false);
+    balloon_with(hwnd, title, text, None, None);
 }
 
-/// `replace_last`: reuse the tag of Relay's previous own toast, so Windows replaces it in place.
-fn balloon_with(hwnd: HWND, title: &str, text: &str, replace_last: bool) {
+/// A message that opens `opens` when clicked. `reuse`: the tag of an earlier own toast, which Windows then replaces
+/// in place. Returns the tag it was shown under; empty for a balloon.
+fn balloon_with(
+    hwnd: HWND,
+    title: &str,
+    text: &str,
+    opens: Option<ClickTarget>,
+    reuse: Option<String>,
+) -> String {
     use crate::toast_xml::{args, ToastArgs, ToastSpec};
-    clear_click_targets();
     let tag = {
         let mut n = notify_ui();
         n.toasts_ok.then(|| {
-            if replace_last && !n.last_own_tag.is_empty() {
-                return n.last_own_tag.clone();
+            if let Some(tag) = reuse.filter(|t| !t.is_empty()) {
+                return tag;
             }
             // A few rotating tags: newer messages replace older ones, so
             // Phone Bridge's own toasts never crowd out phone notifications
             // (Windows keeps 20 per app).
             n.own_counter += 1;
-            let t = format!("pb-{}", n.own_counter % OWN_TOASTS);
-            n.last_own_tag = t.clone();
-            t
+            format!("pb-{}", n.own_counter % OWN_TOASTS)
         })
     };
     if let Some(tag) = tag {
+        set_click_target(&tag, opens.clone());
         remember_full(&tag, title, &[text.to_owned()]);
         let spec = ToastSpec {
             group: "pb".into(),
@@ -1317,30 +1341,30 @@ fn balloon_with(hwnd: HWND, title: &str, text: &str, replace_last: bool) {
             lines: vec![text.into()],
             when_ms: now_ms(),
             launch: args(&ToastArgs::Open { tag: tag.clone() }),
-            tag,
+            tag: tag.clone(),
             popup: true,
             ..Default::default()
         };
         if crate::toast::show(&spec).is_ok() {
-            return;
+            return tag;
         }
     }
     shell_balloon(hwnd, title, text);
+    set_click_target("", opens);
+    String::new()
 }
 
-/// A message that takes the next click is about to show: what the one before pointed at no longer applies. A link or
-/// file sets its target after showing its own message.
-fn clear_click_targets() {
-    if let Ok(mut l) = LAST_LINK.lock() {
-        *l = None;
-    }
-    if let Ok(mut f) = LAST_FILE.lock() {
-        *f = None;
-    }
+/// The message `tag` now shows opens `opens` (nothing: what it opened before no longer applies).
+fn set_click_target(tag: &str, opens: Option<ClickTarget>) {
+    let mut t = click_targets();
+    match opens {
+        Some(x) => t.insert(tag.to_owned(), x),
+        None => t.remove(tag),
+    };
 }
 
 fn shell_balloon(hwnd: HWND, title: &str, text: &str) {
-    clear_click_targets();
+    set_click_target("", None);
     let mut nid = icon_data(hwnd);
     nid.uFlags = NIF_INFO;
     nid.dwInfoFlags = NIIF_INFO;
@@ -1665,20 +1689,19 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     st.log
                         .line(&format!("LINK opened from \"{from}\" (switch on)"));
                     open_link(&u);
-                    balloon(
+                    balloon_with(
                         hwnd,
                         &format!("Opened a link from {from}"),
                         "In your browser",
+                        Some(ClickTarget::Link(url)),
+                        None,
                     );
                 }
-                crate::link_open::LinkAction::Toast => balloon(
-                    hwnd,
-                    &format!("Link from {from}"),
-                    &crate::shared_text::link_toast_body(show, &url),
-                ),
-            }
-            if let Ok(mut l) = LAST_LINK.lock() {
-                *l = Some(url);
+                crate::link_open::LinkAction::Toast => {
+                    let body = crate::shared_text::link_toast_body(show, &url);
+                    let opens = Some(ClickTarget::Link(url));
+                    balloon_with(hwnd, &format!("Link from {from}"), &body, opens, None);
+                }
             }
         }
         UiEvent::FileReceived { from, path, size } => {
@@ -1711,10 +1734,11 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             ));
             if announce {
                 // A later file of the batch replaces the toast of the one before instead of stacking another.
-                balloon_with(hwnd, &a.title, &a.text, a.count > 1);
-                if let Ok(mut f) = LAST_FILE.lock() {
-                    *f = Some(path);
-                }
+                let mut toasts = BATCH_TOASTS.lock().unwrap_or_else(|p| p.into_inner());
+                let before = toasts.remove(&from).filter(|_| a.count > 1);
+                let opens = Some(ClickTarget::File(path));
+                let tag = balloon_with(hwnd, &a.title, &a.text, opens, before);
+                toasts.insert(from, tag);
             }
         }
         UiEvent::AskControl {
@@ -2382,16 +2406,9 @@ fn on_toast(hwnd: HWND, st: &State, ev: ToastEvent) {
             if tag.starts_with("pb-") {
                 // Phone Bridge's own message: like a balloon click (the link or file it is about), and a long one
                 // that is about neither opens in full.
-                if notify_ui().last_own_tag == tag {
-                    if let Some(u) = LAST_LINK.lock().ok().and_then(|mut g| g.take()) {
-                        open_link(&u);
-                        return;
-                    } else if let Some(p) = LAST_FILE.lock().ok().and_then(|g| g.clone()) {
-                        reveal(&p);
-                        return;
-                    }
+                if !open_click_target(&tag) {
+                    show_full_text(&tag);
                 }
-                show_full_text(&tag);
                 return;
             }
             // Which phone and notification: from the list, or (after a
@@ -3464,11 +3481,50 @@ fn ask_send_target(hwnd: HWND, st: &State, action: usize) -> bool {
     true
 }
 
+/// Runs one of the three sends, to the phone `to` (hex) or the default one. The phone travels with the command: a
+/// file dialog can stay open for as long as it likes.
+fn send(hwnd: HWND, st: &State, what: usize, to: Option<String>) {
+    match what {
+        ID_SEND_DROPPED => {
+            let files =
+                std::mem::take(&mut *PENDING_DROP.lock().unwrap_or_else(|p| p.into_inner()));
+            if !files.is_empty() {
+                let _ = st.cmds.send(Cmd::SendFiles(to, files));
+            }
+        }
+        ID_SEND_FILES => {
+            let cmds = st.cmds.clone();
+            std::thread::spawn(move || {
+                let files = pick_files();
+                if !files.is_empty() {
+                    let _ = cmds.send(Cmd::SendFiles(to, files));
+                }
+            });
+        }
+        _ => match clipboard::get_text(Some(hwnd)) {
+            Ok(ClipText::Text(t)) => {
+                let _ = st.cmds.send(Cmd::SendClipboard(to, t));
+            }
+            Ok(ClipText::Excluded) => {
+                st.log
+                    .line("SEND refused: clipboard marked private by its source app");
+                balloon(
+                    hwnd,
+                    "Relay",
+                    "Not sent: the app that copied this marked it private",
+                );
+            }
+            Ok(ClipText::Empty) => balloon(hwnd, "Relay", "Clipboard has no text"),
+            Err(e) => balloon(hwnd, "Relay", &format!("Couldn't read clipboard: {e}")),
+        },
+    }
+}
+
 fn command(hwnd: HWND, st: &State, id: usize) {
-    if matches!(id, ID_SEND_CLIPBOARD | ID_SEND_FILES | ID_SEND_DROPPED)
-        && !SEND_TARGET_CHOSEN.swap(false, std::sync::atomic::Ordering::SeqCst)
-        && ask_send_target(hwnd, st, id)
-    {
+    if matches!(id, ID_SEND_CLIPBOARD | ID_SEND_FILES | ID_SEND_DROPPED) {
+        if !ask_send_target(hwnd, st, id) {
+            send(hwnd, st, id, None);
+        }
         return;
     }
     match id {
@@ -3480,14 +3536,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 .and_then(|g| g.get(n - ID_SEND_TO_BASE).map(|(i, _)| i.to_string()));
             let action = PENDING_SEND.swap(0, std::sync::atomic::Ordering::SeqCst);
             if let (Some(phone), true) = (phone, action != 0) {
-                let kind = if action == ID_SEND_FILES || action == ID_SEND_DROPPED {
-                    crate::core::SendKind::Files
-                } else {
-                    crate::core::SendKind::Clipboard
-                };
-                crate::core::send_next_to(phone, kind);
-                SEND_TARGET_CHOSEN.store(true, std::sync::atomic::Ordering::SeqCst);
-                command(hwnd, st, action);
+                send(hwnd, st, action, Some(phone));
             }
         }
         ID_PAIR => {
@@ -3497,47 +3546,6 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             let _ = st.cmds.send(Cmd::PullClipboard {
                 auto: false,
                 pc_changed_ago_ms: 0,
-            });
-        }
-        ID_SEND_DROPPED => {
-            let files =
-                std::mem::take(&mut *PENDING_DROP.lock().unwrap_or_else(|p| p.into_inner()));
-            if !files.is_empty() {
-                let _ = st.cmds.send(Cmd::SendFiles(files));
-            }
-        }
-        ID_SEND_CLIPBOARD => match clipboard::get_text(Some(hwnd)) {
-            Ok(ClipText::Text(t)) => {
-                let _ = st.cmds.send(Cmd::SendClipboard(t));
-            }
-            Ok(ClipText::Excluded) => {
-                crate::core::clear_next_target();
-                st.log
-                    .line("SEND refused: clipboard marked private by its source app");
-                balloon(
-                    hwnd,
-                    "Relay",
-                    "Not sent: the app that copied this marked it private",
-                );
-            }
-            Ok(ClipText::Empty) => {
-                crate::core::clear_next_target();
-                balloon(hwnd, "Relay", "Clipboard has no text")
-            }
-            Err(e) => {
-                crate::core::clear_next_target();
-                balloon(hwnd, "Relay", &format!("Couldn't read clipboard: {e}"))
-            }
-        },
-        ID_SEND_FILES => {
-            let cmds = st.cmds.clone();
-            std::thread::spawn(move || {
-                let files = pick_files();
-                if files.is_empty() {
-                    crate::core::clear_next_target();
-                } else {
-                    let _ = cmds.send(Cmd::SendFiles(files));
-                }
             });
         }
         ID_SENDTO => match toggle_sendto() {
@@ -3808,11 +3816,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 crate::flyout::close();
                 show_menu(hwnd);
             } else if ev == NIN_BALLOONUSERCLICK {
-                if let Some(u) = LAST_LINK.lock().ok().and_then(|mut g| g.take()) {
-                    open_link(&u);
-                } else if let Some(p) = LAST_FILE.lock().ok().and_then(|g| g.clone()) {
-                    reveal(&p);
-                }
+                open_click_target("");
             }
             LRESULT(0)
         }
@@ -4572,7 +4576,7 @@ mod tests {
         };
         // No window: the shell calls fail quietly, nothing appears on screen.
         let none = HWND::default();
-        let link = || LAST_LINK.lock().unwrap().clone();
+        let link = || click_targets().get("").cloned();
         handle_event(
             none,
             &st,
@@ -4581,7 +4585,8 @@ mod tests {
                 url: "https://example.com/a".into(),
             },
         );
-        assert_eq!(link().as_deref(), Some("https://example.com/a"));
+        let a = ClickTarget::Link("https://example.com/a".into());
+        assert_eq!(link(), Some(a));
         handle_event(none, &st, UiEvent::PeersChecked);
         assert!(
             link().is_some(),

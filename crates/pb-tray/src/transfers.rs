@@ -134,6 +134,13 @@ impl Meter {
         if dt < 0.05 {
             return;
         }
+        if self.last_done == 0 && done > 0 {
+            // The first count may hold what the other side already had (a resume): the start, not movement.
+            self.last_done = done;
+            self.last_t = now;
+            self.last_progress = now;
+            return;
+        }
         let inst = done.saturating_sub(self.last_done) as f64 / dt;
         self.ewma = Some(match self.ewma {
             None => inst,
@@ -409,6 +416,8 @@ pub struct RetryInfo {
 pub struct Row {
     pub id: u64,
     pub dir: Dir,
+    /// The other device's id (hex).
+    pub peer_id: String,
     pub peer: String,
     pub name: String,
     pub state: State,
@@ -575,9 +584,10 @@ impl Registry {
             .count()
     }
 
-    /// Stops the outgoing transfers of the file at `path` (Pause on one row). Incoming files are never touched.
+    /// Stops the sending of the file at `path` to one phone (Pause on one row). Incoming files are never touched.
     pub fn cancel_sending_path(
         &mut self,
+        peer_id: &str,
         path: &std::path::Path,
         by: CancelBy,
         now: Instant,
@@ -586,7 +596,10 @@ impl Registry {
             .rows
             .iter()
             .filter(|e| {
-                e.life.is_live() && e.t.dir == Dir::Send && e.t.path.as_deref() == Some(path)
+                e.life.is_live()
+                    && e.t.dir == Dir::Send
+                    && e.t.peer_id == peer_id
+                    && e.t.path.as_deref() == Some(path)
             })
             .map(|e| e.id)
             .collect();
@@ -687,6 +700,7 @@ fn row_of(e: &Entry, now: Instant) -> Row {
     Row {
         id: e.id,
         dir: e.t.dir,
+        peer_id: e.t.peer_id.clone(),
         peer: e.t.peer.clone(),
         name: e.t.name.clone(),
         state: e.life.state().clone(),
@@ -776,9 +790,9 @@ pub fn cancel(id: u64, by: CancelBy) -> bool {
     ok
 }
 
-/// Stops the outgoing transfers of the file at `path` (Pause on one row).
-pub fn cancel_sending_path(path: &std::path::Path, by: CancelBy) -> usize {
-    let n = with(|r| r.cancel_sending_path(path, by, Instant::now()));
+/// Stops the sending of the file at `path` to one phone (Pause on one row).
+pub fn cancel_sending_path(peer_id: &str, path: &std::path::Path, by: CancelBy) -> usize {
+    let n = with(|r| r.cancel_sending_path(peer_id, path, by, Instant::now()));
     changed();
     n
 }

@@ -691,9 +691,11 @@ pub enum Cmd {
     CheckPeers,
     /// The user closed the QR window: kill the current code now.
     CancelPair,
-    SendClipboard(String),
+    /// The clipboard's text, to the phone with this id (hex), or to the default phone.
+    SendClipboard(Option<String>, String),
     /// Files chosen in the dialog, dropped on the flyout, or sent via Explorer.
-    SendFiles(Vec<PathBuf>),
+    /// To the phone with this id (hex), or to the default phone.
+    SendFiles(Option<String>, Vec<PathBuf>),
     /// Queue: the next file waits (the one sending finishes).
     QueuePause,
     /// Queue: send what waits, phone by phone.
@@ -708,8 +710,11 @@ pub enum Cmd {
         peer: String,
         id: u64,
     },
-    /// Queue: hold the file being sent from this path (the Transfers row only knows the path).
-    QueueHoldPath(PathBuf),
+    /// Queue: hold the file being sent from this path to this phone (a Transfers row knows no queue id).
+    QueueHoldPath {
+        peer: String,
+        path: PathBuf,
+    },
     /// Queue: let a held file go again.
     QueueRelease {
         peer: String,
@@ -1078,59 +1083,26 @@ pub fn set_all_perms(
     sync_mirror(settings);
 }
 
-/// The phone chosen in the "Send to" menu for the next send only (consumed by the next command that needs a target).
-static NEXT_TARGET: Mutex<Option<(String, SendKind, Instant)>> = Mutex::new(None);
+/// Said when the phone chosen for a send was removed meanwhile.
+const CHOSEN_GONE: &str = "That phone is no longer paired, so nothing was sent";
 
-/// Which command a "Send to" choice is for, so a different command never picks it up.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum SendKind {
-    Files,
-    Clipboard,
-}
-
-/// How long a "Send to" choice waits for its command (a file dialog can stay open for a while).
-const NEXT_TARGET_TTL: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// Makes the next send of this kind go to the phone with this id (hex), once.
-pub fn send_next_to(id: String, kind: SendKind) {
-    *NEXT_TARGET.lock().unwrap_or_else(|p| p.into_inner()) = Some((id, kind, Instant::now()));
-}
-
-/// The send did not happen (the file dialog was cancelled, the clipboard had nothing): the choice is dropped.
-pub fn clear_next_target() {
-    NEXT_TARGET.lock().unwrap_or_else(|p| p.into_inner()).take();
-}
-
-/// Takes the pending choice if it is for `kind` and still fresh. A choice for another kind stays where it is.
-fn take_next_target(kind: Option<SendKind>, now: Instant) -> Option<String> {
-    let mut g = NEXT_TARGET.lock().unwrap_or_else(|p| p.into_inner());
-    let (id, k, at) = g.clone()?;
-    if now.duration_since(at) > NEXT_TARGET_TTL {
-        g.take();
-        return None;
-    }
-    if Some(k) != kind {
-        return None;
-    }
-    g.take();
-    Some(id)
-}
-
-/// The phone sends go to when none is chosen: the one picked for this send, else the saved default while it is
-/// still paired, otherwise the first.
-fn default_target(
+/// The phone a send goes to: `chosen` (hex) while it is still paired, never another one in its place; with none
+/// chosen, [`default_target`]. The error is what to tell the person.
+fn send_target(
     peers: &Peers,
     settings: &SharedSettings,
-    kind: Option<SendKind>,
-) -> Option<(PeerId, String)> {
-    let once = take_next_target(kind, Instant::now());
-    if let Some(once) = once {
-        if let Ok(g) = peers.lock() {
-            if let Some(p) = g.iter().find(|(id, _)| id.to_string() == once) {
-                return Some(p.clone());
-            }
-        }
-    }
+    chosen: Option<&str>,
+) -> Result<(PeerId, String), &'static str> {
+    let Some(want) = chosen else {
+        return default_target(peers, settings).ok_or("Pair a phone first");
+    };
+    let g = peers.lock().map_err(|_| CHOSEN_GONE)?;
+    let found = g.iter().find(|(id, _)| id.to_string() == want).cloned();
+    found.ok_or(CHOSEN_GONE)
+}
+
+/// The phone things go to when none is chosen: the saved default while it is still paired, otherwise the first.
+fn default_target(peers: &Peers, settings: &SharedSettings) -> Option<(PeerId, String)> {
     let saved = settings
         .lock()
         .map(|s| s.default_device.clone())
@@ -1889,15 +1861,15 @@ pub async fn run(
                         }
                     });
                     if let Some(path) = sending {
-                        crate::transfers::cancel_sending_path(&path, crate::transfers::CancelBy::Pause);
+                        crate::transfers::cancel_sending_path(&peer, &path, crate::transfers::CancelBy::Pause);
                     }
                     save_queues();
                     ui(UiEvent::PeersChecked);
                 }
-                Some(Cmd::QueueHoldPath(path)) => {
-                    let held = queues().lock().is_ok_and(|mut q| q.hold_sending_path(&path));
+                Some(Cmd::QueueHoldPath { peer, path }) => {
+                    let held = queues().lock().is_ok_and(|mut q| q.of(&peer).hold_sending_path(&path));
                     if held {
-                        crate::transfers::cancel_sending_path(&path, crate::transfers::CancelBy::Pause);
+                        crate::transfers::cancel_sending_path(&peer, &path, crate::transfers::CancelBy::Pause);
                     }
                     save_queues();
                     ui(UiEvent::PeersChecked);
@@ -1935,45 +1907,57 @@ pub async fn run(
                     ui(UiEvent::PeersChecked);
                 }
                 Some(Cmd::QueueResume) => {
-                    // Files that were missing (a USB stick, a share) are looked for again first.
-                    if let Ok(mut q) = queues().lock() {
-                        q.recheck(|p| p.exists());
-                    }
                     queue_set_paused(false);
-                    save_queues();
-                    ui(UiEvent::PeersChecked);
-                    let waiting = queues()
-                        .lock()
-                        .map(|q| q.peers_with_waiting())
-                        .unwrap_or_default();
-                    let known: Vec<(PeerId, String)> =
-                        peers.lock().map(|g| g.clone()).unwrap_or_default();
-                    for key in waiting {
-                        let Some((id, name)) = known.iter().find(|(i, _)| i.to_string() == key).cloned()
-                        else {
-                            continue;
-                        };
-                        let (node, log, ui, settings) =
-                            (node.clone(), log.clone(), ui.clone(), settings.clone());
-                        tokio::spawn(async move {
-                            drain_queue(&node, &id, &name, &log, &*ui, &settings).await;
-                        });
-                    }
+                    let (node, log, ui, settings, peers) =
+                        (node.clone(), log.clone(), ui.clone(), settings.clone(), peers.clone());
+                    // Off this loop, and off the lock: a share that is away answers only after seconds.
+                    tokio::spawn(async move {
+                        // Files that were missing (a USB stick, a share) are looked for again first.
+                        let missing = queues().lock().map(|q| q.missing()).unwrap_or_default();
+                        if !missing.is_empty() {
+                            let back = tokio::task::spawn_blocking(move || {
+                                missing.into_iter().filter(|p| p.exists()).collect::<Vec<_>>()
+                            })
+                            .await
+                            .unwrap_or_default();
+                            if let Ok(mut q) = queues().lock() {
+                                q.recheck(|p| back.iter().any(|b| b == p));
+                            }
+                        }
+                        save_queues();
+                        ui(UiEvent::PeersChecked);
+                        let waiting = queues()
+                            .lock()
+                            .map(|q| q.peers_with_waiting())
+                            .unwrap_or_default();
+                        let known: Vec<(PeerId, String)> =
+                            peers.lock().map(|g| g.clone()).unwrap_or_default();
+                        for (id, name) in known.into_iter().filter(|(i, _)| waiting.contains(&i.to_string())) {
+                            let (node, log, ui, settings) =
+                                (node.clone(), log.clone(), ui.clone(), settings.clone());
+                            tokio::spawn(async move {
+                                drain_queue(&node, &id, &name, &log, &*ui, &settings).await;
+                            });
+                        }
+                    });
                 }
-                Some(Cmd::SendFiles(paths)) => {
+                Some(Cmd::SendFiles(to, paths)) => {
                     let (node, log, ui, settings) =
                         (node.clone(), log.clone(), ui.clone(), settings.clone());
-                    let target = default_target(&peers, &settings, Some(SendKind::Files));
+                    let target = send_target(&peers, &settings, to.as_deref());
                     tokio::spawn(async move {
-                        let Some((id, name)) = target else {
-                            ui(UiEvent::Info("Pair a phone first".into()));
-                            return;
+                        let (id, name) = match target {
+                            Ok(t) => t,
+                            Err(why) => {
+                                ui(UiEvent::Info(why.into()));
+                                return;
+                            }
                         };
                         send_batch(&node, &id, &name, paths, &log, &*ui, &settings).await;
                     });
                 }
                 Some(Cmd::PullClipboard { auto, pc_changed_ago_ms }) => {
-                    let Some((id, name)) = default_target(&peers, &settings, None) else {
+                    let Some((id, name)) = default_target(&peers, &settings) else {
                         log.line("PULL skipped: no paired phone is connected");
                         if !auto {
                             ui(UiEvent::Pill("Pair a phone first".into(), 5));
@@ -2173,7 +2157,7 @@ pub async fn run(
                     });
                 }
                 Some(Cmd::ShowScreen) => {
-                    let target = default_target(&peers, &settings, None);
+                    let target = default_target(&peers, &settings);
                     let Some((id, name)) = target else {
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
@@ -2204,7 +2188,7 @@ pub async fn run(
                     }
                 }
                 Some(Cmd::StartCamera) => {
-                    let target = default_target(&peers, &settings, None);
+                    let target = default_target(&peers, &settings);
                     let Some((id, name)) = target else {
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
@@ -2230,14 +2214,14 @@ pub async fn run(
                     }
                     log.line("CAMERA stopped by the user");
                     if crate::camera::is_streaming() {
-                        if let Some((id, _)) = default_target(&peers, &settings, None) {
+                        if let Some((id, _)) = default_target(&peers, &settings) {
                             touch(&id);
                         }
                     }
                     tokio::task::spawn_blocking(crate::camera::stop);
                 }
                 Some(Cmd::StartAudio(d)) => {
-                    let target = default_target(&peers, &settings, None);
+                    let target = default_target(&peers, &settings);
                     let Some((id, name)) = target else {
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
@@ -2280,7 +2264,7 @@ pub async fn run(
                         }
                     }
                     let (node, log, ui) = (node.clone(), log.clone(), ui.clone());
-                    let target = default_target(&peers, &settings, None);
+                    let target = default_target(&peers, &settings);
                     let Some((id, name)) = target else {
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
@@ -2326,7 +2310,7 @@ pub async fn run(
                 Some(Cmd::SendText { text, link }) => {
                     let (node, log, ui, settings) =
                         (node.clone(), log.clone(), ui.clone(), settings.clone());
-                    let target = default_target(&peers, &settings, None);
+                    let target = default_target(&peers, &settings);
                     tokio::spawn(async move {
                         let Some((id, name)) = target else {
                             ui(UiEvent::Info("Pair a phone first".into()));
@@ -2351,14 +2335,17 @@ pub async fn run(
                         }
                     });
                 }
-                Some(Cmd::SendClipboard(text)) => {
+                Some(Cmd::SendClipboard(to, text)) => {
                     let (node, log, ui, settings) =
                         (node.clone(), log.clone(), ui.clone(), settings.clone());
-                    let target = default_target(&peers, &settings, Some(SendKind::Clipboard));
+                    let target = send_target(&peers, &settings, to.as_deref());
                     tokio::spawn(async move {
-                        let Some((id, name)) = target else {
-                            ui(UiEvent::Info("Pair a phone first".into()));
-                            return;
+                        let (id, name) = match target {
+                            Ok(t) => t,
+                            Err(why) => {
+                                ui(UiEvent::Info(why.into()));
+                                return;
+                            }
                         };
                         if !clipboard_allowed(&settings, &id.to_string(), true, false) {
                             ui(UiEvent::Info("Turn on Share clipboard for this phone in Devices first".into()));
@@ -2541,6 +2528,7 @@ async fn drain_queue(
     use crate::transfers as tr;
     let key = id.to_string();
     let batch = tr::new_batch_id();
+    let mut index = 0;
     loop {
         if tr::batch_stopped(batch) {
             break;
@@ -2548,7 +2536,9 @@ async fn drain_queue(
         let Some(item) = queues().lock().ok().and_then(|mut q| q.of(&key).next()) else {
             break;
         };
-        let total = queues()
+        index += 1;
+        // What is left counts this file; the ones before it are done.
+        let left = queues()
             .lock()
             .map(|q| q.get(&key).map_or(1, |s| s.pending().max(1)))
             .unwrap_or(1);
@@ -2561,8 +2551,8 @@ async fn drain_queue(
             path: Some(item.path.clone()),
             batch: Some(tr::Batch {
                 id: batch,
-                index: 1,
-                total,
+                index,
+                total: index - 1 + left,
             }),
         });
         let token_key = (key.clone(), item.path.clone());
@@ -3188,11 +3178,12 @@ async fn pump_session(
                         peer_id: s.peer.to_string(),
                         reply: tx,
                     });
-                    allow = tokio::time::timeout(std::time::Duration::from_secs(60), rx)
-                        .await
-                        .ok()
-                        .and_then(Result::ok)
-                        .unwrap_or(false);
+                    allow = tokio::select! {
+                        r = rx => r.unwrap_or(false),
+                        _ = tokio::time::sleep(std::time::Duration::from_secs(60)) => false,
+                        // Paused, or the phone went away: the question closes, as for a file.
+                        _ = s.closed() => false,
+                    };
                 }
                 log.line(&format!("INPUT from \"{from}\" allowed={allow}"));
                 if allow {
@@ -3977,34 +3968,20 @@ mod tests {
         assert_eq!(super::code_log_line(2, "pb1:x"), "CODE round=2 pb1:x");
     }
 
+    /// A send to a chosen phone never goes to another one, however long the file dialog was open.
     #[test]
-    fn a_send_to_choice_is_only_taken_by_its_own_command_and_expires() {
-        clear_next_target();
-        send_next_to("a".repeat(64), SendKind::Files);
-        let now = Instant::now();
+    fn a_chosen_phone_is_the_only_one_a_send_goes_to() {
+        let id = |n: u8| pb_identity::Identity::from_seed([n; 32]).peer_id();
+        let peers: Peers = Arc::new(Mutex::new(vec![(id(1), "A".into()), (id(2), "B".into())]));
+        let settings = SharedSettings::default();
+        let to = |c: Option<&str>| send_target(&peers, &settings, c).map(|t| t.1);
+        assert_eq!(to(Some(&id(2).to_string())), Ok("B".to_owned()));
+        assert_eq!(to(None), Ok("A".to_owned()), "no choice: the default");
         assert_eq!(
-            take_next_target(None, now),
-            None,
-            "a screen request never takes it"
+            to(Some(&id(3).to_string())),
+            Err(CHOSEN_GONE),
+            "removed: nowhere"
         );
-        assert_eq!(
-            take_next_target(Some(SendKind::Clipboard), now),
-            None,
-            "nor does the other kind"
-        );
-        assert_eq!(
-            take_next_target(Some(SendKind::Files), now),
-            Some("a".repeat(64))
-        );
-        assert_eq!(take_next_target(Some(SendKind::Files), now), None, "once");
-        send_next_to("b".repeat(64), SendKind::Clipboard);
-        let late = now + NEXT_TARGET_TTL + std::time::Duration::from_secs(1);
-        assert_eq!(
-            take_next_target(Some(SendKind::Clipboard), late),
-            None,
-            "a stale choice is dropped"
-        );
-        clear_next_target();
     }
 
     use super::*;

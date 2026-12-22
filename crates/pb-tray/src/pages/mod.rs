@@ -93,7 +93,8 @@ pub enum Action {
     /// Cancel everything: what waits and what sends.
     QueueCancelAll,
     /// Pause the file being sent from this path (it goes back to the queue, held).
-    TransferHold(std::path::PathBuf),
+    /// The phone (hex id) and the file being sent to it.
+    TransferHold(String, std::path::PathBuf),
     /// Take a finished, failed or cancelled transfer off the list.
     TransferDismiss(u64),
     /// Tick or untick one Transfers row; tick every row; untick all.
