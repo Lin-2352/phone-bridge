@@ -187,6 +187,43 @@ fn main() {
     eprintln!("pb-tray runs on Windows only");
 }
 
+/// What Windows Settings calls this PC. `COMPUTERNAME` is the old form of it, cut after 15 letters.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn pc_name() -> String {
+    use windows::{
+        core::PWSTR,
+        Win32::System::SystemInformation::{ComputerNamePhysicalDnsHostname, GetComputerNameExW},
+    };
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    // SAFETY: the buffer outlives the call, which writes at most `len` characters and sets `len` to their number.
+    let got = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            Some(PWSTR(buf.as_mut_ptr())),
+            &mut len,
+        )
+    };
+    got.ok()
+        .map(|()| String::from_utf16_lossy(&buf[..len as usize]))
+        .filter(|n| !n.is_empty())
+        .or_else(|| std::env::var("COMPUTERNAME").ok())
+        .unwrap_or_else(|| "PC".into())
+}
+
+#[cfg(all(test, windows))]
+mod pc_name_tests {
+    /// The phone showed "DESK-COMPUTER-G" for a PC called "Desk-Computer-G16".
+    #[test]
+    fn the_pc_goes_by_its_whole_name() {
+        let whole = super::pc_name().to_lowercase();
+        let short = std::env::var("COMPUTERNAME").unwrap().to_lowercase();
+        assert!(whole.starts_with(&short), "{whole} is not {short}");
+        assert!(!whole.contains('\0') && whole.trim() == whole);
+    }
+}
+
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn single_instance() -> bool {
@@ -253,7 +290,7 @@ fn main() {
     let mut opts = core::Options {
         dir: portable_dir.unwrap_or_else(|| default_dir.clone()),
         port: 47200,
-        name: std::env::var("COMPUTERNAME").unwrap_or_else(|_| "PC".into()),
+        name: pc_name(),
         pair_on_start: false,
     };
     let mut auto_accept = false;

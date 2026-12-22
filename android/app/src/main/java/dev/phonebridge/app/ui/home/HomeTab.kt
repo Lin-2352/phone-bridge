@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -388,7 +387,7 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val connected = live && running
-        LinkIndicator(Build.MODEL ?: "Phone", pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion), pcDim)
+        LinkIndicator(remember(ctx) { dev.phonebridge.app.devices.phoneName(ctx) }, pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion), pcDim)
         when {
             // Turning on could only fail: the reset on this screen is the way out.
             !running && keysLost -> HeroText("$APP_NAME can't open its keys", "Choose Reset and pair again on this screen.")

@@ -363,6 +363,7 @@ fn every_error_gets_a_non_empty_title() {
 fn nt(dir: Dir, name: &str, batch: Option<Batch>) -> NewTransfer {
     NewTransfer {
         dir,
+        peer_id: "phone-1".into(),
         peer: "Pixel".into(),
         name: name.into(),
         size: 100,

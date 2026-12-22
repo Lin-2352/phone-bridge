@@ -631,6 +631,34 @@ impl Node {
             .map_err(storage)
     }
 
+    /// A paired device is shown by what it calls itself now: a renamed one, or a PC whose older Relay sent only the
+    /// first 15 letters. Never by a name another paired device has: the prompts for the screen and the camera name
+    /// the device that asks.
+    async fn follow_name(&self, session: &mut Session) {
+        let name = pb_identity::clean_peer_name(&session.remote_hello.device_name)
+            .trim()
+            .to_owned();
+        if name.is_empty() || name == session.peer_name {
+            return;
+        }
+        let (store, peer, new) = (self.inner.store.clone(), session.peer, name.clone());
+        let renamed = tokio::task::spawn_blocking(move || {
+            let mut store = lock(&store);
+            let same = |p: &PairedPeer| p.name.trim().to_lowercase() == new.to_lowercase();
+            if store.list().iter().any(|p| p.id != peer && same(p)) {
+                return false;
+            }
+            store.get(&peer).is_some_and(|mut p| {
+                p.name = new;
+                store.try_pin(p).is_ok()
+            })
+        })
+        .await;
+        if renamed.unwrap_or(false) {
+            session.peer_name = name;
+        }
+    }
+
     /// Take back a pairing saved by [`Self::store_try_pin`].
     async fn store_try_remove(&self, peer: PeerId) -> Result<bool, Error> {
         let store = self.inner.store.clone();
@@ -910,6 +938,7 @@ impl Node {
         };
         session.quotas = self.inner.quotas.clone();
         self.note_peer_capabilities(*peer, &session.remote_hello);
+        self.follow_name(&mut session).await;
         // Hello is done: only now does it count as connected.
         mark.opened();
         session.mark = Some(mark);
@@ -1153,6 +1182,7 @@ impl Node {
         {
             session.quotas = self.inner.quotas.clone();
             self.note_peer_capabilities(peer, &session.remote_hello);
+            self.follow_name(&mut session).await;
             mark.opened();
             session.mark = Some(mark);
             // A session the peer opened is a contact: whoever waits for this peer may try it now.

@@ -880,6 +880,7 @@ mod tests {
         let (id, _) = r.add(
             transfers::NewTransfer {
                 dir: Dir::Send,
+                peer_id: "phone-1".into(),
                 peer: "Pixel".into(),
                 name: "a.zip".into(),
                 size: 100,

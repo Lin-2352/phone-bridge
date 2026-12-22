@@ -102,6 +102,7 @@ fn window() -> HWND {
 fn send_row(name: &str, batch: Option<tr::Batch>) -> (u64, pb_transport::files::Cancel) {
     tr::start(tr::NewTransfer {
         dir: tr::Dir::Send,
+        peer_id: "phone-1".into(),
         peer: "Pixel 8".into(),
         name: name.into(),
         size: 400 << 20,
@@ -158,6 +159,7 @@ fn transfer_ux_run() {
     assert!(line.contains("/s") && line.contains("left"), "{line}");
     let (b, _) = tr::start(tr::NewTransfer {
         dir: tr::Dir::Receive,
+        peer_id: "phone-1".into(),
         peer: "Pixel 8".into(),
         name: "IMG_2041.jpg".into(),
         size: 3 << 20,

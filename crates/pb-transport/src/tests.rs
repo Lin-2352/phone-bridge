@@ -870,6 +870,56 @@ async fn names_a_peer_sends_at_pairing_are_cleaned_and_capped() {
     assert_eq!(j.name, "PC box");
 }
 
+/// The name saved at pairing went stale: a phone kept showing the 15 letters an older Relay sent for its PC, and a
+/// renamed device kept its old name for good.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_device_is_shown_by_what_it_calls_itself_now() {
+    let (pc, mut pc_ev, pc_store) = node(1, "Desk-Computer-G16").await;
+    let (phone, _pev, phone_store) = node(2, "My phone").await;
+    let (h, j, ..) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    h.unwrap();
+    j.unwrap();
+    let saved_as = |store: &SharedStore, id: PeerId, name: &str| {
+        let mut p = lock(store).get(&id).unwrap();
+        p.name = name.into();
+        lock(store).pin(p);
+    };
+    saved_as(&phone_store, pc.peer_id(), "DESK-COMPUTER-G");
+    saved_as(&pc_store, phone.peer_id(), "RMX3561");
+    let out = phone.connect(&pc.peer_id()).await.unwrap();
+    let inc = pc_ev.sessions.recv().await.unwrap();
+    assert_eq!(out.peer_name, "Desk-Computer-G16");
+    assert_eq!(inc.peer_name, "My phone");
+    let name = |store: &SharedStore, id: PeerId| lock(store).get(&id).unwrap().name;
+    assert_eq!(name(&phone_store, pc.peer_id()), "Desk-Computer-G16");
+    assert_eq!(name(&pc_store, phone.peer_id()), "My phone");
+}
+
+/// The prompts for the screen and the camera name the device that asks: one paired device must not turn into another.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_cannot_take_the_name_of_another_paired_one_or_have_none() {
+    for claimed in ["work pc", " \u{202e}\n "] {
+        let (pc, mut pc_ev, _) = node(1, claimed).await;
+        let (phone, _pev, phone_store) = node(2, "Phone").await;
+        let (h, j, ..) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        h.unwrap();
+        let mut known = j.unwrap();
+        known.name = "Friend's laptop".into();
+        lock(&phone_store).pin(known);
+        lock(&phone_store).pin(PairedPeer {
+            id: Identity::from_seed([9; 32]).peer_id(),
+            name: "Work PC".into(),
+            addrs: Vec::new(),
+        });
+        let s = phone.connect(&pc.peer_id()).await.unwrap();
+        assert_eq!(s.peer_name, "Friend's laptop", "claimed {claimed:?}");
+        assert_eq!(
+            lock(&phone_store).get(&pc.peer_id()).unwrap().name,
+            "Friend's laptop"
+        );
+    }
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn rotating_codes_invalidate_the_previous_one_and_closing_kills_the_current() {
     let (pc, mut pc_ev, _) = node(1, "PC").await;

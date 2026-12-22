@@ -1144,9 +1144,9 @@ fn keeps_its_place(e: &pb_transport::Error) -> bool {
     )
 }
 
-/// The phone a retried send goes to: the one it was meant for, by name, or none.
-fn retry_target(peers: &[(PeerId, String)], name: &str) -> Option<(PeerId, String)> {
-    peers.iter().find(|(_, n)| n == name).cloned()
+/// The phone a retried send goes to: the one it was meant for, by id, or none.
+fn retry_target(peers: &[(PeerId, String)], id: &str) -> Option<(PeerId, String)> {
+    peers.iter().find(|(i, _)| i.to_string() == id).cloned()
 }
 
 #[cfg(test)]
@@ -1250,19 +1250,20 @@ mod retry_target_tests {
     }
 
     /// A retried file goes to the phone it was meant for or nowhere: the first paired phone stood in when the name
-    /// was not found (removed, renamed), and got a file meant for another (Part 12, T3).
+    /// was not found (removed, renamed), and got a file meant for another (Part 12, T3). Two phones of one model
+    /// carry one name, so the id decides, and the phone may have a new name by now.
     #[test]
     fn a_retry_never_goes_to_another_phone() {
         let peers = vec![
-            (peer(1), "Pixel".to_owned()),
-            (peer(2), "Galaxy".to_owned()),
+            (peer(1), "RMX3561".to_owned()),
+            (peer(2), "RMX3561".to_owned()),
         ];
         assert_eq!(
-            retry_target(&peers, "Galaxy").map(|(i, _)| i),
+            retry_target(&peers, &peer(2).to_string()).map(|(i, _)| i),
             Some(peer(2))
         );
-        assert_eq!(retry_target(&peers, "RMX3561"), None);
-        assert_eq!(retry_target(&[], "Pixel"), None);
+        assert_eq!(retry_target(&peers, &peer(3).to_string()), None);
+        assert_eq!(retry_target(&[], &peer(1).to_string()), None);
     }
 }
 
@@ -1388,6 +1389,18 @@ impl Log {
             }
         }
         crate::applog::from_line(msg);
+    }
+}
+
+/// The transport keeps a paired phone's current name: take it over when this session brought a new one.
+fn follow_name(node: &Node, peers: &Peers, s: &Session, ui: &(impl Fn(UiEvent) + ?Sized)) {
+    let known = |g: &Vec<(PeerId, String)>| {
+        g.iter()
+            .any(|(id, name)| *id == s.peer && *name == s.peer_name)
+    };
+    if !peers.lock().is_ok_and(|g| known(&g)) {
+        refresh(node, peers);
+        ui(UiEvent::PeersChecked);
     }
 }
 
@@ -1532,7 +1545,10 @@ pub async fn run(
                 ui(UiEvent::Info("Relay is paused".into()));
                 return;
             }
-            let target = peers.lock().ok().and_then(|g| retry_target(&g, &info.peer));
+            let target = peers
+                .lock()
+                .ok()
+                .and_then(|g| retry_target(&g, &info.peer_id));
             let Some((id, name)) = target else {
                 tr::cancel(row, tr::CancelBy::User);
                 ui(UiEvent::Info(format!(
@@ -1560,7 +1576,7 @@ pub async fn run(
                     retry_tokens()
                         .lock()
                         .ok()
-                        .and_then(|t| t.get(&(name.clone(), info.path.clone())).copied())
+                        .and_then(|t| t.get(&(info.peer_id, info.path.clone())).copied())
                         .unwrap_or_else(pb_transport::files::new_resume_token),
                     &log,
                     &*ui,
@@ -1580,8 +1596,9 @@ pub async fn run(
     // active keys), so toasts left from before match the phone again.
     let start_paused = settings.lock().map(|s| s.paused).unwrap_or(false);
     for p in node.paired_peers().into_iter().filter(|_| !start_paused) {
-        let (node, log, ui, settings, clip, images) = (
+        let (node, peers, log, ui, settings, clip, images) = (
             node.clone(),
+            peers.clone(),
             log.clone(),
             ui.clone(),
             settings.clone(),
@@ -1594,6 +1611,7 @@ pub async fn run(
                 // (and its heartbeats) open.
                 Ok(s) => {
                     seen(&node, &p.id);
+                    follow_name(&node, &peers, &s, &*ui);
                     let closer = s.closer();
                     let pumped = pump(s, node.clone(), log, ui, settings, clip, images);
                     if tokio::time::timeout(std::time::Duration::from_secs(30), pumped)
@@ -2411,6 +2429,7 @@ pub async fn run(
                         }
                     }
                 }
+                follow_name(&node, &peers, &s, &*ui);
                 tokio::spawn(pump(s, node.clone(), log.clone(), ui.clone(), settings.clone(), clip.clone(), images.clone()));
             }
         }
@@ -2521,6 +2540,7 @@ async fn drain_queue(
             .unwrap_or(1);
         let (row, cancel) = tr::start(tr::NewTransfer {
             dir: tr::Dir::Send,
+            peer_id: key.clone(),
             peer: name.to_owned(),
             name: item.name.clone(),
             size: item.size,
@@ -2531,7 +2551,7 @@ async fn drain_queue(
                 total,
             }),
         });
-        let token_key = (name.to_owned(), item.path.clone());
+        let token_key = (key.clone(), item.path.clone());
         if let Ok(mut t) = retry_tokens().lock() {
             t.insert(token_key.clone(), item.token);
         }
@@ -3293,6 +3313,7 @@ async fn pump_session(
                 let tracked = (is_file && (accept || refusal.is_some())).then(|| {
                     tr::start(tr::NewTransfer {
                         dir: tr::Dir::Receive,
+                        peer_id: s.peer.to_string(),
                         peer: from.clone(),
                         name: file_label.clone(),
                         size: offer.size,

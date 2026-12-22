@@ -625,7 +625,7 @@ class PbService : Service() {
         // path below shuts it down (cancelled, it would keep running unseen and hold the ports).
         val n = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { startNode(
             filesDir.absolutePath,
-            Build.MODEL ?: "Android",
+            dev.phonebridge.app.devices.phoneName(this@PbService),
             PORT.toUShort(),
             KeystoreWrapper(),
             object : EventListener {

@@ -365,6 +365,8 @@ pub fn describe(dir: Dir, e: &Error, c: &Ctx) -> Failure {
 /// One transfer to track.
 pub struct NewTransfer {
     pub dir: Dir,
+    /// The phone's id: two phones may share a name, and a name may change.
+    pub peer_id: String,
     pub peer: String,
     pub name: String,
     pub size: u64,
@@ -395,6 +397,7 @@ struct Entry {
 /// What a Retry needs.
 #[derive(Clone, Debug)]
 pub struct RetryInfo {
+    pub peer_id: String,
     pub peer: String,
     pub name: String,
     pub path: PathBuf,
@@ -635,6 +638,7 @@ impl Registry {
         // A retried file is a fresh single send.
         let batch = e.t.batch.take();
         let info = RetryInfo {
+            peer_id: e.t.peer_id.clone(),
             peer: e.t.peer.clone(),
             name: e.t.name.clone(),
             path,
