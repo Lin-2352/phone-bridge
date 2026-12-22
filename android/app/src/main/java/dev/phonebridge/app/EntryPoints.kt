@@ -439,6 +439,8 @@ object OutgoingShare {
     }
 }
 
+private val nextInfoId = java.util.concurrent.atomic.AtomicInteger(0)
+
 /** A plain one-off notification (e.g. a send that failed after its toast). */
 fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
     val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
@@ -450,5 +452,6 @@ fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
         .setContentTitle(title)
         .infoNote(ctx, text)
         .build()
-    nm.notify(200 + (System.nanoTime() % 50).toInt(), n)
+    // In turn, 200 to 249: a number taken from the clock let one message replace another.
+    nm.notify(200 + Math.floorMod(nextInfoId.getAndIncrement(), 50), n)
 }

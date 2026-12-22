@@ -727,7 +727,8 @@ class PbService : Service() {
         Log.i(TAG, "ASK $id ended without an answer")
     }
 
-    private fun handle(e: PbEvent, gen: Long) {
+    /** One event of the node, on the events thread. [gen]: the node it came from (see [Bridge.linksChanged]). */
+    internal fun handle(e: PbEvent, gen: Long) {
         // Late events from a node that is shutting down: no progress bar or
         // offer that nothing can update or answer any more. A file that
         // already arrived is still saved.
