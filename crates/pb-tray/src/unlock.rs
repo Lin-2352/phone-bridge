@@ -317,23 +317,17 @@ pub fn answer_guard(area: Guarded, always: bool) -> Guarded {
 }
 
 #[cfg(windows)]
-/// Wraps a dialog's answer: a "yes" goes through the gate first, and a failed or cancelled unlock turns it into a
-/// "no" (nothing is allowed). A "no" never needs the gate.
-pub fn gate_answer(
-    what: Guarded,
+/// The gate for a question's "yes" in `area`, for [`crate::dialog_window::ask_guarded`]: Hello opens over the question.
+pub fn gate(
+    area: Guarded,
     settings: crate::core::SharedSettings,
-    hwnd: isize,
     message: &'static str,
-    done: impl FnOnce(bool) + Send + 'static,
-) -> impl FnOnce(bool) + Send + 'static {
-    move |yes| {
-        if !yes {
-            done(false);
-            return;
-        }
+) -> crate::dialog_window::Gate {
+    Box::new(move |hwnd, a, then| {
+        let what = answer_guard(area, a == crate::dialog_window::Answer::Always);
         let enabled = settings.lock().map(|s| s.gate_on(what)).unwrap_or(false);
-        guard(what, enabled, hwnd, message.to_owned(), done);
-    }
+        guard(what, enabled, hwnd, message.to_owned(), then);
+    })
 }
 
 #[cfg(test)]

@@ -13,7 +13,11 @@
 //! the focused one.
 #![allow(unsafe_code)]
 
-use std::{cell::RefCell, time::Instant};
+use std::{
+    cell::RefCell,
+    sync::{Arc, OnceLock},
+    time::Instant,
+};
 
 use windows::{
     core::{w, PCWSTR},
@@ -29,14 +33,15 @@ use windows::{
                 TRACKMOUSEEVENT, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-                GetMessageW, GetSystemMetrics, KillTimer, LoadCursorW, LoadIconW, PostQuitMessage,
-                RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-                TranslateMessage, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
-                SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION,
-                WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+                AllowSetForegroundWindow, CreateWindowExW, DefWindowProcW, DestroyWindow,
+                DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, KillTimer,
+                LoadCursorW, LoadIconW, PostMessageW, PostQuitMessage, RegisterClassW,
+                SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+                ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+                WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -56,6 +61,8 @@ const TICK_MS: u32 = 16;
 /// Polls whether the question is still wanted; far slower than a frame loop.
 const TIMER_ALIVE: usize = 2;
 const ALIVE_MS: u32 = 500;
+/// The gate's verdict is in.
+const WM_VERDICT: u32 = WM_APP + 1;
 /// DLGC_WANTALLKEYS: keep Tab, Enter and Esc for us instead of the dialog manager.
 const DLGC_WANTALLKEYS: isize = 0x0004;
 
@@ -148,6 +155,35 @@ impl Dialog {
 
     fn is_question(&self) -> bool {
         self.secondary.is_some()
+    }
+
+    /// The same question after a "yes" that Windows Hello must confirm: it says so, and only Cancel is left.
+    fn confirming(&self) -> Self {
+        Self {
+            body: "Confirm with Windows Hello to finish.".into(),
+            primary: "Cancel".into(),
+            secondary: None,
+            tertiary: None,
+            ..self.clone()
+        }
+    }
+}
+
+/// Confirms a "yes" before it counts (Windows Hello): given the question's window, which the Hello box opens over,
+/// the answer, and who to tell. See [`crate::unlock::gate`].
+pub type Gate = Box<dyn FnOnce(isize, Answer, Box<dyn FnOnce(bool) + Send>) + Send>;
+
+/// A "yes" whose gate is still asking, and the slot its verdict arrives in.
+struct Confirming {
+    answer: Answer,
+    verdict: Arc<OnceLock<bool>>,
+}
+
+impl Confirming {
+    /// The answer to deliver: `None` while the gate still asks. A question that died meanwhile stays "no".
+    fn settled(&self, alive: bool) -> Option<Answer> {
+        let ok = *self.verdict.get()?;
+        Some(if ok && alive { self.answer } else { Answer::No })
     }
 }
 
@@ -398,6 +434,9 @@ struct State {
     /// Asked on every tick and before a button acts: false means the
     /// question is dead (timed out) and the dialog closes without acting.
     alive: Option<Box<dyn Fn() -> bool + Send>>,
+    /// Taken by the first "yes".
+    gate: Option<Gate>,
+    confirming: Option<Confirming>,
 }
 
 thread_local! {
@@ -450,6 +489,8 @@ struct View<'a> {
     hover: [f32; 3],
     focus: Option<Button>,
     pressed: Option<Button>,
+    /// Windows Hello is asking: the one button cancels, so it is not the accent one.
+    confirming: bool,
 }
 
 fn paint_dialog(c: &mut Canvas, v: &View) {
@@ -497,7 +538,7 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
         text(c, Font::Body, label, r, ink, Align::Center);
     };
-    button(c, Button::Primary, l.primary, &d.primary, true);
+    button(c, Button::Primary, l.primary, &d.primary, !v.confirming);
     if let (Some(r), Some(label)) = (l.secondary, &d.secondary) {
         button(c, Button::Secondary, r, label, false);
     }
@@ -518,15 +559,23 @@ fn draw(hwnd: HWND) {
                 let st = st.as_mut()?;
                 // Re-measured each paint: the scale may have changed.
                 st.layout = measure(c.s, &st.dialog);
-                Some((st.dialog.clone(), st.layout, st.hover, st.focus, st.pressed))
+                Some((
+                    st.dialog.clone(),
+                    st.layout,
+                    st.hover,
+                    st.focus,
+                    st.pressed,
+                    st.confirming.is_some(),
+                ))
             });
-            if let Some((dialog, layout, hover, focus, pressed)) = snap {
+            if let Some((dialog, layout, hover, focus, pressed, confirming)) = snap {
                 let v = View {
                     dialog: &dialog,
                     layout,
                     hover,
                     focus,
                     pressed,
+                    confirming,
                 };
                 paint_dialog(c, &v);
             }
@@ -577,14 +626,85 @@ fn press(hwnd: HWND, b: Button) {
         answer(hwnd, Answer::No);
         return;
     }
-    answer(
-        hwnd,
-        match b {
-            Button::Primary => Answer::Once,
-            Button::Tertiary => Answer::Always,
-            Button::Secondary => Answer::No,
-        },
+    let a = match b {
+        Button::Primary => Answer::Once,
+        Button::Tertiary => Answer::Always,
+        Button::Secondary => Answer::No,
+    };
+    let confirming = STATE.with(|st| st.borrow().as_ref().is_some_and(|s| s.confirming.is_some()));
+    if confirming || a == Answer::No {
+        // While Hello asks, the only button is Cancel.
+        answer(hwnd, Answer::No);
+        return;
+    }
+    let gate = STATE.with(|st| st.borrow_mut().as_mut().and_then(|s| s.gate.take()));
+    match gate {
+        Some(gate) => confirm(hwnd, a, gate),
+        None => answer(hwnd, a),
+    }
+}
+
+/// Runs the gate for a "yes". The question stays on screen and owns the Hello box, so the box opens over it instead
+/// of behind other windows, and a question that dies meanwhile closes itself as always.
+fn confirm(hwnd: HWND, a: Answer, gate: Gate) {
+    let verdict = Arc::new(OnceLock::new());
+    let height = STATE.with(|st| {
+        let mut st = st.borrow_mut();
+        let st = st.as_mut()?;
+        st.confirming = Some(Confirming {
+            answer: a,
+            verdict: verdict.clone(),
+        });
+        st.dialog = st.dialog.confirming();
+        st.focus = None;
+        st.pressed = None;
+        st.layout = measure(fluent::scale(hwnd), &st.dialog);
+        Some(st.layout.height)
+    });
+    if let Some(height) = height {
+        let (w, h) = frame_size(fluent::scale(hwnd), height);
+        // SAFETY: our own window: it shrinks to its shorter text and stops being topmost, so it can't cover the
+        // Hello box. The click that led here lets this process hand the foreground on.
+        unsafe {
+            let _ = SetWindowPos(
+                hwnd,
+                Some(HWND_NOTOPMOST),
+                0,
+                0,
+                w,
+                h,
+                SWP_NOMOVE | SWP_NOACTIVATE,
+            );
+            let _ = InvalidateRect(Some(hwnd), None, false);
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+    }
+    let raw = hwnd.0 as isize;
+    gate(
+        raw,
+        a,
+        Box::new(move |ok| {
+            let _ = verdict.set(ok);
+            // SAFETY: posts to the question's window; if it is gone nothing happens, and the verdict stays unread.
+            let _ = unsafe {
+                PostMessageW(Some(HWND(raw as *mut _)), WM_VERDICT, WPARAM(0), LPARAM(0))
+            };
+        }),
     );
+}
+
+/// The gate answered: deliver what it confirmed.
+fn on_verdict(hwnd: HWND) {
+    let alive = is_alive();
+    let settled = STATE.with(|st| {
+        st.borrow()
+            .as_ref()
+            .and_then(|s| s.confirming.as_ref())
+            .and_then(|c| c.settled(alive))
+    });
+    if let Some(a) = settled {
+        answer(hwnd, a);
+    }
 }
 
 fn is_alive() -> bool {
@@ -695,6 +815,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 TIMER_ALIVE => check_alive(hwnd),
                 _ => tick(hwnd),
             }
+            LRESULT(0)
+        }
+        WM_VERDICT => {
+            on_verdict(hwnd);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -852,17 +976,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 /// way out (No, Esc, the close button) calls `done(false)`. Runs on its own
 /// thread; `done` runs there, exactly once.
 pub fn ask(d: Dialog, done: impl FnOnce(bool) + Send + 'static) {
-    spawn(d, Box::new(move |a: Answer| done(a.is_yes())), None);
+    spawn(d, Box::new(move |a: Answer| done(a.is_yes())), None, None);
 }
 
-/// A consent question ([`Dialog::consent`]): `done` hears which of the three answers was given. The question
-/// can die while it is open (see [`ask_while`]).
-pub fn ask_consent_while(
+/// A question whose "yes" must pass `gate` (Windows Hello) before `done` hears it; a refused gate is a "no". The
+/// question can die while it is open (see [`ask_while`]).
+pub fn ask_guarded(
     d: Dialog,
+    gate: Gate,
     alive: impl Fn() -> bool + Send + 'static,
     done: impl FnOnce(Answer) + Send + 'static,
 ) {
-    spawn(d, Box::new(done), Some(Box::new(alive)));
+    spawn(d, Box::new(done), Some(Box::new(alive)), Some(gate));
 }
 
 /// `test-hooks` builds only: the next consent questions are answered by themselves (0 = ask, 1 once, 2 always,
@@ -898,23 +1023,36 @@ pub fn ask_while(
         d,
         Box::new(move |a: Answer| done(a.is_yes())),
         Some(Box::new(alive)),
+        None,
     );
 }
 
 /// Show a notice with one button.
 pub fn info(d: Dialog) {
-    spawn(d, Box::new(|_| {}), None);
+    spawn(d, Box::new(|_| {}), None, None);
 }
 
 type Alive = Box<dyn Fn() -> bool + Send>;
 
-fn spawn(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
+fn spawn(
+    d: Dialog,
+    done: Box<dyn FnOnce(Answer) + Send>,
+    alive: Option<Alive>,
+    gate: Option<Gate>,
+) {
     // The caller logs the answer it got.
     if let Some(a) = test_answer(&d) {
-        done(a);
+        match gate {
+            Some(gate) if a.is_yes() => gate(
+                0,
+                a,
+                Box::new(move |ok| done(if ok { a } else { Answer::No })),
+            ),
+            _ => done(a),
+        }
         return;
     }
-    std::thread::spawn(move || run(d, done, alive));
+    std::thread::spawn(move || run(d, done, alive, gate));
 }
 
 /// Dialogs open now: each new one is placed a little lower and to the
@@ -935,7 +1073,7 @@ impl Drop for OpenGuard {
     }
 }
 
-fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
+fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, gate: Option<Gate>) {
     let open = OpenGuard::new();
     // SAFETY: window creation and a message loop on this dedicated thread.
     unsafe {
@@ -1014,6 +1152,8 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>) {
                 last_tick: Instant::now(),
                 outcome: Outcome::new(done),
                 alive,
+                gate,
+                confirming: None,
             });
         });
         let (w, h) = frame_size(s, lay.height);
@@ -1065,7 +1205,9 @@ mod tests {
             )
         };
         let notice = Dialog::notice("Sent".into(), "itinerary.pdf reached Pixel 8.".into());
+        let hello = pairing.confirming();
         for (stem, dlg) in [
+            ("dialog-hello", hello),
             ("dialog-consent", consent),
             ("dialog-pairing", pairing),
             ("dialog-notice", notice),
@@ -1081,6 +1223,7 @@ mod tests {
                         hover: [0.0; 3],
                         focus: None,
                         pressed: None,
+                        confirming: false,
                     };
                     paint_dialog(c, &view);
                 },
@@ -1188,6 +1331,76 @@ mod tests {
         assert_eq!(d.primary, "Yes, it matches");
         assert_eq!(d.secondary.as_deref(), Some("No"));
         assert!(d.is_question());
+    }
+
+    #[test]
+    fn a_yes_that_hello_must_confirm_keeps_the_question_and_offers_only_cancel() {
+        let d = Dialog::pairing("RMX3561", "628183").confirming();
+        assert_eq!(d.heading, "Pair with \"RMX3561\"?");
+        assert_eq!(d.code.as_deref(), Some("628 183"));
+        assert!(d.body.contains("Windows Hello"));
+        assert_eq!((d.primary.as_str(), d.buttons()), ("Cancel", 1));
+    }
+
+    /// The question stays open until the gate answers, and a verdict for a question that ended is a "no".
+    #[test]
+    fn a_gated_yes_counts_only_once_hello_said_so() {
+        let c = Confirming {
+            answer: Answer::Always,
+            verdict: Arc::default(),
+        };
+        assert_eq!(c.settled(true), None);
+        c.verdict.set(true).unwrap();
+        assert_eq!(c.settled(true), Some(Answer::Always));
+        assert_eq!(c.settled(false), Some(Answer::No), "withdrawn meanwhile");
+        let refused = Confirming {
+            answer: Answer::Once,
+            verdict: Arc::new(OnceLock::from(false)),
+        };
+        assert_eq!(refused.settled(true), Some(Answer::No));
+    }
+
+    /// The whole path through a real (never shown) question window: the gate gets that window, nothing is answered
+    /// while it asks, and its verdict answers.
+    #[test]
+    fn the_gate_gets_the_questions_own_window_and_its_verdict_answers() {
+        use std::sync::mpsc;
+        for ok in [true, false] {
+            let hwnd = crate::d2d::test_window();
+            let (told, heard) = mpsc::channel();
+            let (asked, gate_got) = mpsc::channel();
+            STATE.with(|st| {
+                let d = Dialog::question("Q".into(), "B".into(), "Yes", "No");
+                *st.borrow_mut() = Some(State {
+                    layout: Layout::default(),
+                    dialog: d,
+                    hover: [0.0; 3],
+                    pressed: None,
+                    focus: None,
+                    last_tick: Instant::now(),
+                    outcome: Outcome::new(Box::new(move |a| told.send(a).unwrap())),
+                    alive: None,
+                    gate: Some(Box::new(move |w, a, then| {
+                        asked.send((w, a, then)).unwrap()
+                    })),
+                    confirming: None,
+                });
+            });
+            press(hwnd, Button::Primary);
+            let (w, a, then) = gate_got.try_recv().expect("the gate was asked");
+            assert_eq!((w, a), (hwnd.0 as isize, Answer::Once));
+            assert!(
+                heard.try_recv().is_err(),
+                "nothing is answered while Hello asks"
+            );
+            then(ok);
+            on_verdict(hwnd);
+            assert_eq!(
+                heard.try_recv(),
+                Ok(if ok { Answer::Once } else { Answer::No })
+            );
+            STATE.with(|st| *st.borrow_mut() = None);
+        }
     }
 
     #[test]
@@ -1405,6 +1618,7 @@ mod tests {
                     hover: [0.5, 0.0, 0.0],
                     focus: Some(Button::Secondary),
                     pressed: None,
+                    confirming: false,
                 };
                 paint_dialog(&mut c, &v);
             })
@@ -1447,6 +1661,7 @@ mod tests {
                         hover: [0.0; 3],
                         focus: Some(Button::Primary),
                         pressed: None,
+                        confirming: false,
                     };
                     paint_dialog(&mut c, &v);
                 })

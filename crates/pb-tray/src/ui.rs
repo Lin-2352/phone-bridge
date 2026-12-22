@@ -1509,32 +1509,28 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             }
             let open = sas_open(id);
             let settings = st.settings.clone();
-            let raw_hwnd = hwnd.0 as isize;
             st.log
                 .line(&format!("PAIRING prompt {id} opening for \"{peer_name}\""));
             let log = st.log.clone();
-            crate::dialog_window::ask_while(
+            crate::dialog_window::ask_guarded(
                 Dialog::pairing(&peer_name, &sas),
+                // Confirming a pairing is guarded: a failed or cancelled unlock turns "yes" into "no".
+                crate::unlock::gate(
+                    crate::unlock::Guarded::ConfirmPairing,
+                    settings,
+                    "Confirm pairing",
+                ),
                 {
                     let open = open.clone();
                     move || open.load(std::sync::atomic::Ordering::SeqCst)
                 },
-                move |yes| {
+                move |a| {
                     sas_closed(id);
-                    log.line(&format!(
-                        "PAIRING prompt {id} answered {}",
-                        if yes { "yes" } else { "no" }
-                    ));
-                    // Confirming a pairing is guarded: a failed or cancelled unlock turns "yes" into "no".
-                    crate::unlock::gate_answer(
-                        crate::unlock::Guarded::ConfirmPairing,
-                        settings,
-                        raw_hwnd,
-                        "Confirm pairing",
-                        move |ok| {
-                            let _ = cmds.send(Cmd::Decide { id, accept: ok });
-                        },
-                    )(yes);
+                    log.line(&format!("PAIRING prompt {id} answered {a:?}"));
+                    let _ = cmds.send(Cmd::Decide {
+                        id,
+                        accept: a.is_yes(),
+                    });
                 },
             );
         }
@@ -1712,10 +1708,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             peer_id,
             reply,
         } => {
-            let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
+            let (settings, log) = (st.settings.clone(), st.log.clone());
             let reply = crate::core::OfferReply::new(reply);
             let alive = reply.clone();
-            crate::dialog_window::ask_consent_while(
+            crate::dialog_window::ask_guarded(
                 Dialog::consent(
                     format!("Allow {from} to control this PC?"),
                     "It will be able to use this PC's mouse and keyboard. \"Always allow\" stops asking for this phone; Relay settings can take it back.".into(),
@@ -1723,25 +1719,17 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     "Always allow",
                     "Deny",
                 ),
+                crate::unlock::gate(
+                    crate::unlock::Guarded::AllowControl,
+                    settings.clone(),
+                    "Allow PC control",
+                ),
                 move || alive.alive(),
                 move |a| {
                     log.line(&format!("INPUT question for \"{from}\" answered {a:?}"));
-                    let s2 = settings.clone();
-                    crate::unlock::gate_answer(
-                        crate::unlock::answer_guard(
-                            crate::unlock::Guarded::AllowControl,
-                            a == crate::dialog_window::Answer::Always,
-                        ),
-                        settings,
-                        raw,
-                        "Allow PC control",
-                        move |yes| {
-                            let always = a == crate::dialog_window::Answer::Always;
-                            answer_consent(&reply, yes, always, || {
-                                crate::core::remember_always(&s2, &peer_id, true)
-                            });
-                        },
-                    )(a.is_yes());
+                    answer_consent(&reply, a, || {
+                        crate::core::remember_always(&settings, &peer_id, true)
+                    });
                 },
             );
         }
@@ -1761,11 +1749,16 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 crate::transfers::fmt_bytes(size),
                 folder.display()
             );
+            let gate = crate::unlock::gate(
+                crate::unlock::Guarded::AllowFile,
+                st.settings.clone(),
+                "Save the incoming file",
+            );
             if can_always {
                 // A third answer: ordinary files from this phone are saved without asking from now on. It is a
                 // standing grant, so it asks for Hello like the Settings switch (while the gate is on).
-                let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
-                crate::dialog_window::ask_consent_while(
+                let (settings, log) = (st.settings.clone(), st.log.clone());
+                crate::dialog_window::ask_guarded(
                     Dialog::consent(
                         heading,
                         format!(
@@ -1775,50 +1768,22 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                         "Always accept from this phone",
                         "Decline",
                     ),
+                    gate,
                     move || alive.alive(),
                     move |a| {
-                        let always = a == crate::dialog_window::Answer::Always;
-                        let s2 = settings.clone();
-                        crate::unlock::gate_answer(
-                            crate::unlock::answer_guard(crate::unlock::Guarded::AllowFile, always),
-                            settings,
-                            raw,
-                            "Save the incoming file",
-                            move |ok| {
-                                let waited = answer_consent(&reply, ok, always, || {
-                                    log.line("FILE always-accept stored for one phone");
-                                    crate::core::remember_auto_accept(&s2, &peer_id);
-                                });
-                                // The offer may have timed out while the dialog was open.
-                                if !waited && ok {
-                                    crate::ui::pill(
-                                        "That request expired. Send it again from the phone.",
-                                        8,
-                                    );
-                                }
-                            },
-                        )(a.is_yes());
+                        let waited = answer_consent(&reply, a, || {
+                            log.line("FILE always-accept stored for one phone");
+                            crate::core::remember_auto_accept(&settings, &peer_id);
+                        });
+                        offer_expired_note(waited, a);
                     },
                 );
             } else {
-                crate::dialog_window::ask_while(
+                crate::dialog_window::ask_guarded(
                     Dialog::question(heading, body, "Accept", "Decline"),
+                    gate,
                     move || alive.alive(),
-                    crate::unlock::gate_answer(
-                        crate::unlock::Guarded::AllowFile,
-                        st.settings.clone(),
-                        hwnd.0 as isize,
-                        "Save the incoming file",
-                        move |yes| {
-                            // The offer may have timed out while the dialog was open.
-                            if !reply.answer(yes) && yes {
-                                crate::ui::pill(
-                                    "That request expired. Send it again from the phone.",
-                                    8,
-                                );
-                            }
-                        },
-                    ),
+                    move |a| offer_expired_note(reply.answer(a.is_yes()), a),
                 );
             }
         }
@@ -1843,28 +1808,20 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         } => {
             let alive = reply.clone();
             let (title, body, once, always, no) = crate::audio_state::confirm_text(&from);
-            let (settings, raw, log) = (st.settings.clone(), hwnd.0 as isize, st.log.clone());
-            crate::dialog_window::ask_consent_while(
+            let (settings, log) = (st.settings.clone(), st.log.clone());
+            crate::dialog_window::ask_guarded(
                 Dialog::consent(title, body, once, always, no),
+                crate::unlock::gate(
+                    crate::unlock::Guarded::AllowAudio,
+                    settings.clone(),
+                    "Allow audio sharing",
+                ),
                 move || alive.alive(),
                 move |a| {
                     log.line(&format!("AUDIO question for \"{from}\" answered {a:?}"));
-                    let s2 = settings.clone();
-                    crate::unlock::gate_answer(
-                        crate::unlock::answer_guard(
-                            crate::unlock::Guarded::AllowAudio,
-                            a == crate::dialog_window::Answer::Always,
-                        ),
-                        settings,
-                        raw,
-                        "Allow audio sharing",
-                        move |ok| {
-                            let always = a == crate::dialog_window::Answer::Always;
-                            answer_consent(&reply, ok, always, || {
-                                crate::core::remember_always(&s2, &peer_id, false)
-                            });
-                        },
-                    )(a.is_yes());
+                    answer_consent(&reply, a, || {
+                        crate::core::remember_always(&settings, &peer_id, false)
+                    });
                 },
             );
         }
@@ -1966,15 +1923,21 @@ fn remove_toasts(list: Vec<(String, String, Option<std::path::PathBuf>)>) {
 /// request still waited: an open dialog or Windows Hello can outlast it. False: the request had ended.
 fn answer_consent(
     reply: &crate::core::OfferReply,
-    ok: bool,
-    always: bool,
+    a: crate::dialog_window::Answer,
     store: impl FnOnce(),
 ) -> bool {
-    let waited = reply.answer(ok);
-    if waited && ok && always {
+    let waited = reply.answer(a.is_yes());
+    if waited && a == crate::dialog_window::Answer::Always {
         store();
     }
     waited
+}
+
+/// A yes to an offer that timed out while its question was open.
+fn offer_expired_note(waited: bool, a: crate::dialog_window::Answer) {
+    if !waited && a.is_yes() {
+        crate::ui::pill("That request expired. Send it again from the phone.", 8);
+    }
 }
 
 /// How long since the last key or mouse input in this session (it reports that input happened, never which).
@@ -2935,6 +2898,23 @@ fn gated_setting(
     }
 }
 
+/// The window in front, when it is one of Relay's.
+fn own_front_window() -> Option<isize> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId, ASFW_ANY,
+    };
+    let mut pid = 0;
+    // SAFETY: plain queries; as the front process Relay lets the Hello box come forward.
+    unsafe {
+        let front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, Some(&mut pid));
+        (pid == std::process::id()).then(|| {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+            front.0 as isize
+        })
+    }
+}
+
 fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action) {
     use crate::settings_rows::{Action, CameraAct, ChoiceKey, Key};
     // Guarded settings ask for Windows Hello first. Once the person unlocked (the grace then holds), the same
@@ -2947,7 +2927,9 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             if !first_ask(&mut ASKING.lock().unwrap_or_else(|p| p.into_inner()), &a) {
                 return;
             }
-            crate::unlock::guard(what, enabled, raw, message.into(), move |ok| {
+            // Hello opens over the window the switch is in, not over the hidden tray window (it hid behind others).
+            let over = own_front_window().unwrap_or(raw);
+            crate::unlock::guard(what, enabled, over, message.into(), move |ok| {
                 answered(
                     &mut ASKING.lock().unwrap_or_else(|p| p.into_inner()),
                     &again,
@@ -3753,7 +3735,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 .and_then(|g| g.get(n - ID_UNPAIR_BASE).cloned());
             if let Some((pid, name)) = peer {
                 let cmds = st.cmds.clone();
-                ask_yes_no(
+                crate::dialog_window::ask_guarded(
                     Dialog::question(
                         format!("Remove \"{name}\"?"),
                         "It will no longer be able to connect.".into(),
@@ -3761,17 +3743,17 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                         "Cancel",
                     ),
                     // Unpairing is guarded: a failed or cancelled unlock leaves the device paired.
-                    crate::unlock::gate_answer(
+                    crate::unlock::gate(
                         crate::unlock::Guarded::Unpair,
                         st.settings.clone(),
-                        hwnd.0 as isize,
                         "Remove a paired device",
-                        move |yes| {
-                            if yes {
-                                let _ = cmds.send(Cmd::Unpair(pid));
-                            }
-                        },
                     ),
+                    || true,
+                    move |a| {
+                        if a.is_yes() {
+                            let _ = cmds.send(Cmd::Unpair(pid));
+                        }
+                    },
                 );
             }
         }
@@ -4531,12 +4513,20 @@ mod tests {
         drop(rx);
         let mut stored = false;
         let reply = crate::core::OfferReply::new(tx);
-        assert!(!answer_consent(&reply, true, true, || stored = true));
+        assert!(!answer_consent(
+            &reply,
+            crate::dialog_window::Answer::Always,
+            || stored = true
+        ));
         assert!(!stored, "the request had timed out");
 
         let (tx, _rx) = tokio::sync::oneshot::channel();
         let reply = crate::core::OfferReply::new(tx);
-        assert!(answer_consent(&reply, true, true, || stored = true));
+        assert!(answer_consent(
+            &reply,
+            crate::dialog_window::Answer::Always,
+            || stored = true
+        ));
         assert!(stored);
     }
 
