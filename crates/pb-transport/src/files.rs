@@ -140,6 +140,17 @@ pub struct Resume {
     pub now: fn() -> u64,
 }
 
+impl Resume {
+    /// The store in `dir` (created if missing), private to the app, on the system clock.
+    pub fn open(dir: &Path) -> std::io::Result<Self> {
+        let store = crate::partials::PartialStore::open(dir, unix_now())?;
+        Ok(Self {
+            store: std::sync::Arc::new(std::sync::Mutex::new(store)),
+            now: unix_now,
+        })
+    }
+}
+
 impl TransferOpts {
     pub fn new(progress: Option<Progress>, cancel: Option<Cancel>) -> Self {
         Self {
@@ -197,6 +208,17 @@ pub fn refusal(dir: &Path, size: u64, max_size: u64) -> Option<Refusal> {
         Some(Refusal::NoSpace)
     } else {
         None
+    }
+}
+
+/// Whether [`receive_offer_with`] refuses `offer` whatever is answered: a kind this build does not know, or a size over
+/// its cap or the disk. An app checks it before it asks, so nobody is asked a question whose answer does not count.
+pub fn refused_anyway(offer: &Offer, dir: &Path, max_size: u64) -> bool {
+    match OfferKind::try_from(offer.kind) {
+        Ok(OfferKind::File) => refusal(dir, offer.size, max_size).is_some(),
+        Ok(OfferKind::ClipboardImage) => offer.size > MAX_CLIPBOARD_IMAGE as u64,
+        Ok(OfferKind::Text | OfferKind::Link) => false,
+        Err(_) => true,
     }
 }
 
@@ -909,11 +931,7 @@ pub async fn receive_offer_with(
     // Too big for the cap, or for the disk: the file is written once here and
     // may be copied once more by the app (Android moves it into MediaStore),
     // and the device must keep some room to stay usable.
-    let too_big = match kind {
-        OfferKind::File => refusal(dir, offer.size, max_size).is_some(),
-        OfferKind::ClipboardImage => offer.size > MAX_CLIPBOARD_IMAGE as u64,
-        OfferKind::Text | OfferKind::Link => false,
-    };
+    let too_big = refused_anyway(&offer, dir, max_size);
     if !accept || too_big {
         session
             .send(ControlMsg::OfferReply(OfferReply {
@@ -1444,6 +1462,26 @@ async fn receive_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_offer_no_answer_can_save_is_known_before_anyone_is_asked() {
+        let dir = std::env::temp_dir();
+        let refused = |kind: i32, size: u64| {
+            let offer = Offer {
+                kind,
+                size,
+                ..Default::default()
+            };
+            refused_anyway(&offer, &dir, 1000)
+        };
+        assert!(!refused(OfferKind::File as i32, 1000));
+        assert!(refused(OfferKind::File as i32, 1001), "over the cap");
+        assert!(refused(99, 1), "a kind this build does not know");
+        assert!(!refused(OfferKind::Text as i32, u64::MAX));
+        let picture = OfferKind::ClipboardImage as i32;
+        assert!(!refused(picture, MAX_CLIPBOARD_IMAGE as u64));
+        assert!(refused(picture, MAX_CLIPBOARD_IMAGE as u64 + 1));
+    }
 
     #[test]
     fn a_resume_waits_for_the_sender_to_hash_what_was_kept() {

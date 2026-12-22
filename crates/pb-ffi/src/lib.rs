@@ -1363,15 +1363,7 @@ pub async fn start_node(
     let shared = Arc::new(Shared {
         events: listener.clone(),
         incoming_dir: dir.join("incoming"),
-        resume: pb_transport::partials::PartialStore::open(
-            &dir.join("partials"),
-            pb_transport::files::unix_now(),
-        )
-        .ok()
-        .map(|store| pb_transport::files::Resume {
-            store: Arc::new(std::sync::Mutex::new(store)),
-            now: pb_transport::files::unix_now,
-        }),
+        resume: pb_transport::files::Resume::open(&dir.join("partials")).ok(),
         auto_accept: std::sync::atomic::AtomicBool::new(true),
         clipboard_sync: std::sync::atomic::AtomicBool::new(false),
         auto_accept_peers: PeerSet::default(),
@@ -1496,7 +1488,7 @@ fn fd_to_file(_fd: i32) -> Result<std::fs::File, PbError> {
 }
 
 async fn pump(mut s: Session, sh: Arc<Shared>) {
-    use pb_transport::files::{receive_offer_with, Received, DEFAULT_MAX_FILE};
+    use pb_transport::files::{receive_offer_with, refused_anyway, Received, DEFAULT_MAX_FILE};
     let name = s.peer_name.clone();
     let pid = s.peer.to_string();
     applog::session_open();
@@ -1736,6 +1728,9 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                         sh.clipboard_images
                             .load(std::sync::atomic::Ordering::Relaxed),
                     )
+                } else if refused_anyway(&offer, &sh.incoming_dir, DEFAULT_MAX_FILE) {
+                    // The answer would not count: the person hears why below instead of being asked.
+                    false
                 } else if sh.auto_accept_peers.allows(&sh.auto_accept, &pid) {
                     true
                 } else {

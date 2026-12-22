@@ -1426,15 +1426,9 @@ pub async fn run(
         let _ = QUEUE_FILE.set(f);
     }
     // Kept partial files live in the data folder (private to this account), never in the save folder.
-    match pb_transport::partials::PartialStore::open(
-        &opts.dir.join("partials"),
-        pb_transport::files::unix_now(),
-    ) {
-        Ok(store) => {
-            let _ = RESUME.set(pb_transport::files::Resume {
-                store: Arc::new(Mutex::new(store)),
-                now: pb_transport::files::unix_now,
-            });
+    match pb_transport::files::Resume::open(&opts.dir.join("partials")) {
+        Ok(resume) => {
+            let _ = RESUME.set(resume);
         }
         Err(e) => log.line(&format!("RESUME partial store unavailable: {e}")),
     }
