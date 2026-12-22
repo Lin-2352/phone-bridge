@@ -64,6 +64,7 @@ fi
 kt=android/app/src/main/java/dev/phonebridge/app/audio/AudioGrace.kt
 ffi=crates/pb-ffi/src/audio.rs
 tray=crates/pb-tray/src/audio_state.rs
+for f in "$kt" "$ffi" "$tray"; do [ -f "$f" ] || fail "$f moved: this script reads the audio grace constants there"; done
 if [ -f "$kt" ] && [ -f "$ffi" ] && [ -f "$tray" ]; then
     kt_ms="$(grep -E 'const val AUDIO_GRACE_MS' "$kt" | sed -E 's/.*= *([0-9_]+)L.*/\1/' | tr -d _)"
     ffi_s="$(grep -E 'AUDIO_RESUME_GRACE: Duration' "$ffi" | sed -E 's/.*from_secs\(([0-9_]+)\).*/\1/' | tr -d _)"

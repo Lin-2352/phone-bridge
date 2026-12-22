@@ -149,12 +149,20 @@ jobs:
           WIN_SIGN_PFX_BASE64: ${{ secrets.WIN_SIGN_PFX_BASE64 }}
           WIN_SIGN_PFX_PASSWORD: ${{ secrets.WIN_SIGN_PFX_PASSWORD }}
         run: pwsh scripts/sign-windows.ps1 -Path (Get-ChildItem dist/*-setup.exe).FullName
+      # The README tells people to compare these with the release notes.
+      - name: SHA-256 of what is published (after signing)
+        shell: pwsh
+        run: |
+          Get-ChildItem dist/*.zip, dist/*-setup.exe | ForEach-Object {
+            "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" | Set-Content "$($_.FullName).sha256"
+          }
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: relay-windows-portable
           path: |
             dist/*.zip
             dist/*-setup.exe
+            dist/*.sha256
           if-no-files-found: error
 
   windows-arm64:
