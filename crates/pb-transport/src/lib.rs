@@ -1317,6 +1317,10 @@ impl Node {
             self.follow_name(&mut session).await;
             mark.opened();
             session.mark = Some(mark);
+            // It proved its key on this address: the next dial from here starts with it.
+            if let Some(used) = used_addr(&session.conn) {
+                self.confirm_addrs(&peer, &[used]).await;
+            }
             // A session the peer opened is a contact: whoever waits for this peer may try it now.
             let _ = self.inner.contact_tx.send(peer);
             let _ = self.inner.sessions.send(session).await;

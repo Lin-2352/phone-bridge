@@ -22,8 +22,9 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::mpsc::{sync_channel, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const MIB: u64 = 1024 * 1024;
 /// Lines per second per stream before the rate limiter drops.
@@ -31,6 +32,7 @@ pub const RATE_PER_SEC: u32 = 50;
 /// An identical line is held (and counted) at most this long.
 const DEDUPE_HOLD_MS: u64 = 5_000;
 const SUMMARY_EVERY_MS: u64 = 60_000;
+const PRUNE_EVERY: Duration = Duration::from_secs(3600);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Stream {
@@ -168,6 +170,8 @@ struct Shared {
     clock: Clock,
     offset: AtomicI32,
     enabled: AtomicBool,
+    /// Wakes the background thread when a line was added; `None` without that thread.
+    wake: Option<SyncSender<()>>,
     inner: Mutex<Inner>,
 }
 
@@ -258,6 +262,11 @@ impl Inner {
         self.write_raw(sh, stream, &line);
     }
 
+    /// Something still waits for a later tick: a line that may repeat, or a count of dropped ones.
+    fn holds_lines(&self) -> bool {
+        (self.streams.iter()).any(|s| s.pending.is_some() || s.cap_drops + s.rate_drops > 0)
+    }
+
     /// Write held lines (all, or only those held longer than the dedupe
     /// window) and flush the buffers.
     fn flush_all(&mut self, sh: &Shared, now: u64, everything: bool) {
@@ -314,23 +323,30 @@ const CRASH_FILE_CAP: u64 = 256 * 1024;
 
 impl Logger {
     /// Open (creating `root` if needed) with the system clock; a background
-    /// thread flushes once a second and prunes at start and hourly.
+    /// thread flushes within about a second of a line, sleeps while nothing is held, and prunes at start and hourly.
     pub fn open(root: PathBuf, caps: Caps) -> std::io::Result<Logger> {
-        let lg = Self::open_with(root, caps, system_clock())?;
+        let (wake, lines) = sync_channel(1);
+        let lg = Self::build(root, caps, system_clock(), Some(wake))?;
         let weak: Weak<Shared> = Arc::downgrade(&lg.0);
         let _ = std::thread::Builder::new()
             .name("pb-log".into())
             .spawn(move || {
-                let mut ticks = 0u32;
+                let mut pruned = None::<Instant>;
                 loop {
                     let Some(sh) = weak.upgrade() else { return };
                     let lg = Logger(sh);
-                    if ticks.is_multiple_of(3600) {
+                    if pruned.is_none_or(|t| t.elapsed() >= PRUNE_EVERY) {
                         lg.prune();
+                        pruned = Some(Instant::now());
                     }
                     lg.tick();
-                    ticks = ticks.wrapping_add(1);
+                    let held = lg.lock().holds_lines();
                     drop(lg);
+                    if !held
+                        && lines.recv_timeout(PRUNE_EVERY) == Err(RecvTimeoutError::Disconnected)
+                    {
+                        return;
+                    }
                     std::thread::sleep(Duration::from_secs(1));
                 }
             });
@@ -344,6 +360,15 @@ impl Logger {
         caps: Caps,
         clock: Arc<dyn Fn() -> u64 + Send + Sync>,
     ) -> std::io::Result<Logger> {
+        Self::build(root, caps, clock, None)
+    }
+
+    fn build(
+        root: PathBuf,
+        caps: Caps,
+        clock: Clock,
+        wake: Option<SyncSender<()>>,
+    ) -> std::io::Result<Logger> {
         fs::create_dir_all(&root)?;
         Ok(Logger(Arc::new(Shared {
             root,
@@ -351,6 +376,7 @@ impl Logger {
             clock,
             offset: AtomicI32::new(0),
             enabled: AtomicBool::new(true),
+            wake,
             inner: Mutex::new(Inner {
                 streams: Default::default(),
                 day: String::new(),
@@ -389,6 +415,14 @@ impl Logger {
         if !self.enabled() {
             return;
         }
+        self.add(stream, kind, fields);
+        // Full means the thread has a wake-up waiting already.
+        if let Some(w) = &self.0.wake {
+            let _ = w.try_send(());
+        }
+    }
+
+    fn add(&self, stream: Stream, kind: &str, fields: &[(&str, Value)]) {
         let sh = &*self.0;
         let now = (sh.clock)();
         let mut g = self.lock();

@@ -1442,6 +1442,8 @@ pub async fn start_node(
     });
     let link_watch = {
         let (node, l) = (node.clone(), listener.clone());
+        let notify = shared.notify.clone();
+        let mut up = node.connected_peers();
         let mut changes = node.subscribe_links();
         tokio::spawn(async move {
             push(
@@ -1457,6 +1459,11 @@ pub async fn start_node(
                         links: links_of(&node),
                     },
                 );
+                let now = node.connected_peers();
+                for id in now.iter().filter(|id| !up.contains(id)) {
+                    notify.catch_up(*id);
+                }
+                up = now;
             }
         })
     };

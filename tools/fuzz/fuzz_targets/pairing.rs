@@ -1,6 +1,6 @@
 //! A stranger's pairing messages, before anything is authenticated: once with
 //! the bytes as they are (wrong token), once with the right token so the
-//! commitment and reveal checks run too.
+//! commitment and reveal checks run too. Before them, the text of a pairing code.
 #![no_main]
 use libfuzzer_sys::fuzz_target;
 use pb_identity::Identity;
@@ -9,6 +9,10 @@ use pb_transport::pairing::{BadTokenLimits, HostPairing, Ticket};
 use prost::Message;
 
 fuzz_target!(|data: &[u8]| {
+    // A scanned or pasted code comes first of all.
+    if let Ok(text) = std::str::from_utf8(data) {
+        let _ = text.parse::<pb_protocol::control::PairingCode>();
+    }
     let (a, b) = data.split_at(data.len() / 2);
     let Ok(mut start) = PairStart::decode(a) else {
         return;

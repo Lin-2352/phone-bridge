@@ -501,3 +501,27 @@ fn a_future_dated_folder_goes_before_real_days_when_over_the_cap() {
     lg.prune_at(T0);
     assert_eq!(lg.days(), ["2026-11-02"]);
 }
+
+/// The thread sleeps while nothing is held, and a line still reaches the file without anybody flushing.
+#[test]
+fn a_line_after_a_quiet_time_reaches_the_file_by_itself() {
+    let root = tmp("wake");
+    let lg = Logger::open(root.clone(), Caps::pc()).unwrap();
+    std::thread::sleep(Duration::from_millis(1500));
+    lg.event(Stream::Events, "after_quiet", &[]);
+    // A line is held up to 5 s in case it repeats.
+    let mut found = false;
+    for _ in 0..90 {
+        std::thread::sleep(Duration::from_millis(100));
+        found = retention::day_folders(&root).iter().any(|(d, _)| {
+            fs::read_to_string(root.join(d).join("events.jsonl"))
+                .is_ok_and(|t| t.contains("after_quiet"))
+        });
+        if found {
+            break;
+        }
+    }
+    assert!(found, "the line never reached the file");
+    drop(lg);
+    let _ = fs::remove_dir_all(&root);
+}

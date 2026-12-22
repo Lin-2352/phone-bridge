@@ -301,6 +301,8 @@ struct PeerState {
     tx: Option<mpsc::UnboundedSender<Out>>,
     /// Keys that failed to reach this peer, oldest first.
     missed: VecDeque<String>,
+    /// A post or a removal did not get through: the PC's list is out of date until the next session.
+    behind: bool,
 }
 
 struct Outbox {
@@ -444,6 +446,24 @@ impl NotifyOutbox {
         }
     }
 
+    /// The link to this PC is back: bring its list up to date when something failed to reach it, instead of waiting
+    /// for the next notification. Nothing is sent when nothing was missed.
+    pub fn catch_up(&self, peer: PeerId) {
+        let mut peers = lock(&self.0.peers);
+        let Some(st) = peers
+            .get_mut(&peer)
+            .filter(|st| st.behind && st.tx.is_none())
+        else {
+            return;
+        };
+        if !peer_allowed(&lock(&self.0.allowed), &peer.to_string()) {
+            return;
+        }
+        let (tx, rx) = mpsc::unbounded_channel();
+        st.tx = Some(tx);
+        tokio::spawn(run_peer(self.0.clone(), peer, rx));
+    }
+
     /// Answer a PC's `NotifySyncRequest` on its session: quiet copies of the
     /// newest active notifications, then the list of active keys.
     pub async fn answer_sync_request(&self, s: &Session) -> Result<(), Error> {
@@ -514,6 +534,7 @@ impl Outbox {
             queue.push(item);
         }
         let st = peers.entry(peer).or_default();
+        st.behind |= !queue.is_empty();
         for item in queue {
             if let Out::Post(n) = item {
                 st.missed.retain(|k| *k != n.key);
@@ -527,10 +548,13 @@ impl Outbox {
     }
 }
 
-/// One notify session to one PC: open on the first item, send what comes,
+/// One notify session to one PC: say what is on the phone now, send what comes,
 /// finish after `linger` with nothing to send.
 async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<Out>) {
-    let mut queue: Vec<Out> = rx.recv().await.into_iter().collect();
+    let mut queue: Vec<Out> = Vec::new();
+    while let Ok(item) = rx.try_recv() {
+        queue.push(item);
+    }
     let s = match o.node.connect(&peer).await {
         Ok(s) => s,
         Err(_) => return o.failed(peer, queue, &mut rx),
@@ -541,7 +565,10 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
     }
     let missed: Vec<String> = lock(&o.peers)
         .get_mut(&peer)
-        .map(|st| st.missed.drain(..).collect())
+        .map(|st| {
+            st.behind = false;
+            st.missed.drain(..).collect()
+        })
         .unwrap_or_default();
     let mut sent_icons = HashSet::new();
     let mut pace = Pace::new(SEND_NOTIFY_PER_SEC);
@@ -564,6 +591,7 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
     if start.await.is_err() {
         // The re-sends did not get through either: keep them for next time.
         if let Some(st) = lock(&o.peers).get_mut(&peer) {
+            st.behind = true;
             for k in missed.into_iter().rev() {
                 st.missed.push_front(k);
             }

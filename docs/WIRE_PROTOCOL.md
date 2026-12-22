@@ -101,7 +101,7 @@ Control messages, tags 10 to 16 of the `Control` envelope:
 **Sessions:**
 - **Notify session** (phone → PC):
   1. The phone opens a session when it has something to send.
-  2. `NotifySync`, then quiet re-sends of notifications that failed to reach this PC earlier (at most 50).
+  2. `NotifySync`, then quiet re-sends of notifications that failed to reach this PC earlier (at most 50). The phone also opens such a session by itself when the link to a PC that missed something is back.
   3. Live `NotifyIcon` / `Notification` / `NotifyRemoved`.
   4. The phone finishes the session after 15 s with nothing to send.
   

@@ -1122,6 +1122,26 @@ mod transfers {
         assert!(matches!(sent, Err(Error::Cancelled)), "{sent:?}");
     }
 
+    /// The phone's address changed and it reached the PC from the new one: the PC dials that one next.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_the_peer_opened_teaches_its_address() {
+        let (pc, mut pc_ev, pc_store) = node(245, "PC").await;
+        let (phone, _phone_ev, _) = node(246, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        let mut stale = pc_store.lock().unwrap().get(&phone.peer_id()).unwrap();
+        stale.addrs = vec!["192.0.2.7:47200".into()];
+        pc_store.lock().unwrap().try_pin(stale).unwrap();
+        let _s = phone.connect(&pc.peer_id()).await.unwrap();
+        let _in = pc_ev.sessions.recv().await.unwrap();
+        let saved = pc_store.lock().unwrap().get(&phone.peer_id()).unwrap();
+        assert!(
+            saved.addrs[0].ends_with(&format!(":{}", phone.port())),
+            "{:?}",
+            saved.addrs
+        );
+    }
+
     /// Part 12, T2: a dial that fails at once (nothing to dial, no network) means the device was not reached, like
     /// one that times out; it came back as a transport error, so a queued file failed instead of waiting.
     #[tokio::test(flavor = "multi_thread")]
@@ -3093,6 +3113,35 @@ mod notify {
         assert_eq!(p.len(), 2, "{got:?}");
         assert!(p[0].key == "m" && p[0].quiet);
         assert!(p[1].key == "n" && !p[1].quiet);
+    }
+
+    /// The PC slept: what it missed, a removal too, reaches it when the link is back and not at the next notification.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pc_that_is_back_catches_up_without_a_new_notification() {
+        let (pc, mut pc_ev, _, phone, _, _) = paired().await;
+        let out = NotifyOutbox::new(phone.clone()).with_linger(LINGER);
+        out.catch_up(pc.peer_id());
+        assert!(!out.busy(), "nothing missed: no session");
+        out.seed(vec![note("old", "x")]);
+        pc.set_away(Some(b"asleep"));
+        out.remove("old");
+        out.post(note("m", "while away"), None);
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while out.busy() {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("the failed delivery should end");
+        pc.set_away(None);
+        out.catch_up(pc.peer_id());
+        let got = collect(&mut pc_ev).await;
+        assert!(
+            matches!(&got[0], ControlMsg::NotifySync(s) if s.keys == ["m"]),
+            "{got:?}"
+        );
+        let p = posted(&got);
+        assert!(p.len() == 1 && p[0].key == "m" && p[0].quiet, "{got:?}");
     }
 
     #[tokio::test(flavor = "multi_thread")]
