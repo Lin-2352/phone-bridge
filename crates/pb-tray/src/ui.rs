@@ -937,7 +937,7 @@ fn paired_ids(st: &State) -> Vec<String> {
 
 /// What the Timeline model was built from: the store's version, history
 /// on, the local day and the time zone.
-type TimelineKey = (u64, bool, i64, i64);
+type TimelineKey = (u64, bool, i64, i64, bool);
 /// The last Timeline model and Home's recent entries, with their key.
 type TimelineCache = Option<(
     TimelineKey,
@@ -957,18 +957,21 @@ fn timeline_model(
     Vec<crate::timeline::Entry>,
 ) {
     let tz = local_offset_s();
+    let relay = crate::fluent::look() == crate::look::Look::Relay;
     let today = (now as i64 + tz).div_euclid(86_400);
     let mut cache = TIMELINE_MODEL.lock().unwrap_or_else(|p| p.into_inner());
     let cached = cache.as_ref().map(|(k, _, _)| *k);
     let mut fresh = None;
     crate::timeline::with(|t| {
-        let key = (t.version(), history_on, today, tz);
+        let key = (t.version(), history_on, today, tz, relay);
         if cached != Some(key) {
             fresh = Some((key, t.entries().to_vec()));
         }
     });
     if let Some((key, entries)) = fresh {
-        let m = Arc::new(crate::pages::timeline::build(&entries, history_on, now, tz));
+        let mut m = crate::pages::timeline::build(&entries, history_on, now, tz);
+        m.relay = relay;
+        let m = Arc::new(m);
         let recent = entries
             .into_iter()
             .take(crate::pages::home::RECENT)
@@ -1037,11 +1040,11 @@ fn page_model(st: &State) -> crate::pages::Model {
         .iter()
         .find(|r| r.kind == crate::pages::transfers::Kind::Running);
     refresh_light(st);
+    let relay = crate::fluent::look() == crate::look::Look::Relay;
     // High contrast keeps the plain page: the drawn phone and glass have colours of their own.
-    home_model.relay =
-        crate::fluent::look() == crate::look::Look::Relay && !crate::fluent::high_contrast();
+    let drawn_home = relay && !crate::fluent::high_contrast();
     // The combined Home draws a conversation, so it takes more than the five the old list shows.
-    if home_model.relay {
+    if drawn_home {
         home_model.recent = recent
             .iter()
             .take(crate::pages::combined::LINE_ROWS)
@@ -1059,12 +1062,13 @@ fn page_model(st: &State) -> crate::pages::Model {
         progress: r.percent as f32 / 100.0,
         state: crate::contact_line::PassState::Moving,
     });
-    crate::pages::Model {
+    let mut m = crate::pages::Model {
         home: home_model,
         timeline,
         devices: crate::pages::devices::DevicesModel {
             devices: paired_devices(st),
             default: default_index(st),
+            relay,
         },
         transfers,
         // The window adds its own sub-page and query. The rows (a registry
@@ -1077,7 +1081,10 @@ fn page_model(st: &State) -> crate::pages::Model {
             },
             ..Default::default()
         },
-    }
+    };
+    m.set_relay(relay);
+    m.home.relay = drawn_home;
+    m
 }
 
 /// The colour of every window's light follows the connection; a change repaints them all. Cheap enough to run
@@ -1533,6 +1540,13 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                     });
                 },
             );
+        }
+        UiEvent::RemovedByPhone { id, name, removed } => {
+            if removed {
+                // It is out of the paired list already; this clears what else is kept about it.
+                let _ = st.cmds.send(Cmd::Unpair(id));
+            }
+            show_info_pill(&crate::devices::removed_there_text(&name, removed));
         }
         UiEvent::SasWithdrawn { id, why } => {
             if sas_withdraw(id) {
@@ -2746,6 +2760,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
     let avail = crate::unlock::cached_availability();
     crate::settings_rows::Model {
         theme,
+        relay: crate::fluent::look() == crate::look::Look::Relay,
         look: n.look,
         unlock_gate: n.unlock_gate,
         gate_files: n.gate_files,
@@ -2763,6 +2778,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         note_expire: n.note_expire,
         note_expire_after: n.note_expire_after,
         open_links: n.open_links_now,
+        follow_removal: n.follow_removal,
         screen_sharp: n.screen_sharp,
         auto,
         save_dir,
@@ -3090,6 +3106,16 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 .settings
                 .lock()
                 .map(|mut s| s.open_links_now = !s.open_links_now);
+            save_settings(st);
+        }
+        Action::Toggle(Key::FollowRemoval) => {
+            let on = st.settings.lock().map(|mut s| {
+                s.follow_removal = !s.follow_removal;
+                s.follow_removal
+            });
+            if let Ok(on) = on {
+                let _ = st.cmds.send(Cmd::FollowRemoval(on));
+            }
             save_settings(st);
         }
         Action::Toggle(Key::AutoCopyText) => {

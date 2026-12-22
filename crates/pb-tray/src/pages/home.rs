@@ -1003,7 +1003,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
         for (x, (row, b)) in m.sessions.iter().zip(&p.stops) {
             let (glyph, title, meta) = x.text();
             let text_row = rectf(row.left, row.top, b.left, row.bottom);
-            widgets::row(c, text_row, glyph, title, meta, "");
+            widgets::row(c, text_row, glyph, title, meta, "", false);
             fluent::button(c, *b, "Stop", false);
         }
     }
@@ -1035,7 +1035,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
         } else {
             format!("{} \u{b7} {}", n.app, n.line)
         };
-        widgets::row(c, row, '\u{EA8F}', &n.title, &meta, "");
+        widgets::row(c, row, '\u{EA8F}', &n.title, &meta, "", false);
     }
 
     // Recent activity: the last Timeline items, "See all" opens it.
@@ -1082,6 +1082,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
             &timeline::summary(e),
             &meta,
             &ago(e.at, m.now),
+            false,
         );
     }
 }

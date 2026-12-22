@@ -763,6 +763,8 @@ pub enum Cmd {
         accept: bool,
     },
     Unpair(PeerId),
+    /// Remove a phone here too when the person removed this PC on it.
+    FollowRemoval(bool),
     /// Act on a phone notification (from a toast).
     NotifyAction {
         peer: PeerId,
@@ -774,6 +776,12 @@ pub enum Cmd {
 }
 
 pub enum UiEvent {
+    /// The person removed this PC on that phone; `removed`: the phone is removed here too.
+    RemovedByPhone {
+        id: PeerId,
+        name: String,
+        removed: bool,
+    },
     Ready {
         fingerprint: String,
         /// Something to tell the user once at start (a taken discovery port).
@@ -1510,6 +1518,7 @@ pub async fn run(
         async move { node.rediscover().await }
     });
     watch_links(&node, log.clone(), peers.clone(), ui.clone());
+    node.set_follow_removal(settings.lock().map(|s| s.follow_removal).unwrap_or(false));
     // Started paused: peers read this PC as away until it is resumed.
     if settings.lock().map(|s| s.paused).unwrap_or(false) {
         node.set_away(Some(b"paused"));
@@ -1754,6 +1763,7 @@ pub async fn run(
                         ui(UiEvent::PeersChecked);
                     });
                 }
+                Some(Cmd::FollowRemoval(on)) => node.set_follow_removal(on),
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link. Only what is with that phone.
                     crate::audio::stop_peer(&id);
@@ -2405,6 +2415,10 @@ pub async fn run(
                     let _ = tx.send(id);
                 });
                 pending.insert(next_id, p);
+            }
+            Some(r) = ev.removals.recv() => {
+                log.line(&format!("REMOVED by {} there, here too: {}", r.peer, r.removed));
+                ui(UiEvent::RemovedByPhone { id: r.peer, name: r.name, removed: r.removed });
             }
             Some(id) = gone_rx.recv() => {
                 // Only while the user has not decided: a decided prompt is already out of `pending`.

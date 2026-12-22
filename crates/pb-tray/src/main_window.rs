@@ -346,9 +346,12 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
 /// the title row, scrolling with the page like the title beside it (COMPONENTS C4.5). `tsearch`: History
 /// has rows or a query.
 fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
+    let relay = f.bar.is_some();
     match page {
-        Page::Settings => Some(settings::search_rect(f.content, f.pane, s)),
-        Page::Timeline if tsearch => Some(timeline::search_rect(scrolled(f.content, s, sc), s)),
+        Page::Settings => Some(settings::search_rect(f.content, f.pane, s, relay)),
+        Page::Timeline if tsearch => {
+            Some(timeline::search_rect(scrolled(f.content, s, sc), s, relay))
+        }
         _ => None,
     }
 }
@@ -989,10 +992,16 @@ fn commit_delete(hwnd: HWND) {
 
 /// A History row's tooltip: its full title and caption, only when one of them is cut (measured with
 /// the fonts `draw` uses).
-fn history_row_tip(row: &timeline::RowModel, h: &Hit, hits: &[Hit], s: f32) -> Option<String> {
+fn history_row_tip(
+    row: &timeline::RowModel,
+    h: &Hit,
+    hits: &[Hit],
+    s: f32,
+    relay: bool,
+) -> Option<String> {
     let present = hits.iter().any(|x| x.id == timeline::open_id(row.key));
     let meta = timeline::shown_meta(row, row.file.is_none() || present);
-    let (title_room, meta_room) = timeline::row_text_rooms(h.r, s, row);
+    let (title_room, meta_room) = timeline::row_text_rooms(h.r, s, row, relay);
     let width = |font, t: &str| fluent::line_layout(font, s, t).map_or(0.0, |l| l.width());
     timeline::row_tip(
         row,
@@ -2079,7 +2088,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         let h = hits.iter().find(|h| h.id == id)?;
                         if st.page == Page::Timeline {
                             if let Some(row) = timeline::row_at(h, &st.model.timeline) {
-                                return history_row_tip(row, h, &hits, st.scale);
+                                return history_row_tip(row, h, &hits, st.scale, f.bar.is_some());
                             }
                         }
                         pages::describe(st.page, h, &st.model)?.name
@@ -3063,6 +3072,7 @@ mod tests {
                             .map(|k| (format!("Phone {k}"), String::new(), false))
                             .collect(),
                         default: None,
+                        relay: true,
                     };
                     let block: Vec<RectF> = f
                         .side
@@ -3140,9 +3150,10 @@ mod tests {
         for look in [crate::look::Look::Native, crate::look::Look::Relay] {
             for s in [1.0, 1.25, 1.5] {
                 let f = frame_for(look, 1000.0 * s, 700.0 * s, s, 1);
-                let search = settings::search_rect(f.content, f.pane, s);
+                let search = settings::search_rect(f.content, f.pane, s, f.bar.is_some());
                 let top = search.top - f.content.top;
-                assert!(near(top, 26.0 * s), "{look:?}@{s}: {top}");
+                let want = if f.bar.is_some() { 24.0 } else { 26.0 };
+                assert!(near(top, want * s), "{look:?}@{s}: {top}");
             }
         }
     }
@@ -3257,7 +3268,7 @@ mod tests {
     fn a_typed_query_is_visible_in_the_render() {
         let (w, h) = (1000u32, 700u32);
         let f = frame_for(crate::look::Look::Native, w as f32, h as f32, 1.0, 0);
-        let outer = settings::search_rect(f.content, f.pane, 1.0);
+        let outer = settings::search_rect(f.content, f.pane, 1.0, false);
         let tr = search_box::edit_rect(outer, 1.0);
         for dark in [false, true] {
             let p = fluent::palette_for(crate::look::Look::Native, dark);
@@ -3314,7 +3325,7 @@ mod tests {
         let dir = crate::d2d::eyes_dir();
         let (w, h) = (900u32, 520u32);
         let f = frame_for(crate::look::Look::Native, w as f32, h as f32, 1.0, 0);
-        let outer = settings::search_rect(f.content, f.pane, 1.0);
+        let outer = settings::search_rect(f.content, f.pane, 1.0, false);
         let long = "a very long query that does not fit in the field at all, typed to the end";
         let n = long.encode_utf16().count() as u32;
         for dark in [false, true] {
@@ -3349,7 +3360,7 @@ mod tests {
                         page,
                         model: {
                             let mut m = crate::review_samples::main_model();
-                            m.home.relay = shot.look == crate::look::Look::Relay;
+                            m.set_relay(shot.look == crate::look::Look::Relay);
                             m
                         },
                         active: true,
@@ -3381,7 +3392,7 @@ mod tests {
         use crate::pages::home::{Session, SessionKind};
         let base = || {
             let mut m = crate::review_samples::main_model();
-            m.home.relay = true;
+            m.set_relay(true);
             m
         };
         let mut sending = base();
@@ -3415,8 +3426,22 @@ mod tests {
         let mut fresh = base();
         fresh.home.phone = None;
         fresh.home.recent.clear();
+        fresh.home.sessions.clear();
+        fresh.devices.devices.clear();
+        fresh.transfers = Default::default();
+        fresh.timeline = std::sync::Arc::new(timeline::build(&[], true, 0, 0));
+        fresh.set_relay(true);
+        // One phone and nothing moved yet: what most people see every day.
+        let mut one = base();
+        one.home.recent.clear();
+        one.home.phone.as_mut().expect("phone").path = pages::home::Path::Usb;
+        one.devices.devices.truncate(1);
         let dir = crate::d2d::eyes_dir();
         for (name, model) in [
+            ("one", one),
+            ("bare-devices", fresh.clone()),
+            ("bare-transfers", fresh.clone()),
+            ("bare-history", fresh.clone()),
             ("fresh", fresh),
             ("on", base()),
             ("sending", sending),
@@ -3426,6 +3451,12 @@ mod tests {
             ("full", full),
             ("solid", base()),
         ] {
+            let page = match name {
+                "bare-devices" => Page::Devices,
+                "bare-transfers" => Page::Transfers,
+                "bare-history" => Page::Timeline,
+                _ => Page::Home,
+            };
             for (w, h, sc) in [
                 (1000, 700, 1.0f32),
                 (640, 480, 1.0),
@@ -3456,7 +3487,7 @@ mod tests {
                                 area,
                                 &Snapshot {
                                     look: crate::look::Look::Relay,
-                                    page: Page::Home,
+                                    page,
                                     model: model.clone(),
                                     active: true,
                                     maximized: false,

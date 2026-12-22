@@ -32,6 +32,20 @@ pub struct Model {
     pub settings: settings::SettingsModel,
 }
 
+impl Model {
+    /// Tells every page which look lays it out.
+    pub fn set_relay(&mut self, on: bool) {
+        self.home.relay = on;
+        self.devices.relay = on;
+        self.transfers.relay = on;
+        self.settings.rows.relay = on;
+        // Shared with the cache it came from: copied only when it was built for the other look.
+        if self.timeline.relay != on {
+            std::sync::Arc::make_mut(&mut self.timeline).relay = on;
+        }
+    }
+}
+
 /// A clickable, focusable part of a page. `id` is unique within its page and
 /// stable across layouts (keyboard focus follows it); `r` is in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -235,6 +249,45 @@ mod tests {
     use crate::fluent::rectf;
     use home::{Session, SessionKind};
 
+    /// Part 23: each list page of the Relay look had its own insets, so the rows jumped from page to page.
+    #[test]
+    fn every_list_page_shares_one_grid() {
+        let mut m = crate::review_samples::main_model();
+        m.set_relay(true);
+        for s in [1.0f32, 1.25, 1.5] {
+            let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
+            let r = crate::main_window::relay_page(1000.0, 700.0, s);
+            for page in [Page::Timeline, Page::Devices, Page::Transfers] {
+                let hits = layout(page, r, r, s, &m);
+                // Every button is 32 high and none passes the inset; the rows' last buttons end on it.
+                let edge = r.right - (24.0 + 16.0) * s;
+                let buttons: Vec<_> = hits
+                    .iter()
+                    .filter(|h| near(h.r.bottom - h.r.top, 32.0 * s) && h.r.top > r.top + 68.0 * s)
+                    .filter(|h| h.r.right - h.r.left < 200.0 * s)
+                    .collect();
+                assert!(!buttons.is_empty(), "{page:?}@{s}");
+                assert!(
+                    buttons.iter().all(|h| h.r.right <= edge + 1.0),
+                    "{page:?}@{s}"
+                );
+                assert!(
+                    buttons.iter().any(|h| near(h.r.right, edge)),
+                    "{page:?}@{s}"
+                );
+                // The title line's buttons.
+                for h in hits.iter().filter(|h| h.r.top < r.top + 60.0 * s) {
+                    assert!(near(h.r.top, r.top + 24.0 * s), "{page:?}@{s}: {:?}", h.r);
+                    assert!(
+                        near(h.r.bottom, r.top + 56.0 * s),
+                        "{page:?}@{s}: {:?}",
+                        h.r
+                    );
+                }
+            }
+        }
+    }
+
     /// What can be clicked has a name (screen readers, tooltips) and does something. Laying a control out, naming it
     /// and acting on it are separate lists: Home once listed five Stop buttons of which two did nothing.
     #[test]
@@ -242,7 +295,7 @@ mod tests {
         let mut dead = Vec::new();
         for relay in [false, true] {
             let mut m = crate::review_samples::main_model();
-            m.home.relay = relay;
+            m.set_relay(relay);
             m.home.sessions = [
                 SessionKind::Screen,
                 SessionKind::Camera,

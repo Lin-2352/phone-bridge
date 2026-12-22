@@ -431,9 +431,24 @@ impl DeviceStore {
     }
 }
 
+/// What the PC says when the person removed it on a phone.
+pub fn removed_there_text(name: &str, removed: bool) -> String {
+    if removed {
+        format!("{name} removed this PC, so it was removed here too")
+    } else {
+        format!("{name} removed this PC. To use it again, pair it again")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_removal_on_the_phone_says_whether_it_is_gone_here_too() {
+        assert!(removed_there_text("RMX3561", true).ends_with("removed here too"));
+        assert!(removed_there_text("RMX3561", false).contains("pair it again"));
+    }
 
     const A: &str = "aa00000000000000000000000000000000000000000000000000000000000001";
     const B: &str = "bb00000000000000000000000000000000000000000000000000000000000002";

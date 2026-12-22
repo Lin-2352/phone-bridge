@@ -98,7 +98,8 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::RepairCamera
         | Cmd::RemoveCamera
         | Cmd::Decide { .. }
-        | Cmd::Unpair(_) => false,
+        | Cmd::Unpair(_)
+        | Cmd::FollowRemoval(_) => false,
     }
 }
 

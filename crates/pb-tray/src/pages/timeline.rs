@@ -154,18 +154,21 @@ pub struct TimelineModel {
     pub cards: Vec<(u32, u32)>,
     /// The search text this list is filtered by (empty: everything).
     pub query: String,
+    /// The Relay look is on (Native keeps its own insets and gaps).
+    pub relay: bool,
 }
 
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
-const TITLE_H: f32 = 40.0;
 const HEAD_H: u32 = 32;
 const ROW_H: u32 = 56;
 const OPEN_W: f32 = 72.0;
 const SHOW_W: f32 = 120.0;
 const BUTTON_H: f32 = 32.0;
 /// Top of the list in the page, logical px.
-const LIST_TOP: f32 = PAD + TITLE_H;
+const fn list_off(relay: bool) -> f32 {
+    PAD + widgets::grid(relay).list
+}
 const ALL_W: f32 = 112.0;
 const MORE_W: f32 = 36.0;
 
@@ -391,6 +394,7 @@ impl TimelineModel {
             history_on: self.history_on,
             groups: Arc::new(groups),
             query: q.to_owned(),
+            relay: self.relay,
             ..Default::default()
         }
         .with_expansion(&self.exp)
@@ -402,6 +406,7 @@ impl TimelineModel {
             groups: self.groups.clone(),
             exp: exp.clone(),
             query: self.query.clone(),
+            relay: self.relay,
             ..Default::default()
         };
         let days = self.days();
@@ -440,7 +445,7 @@ impl TimelineModel {
         }
         let k = self
             .tops
-            .partition_point(|&t| LIST_TOP + t as f32 <= offset)
+            .partition_point(|&t| list_off(self.relay) + t as f32 <= offset)
             .saturating_sub(1);
         let day = self.items[..=k].iter().rev().find_map(|i| match i {
             Item::Day(d) => Some(d.day),
@@ -453,7 +458,7 @@ impl TimelineModel {
         Some(Anchor {
             row,
             day,
-            delta: offset - (LIST_TOP + self.tops[k] as f32),
+            delta: offset - (list_off(self.relay) + self.tops[k] as f32),
         })
     }
 
@@ -461,7 +466,7 @@ impl TimelineModel {
     /// its day header when the row is no longer listed; None when both are
     /// gone.
     pub fn restore(&self, a: &Anchor) -> Option<f32> {
-        let top = |k: usize| LIST_TOP + self.tops[k] as f32;
+        let top = |k: usize| list_off(self.relay) + self.tops[k] as f32;
         if let Some(key) = a.row {
             if let Some(k) = self
                 .items
@@ -490,14 +495,14 @@ pub fn shown_meta(x: &RowModel, present: bool) -> String {
 }
 
 /// Top of the list in pixels.
-fn list_top(r: RectF, s: f32) -> f32 {
-    r.top + (PAD + TITLE_H) * s
+fn list_top(r: RectF, s: f32, relay: bool) -> f32 {
+    r.top + list_off(relay) * s
 }
 
 /// Items to lay out and draw: those overlapping `view` (the visible pane,
 /// in pixels) plus one on each side. `r` is the scrolled content rect.
 pub fn visible(r: RectF, view: RectF, s: f32, m: &TimelineModel) -> Range<usize> {
-    let top = list_top(r, s);
+    let top = list_top(r, s, m.relay);
     let (y0, y1) = ((view.top - top) / s, (view.bottom - top) / s);
     let n = m.items.len();
     // `tops` ascend, so both ends are binary searches: the item holding y0
@@ -516,8 +521,8 @@ pub fn visible(r: RectF, view: RectF, s: f32, m: &TimelineModel) -> Range<usize>
 }
 
 /// The search box between the title and the Collapse / Expand all control.
-pub fn search_rect(r: RectF, s: f32) -> RectF {
-    let all = all_rect(r, s);
+pub fn search_rect(r: RectF, s: f32, relay: bool) -> RectF {
+    let all = all_rect(r, s, relay);
     let left = (r.left + (PAD + 150.0) * s).min(all.left);
     rectf(
         left,
@@ -528,10 +533,10 @@ pub fn search_rect(r: RectF, s: f32) -> RectF {
 }
 
 /// The Collapse all / Expand all control, right of the title.
-fn all_rect(r: RectF, s: f32) -> RectF {
+fn all_rect(r: RectF, s: f32, relay: bool) -> RectF {
     let right = r.right - PAD * s;
     let left = (right - ALL_W * s).max(r.left + PAD * s);
-    let mid = r.top + (PAD + TITLE_H / 2.0) * s;
+    let mid = r.top + (PAD + widgets::grid(relay).title_h / 2.0) * s;
     rectf(
         left,
         mid - BUTTON_H * s / 2.0,
@@ -542,15 +547,15 @@ fn all_rect(r: RectF, s: f32) -> RectF {
 
 /// Item `k`'s rect in pixels.
 fn item_rect(r: RectF, s: f32, m: &TimelineModel, k: usize) -> RectF {
-    let top = list_top(r, s) + m.tops[k] as f32 * s;
+    let top = list_top(r, s, m.relay) + m.tops[k] as f32 * s;
     let h = item_h(&m.items[k]) as f32 * s;
     let left = r.left + PAD * s;
     rectf(left, top, (r.right - PAD * s).max(left), top + h)
 }
 
 /// The "..." button at the right end of a row.
-fn more_rect(row: RectF, s: f32) -> RectF {
-    let pad = SPACE[2] * s;
+fn more_rect(row: RectF, s: f32, relay: bool) -> RectF {
+    let pad = widgets::grid(relay).end * s;
     let cy = (row.top + row.bottom) / 2.0;
     let r = (row.right - pad).max(row.left);
     rectf(
@@ -562,12 +567,10 @@ fn more_rect(row: RectF, s: f32) -> RectF {
 }
 
 /// Open and Show in folder, left of the "..." button.
-fn buttons(row: RectF, s: f32) -> (RectF, RectF) {
-    let pad = SPACE[2] * s;
+fn buttons(row: RectF, s: f32, relay: bool) -> (RectF, RectF) {
     let cy = (row.top + row.bottom) / 2.0;
     let (t, b) = (cy - BUTTON_H * s / 2.0, cy + BUTTON_H * s / 2.0);
-    let show_r = (more_rect(row, s).left - SPACE[1] * s).max(row.left);
-    let _ = pad;
+    let show_r = (more_rect(row, s, relay).left - SPACE[1] * s).max(row.left);
     let show_l = (show_r - SHOW_W * s).max(row.left);
     let open_r = (show_l - SPACE[1] * s).max(row.left);
     let open_l = (open_r - OPEN_W * s).max(row.left);
@@ -595,7 +598,7 @@ pub fn layout_with(
     state: &dyn Fn(&str) -> FileState,
 ) -> Vec<Hit> {
     let mut hits = Vec::new();
-    let all = all_rect(r, s);
+    let all = all_rect(r, s, m.relay);
     if !m.items.is_empty() && all.bottom > view.top && all.top < view.bottom {
         hits.push(Hit { id: ALL_ID, r: all });
     }
@@ -620,7 +623,7 @@ pub fn layout_with(
                 .as_deref()
                 .is_some_and(|p| state(p) == FileState::Present)
         {
-            let (open, show) = buttons(item_rect(r, s, m, k), s);
+            let (open, show) = buttons(item_rect(r, s, m, k), s, m.relay);
             hits.push(Hit {
                 id: open_id(x.key),
                 r: open,
@@ -632,7 +635,7 @@ pub fn layout_with(
         }
         hits.push(Hit {
             id: more_id(x.key),
-            r: more_rect(item_rect(r, s, m, k), s),
+            r: more_rect(item_rect(r, s, m, k), s, m.relay),
         });
         // After its buttons: a click on a button reaches the button first.
         hits.push(Hit {
@@ -649,7 +652,7 @@ pub fn content_height(width: f32, s: f32, m: &TimelineModel) -> f32 {
     if m.items.is_empty() {
         0.0
     } else {
-        PAD + TITLE_H + m.height as f32 + PAD
+        list_off(m.relay) + m.height as f32 + PAD
     }
 }
 
@@ -682,13 +685,19 @@ fn glyph(k: Kind) -> char {
 
 /// A day header row: chevron (down when open, right when closed), the day
 /// and how many entries it holds.
-fn day_header(c: &Canvas, r: RectF, d: &DayHead) {
+fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool) {
     let (s, pal) = (c.s, c.p);
-    let pad = SPACE[1] * s;
-    let chev = rectf(r.left + pad, r.top, r.left + pad + 20.0 * s, r.bottom);
+    // The chevron stands over the rows' icons and the day over their words.
+    let (at, gap, pad) = if relay {
+        let g = widgets::grid(true);
+        (g.icon * s, g.words * s, g.end * s)
+    } else {
+        (SPACE[1] * s, SPACE[1] * s, SPACE[1] * s)
+    };
+    let chev = rectf(r.left + at, r.top, r.left + at + 20.0 * s, r.bottom);
     let g = if d.open { '\u{E70D}' } else { '\u{E76C}' };
     fluent::icon(c, g, chev, pal.text2);
-    let label = rectf(chev.right + pad, r.top, r.right - 96.0 * s, r.bottom);
+    let label = rectf(chev.right + gap, r.top, r.right - 96.0 * s, r.bottom);
     text(c, Font::BodyStrong, &d.label, label, pal.text, Align::Left);
     let n = if d.count == 1 {
         "1 item".to_string()
@@ -699,26 +708,36 @@ fn day_header(c: &Canvas, r: RectF, d: &DayHead) {
     text(c, Font::Caption, &n, cnt, pal.text2, Align::Right);
 }
 
+/// A row's "..." button; the Relay look has the system's icon for it, centred like every other icon.
+fn more_button(c: &Canvas, r: RectF) {
+    if c.p.relay {
+        fluent::button(c, r, "", false);
+        fluent::icon(c, '\u{E712}', r, c.p.text);
+    } else {
+        fluent::button(c, r, "\u{2026}", false);
+    }
+}
+
 /// `hits` is this frame's `layout`: a file row without its hits is drawn
 /// as missing, so the picture always matches what takes clicks.
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hit]) {
     let (s, pal) = (c.s, c.p);
     if m.items.is_empty() {
         let (title, body) = empty_text(m);
-        if m.history_on && !m.query.is_empty() {
+        if m.relay || (m.history_on && !m.query.is_empty()) {
             // The search box stays: keep the page's title above the message.
             let t = rectf(
                 r.left + PAD * s,
                 r.top + PAD * s,
                 r.right - PAD * s,
-                r.top + (PAD + TITLE_H) * s,
+                r.top + (PAD + widgets::grid(m.relay).title_h) * s,
             );
             text(c, Font::Title, "History", t, pal.text, Align::Left);
             let body_r = rectf(
                 r.left,
-                list_top(r, s),
+                list_top(r, s, m.relay),
                 r.right,
-                r.bottom.max(list_top(r, s)),
+                (r.bottom - if m.relay { PAD * s } else { 0.0 }).max(list_top(r, s, m.relay)),
             );
             return widgets::empty_state(c, body_r, '\u{E81C}', title, body);
         }
@@ -728,7 +747,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
         r.left + PAD * s,
         r.top + PAD * s,
         r.right - PAD * s,
-        r.top + (PAD + TITLE_H) * s,
+        r.top + (PAD + widgets::grid(m.relay).title_h) * s,
     );
     text(c, Font::Title, "History", title, pal.text, Align::Left);
     let all = if m.all_open() {
@@ -736,13 +755,13 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
     } else {
         "Expand all"
     };
-    fluent::button(c, all_rect(r, s), all, false);
+    fluent::button(c, all_rect(r, s, m.relay), all, false);
     let range = visible(r, view, s, m);
     if range.is_empty() {
         return;
     }
     // The cards of the days in view (one per day, so at most about 30).
-    let top = list_top(r, s);
+    let top = list_top(r, s, m.relay);
     let (from, to) = (m.tops[range.start], m.tops[range.end - 1] + ROW_H);
     for &(a, b) in m.cards.iter().filter(|(a, b)| *b > from && *a < to) {
         let left = r.left + PAD * s;
@@ -756,21 +775,24 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
     }
     for k in range {
         let ir = item_rect(r, s, m, k);
+        if k > 0 && matches!((&m.items[k - 1], &m.items[k]), (Item::Row(_), Item::Row(_))) {
+            widgets::row_divider(c, ir, ir.top);
+        }
         match &m.items[k] {
-            Item::Day(d) => day_header(c, ir, d),
+            Item::Day(d) => day_header(c, ir, d, m.relay),
             Item::Row(x) if x.file.is_none() => {
-                let more = more_rect(ir, s);
+                let more = more_rect(ir, s, m.relay);
                 let text_r = rectf(ir.left, ir.top, more.left, ir.bottom);
-                widgets::row(c, text_r, glyph(x.kind), &x.title, &x.meta, "");
-                fluent::button(c, more, "\u{2026}", false);
+                widgets::row(c, text_r, glyph(x.kind), &x.title, &x.meta, "", m.relay);
+                more_button(c, more);
             }
             Item::Row(x) => {
                 let present = hits.iter().any(|h| h.id == open_id(x.key));
-                let (open, show) = buttons(ir, s);
-                fluent::button(c, more_rect(ir, s), "\u{2026}", false);
+                let (open, show) = buttons(ir, s, m.relay);
+                more_button(c, more_rect(ir, s, m.relay));
                 let text_r = rectf(ir.left, ir.top, open.left, ir.bottom);
                 let meta = shown_meta(x, present);
-                widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "");
+                widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", m.relay);
                 if present {
                     fluent::button(c, open, "Open", false);
                     fluent::button(c, show, "Show in folder", false);
@@ -833,13 +855,14 @@ pub fn row_tip(x: &RowModel, meta: &str, title: (f32, f32), caption: (f32, f32))
 }
 
 /// The rooms a row's title and caption get in the row rect `ir` at scale `s` (as `draw` lays it out).
-pub fn row_text_rooms(ir: RectF, s: f32, x: &RowModel) -> (f32, f32) {
+pub fn row_text_rooms(ir: RectF, s: f32, x: &RowModel, relay: bool) -> (f32, f32) {
     let right = if x.file.is_some() {
-        buttons(ir, s).0.left
+        buttons(ir, s, relay).0.left
     } else {
-        more_rect(ir, s).left
+        more_rect(ir, s, relay).left
     };
-    let (_, title, meta, _) = widgets::row_layout(rectf(ir.left, ir.top, right, ir.bottom), s, 0.0);
+    let (_, title, meta, _) =
+        widgets::row_layout(rectf(ir.left, ir.top, right, ir.bottom), s, 0.0, relay);
     (title.right - title.left, meta.right - meta.left)
 }
 
@@ -1389,6 +1412,7 @@ mod tests {
                 let d = devices::DevicesModel {
                     devices: vec![("Galaxy".into(), "AB12-CD34".into(), true)],
                     default: Some(0),
+                    relay: false,
                 };
                 devices::draw(&mut c, view, &d);
                 devices::draw(&mut c, view, &devices::DevicesModel::default());
@@ -1438,7 +1462,7 @@ mod tests {
         let entries: Vec<Entry> = (0..40).map(|k| text(now - k * 60)).collect();
         let m = build(&entries, true, now, 0);
         // Items: day header (top 0), then rows at 32, 88, 144, ...
-        let list = PAD + TITLE_H;
+        let list = list_off(false);
         let s = 1.0;
         // The view's top exactly on row 3's top (item 3, at 32 + 2 * 56):
         // item 3 is the first in view, plus one overscan above.

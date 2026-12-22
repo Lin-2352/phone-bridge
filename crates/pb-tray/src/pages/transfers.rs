@@ -98,6 +98,8 @@ pub struct TransfersModel {
     pub paused: bool,
     /// The ticked rows.
     pub selected: Vec<SelKey>,
+    /// The Relay look is on (Native keeps its own insets and gaps).
+    pub relay: bool,
 }
 
 static SELECTION: Mutex<Vec<SelKey>> = Mutex::new(Vec::new());
@@ -134,6 +136,7 @@ impl TransfersModel {
             queued: crate::core::queue_rows(),
             paused: crate::core::queue_paused(),
             selected: Vec::new(),
+            relay: false,
         };
         // A ticked row that is gone (finished and dismissed, sent) is no longer ticked.
         if let Ok(mut s) = SELECTION.lock() {
@@ -394,7 +397,6 @@ const SLOTS: u32 = 4;
 
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
-const TITLE_H: f32 = 40.0;
 const BAR_ROW_H: f32 = 44.0;
 const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 76.0;
@@ -426,15 +428,16 @@ struct Parts {
 }
 
 fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
+    let g = widgets::grid(m.relay);
     let (left, right) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
     let top = r.top + PAD * s;
-    let title = rectf(left, top, right, top + TITLE_H * s);
+    let title = rectf(left, top, right, top + g.title_h * s);
     let count = m.count();
-    let gap = SPACE[2] * s;
+    let gap = g.buttons * s;
     let (mut select_all, mut queue, mut cancel_all) = (None, None, None);
     if count > 0 || m.paused {
-        let y0 = title.top + (TITLE_H - BUTTON_H) * s / 2.0;
-        let y1 = title.top + (TITLE_H + BUTTON_H) * s / 2.0;
+        let y0 = title.top + (g.title_h - BUTTON_H) * s / 2.0;
+        let y1 = title.top + (g.title_h + BUTTON_H) * s / 2.0;
         let mut x = right;
         let mut next = |w: f32| {
             let l = (x - w * s).max(left);
@@ -446,7 +449,7 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
         queue = Some(next(HEAD_BTN_W));
         select_all = (count > 0).then(|| next(HEAD_BTN_W));
     }
-    let mut y = title.bottom;
+    let mut y = top + g.list * s;
     let (mut bar, mut bulk) = (None, Vec::new());
     if !m.selected.is_empty() && count > 0 {
         let b = rectf(left, y, right, y + BAR_ROW_H * s);
@@ -472,7 +475,11 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
         y = b.bottom;
     }
     if count == 0 {
-        let card = rectf(left, y, right, y + EMPTY_H * s);
+        let mut card = rectf(left, y, right, y + EMPTY_H * s);
+        if m.relay {
+            // The words sit in the middle of the page, as on every empty page.
+            card.bottom = card.bottom.max(r.bottom - PAD * s);
+        }
         return Parts {
             title,
             select_all,
@@ -509,7 +516,7 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
                     x,
                     cy + BUTTON_H * s / 2.0,
                 ));
-                x = (l - SPACE[1] * s).max(left);
+                x = (l - if m.relay { g.buttons } else { SPACE[1] } * s).max(left);
             }
             btns.reverse();
             RowParts { row, check, btns }
@@ -623,7 +630,9 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &TransfersModel) {
             fluent::button(c, *rect, kind.label(), false);
         }
     }
-    widgets::card(c, p.card);
+    if !(m.relay && m.count() == 0) {
+        widgets::card(c, p.card);
+    }
     if m.count() == 0 {
         let (title, hint) = empty_text();
         widgets::empty_state(c, p.card, fluent::glyph::SEND, title, hint);
@@ -651,17 +660,22 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &TransfersModel) {
             },
         };
         let row = rp.row;
-        let pad = fluent::ROW_PAD as f32 * s;
+        if k > 0 {
+            widgets::row_divider(c, p.card, row.top);
+        }
+        let gap = widgets::grid(m.relay).words * s;
         let cy = (row.top + row.bottom) / 2.0;
         let g = rectf(
-            rp.check.right + SPACE[2] * s,
+            rp.check.right + gap,
             cy - 10.0 * s,
-            rp.check.right + SPACE[2] * s + 20.0 * s,
+            rp.check.right + gap + 20.0 * s,
             cy + 10.0 * s,
         );
-        let _ = pad;
         let glyph = if outgoing {
             fluent::glyph::UPLOAD
+        } else if m.relay {
+            // Download: an arrow into the tray, the mirror of the one that sends.
+            '\u{E896}'
         } else {
             fluent::glyph::SEND
         };
@@ -671,7 +685,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &TransfersModel) {
             (pal.primary, pal.text2)
         };
         widgets::lead_icon(c, glyph, g, tone, plain);
-        let tx = g.right + SPACE[2] * s;
+        let tx = g.right + gap;
         let tr = (rp.btns.first().map_or(row.right, |b| b.left) - SPACE[2] * s).max(tx);
         let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
         text(c, Font::Body, &name, name_r, pal.text, Align::Left);

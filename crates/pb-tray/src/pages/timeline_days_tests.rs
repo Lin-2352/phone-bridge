@@ -151,7 +151,7 @@ fn scroll_position_holds_when_an_entry_arrives_above() {
     let mut entries = days_of_entries(3, now);
     let m = build(&entries, true, now, 0);
     // The user is looking at the 6th item.
-    let at = LIST_TOP + m.tops[5] as f32 + 10.0;
+    let at = list_off(false) + m.tops[5] as f32 + 10.0;
     let a = m.anchor(at).unwrap();
     entries.insert(0, text(now - 1));
     let m2 = build(&entries, true, now, 0);
@@ -167,7 +167,7 @@ fn scroll_position_holds_when_a_day_above_collapses() {
     let m = build(&days_of_entries(3, now), true, now, 0);
     // Looking at a row of the last day, 7 px into it.
     let k = m.items.len() - 2;
-    let at = LIST_TOP + m.tops[k] as f32 + 7.0;
+    let at = list_off(false) + m.tops[k] as f32 + 7.0;
     let a = m.anchor(at).unwrap();
     let mut exp = m.exp.clone();
     exp.toggle(&m.days(), m.groups[0].day);
@@ -178,7 +178,7 @@ fn scroll_position_holds_when_a_day_above_collapses() {
     exp.toggle(&m.days(), m.groups[2].day);
     let m3 = m.with_expansion(&exp);
     let head = m3.items.len() - 1;
-    assert_eq!(m3.restore(&a), Some(LIST_TOP + m3.tops[head] as f32));
+    assert_eq!(m3.restore(&a), Some(list_off(false) + m3.tops[head] as f32));
     // A vanished anchor says so; the caller clamps instead.
     let none = build(&[], true, now, 0);
     assert_eq!(none.restore(&a), None);

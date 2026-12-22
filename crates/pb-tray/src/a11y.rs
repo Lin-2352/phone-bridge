@@ -125,6 +125,7 @@ mod tests {
             devices: DevicesModel {
                 devices: vec![("Pixel 8".into(), "AB".into(), false)],
                 default: Some(0),
+                relay: false,
             },
             ..Default::default()
         };

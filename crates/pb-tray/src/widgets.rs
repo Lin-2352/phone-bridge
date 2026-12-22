@@ -235,12 +235,62 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
     text(c, Font::Caption, label, line(word), rgb, Align::Center);
 }
 
+/// Where a list page and its rows put things, in logical px. In the Relay look every list page shares one grid; Native
+/// keeps the sizes it always had.
+pub struct Grid {
+    /// The title line's height; the page's buttons are centred in it.
+    pub title_h: f32,
+    /// From the top of the title line to the first card.
+    pub list: f32,
+    /// A row's leading 20 px glyph box, from the row's left edge (Relay's 28 px square stands 4 px out of it).
+    pub icon: f32,
+    /// From the glyph box to the words.
+    pub words: f32,
+    /// From the row's right edge to its last button or word.
+    pub end: f32,
+    /// Between two buttons.
+    pub buttons: f32,
+}
+
+pub const fn grid(relay: bool) -> Grid {
+    if relay {
+        Grid {
+            title_h: 32.0,
+            list: 44.0,
+            icon: 20.0,
+            words: 16.0,
+            end: 16.0,
+            buttons: 8.0,
+        }
+    } else {
+        Grid {
+            title_h: 40.0,
+            list: 40.0,
+            icon: 12.0,
+            words: 12.0,
+            end: 12.0,
+            buttons: 12.0,
+        }
+    }
+}
+
+/// The hairline between two rows of one card, Relay look only. `y`: where the rows meet.
+pub fn row_divider(c: &Canvas, card: RectF, y: f32) {
+    if !c.p.relay {
+        return;
+    }
+    let inset = grid(true).end * c.s;
+    let line = rectf(card.left + inset, y, card.right - inset, y + 1.0);
+    let fill = c.p.frost.map_or((c.p.stroke, 1.0), crate::frost::hairline);
+    round_rect(c, &line, Some(fill), None, 0.0, false);
+}
+
 /// Row parts as (icon, title, meta, trailing). The trailing column
 /// (`trailing_w` px, already measured) is reserved first at the right, so
 /// the title and meta stop 12 logical px short of it.
-pub fn row_layout(r: RectF, s: f32, trailing_w: f32) -> (RectF, RectF, RectF, RectF) {
-    let pad = fluent::ROW_PAD as f32 * s;
-    let gap = SPACE[2] * s;
+pub fn row_layout(r: RectF, s: f32, trailing_w: f32, relay: bool) -> (RectF, RectF, RectF, RectF) {
+    let g = grid(relay);
+    let (pad, gap) = (g.icon * s, g.words * s);
     let cy = (r.top + r.bottom) / 2.0;
     let icon_sz = 20.0 * s;
     let icon_r = rectf(
@@ -249,7 +299,7 @@ pub fn row_layout(r: RectF, s: f32, trailing_w: f32) -> (RectF, RectF, RectF, Re
         r.left + pad + icon_sz,
         cy + icon_sz / 2.0,
     );
-    let trail_right = r.right - pad;
+    let trail_right = r.right - g.end * s;
     // The trailing column shrinks before it may touch the icon's gap; the
     // text then stops `gap` short of it (zero width if there is no room).
     let min_left = icon_r.right + gap;
@@ -271,10 +321,18 @@ pub fn row_layout(r: RectF, s: f32, trailing_w: f32) -> (RectF, RectF, RectF, Re
 
 /// A list row: glyph, ellipsized title over a caption line, and a trailing
 /// text column (time, size, status) that is never trimmed.
-pub fn row(c: &Canvas, r: RectF, glyph: char, title: &str, meta: &str, trailing: &str) {
+pub fn row(
+    c: &Canvas,
+    r: RectF,
+    glyph: char,
+    title: &str,
+    meta: &str,
+    trailing: &str,
+    relay: bool,
+) {
     let p = c.p;
     let trailing_w = text_width(c, Font::Caption, trailing).ceil() + 1.0;
-    let (icon_r, mut title_r, meta_r, trail_r) = row_layout(r, c.s, trailing_w);
+    let (icon_r, mut title_r, meta_r, trail_r) = row_layout(r, c.s, trailing_w, relay);
     lead_icon(c, glyph, icon_r, p.primary, p.text2);
     if meta.is_empty() {
         // One line: the title takes the whole text block, centred.
@@ -368,6 +426,43 @@ pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     text(c, Font::Body, body, b, p.text2, Align::Center);
 }
 
+/// An empty list page of the Relay look: the words and, under them, the button that gets it going, centred as one
+/// block between the title line and the page's bottom padding.
+pub struct EmptyPage {
+    pub words: RectF,
+    /// The tonal square, the block's top edge.
+    pub square: RectF,
+    pub button: RectF,
+}
+
+/// `area`: from the first card's top to the bottom padding. `button_w` 0: no button.
+pub fn empty_page(area: RectF, s: f32, body: &str, button_w: f32) -> EmptyPage {
+    let below = if button_w > 0.0 { 16.0 + 32.0 } else { 0.0 } * s;
+    let words_h = empty_height(area.right - area.left, s, 28.0, body);
+    let top = ((area.top + area.bottom - words_h - below) / 2.0)
+        .max(area.top)
+        .round();
+    let (cx, half) = ((area.left + area.right) / 2.0, button_w * s / 2.0);
+    let words = rectf(area.left, top, area.right, top + words_h);
+    let bottom = words.bottom + below;
+    EmptyPage {
+        words,
+        square: rectf(cx - 20.0 * s, top, cx + 20.0 * s, top + 40.0 * s),
+        button: rectf(cx - half, bottom - 32.0 * s, cx + half, bottom),
+    }
+}
+
+/// Lines of about 40 letters, or as wide as there is room.
+fn empty_width(width: f32, s: f32) -> f32 {
+    width.min(320.0 * s)
+}
+
+/// How high an empty state is: the square, the title and its wrapped body.
+fn empty_height(width: f32, s: f32, title_h: f32, body: &str) -> f32 {
+    let body_h = fluent::wrapped_height(Font::Body, s, body, empty_width(width, s)).0;
+    (40.0 + SPACE[2] + title_h + SPACE[0]) * s + body_h
+}
+
 /// The same for one pane of a page: its title is no bigger than the pane's heading.
 pub fn empty_pane(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     empty_block(c, r, glyph, (Font::BodyStrong, 20.0), title, body);
@@ -383,11 +478,9 @@ fn empty_block(
 ) {
     let (s, p) = (c.s, c.p);
     let cx = (r.left + r.right) / 2.0;
-    // Lines of about 40 letters, or as wide as there is room.
-    let half = (r.right - r.left).min(320.0 * s) / 2.0;
-    let body_h = fluent::wrapped_height(Font::Body, s, body, 2.0 * half).0;
+    let half = empty_width(r.right - r.left, s) / 2.0;
     let (icon, gap) = (40.0 * s, SPACE[2] * s);
-    let high = icon + gap + title_h * s + SPACE[0] * s + body_h;
+    let high = empty_height(r.right - r.left, s, title_h, body);
     let top = ((r.top + r.bottom - high) / 2.0).max(r.top).round();
     let square = rectf(cx - icon / 2.0, top, cx + icon / 2.0, top + icon);
     let radius = tokens::RADIUS[1] * s;
@@ -535,7 +628,7 @@ mod tests {
 
     #[test]
     fn long_titles_never_reach_the_trailing_column() {
-        let (_, title, _, trail) = row_layout(rectf(0., 0., 360., 48.), 1.0, 90.0);
+        let (_, title, _, trail) = row_layout(rectf(0., 0., 360., 48.), 1.0, 90.0, false);
         assert!(title.right <= trail.left - 8.0);
     }
     #[test]
@@ -605,7 +698,7 @@ mod tests {
             (40.0, 48.0, 90.0),
             (120.0, 48.0, 500.0),
         ] {
-            let (icon, title, meta, trail) = row_layout(rectf(0., 0., w, h), 1.0, trailing);
+            let (icon, title, meta, trail) = row_layout(rectf(0., 0., w, h), 1.0, trailing, false);
             for t in [title, meta] {
                 assert!(t.right >= t.left, "width >= 0 in {w}px row");
                 assert!(
@@ -652,8 +745,8 @@ mod tests {
                 };
                 let r = rectf(0.0, 0.0, 200.0, 48.0);
                 let tw = text_width(&c, Font::Caption, "12:04").ceil() + 1.0;
-                let (_, title_r, _, _) = row_layout(r, 1.0, tw);
-                row(&c, r, '\u{E8A5}', &title, "meta", "12:04");
+                let (_, title_r, _, _) = row_layout(r, 1.0, tw, false);
+                row(&c, r, '\u{E8A5}', &title, "meta", "12:04", false);
                 widths = (
                     title_r.right - title_r.left,
                     fluent::laid_out_width(&c, Font::Body, &title, title_r, Align::Left),
@@ -696,6 +789,7 @@ mod tests {
                     "a very long file name.txt",
                     "from phone",
                     "12:04",
+                    false,
                 );
                 skeleton(&c, r, Instant::now());
                 for (rect, i) in nav_rail(r, 1.0, &["Home"], 0) {

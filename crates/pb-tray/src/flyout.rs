@@ -210,7 +210,20 @@ fn tile_index(k: TileKind) -> usize {
     Hit::Tile(k).slot() - 1
 }
 
-fn layout(s: f32) -> Layout {
+/// The flyout's lines from top to bottom, logical px: header, header buttons, drop zone, first caption, tiles, second
+/// caption, tiles, footer. Relay: 16 all round, 12 between the parts, 8 under a caption, nothing ruled off.
+const fn lines(relay: bool) -> [i32; 8] {
+    if relay {
+        [16, 28, 84, 146, 172, 254, 280, 364]
+    } else {
+        [16, 20, 72, 136, 158, 256, 276, 364]
+    }
+}
+
+fn layout(s: f32, relay: bool) -> Layout {
+    let [head, head_btn, drop, cap1, row1, cap2, row2, foot] = lines(relay);
+    // A tile, and how far the header's own content stands in from its edge.
+    let (tile_h, pad) = if relay { (72, 8) } else { (76, 0) };
     let p = |v: i32| px(s, v);
     let sq = |l: i32, t: i32, n: i32| RECT {
         left: p(l),
@@ -232,7 +245,7 @@ fn layout(s: f32) -> Layout {
         left: col(c),
         top: p(top),
         right: col(c) + tw,
-        bottom: p(top + 76),
+        bottom: p(top + tile_h),
     };
     let caption = |c: i32, span: i32, top: i32| RECT {
         left: col(c),
@@ -240,32 +253,36 @@ fn layout(s: f32) -> Layout {
         right: col(c + span - 1) + tw,
         bottom: p(top + 18),
     };
-    let camera = cell(0, 158);
-    let settings = sq(W - 16 - 32 - 36, 20, 32);
+    let camera = cell(0, row1);
+    let settings = sq(W - 16 - pad - 32 - 36, head_btn, 32);
     let open_relay = RECT {
         left: p(W - 16 - OPEN_W),
-        ..row(364, 396)
+        ..row(foot, foot + 32)
     };
     Layout {
         header: RECT {
             left: p(16),
-            top: p(16),
+            top: p(head + pad),
             right: settings.left - p(4),
-            bottom: p(56),
+            bottom: p(head + pad + 40),
         },
-        badge: sq(16, 16, 40),
+        badge: sq(16 + pad, head + pad, 40),
         settings,
-        close: sq(W - 16 - 32, 20, 32),
-        drop: row(72, 124),
-        captions: [caption(0, 3, 136), caption(0, 2, 256), caption(2, 1, 256)],
+        close: sq(W - 16 - pad - 32, head_btn, 32),
+        drop: row(drop, drop + 52),
+        captions: [
+            caption(0, 3, cap1),
+            caption(0, 2, cap2),
+            caption(2, 1, cap2),
+        ],
         dividers: [row(246, 247), row(354, 355)],
         tiles: [
             camera,
-            cell(1, 158),
-            cell(2, 158),
-            cell(0, 276),
-            cell(1, 276),
-            cell(2, 276),
+            cell(1, row1),
+            cell(2, row1),
+            cell(0, row2),
+            cell(1, row2),
+            cell(2, row2),
         ],
         camera_info: RECT {
             left: camera.right - p(32),
@@ -275,7 +292,7 @@ fn layout(s: f32) -> Layout {
         },
         status: RECT {
             right: open_relay.left - p(8),
-            ..row(364, 396)
+            ..row(foot, foot + 32)
         },
         open_relay,
     }
@@ -304,15 +321,15 @@ fn tile_content(r: RectF, s: f32, relay: bool) -> (RectF, RectF) {
     (
         rectf(
             cx - 12.0 * s,
-            r.top + 14.0 * s,
+            r.top + 12.0 * s,
             cx + 12.0 * s,
-            r.top + 38.0 * s,
+            r.top + 36.0 * s,
         ),
         rectf(
             r.left + 4.0 * s,
-            r.top + 38.0 * s,
+            r.top + 40.0 * s,
             r.right - 4.0 * s,
-            r.bottom - 10.0 * s,
+            r.bottom - 12.0 * s,
         ),
     )
 }
@@ -363,12 +380,17 @@ struct Snapshot {
     press_t: [f32; SLOTS],
 }
 
+/// Whether the flyout is drawn and laid out in the Relay look.
+fn relay_now() -> bool {
+    crate::frost::lit(fluent::look(), false)
+}
+
 fn paint(hwnd: HWND) {
     let snap = CURRENT.lock().ok().and_then(|g| {
         g.as_ref()
             .filter(|st| st.hwnd == hwnd.0 as isize)
             .map(|st| Snapshot {
-                relay: crate::frost::lit(fluent::look(), false),
+                relay: relay_now(),
                 model: st.model.clone(),
                 focus: st.focus,
                 hover_t: st.hover_t,
@@ -436,11 +458,12 @@ fn tile_edge(p: &fluent::Palette, enabled: bool) -> u32 {
 /// `a`: how opaque the cards are over the backdrop (`card_alpha`; 1.0 on a solid surface).
 fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let (s, p) = (c.s, c.p);
-    let l = layout(s);
+    let l = layout(s, snap.relay);
     let m = &snap.model;
     let hov = |h: Hit| snap.hover_t[h.slot()];
     let prs = |h: Hit| snap.press_t[h.slot()];
     let (small, big) = (RADIUS[0] * s, RADIUS[1] * s);
+    let tile_r = if snap.relay { big } else { small };
 
     // Header: the phone as Home's hero card shows it, settings and close.
     let badge = from_rect(l.badge);
@@ -466,10 +489,16 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         ),
     };
     let (band_rgb, band_alpha) = header_fill(&p);
-    let band = rectf(8.0 * s, 8.0 * s, px(s, W - 8) as f32, 64.0 * s);
+    let band = if snap.relay {
+        let d = from_rect(l.drop);
+        rectf(d.left, 16.0 * s, d.right, 72.0 * s)
+    } else {
+        rectf(8.0 * s, 8.0 * s, px(s, W - 8) as f32, 64.0 * s)
+    };
     round_rect(c, &band, Some((band_rgb, band_alpha)), None, big, false);
     let half = (badge.right - badge.left) / 2.0;
-    round_rect(c, &badge, Some((tint, 0.14)), None, half, false);
+    let badge_r = if snap.relay { big } else { half };
+    round_rect(c, &badge, Some((tint, 0.14)), None, badge_r, false);
     fluent::icon_sized(c, Font::IconLarge, glyph::PHONE, badge, tint);
     let h = from_rect(l.header);
     let tx = badge.right + 12.0 * s;
@@ -521,8 +550,10 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     for (r, cap) in l.captions.iter().zip(CAPTIONS) {
         text(c, Font::Caption, cap, from_rect(*r), p.text2, Align::Left);
     }
-    for r in &l.dividers {
-        round_rect(c, &from_rect(*r), Some((p.stroke, 1.0)), None, 0.0, false);
+    if !snap.relay {
+        for r in &l.dividers {
+            round_rect(c, &from_rect(*r), Some((p.stroke, 1.0)), None, 0.0, false);
+        }
     }
 
     // Tiles.
@@ -535,13 +566,20 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
                 &r,
                 Some((p.card, a)),
                 Some(tile_edge(&p, false)),
-                small,
+                tile_r,
                 false,
             );
             mix(p.text, p.card, 0.6)
         } else if t.on {
-            round_rect(c, &r, Some((p.primary, 1.0)), None, small, false);
-            states(c, &r, 0.12 * hov(hit), 0.25 * prs(hit), small, (p.bg, p.bg));
+            round_rect(c, &r, Some((p.primary, 1.0)), None, tile_r, false);
+            states(
+                c,
+                &r,
+                0.12 * hov(hit),
+                0.25 * prs(hit),
+                tile_r,
+                (p.bg, p.bg),
+            );
             p.on_primary
         } else {
             round_rect(
@@ -549,10 +587,10 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
                 &r,
                 Some((p.card, a)),
                 Some(tile_edge(&p, true)),
-                small,
+                tile_r,
                 false,
             );
-            states(c, &r, hov(hit), prs(hit), small, (p.hover, p.stroke));
+            states(c, &r, hov(hit), prs(hit), tile_r, (p.hover, p.stroke));
             p.text
         };
         let g = match t.kind {
@@ -752,7 +790,7 @@ fn hit_at(l: &Layout, x: i32, y: i32) -> Option<Hit> {
 }
 
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(&layout(fluent::scale(hwnd)), x, y)
+    hit_at(&layout(fluent::scale(hwnd), relay_now()), x, y)
 }
 
 /// Where each eased value is heading: hovered and pressed targets are 1.
@@ -1339,14 +1377,40 @@ mod tests {
         }
     }
 
+    /// Part 23: the header stood 8 px out of the column of tiles and the gaps ran from 4 to 14.
+    #[test]
+    fn the_relay_flyout_keeps_one_margin_and_even_gaps() {
+        for s in [1.0f32, 1.25, 1.5] {
+            let l = layout(s, true);
+            let near = |a: i32, b: i32| (a - px(s, b)).abs() <= 1;
+            let (left, right) = (px(s, 16), px(s, W - 16));
+            for r in [l.drop, l.tiles[0], l.tiles[3], l.captions[0]] {
+                assert_eq!(r.left, left, "{s}");
+            }
+            for r in [l.drop, l.tiles[2], l.tiles[5], l.open_relay] {
+                assert!((r.right - right).abs() <= 2, "{s}: {} vs {right}", r.right);
+            }
+            assert!(near(l.badge.top - px(s, 16), 8) && near(l.badge.left - left, 8));
+            assert!(near(right - l.close.right, 8));
+            for (above, below) in [
+                (l.badge.bottom + px(s, 8), l.drop.top),
+                (l.tiles[0].bottom, l.captions[1].top + px(s, 2)),
+                (l.tiles[3].bottom, l.open_relay.top),
+            ] {
+                assert!(near(below - above, 12), "{s}: {}", below - above);
+            }
+            assert!(near(px(s, H) - l.open_relay.bottom, 16));
+        }
+    }
+
     fn overlaps(a: &RECT, b: &RECT) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
     }
 
     #[test]
     fn flyout_has_open_relay_and_header() {
-        for s in [1.0, 1.5, 2.0] {
-            let l = layout(s);
+        for (s, relay) in [1.0, 1.5, 2.0].map(|s| [(s, false), (s, true)]).concat() {
+            let l = layout(s, relay);
             let (h, o) = (l.header, l.open_relay);
             assert!(h.right > h.left && h.bottom > h.top, "header at {s}");
             assert!(o.right > o.left && o.bottom > o.top, "Open Relay at {s}");
@@ -1397,7 +1461,7 @@ mod tests {
 
     #[test]
     fn hit_testing_finds_tiles_and_the_camera_chevron() {
-        let l = layout(1.5);
+        let l = layout(1.5, false);
         let cam = l.tiles[tile_index(TileKind::Camera)];
         assert!(matches!(
             hit_at(&l, cam.left + 2, cam.bottom - 2),
@@ -1568,7 +1632,7 @@ mod tests {
             "Pair a phone",
         ];
         for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            let l = layout(s);
+            let l = layout(s, true);
             let shot = Shot {
                 look: Look::Relay,
                 dark: false,
@@ -1594,7 +1658,7 @@ mod tests {
     #[test]
     fn the_camera_chevron_does_not_touch_the_centred_icon() {
         let s = 1.0;
-        let l = layout(s);
+        let l = layout(s, true);
         let cam = from_rect(l.tiles[0]);
         let (icon, _) = tile_content(cam, s, true);
         let ci = from_rect(l.camera_info);
@@ -1605,7 +1669,7 @@ mod tests {
     #[test]
     fn the_drop_zones_icon_and_hint_are_centred_together_in_relay() {
         for s in [1.0, 1.25] {
-            let drop = from_rect(layout(s).drop);
+            let drop = from_rect(layout(s, false).drop);
             let (ic, lr) = drop_content(drop, s, false, 120.0 * s);
             assert_eq!(ic.left, drop.left + 16.0 * s);
             assert_eq!(lr.right, drop.right - 12.0 * s);

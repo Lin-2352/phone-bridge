@@ -90,6 +90,7 @@ fn transfer(
 
 pub(crate) fn transfers() -> TransfersModel {
     TransfersModel {
+        relay: false,
         rows: vec![
             transfer(
                 1,
@@ -162,11 +163,13 @@ pub(crate) fn main_model() -> Model {
         devices: DevicesModel {
             devices: devices.clone(),
             default: Some(0),
+            relay: false,
         },
         transfers: transfers(),
         settings: SettingsModel {
             rows: crate::settings_rows::Model {
                 share: true,
+                follow_removal: true,
                 notify: true,
                 unlock_available: true,
                 unlock_reason: "Ask for Windows Hello before sensitive actions",

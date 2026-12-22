@@ -332,7 +332,10 @@ pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
     let file = |id: u32| entry(m, id).map(timeline::summary);
     let name = match hit.id {
         PAIR => crate::strings::PAIR_DEVICE.to_owned(),
-        PAUSE => "Pause Relay".to_owned(),
+        // Also its tooltip: the word alone doesn't say what stops.
+        PAUSE => {
+            "Pause Relay: nothing connects until you resume. Your phone stays paired".to_owned()
+        }
         RESUME => format!("{} Relay", resume_label(m)),
         SEND => "Send files".to_owned(),
         CLIP => "Send clipboard".to_owned(),

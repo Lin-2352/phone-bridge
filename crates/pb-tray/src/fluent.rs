@@ -247,7 +247,7 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         text: t.text,
         text2: t.text_muted,
         control: if look == Look::Relay {
-            t.secondary_container
+            crate::frost::control_fill(dark)
         } else {
             t.surface_variant
         },
@@ -1281,7 +1281,8 @@ fn glass_pane(
         // 2b. The orbs behind the window, blurred: a wider, softer falloff.
         for o in &light.orbs {
             let rgb = frosted(o.rgb, sat, lift);
-            let alpha = if dark { 0.40 } else { 0.62 };
+            // As strong as the orb itself in `paint_light`: a copy may not be louder than what it copies.
+            let alpha = if dark { 0.33 } else { 0.60 };
             let pane = D2D1_ROUNDED_RECT {
                 rect: *r,
                 radiusX: radius,
@@ -1290,8 +1291,13 @@ fn glass_pane(
             orb(
                 dc,
                 (o.x * win_w, o.y * win_h),
-                o.r * win_w * 1.3,
-                [(0.0, rgb, alpha), (0.5, rgb, alpha * 0.8), (1.0, rgb, 0.0)],
+                o.r * win_w * 1.35,
+                // No flat middle, so no ball shows its outline through a pane.
+                [
+                    (0.0, rgb, alpha),
+                    (0.48, rgb, alpha * 0.47),
+                    (1.0, rgb, 0.0),
+                ],
                 0.0,
                 &pane,
             );
@@ -1300,9 +1306,9 @@ fn glass_pane(
         let tk = if main { 0.55 } else { 1.0 }; // the main pane lets more of the backdrop through
         let (t0, t1) = css_line(r, 158.0);
         let tint: [(f32, u32, f32); 2] = if dark {
-            [(0.0, 0x1A2248, 0.66 * tk), (1.0, 0x0B1028, 0.60 * tk)]
+            [(0.0, 0x1A2248, 0.66 * tk), (1.0, 0x0B1022, 0.60 * tk)]
         } else {
-            [(0.0, 0xFFFFFF, 0.62 * tk), (1.0, 0xEAF0FF, 0.46 * tk)]
+            [(0.0, 0xFFFFFF, 0.62 * tk), (1.0, 0xFFFFFF, 0.46 * tk)]
         };
         if let Some(b) = linear(dc, t0, t1, &tint) {
             fill(&b, 0.0);
@@ -1691,23 +1697,22 @@ fn paint_light(dc: &ID2D1DeviceContext, w: f32, h: f32, light: &crate::frost::Li
         if let Ok(brush) = dc.CreateSolidColorBrush(&color(rgb, a), None) {
             dc.FillRectangle(&whole, &brush);
         }
-        // The orbs: lit from the top left, soft at the edge. The panes show them blurred.
+        // The orbs: lit from the top left and fading all the way out, so none shows an edge beside a pane.
         for o in &light.orbs {
             let at = (o.x * w, o.y * h);
             let fade = if dark { 0.55 } else { 1.0 };
-            let shine = mix(o.rgb, 0xFFFFFF, if dark { 0.15 } else { 0.75 });
+            let shine = mix(o.rgb, 0xFFFFFF, if dark { 0.15 } else { 0.35 });
             let stops = [
-                (0.0, shine, 0.85 * fade),
-                (0.62, o.rgb, 0.9 * fade),
-                (0.9, o.rgb, 0.5 * fade),
+                (0.0, shine, 0.6 * fade),
+                (0.5, o.rgb, 0.28 * fade),
                 (1.0, o.rgb, 0.0),
             ];
             orb(
                 dc,
                 at,
-                o.r * w,
+                o.r * w * 1.35,
                 stops,
-                0.4,
+                0.0,
                 &D2D1_ROUNDED_RECT {
                     rect: whole,
                     radiusX: 0.0,

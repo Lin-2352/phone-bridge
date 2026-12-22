@@ -122,17 +122,36 @@ pub fn shorten_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
 
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
-const TITLE_H: f32 = 40.0;
 const COL_W: f32 = 168.0;
 const COL_GAP: f32 = 16.0;
 const LINK_H: f32 = 40.0;
 const LINK_GAP: f32 = 4.0;
-/// The search box sits in the title's line, 2 px down.
-const SEARCH_TOP: f32 = 2.0;
+/// The page links start here under the title line's top.
+const fn links_top(relay: bool) -> f32 {
+    if relay {
+        44.0
+    } else {
+        48.0
+    }
+}
 const SEARCH_H: f32 = crate::search_box::HEIGHT;
 /// From the search box to the first row.
 const LIST_GAP: f32 = 12.0;
-const HEAD_H: f32 = SEARCH_TOP + SEARCH_H + LIST_GAP;
+
+/// Native's search box sits 2 px down in the title's line; Relay's fills the line.
+const fn search_top(relay: bool) -> f32 {
+    if relay {
+        0.0
+    } else {
+        2.0
+    }
+}
+
+/// From the title line's top to the first row.
+const fn head_h(relay: bool) -> f32 {
+    search_top(relay) + SEARCH_H + LIST_GAP
+}
+
 const ITEM_GAP: f32 = 4.0;
 const INSET: f32 = 16.0;
 const BUTTON_H: f32 = 32.0;
@@ -190,7 +209,7 @@ const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
-const KEYS: [Key; 27] = [
+const KEYS: [Key; 28] = [
     Key::Share,
     Key::ShareImages,
     Key::Passwords,
@@ -219,6 +238,7 @@ const KEYS: [Key; 27] = [
     Key::ScreenSharp,
     Key::OpenLinks,
     Key::NoteExpire,
+    Key::FollowRemoval,
 ];
 
 /// Every key is in `KEYS` (a test checks), so this never falls back.
@@ -302,28 +322,28 @@ fn columns(r: RectF, s: f32) -> (f32, f32, f32, f32) {
 
 /// The search box's frame in client pixels: above the rows, in the title's
 /// line. `r` is the content rect (scrolled or not: only its sides count).
-pub fn search_rect(r: RectF, view: RectF, s: f32) -> RectF {
+pub fn search_rect(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
     let (_, _, l, rr) = columns(r, s);
-    let top = fixed_top(r, view, s) + SEARCH_TOP * s;
+    let top = fixed_top(r, view, s) + search_top(relay) * s;
     rectf(l, top, rr, top + SEARCH_H * s)
 }
 
 /// What the rows show through: below the search box, to the pane's bottom.
-fn list_area(r: RectF, view: RectF, s: f32) -> RectF {
-    let sb = search_rect(r, view, s);
+fn list_area(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
+    let sb = search_rect(r, view, s, relay);
     rectf(sb.left, sb.bottom + LIST_GAP * s, sb.right, view.bottom)
 }
 
-fn link_rect(r: RectF, view: RectF, s: f32, k: usize) -> RectF {
+fn link_rect(r: RectF, view: RectF, s: f32, k: usize, relay: bool) -> RectF {
     let (l, rr, _, _) = columns(r, s);
-    let top = fixed_top(r, view, s) + (TITLE_H + SPACE[1] + k as f32 * (LINK_H + LINK_GAP)) * s;
+    let top = fixed_top(r, view, s) + (links_top(relay) + k as f32 * (LINK_H + LINK_GAP)) * s;
     rectf(l, top, rr, top + LINK_H * s)
 }
 
 /// The list's items with their cards, scrolled with `r`.
 fn placed(r: RectF, s: f32, m: &SettingsModel) -> Vec<(Item, RectF)> {
     let (_, _, l, rr) = columns(r, s);
-    let mut y = r.top + (PAD + HEAD_H) * s;
+    let mut y = r.top + (PAD + head_h(m.rows.relay)) * s;
     items(&m.rows, m.sub, &m.query)
         .into_iter()
         .map(|i| {
@@ -342,7 +362,7 @@ pub fn content_height(width: f32, s: f32, m: &SettingsModel) -> f32 {
         .iter()
         .map(|i| item_height(i) + ITEM_GAP)
         .sum();
-    PAD + HEAD_H + list + PAD
+    PAD + head_h(m.rows.relay) + list + PAD
 }
 
 /// Inside a card: (left, right) of its contents.
@@ -358,36 +378,43 @@ fn right_button(card: RectF, s: f32, w: f32, top: f32) -> RectF {
     rectf((rr - w * s).max(l), t, rr, t + BUTTON_H * s)
 }
 
-/// The three theme buttons, right-aligned in the card's middle.
-fn theme_buttons(card: RectF, s: f32) -> [RectF; 3] {
+/// `N` equal buttons ending at the card's inset, in its middle, each at most `w` wide. Native ends them 4 px short.
+fn right_segments<const N: usize>(card: RectF, s: f32, w: f32, relay: bool) -> [RectF; N] {
     let (l, rr) = inner(card, s);
-    let seg = (88.0 * s).min((rr - l) * 0.66 / 3.0);
+    let gap = if relay { SPACE[1] } else { SPACE[0] } * s;
+    let end = if relay { rr + gap } else { rr };
+    let seg = (w * s).min((rr - l) * 0.66 / N as f32);
     let cy = (card.top + card.bottom) / 2.0;
     std::array::from_fn(|k| {
-        let x = rr - seg * (3 - k) as f32;
-        rectf(x, cy - 16.0 * s, x + seg - 4.0 * s, cy + 16.0 * s)
+        let x = end - seg * (N - k) as f32;
+        rectf(x, cy - 16.0 * s, x + seg - gap, cy + 16.0 * s)
     })
 }
 
-/// The two look buttons (native glass, Relay glass), right-aligned in the card's middle.
-fn look_buttons(card: RectF, s: f32) -> [RectF; 2] {
-    let (l, rr) = inner(card, s);
-    let seg = (128.0 * s).min((rr - l) * 0.66 / 2.0);
-    let cy = (card.top + card.bottom) / 2.0;
-    std::array::from_fn(|k| {
-        let x = rr - seg * (2 - k) as f32;
-        rectf(x, cy - 16.0 * s, x + seg - 4.0 * s, cy + 16.0 * s)
-    })
+/// The three theme buttons.
+fn theme_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
+    right_segments(card, s, 88.0, relay)
+}
+
+/// The two look buttons (native glass, Relay glass).
+fn look_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 2] {
+    right_segments(card, s, 128.0, relay)
 }
 
 /// The three choice buttons across the card's lower half.
-fn choice_buttons(card: RectF, s: f32) -> [RectF; 3] {
+fn choice_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
     let (l, rr) = inner(card, s);
-    let seg = (rr - l) / 3.0;
+    let (gap, h) = if relay {
+        (SPACE[1], BUTTON_H)
+    } else {
+        (6.0, 34.0)
+    };
+    let end = if relay { rr + gap * s } else { rr };
+    let seg = (end - l) / 3.0;
     let t = card.top + 50.0 * s;
     std::array::from_fn(|k| {
         let x = l + seg * k as f32;
-        rectf(x, t, (x + seg - 6.0 * s).max(x), t + 34.0 * s)
+        rectf(x, t, (x + seg - gap * s).max(x), t + h * s)
     })
 }
 
@@ -421,19 +448,19 @@ fn camera_repair(m: &Model) -> bool {
 fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(u32, RectF)> {
     match row {
         Row::Header(_) | Row::About => Vec::new(),
-        Row::Theme => theme_buttons(card, s)
+        Row::Theme => theme_buttons(card, s, m.relay)
             .iter()
             .enumerate()
             .map(|(k, b)| (THEME + k as u32, *b))
             .collect(),
-        Row::Look => look_buttons(card, s)
+        Row::Look => look_buttons(card, s, m.relay)
             .iter()
             .enumerate()
             .map(|(k, b)| (LOOK + k as u32, *b))
             .collect(),
         Row::Toggle(k, ..) if toggle_enabled(m, *k) => vec![(toggle_id(*k), card)],
         Row::Toggle(..) => Vec::new(),
-        Row::Choice(k, ..) if m.choice_on(*k) => choice_buttons(card, s)
+        Row::Choice(k, ..) if m.choice_on(*k) => choice_buttons(card, s, m.relay)
             .iter()
             .enumerate()
             .map(|(i, b)| (choice_id(*k, i as u8), *b))
@@ -470,10 +497,10 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &SettingsModel) -> Vec<Hit> {
     let mut hits: Vec<Hit> = (0..pages().len())
         .map(|k| Hit {
             id: LINK + k as u32,
-            r: link_rect(r, view, s, k),
+            r: link_rect(r, view, s, k, m.rows.relay),
         })
         .collect();
-    let area = list_area(r, view, s);
+    let area = list_area(r, view, s, m.rows.relay);
     for (item, card) in placed(r, s, m) {
         let Item::Row(row) = item else { continue };
         let off = card.bottom <= area.top || card.top >= area.bottom;
@@ -671,7 +698,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             text(c, Font::BodyStrong, t, tr, p.text, Align::Left);
         }
         Row::Theme => {
-            let b = theme_buttons(card, s);
+            let b = theme_buttons(card, s, m.relay);
             let tr = rectf(il, card.top, left_of(il, b[0].left, s), card.bottom);
             text(c, Font::Body, "Theme", tr, p.text, Align::Left);
             for (k, label) in ["System", "Light", "Dark"].iter().enumerate() {
@@ -679,7 +706,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             }
         }
         Row::Look => {
-            let b = look_buttons(card, s);
+            let b = look_buttons(card, s, m.relay);
             let tr = rectf(il, card.top, left_of(il, b[0].left, s), card.bottom);
             text(c, Font::Body, "Look", tr, p.text, Align::Left);
             for (k, label) in ["Native glass", "Relay glass"].iter().enumerate() {
@@ -698,7 +725,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             let on = m.choice_on(*k);
             let rgb = if on { p.text } else { p.text2 };
             text(c, Font::Body, title, t, rgb, Align::Left);
-            for (i, b) in choice_buttons(card, s).iter().enumerate() {
+            for (i, b) in choice_buttons(card, s, m.relay).iter().enumerate() {
                 if on {
                     fluent::button(c, *b, labels[i], m.choice(*k) == i as u8);
                 } else {
@@ -739,21 +766,34 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
                 return;
             };
             let b = right_button(card, s, 88.0, 16.0);
-            let g = rectf(il, cy - 10.0 * s, il + 20.0 * s, cy + 10.0 * s);
+            let grid = widgets::grid(m.relay);
+            let gl = if m.relay {
+                card.left + grid.icon * s
+            } else {
+                il
+            };
+            let g = rectf(gl, cy - 10.0 * s, gl + 20.0 * s, cy + 10.0 * s);
             let tint = if *changed { p.danger } else { p.primary };
             widgets::lead_icon(c, fluent::glyph::PHONE, g, tint, tint);
-            let (l, right) = (g.right + SPACE[2] * s, left_of(g.right, b.left, s));
+            let (l, right) = (g.right + grid.words * s, left_of(g.right, b.left, s));
             let t = rectf(l, card.top + 11.0 * s, right, card.top + 33.0 * s);
             text(c, Font::Body, name, t, p.text, Align::Left);
-            let note = settings_rows::device_note(fp, *changed);
+            let mut note = settings_rows::device_note(fp, *changed);
+            // These rows are narrow: the whole advice is on the Devices page.
+            if *changed && text_width(c, Font::Caption, &note) > right - l {
+                note = "Other device answers".into();
+            }
             let n = rectf(l, card.top + 33.0 * s, right, card.top + 53.0 * s);
             let rgb = if *changed { p.danger } else { p.text2 };
             text(c, Font::Caption, &note, n, rgb, Align::Left);
-            let radius = RADIUS[0] * s;
-            round_rect(c, &b, Some((p.card, 1.0)), Some(p.stroke), radius, false);
-            // Red is for the warning, not for a button that asks again before it removes anything.
-            let ink = if p.frost.is_some() { p.text } else { p.danger };
-            text(c, Font::Body, "Remove", b, ink, Align::Center);
+            if p.relay {
+                // Red is for the warning, not for a button that asks again before it removes anything.
+                fluent::button(c, b, "Remove", false);
+            } else {
+                let radius = RADIUS[0] * s;
+                round_rect(c, &b, Some((p.card, 1.0)), Some(p.stroke), radius, false);
+                text(c, Font::Body, "Remove", b, p.danger, Align::Center);
+            }
         }
         Row::Pair => {
             let b = right_button(card, s, 128.0, 14.0);
@@ -909,11 +949,16 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     let (s, p) = (c.s, c.p);
     let (col_l, col_r, _, _) = columns(r, s);
     let top = fixed_top(r, view, s);
-    let title = rectf(col_l, top, col_r, top + TITLE_H * s);
+    let title = rectf(
+        col_l,
+        top,
+        col_r,
+        top + widgets::grid(m.rows.relay).title_h * s,
+    );
     text(c, Font::Title, "Settings", title, p.text, Align::Left);
     let searching = !m.query.trim().is_empty();
     for (k, (page, name)) in pages().iter().enumerate() {
-        let lr = link_rect(r, view, s, k);
+        let lr = link_rect(r, view, s, k, m.rows.relay);
         let on = *page == m.sub && !searching;
         let (fill, ink) = crate::widgets::selected_style(&p);
         if on {
@@ -937,7 +982,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
         let rgb = if on { ink } else { p.text2 };
         text(c, Font::Body, name, t, rgb, Align::Left);
     }
-    let area = list_area(r, view, s);
+    let area = list_area(r, view, s, m.rows.relay);
     if area.bottom <= area.top {
         return;
     }
@@ -981,20 +1026,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
                 draw_row(c, &row, card, &m.rows, grouped);
                 if grouped && n > 0 && !matches!(row, Row::Header(_)) && was_row {
                     let y = card.top - ITEM_GAP * s / 2.0;
-                    let (hc, ha) = crate::frost::hairline(p.frost == Some(true));
-                    round_rect(
-                        c,
-                        &rectf(
-                            card.left + SPACE[2] * s,
-                            y,
-                            card.right - SPACE[2] * s,
-                            y + 1.0,
-                        ),
-                        Some((hc, ha)),
-                        None,
-                        0.0,
-                        false,
-                    );
+                    widgets::row_divider(c, card, y);
                 }
             }
         }
@@ -1248,6 +1280,7 @@ mod tests {
             Key::AnnounceReceived,
             Key::NoteExpire,
             Key::OpenLinks,
+            Key::FollowRemoval,
             Key::ScreenSharp,
             Key::Auto,
             Key::SendTo,
@@ -1400,8 +1433,11 @@ mod tests {
         let c = rectf(104.0, 56.0, 976.0, 508.0);
         let off = 200.0;
         let scrolled = rectf(c.left, c.top - off, c.right, c.top - off + 2000.0);
-        assert_eq!(search_rect(c, view, 1.0), search_rect(scrolled, view, 1.0));
-        let sb = search_rect(c, view, 1.0);
+        assert_eq!(
+            search_rect(c, view, 1.0, false),
+            search_rect(scrolled, view, 1.0, false)
+        );
+        let sb = search_rect(c, view, 1.0, false);
         assert!(sb.top >= view.top && sb.bottom < view.bottom && sb.right <= c.right);
         let links = |r| -> Vec<Hit> {
             layout(r, view, 1.0, &m)
@@ -1508,6 +1544,7 @@ mod tests {
             | Key::AnnounceReceived
             | Key::NoteExpire
             | Key::OpenLinks
+            | Key::FollowRemoval
             | Key::ScreenSharp
             | Key::Auto
             | Key::SendTo
@@ -1537,7 +1574,7 @@ mod tests {
             };
             assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
         }
-        assert_eq!(KEYS.len(), 27);
+        assert_eq!(KEYS.len(), 28);
         for r in rows(&model()) {
             if let Row::Toggle(k, ..) = r {
                 assert!(KEYS.contains(&k), "{k:?} missing from KEYS");

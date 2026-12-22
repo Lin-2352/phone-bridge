@@ -18,6 +18,8 @@ pub struct DevicesModel {
     pub devices: Vec<(String, String, bool)>,
     /// Index of the default device (sends go there when none is chosen), if any.
     pub default: Option<usize>,
+    /// The Relay look is on (Native keeps its own insets and gaps).
+    pub relay: bool,
 }
 
 impl DevicesModel {
@@ -40,7 +42,6 @@ const MAKE_DEFAULT: u32 = 1000;
 
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
-const TITLE_H: f32 = 40.0;
 const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 64.0;
 const REMOVE_W: f32 = 88.0;
@@ -48,23 +49,62 @@ const DEFAULT_W: f32 = 120.0;
 const PAIR_W: f32 = 136.0;
 const BUTTON_H: f32 = 32.0;
 
+/// A row whose warning takes two lines.
+const TALL_ROW_H: f32 = 80.0;
+const EMPTY_BODY: &str = "Pair your phone to send files, share the clipboard and more.";
+
+struct DeviceRow {
+    row: RectF,
+    /// The glyph's 20 px box.
+    icon: RectF,
+    name: RectF,
+    note: RectF,
+    remove: RectF,
+    make_default: RectF,
+}
+
 /// Where everything goes, in pixels.
 struct Parts {
     title: RectF,
-    /// The card: the device rows, or the empty state.
+    /// The card: the device rows, or Native's empty state.
     card: RectF,
-    /// Row, its Remove button and its Make default button, per device.
-    rows: Vec<(RectF, RectF, RectF)>,
+    rows: Vec<DeviceRow>,
     pair: RectF,
+    /// The Relay look's empty page.
+    empty: Option<widgets::EmptyPage>,
     bottom: f32,
 }
 
+/// Row `k`'s line under the name, as drawn.
+fn note_line(m: &DevicesModel, k: usize) -> String {
+    let (line, _) = note(&m.devices[k]);
+    if m.default == Some(k) && m.devices.len() > 1 {
+        format!("Default \u{b7} {line}")
+    } else {
+        line
+    }
+}
+
 fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
+    let g = widgets::grid(m.relay);
     let (left, right) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
     let top = r.top + PAD * s;
-    let title = rectf(left, top, right, top + TITLE_H * s);
+    let title = rectf(left, top, right, top + g.title_h * s);
+    let first = top + g.list * s;
     if m.devices.is_empty() {
-        let card = rectf(left, title.bottom, right, title.bottom + EMPTY_H * s);
+        let card = rectf(left, first, right, first + EMPTY_H * s);
+        if m.relay {
+            let area = rectf(left, first, right, (r.bottom - PAD * s).max(card.bottom));
+            let e = widgets::empty_page(area, s, EMPTY_BODY, PAIR_W);
+            return Parts {
+                title,
+                card,
+                rows: Vec::new(),
+                pair: e.button,
+                bottom: card.bottom.max(e.button.bottom) + PAD * s,
+                empty: Some(e),
+            };
+        }
         let cx = (left + right) / 2.0;
         let pair = rectf(
             cx - PAIR_W * s / 2.0,
@@ -77,32 +117,51 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
             card,
             rows: Vec::new(),
             pair,
+            empty: None,
             bottom: card.bottom + PAD * s,
         };
     }
-    let n = m.devices.len() as f32;
-    let card = rectf(left, title.bottom, right, title.bottom + n * ROW_H * s);
-    let rows = (0..m.devices.len())
+    let mut y = first;
+    let rows: Vec<DeviceRow> = (0..m.devices.len())
         .map(|k| {
-            let t = card.top + k as f32 * ROW_H * s;
-            let row = rectf(left, t, right, t + ROW_H * s);
-            let cy = t + ROW_H * s / 2.0;
-            let pad = SPACE[3] * s;
-            let b = rectf(
-                (right - pad - REMOVE_W * s).max(left),
-                cy - BUTTON_H * s / 2.0,
-                (right - pad).max(left),
-                cy + BUTTON_H * s / 2.0,
-            );
-            let d = rectf(
-                (b.left - SPACE[2] * s - DEFAULT_W * s).max(left),
-                b.top,
-                (b.left - SPACE[2] * s).max(left),
-                b.bottom,
-            );
-            (row, b, d)
+            let end = (right - SPACE[3] * s).max(left);
+            let remove_l = (end - REMOVE_W * s).max(left);
+            let default_r = (remove_l - g.buttons * s).max(left);
+            let default_l = (default_r - DEFAULT_W * s).max(left);
+            let icon_l = left + g.icon * s;
+            let words = icon_l + (20.0 + g.words) * s;
+            let first_button = if m.can_make_default(k) {
+                default_l
+            } else {
+                remove_l
+            };
+            let words_r = (first_button.max(words + 1.0) - SPACE[2] * s).max(words);
+            // A warning that does not fit one line gets a second one instead of being cut.
+            let (high, line) =
+                fluent::wrapped_height(Font::Caption, s, &note_line(m, k), words_r - words);
+            let (h, lines) = if high > 1.5 * line {
+                (TALL_ROW_H * s, 2.0 * line.max(16.0 * s))
+            } else {
+                (ROW_H * s, 18.0 * s)
+            };
+            let row = rectf(left, y, right, y + h);
+            y = row.bottom;
+            let cy = (row.top + row.bottom) / 2.0;
+            // The words are centred as one block, whichever height they have.
+            let mid = cy - (lines - 18.0 * s) / 2.0;
+            let button =
+                |l: f32, r: f32| rectf(l, cy - BUTTON_H * s / 2.0, r, cy + BUTTON_H * s / 2.0);
+            DeviceRow {
+                row,
+                icon: rectf(icon_l, cy - 10.0 * s, icon_l + 20.0 * s, cy + 10.0 * s),
+                name: rectf(words, mid - 20.0 * s, words_r, mid),
+                note: rectf(words, mid, words_r, mid + lines),
+                remove: button(remove_l, end),
+                make_default: button(default_l, default_r),
+            }
         })
         .collect();
+    let card = rectf(left, first, right, y);
     let pt = card.bottom + SPACE[3] * s;
     let pair = rectf(left, pt, left + PAIR_W * s, pt + BUTTON_H * s);
     Parts {
@@ -110,6 +169,7 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
         card,
         rows,
         pair,
+        empty: None,
         bottom: pair.bottom + PAD * s,
     }
 }
@@ -117,15 +177,15 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
 pub fn layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
     let p = parts(r, s, m);
     let mut hits: Vec<Hit> = Vec::new();
-    for (k, (_, b, d)) in p.rows.iter().enumerate() {
+    for (k, row) in p.rows.iter().enumerate() {
         hits.push(Hit {
             id: REMOVE + k as u32,
-            r: *b,
+            r: row.remove,
         });
         if m.can_make_default(k) {
             hits.push(Hit {
                 id: MAKE_DEFAULT + k as u32,
-                r: *d,
+                r: row.make_default,
             });
         }
     }
@@ -145,59 +205,44 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
     let (s, pal) = (c.s, c.p);
     let p = parts(r, s, m);
     text(c, Font::Title, "Devices", p.title, pal.text, Align::Left);
-    widgets::card(c, p.card);
-    if m.devices.is_empty() {
-        let top = rectf(
-            p.card.left,
-            p.card.top,
-            p.card.right,
-            p.card.bottom - (SPACE[4] + BUTTON_H) * s,
-        );
-        widgets::empty_state(
-            c,
-            top,
-            fluent::glyph::PHONE,
-            "No phone paired",
-            "Pair your phone to send files, share the clipboard and more.",
-        );
-    }
-    for (k, (d, (row, b, mk))) in m.devices.iter().zip(&p.rows).enumerate() {
-        let (mut line, warn) = note(d);
-        if m.default == Some(k) && m.devices.len() > 1 {
-            line = format!("Default \u{b7} {line}");
+    let words = match &p.empty {
+        Some(e) => e.words,
+        None => {
+            widgets::card(c, p.card);
+            rectf(
+                p.card.left,
+                p.card.top,
+                p.card.right,
+                p.card.bottom - (SPACE[4] + BUTTON_H) * s,
+            )
         }
-        let pad = fluent::ROW_PAD as f32 * s;
-        let cy = (row.top + row.bottom) / 2.0;
-        let g = rectf(
-            row.left + pad,
-            cy - 10.0 * s,
-            row.left + pad + 20.0 * s,
-            cy + 10.0 * s,
-        );
-        let (tone, plain) = if warn {
+    };
+    if m.devices.is_empty() {
+        let glyph = fluent::glyph::PHONE;
+        widgets::empty_state(c, words, glyph, "No phone paired", EMPTY_BODY);
+    }
+    for (k, (d, row)) in m.devices.iter().zip(&p.rows).enumerate() {
+        let (tone, plain) = if d.2 {
             (pal.danger, pal.danger)
         } else {
             (pal.primary, pal.text2)
         };
-        widgets::lead_icon(c, fluent::glyph::PHONE, g, tone, plain);
-        let tx = g.right + SPACE[2] * s;
-        let tr = if m.can_make_default(k) {
-            mk.left
+        if k > 0 {
+            widgets::row_divider(c, p.card, row.row.top);
+        }
+        widgets::lead_icon(c, fluent::glyph::PHONE, row.icon, tone, plain);
+        text(c, Font::Body, &d.0, row.name, pal.text, Align::Left);
+        let rgb = if d.2 { pal.danger } else { pal.text2 };
+        let line = note_line(m, k);
+        if row.note.bottom - row.note.top > 20.0 * s {
+            fluent::text_wrapped(c, Font::Caption, &line, row.note, rgb, Align::Left);
         } else {
-            b.left
+            text(c, Font::Caption, &line, row.note, rgb, Align::Left);
         }
-        .max(tx + 1.0)
-            - SPACE[2] * s;
-        let tr = tr.max(tx);
-        let name = rectf(tx, cy - 20.0 * s, tr, cy);
-        text(c, Font::Body, &d.0, name, pal.text, Align::Left);
-        let meta = rectf(tx, cy, tr, cy + 18.0 * s);
-        let rgb = if warn { pal.danger } else { pal.text2 };
-        text(c, Font::Caption, &line, meta, rgb, Align::Left);
         if m.can_make_default(k) {
-            fluent::button(c, *mk, "Make default", false);
+            fluent::button(c, row.make_default, "Make default", false);
         }
-        fluent::button(c, *b, "Remove", false);
+        fluent::button(c, row.remove, "Remove", false);
     }
     fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
 }
@@ -256,6 +301,54 @@ mod tests {
                 ("Galaxy".into(), "AB12-CD34".into(), true),
             ],
             default: Some(0),
+            relay: false,
+        }
+    }
+
+    /// Part 23, the owner's narrow window: "Other device answers. If reinstalled, rem…".
+    #[test]
+    fn a_long_note_gets_a_second_line_instead_of_being_cut() {
+        for relay in [false, true] {
+            let m = DevicesModel { relay, ..model() };
+            for s in [1.0, 1.25, 1.5] {
+                let high = |w: f32| {
+                    let p = parts(rectf(0.0, 0.0, w * s, 0.0), s, &m);
+                    for (d, row) in m.devices.iter().zip(&p.rows) {
+                        let room = row.note.right - row.note.left;
+                        let (need, _) = fluent::wrapped_height(Font::Caption, s, &note(d).0, room);
+                        assert!(
+                            need <= row.note.bottom - row.note.top + 0.5,
+                            "{w}@{s}: the note needs {need} px"
+                        );
+                    }
+                    p.rows
+                        .iter()
+                        .map(|x| ((x.row.bottom - x.row.top) / s).round())
+                        .collect::<Vec<_>>()
+                };
+                assert_eq!(high(772.0), [64.0, 64.0], "wide enough for one line");
+                assert_eq!(high(524.0), [64.0, 80.0], "the warning takes two");
+            }
+        }
+    }
+
+    #[test]
+    fn an_empty_page_centres_its_words_and_its_button_as_one() {
+        let m = DevicesModel {
+            relay: true,
+            ..Default::default()
+        };
+        for (w, h) in [(640.0, 480.0), (1000.0, 700.0), (1920.0, 1040.0)] {
+            let r = crate::main_window::relay_page(w, h, 1.0);
+            let (first, p) = (r.top + 68.0, parts(r, 1.0, &m));
+            let block = p.empty.expect("the empty page");
+            assert_eq!(block.button, p.pair);
+            assert!(((p.pair.left + p.pair.right) - (r.left + r.right)).abs() <= 1.0);
+            let (above, below) = (block.square.top - first, r.bottom - 24.0 - p.pair.bottom);
+            assert!(
+                (above - below).abs() <= 1.0,
+                "{w}x{h}: {above} above, {below} below"
+            );
         }
     }
 
@@ -308,6 +401,7 @@ mod tests {
         let one = DevicesModel {
             devices: vec![("Pixel 8".into(), "18CF-F6D8".into(), false)],
             default: Some(0),
+            relay: false,
         };
         assert!(!layout(page(), 1.0, &one)
             .iter()

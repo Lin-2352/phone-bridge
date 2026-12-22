@@ -19,6 +19,8 @@ pub enum Key {
     NoteExpire,
     /// Open a link from the phone in the browser at once (Hello to turn on).
     OpenLinks,
+    /// Remove a phone here when it removed this PC.
+    FollowRemoval,
     /// Ask the phone for its screen at full resolution instead of at most 1920 px.
     ScreenSharp,
     Auto,
@@ -62,6 +64,8 @@ pub struct Model {
     pub theme: u8,
     /// 0 native glass, 1 Relay glass.
     pub look: u8,
+    /// The Relay look is on (Native keeps its own insets and gaps).
+    pub relay: bool,
     pub share: bool,
     pub share_images: bool,
     pub passwords: bool,
@@ -72,6 +76,7 @@ pub struct Model {
     pub note_expire: bool,
     pub note_expire_after: u8,
     pub open_links: bool,
+    pub follow_removal: bool,
     pub screen_sharp: bool,
     pub auto: bool,
     pub save_dir: String,
@@ -134,6 +139,7 @@ impl Model {
             Key::AnnounceReceived => self.announce_received,
             Key::NoteExpire => self.note_expire,
             Key::OpenLinks => self.open_links,
+            Key::FollowRemoval => self.follow_removal,
             Key::ScreenSharp => self.screen_sharp,
             Key::Auto => self.auto,
             Key::SendTo => self.sendto,
@@ -415,6 +421,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
     ]);
     v.extend((0..m.devices.len()).map(Row::Device));
     v.push(Row::Pair);
+    v.push(Row::Toggle(
+        Key::FollowRemoval,
+        "Remove on both devices",
+        "When a phone removes this PC, remove the phone here too",
+    ));
     v.push(Row::Header("About"));
     v.push(Row::About);
     v.push(Row::Updates);

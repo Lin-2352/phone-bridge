@@ -21,6 +21,8 @@ pub struct Settings {
     pub toast_show_text: bool,
     /// Announce received files with a toast, grouped with their count (ruling R10.3). Off: Home's activity line only.
     pub announce_received: bool,
+    /// Remove a phone here when the person removed this PC on it.
+    pub follow_removal: bool,
     /// Relay's own toasts leave the notification centre by themselves (off: they stay until dismissed).
     pub note_expire: bool,
     /// After how long, as an index into [`crate::toast_xml::OWN_TOAST_SECS`].
@@ -120,6 +122,7 @@ impl Default for Settings {
             auto_copy_shared_text: false,
             toast_show_text: false,
             announce_received: true,
+            follow_removal: true,
             note_expire: true,
             note_expire_after: 1,
             open_links_now: false,
@@ -335,6 +338,7 @@ impl Settings {
                         .filter(|n| *n <= 2)
                         .unwrap_or(s.note_expire_after)
                 }
+                "follow_removal" => s.follow_removal = parse_bool(v).unwrap_or(s.follow_removal),
                 "announce_received" => {
                     s.announce_received = parse_bool(v).unwrap_or(s.announce_received)
                 }
@@ -482,7 +486,7 @@ gate_control={}
             self.keep_history
         );
         text += &format!(
-            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nopen_links_now={}\nallow_shortcut_files={}\nlog_dir={}\n",
+            "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nfollow_removal={}\nopen_links_now={}\nallow_shortcut_files={}\nlog_dir={}\n",
             self.keep_logs,
             self.audio_skip_confirm_pc_to_phone,
             self.paused,
@@ -490,6 +494,7 @@ gate_control={}
             self.auto_copy_shared_text,
             self.toast_show_text,
             self.announce_received,
+            self.follow_removal,
             self.open_links_now,
             self.allow_shortcut_files,
             // Not written when it is the default, so a moved folder keeps its logs with it.
@@ -1119,6 +1124,7 @@ pause_until=soon
             auto_copy_shared_text: true,
             toast_show_text: true,
             announce_received: false,
+            follow_removal: false,
             note_expire: false,
             note_expire_after: 2,
             open_links_now: true,
