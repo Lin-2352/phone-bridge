@@ -1,7 +1,7 @@
 [workspace]
 resolver = "2"
 # Fuzzing has its own workspace (nightly only).
-exclude = ["tools/fuzz"]
+exclude = ["tools/fuzz", "vendor/noq-udp"]
 members = [
     "crates/pb-identity",
     "crates/pb-protocol",
@@ -50,3 +50,7 @@ panic = "unwind"
 [profile.android]
 inherits = "release"
 opt-level = "s"
+
+# Windows refuses a named source address in some states and the PC then never answers: vendor/noq-udp/README.md.
+[patch.crates-io]
+noq-udp = { path = "vendor/noq-udp" }
