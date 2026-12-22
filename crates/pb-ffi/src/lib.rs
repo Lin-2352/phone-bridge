@@ -390,6 +390,22 @@ impl Drop for CancelGuard {
     }
 }
 
+/// What the person reads when a file did not arrive. One refused for its size was never asked about, so it is named.
+fn receive_failure(
+    file: &str,
+    refusal: Option<pb_transport::files::Refusal>,
+    e: &pb_transport::Error,
+) -> String {
+    use pb_transport::{files::Refusal, Error};
+    match (e, refusal) {
+        (Error::TooLarge, Some(Refusal::OverCap)) => format!("{file} is over the 4 GB limit"),
+        (Error::TooLarge, Some(Refusal::NoSpace)) => {
+            format!("Not enough space on this phone for {file}")
+        }
+        _ => e.to_string(),
+    }
+}
+
 /// Progress callback for a transfer, rate-limited so the UI is not flooded.
 fn progress_events(
     events: Events,
@@ -1696,6 +1712,8 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
             }
             Ok(Some(ControlMsg::Offer(offer))) => {
                 let is_image = offer.kind == pb_protocol::control::OfferKind::ClipboardImage as i32;
+                let refusal =
+                    pb_transport::files::refusal(&sh.incoming_dir, offer.size, DEFAULT_MAX_FILE);
                 // A PC over its quota is refused before anything asks the person; the reservation is held
                 // until the file is done.
                 let permit =
@@ -1879,7 +1897,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                             PbEvent::TransferFailed {
                                 peer_name: name.clone(),
                                 peer_id: pid.clone(),
-                                reason: e.to_string(),
+                                reason: receive_failure(&file_name, refusal, &e),
                             },
                         );
                     }
@@ -3411,6 +3429,27 @@ mod tests {
     fn peer_codec_lists_keep_only_known_codecs() {
         assert_eq!(codec_list(&[1, 2, 3]), vec![1, 2, 3]);
         assert_eq!(codec_list(&[257, 0, 3, 4, u32::MAX, 1]), vec![3, 1]);
+    }
+
+    #[test]
+    fn a_file_refused_for_its_size_is_named_with_the_reason() {
+        use pb_transport::{files::Refusal, Error};
+        let said = |refusal, e| receive_failure("film.mkv", refusal, &e);
+        assert_eq!(
+            said(Some(Refusal::OverCap), Error::TooLarge),
+            "film.mkv is over the 4 GB limit"
+        );
+        assert_eq!(
+            said(Some(Refusal::NoSpace), Error::TooLarge),
+            "Not enough space on this phone for film.mkv"
+        );
+        // A picture over its own, smaller limit.
+        assert_eq!(said(None, Error::TooLarge), Error::TooLarge.to_string());
+        // The app tells a cancel from a failure by this text.
+        assert_eq!(
+            said(None, Error::PeerCancelled),
+            Error::PeerCancelled.to_string()
+        );
     }
 
     #[test]

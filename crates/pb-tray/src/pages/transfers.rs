@@ -758,7 +758,6 @@ fn then_clear(mut v: Vec<Action>) -> Option<Action> {
     Some(Action::Many(v))
 }
 
-/// What the control with this id is and what a click on it does.
 fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
     let button = |name: String, action| Some((Desc::new(name, Role::Button), action));
     let toggle = |name: String, on, action| {

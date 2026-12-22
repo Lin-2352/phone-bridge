@@ -465,7 +465,6 @@ pub fn full_rect(id: u32, r: RectF, s: f32, m: &SettingsModel) -> Option<RectF> 
     })
 }
 
-/// What the control with this id is and what a click on it does.
 fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
     use super::{Desc, Role};
     if let Some((page, label)) = id

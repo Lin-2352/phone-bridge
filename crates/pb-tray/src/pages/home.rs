@@ -1087,7 +1087,6 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
     }
 }
 
-/// What the control with this id is and what a click on it does.
 fn control(id: u32, m: &HomeModel) -> Option<(super::Desc, Action)> {
     let (name, action) = match id {
         PAIR => (

@@ -38,7 +38,7 @@ object Spacing {
     val xxl: Dp = Tokens.Space[5]
 }
 
-/** Its corner radii: small chips, cards, banners, big home card and dialogs. */
+/** The corner radii of `design/tokens.toml`: small chips, cards, banners, big home card and dialogs. */
 object Radius {
     val chip: Dp = Tokens.Radius[2]
     val card: Dp = Tokens.Shape.Card

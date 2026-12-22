@@ -805,10 +805,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
     }
 }
 
-/// The row is found by its key, so a click that spans an insert still
-/// acts on the row that was pressed (or nothing, if it scrolled away).
-/// The row model of a hit id (a row, its Open or its Show in folder).
-/// What a hit id stands for.
+/// What a hit id stands for. Rows are found by key, so a click that spans an insert still acts on the pressed row.
 enum Control<'a> {
     AllDays,
     Day(&'a Group),

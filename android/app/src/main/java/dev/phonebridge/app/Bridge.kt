@@ -178,7 +178,7 @@ object Bridge {
         val prefs = Prefs(ctx)
         prefs.allowControl = on
         allowControl.value = prefs.allowControl
-        // Which PC may skip the question is decided here, per PC (askControl); the node always asks us.
+        // PcAsks.control decides per PC who skips the question; the node always asks us.
         node?.setAllowControl(false)
         if (!on) node?.stopControl()
         // On clears a PC's earlier Never for control: a share running view only for it can now be used, so the PC

@@ -2706,8 +2706,6 @@ fn camera_summary(st: &State) -> crate::camera_status::Summary {
     crate::camera_status::summary(&inputs, crate::camera::playback_error())
 }
 
-/// A setting that is guarded by Windows Hello: turning an "always allow" or automatic accept on, or the gate
-/// itself off. Turning one of them off only removes access, so it is never guarded.
 /// One Hello question per switch: a second click while it is open adds nothing (two approvals flip it twice).
 fn first_ask(
     asking: &mut Vec<crate::settings_rows::Action>,
@@ -4094,8 +4092,6 @@ pub fn message_loop() {
 mod tests {
     use super::*;
 
-    /// Two clicks while Hello was still being asked both got approved, and the second flipped the switch back.
-    /// Muting an app in Settings dropped its toasts from Relay's list only: they stayed in Windows.
     #[test]
     fn a_toast_taken_away_leaves_the_list_and_deletes_its_picture() {
         let dir = std::env::temp_dir().join(format!("relay-take-away-{}", std::process::id()));
@@ -4125,6 +4121,7 @@ mod tests {
         let _ = std::fs::remove_dir(&dir);
     }
 
+    /// Two approvals would flip the switch back.
     #[test]
     fn a_second_click_while_hello_is_asked_adds_nothing() {
         use crate::settings_rows::{Action, Key};

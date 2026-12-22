@@ -82,7 +82,6 @@ class PcAsksTest {
             assertEquals(what.second.name, window.component?.className)
             assertEquals(7L, window.getLongExtra("id", -1))
             assertEquals(PC, window.getStringExtra("peerId"))
-            // The notification opens the same question.
             assertTrue(window.filterEquals(shadowOf(n.contentIntent).savedIntent))
         }
         assertEquals("nothing is answered for the person", emptyList<String>(), answers)
@@ -114,8 +113,8 @@ class PcAsksTest {
         assertEquals("one note for each kind", 4, titles().count { it == "Request blocked" })
         assertEquals(4, notes.size())
         assertNull("no window opened", shadowOf(app).nextStartedActivity)
-        assertEquals(setOf("screen 10 false", "screen 11 false", "camera 10 false", "camera 11 false", "offer 10 false", "offer 11 false"), answers.toSet() - answers.filter { it.startsWith("audio") }.toSet())
-        // Another PC is still asked about.
+        val refused = listOf("screen %d false", "camera %d false", "offer %d false", "audio %d refused 1")
+        assertEquals(refused.flatMap { listOf(it.format(10), it.format(11)) }.sorted(), answers.sorted())
         service.handle(ask(ConsentKind.Screen, 12u, OTHER), 0)
         assertTrue(question(ConsentKind.Screen, 12u) != null)
     }
@@ -130,6 +129,50 @@ class PcAsksTest {
         service.handle(ask(ConsentKind.Control, 6u, "ffff"), 0)
         assertEquals(1, answers.size)
         assertEquals("", shadowOf(app).nextStartedActivity.getStringExtra("peerId"))
+    }
+
+    @Test
+    fun a_locked_phone_asks_even_a_pc_that_always_may_and_still_refuses_never() {
+        shadowOf(app.getSystemService(android.app.KeyguardManager::class.java)).setKeyguardLocked(true)
+        Prefs(app).setPcAllow(PC, ConsentKind.Control, Allow.Always)
+        service.handle(ask(ConsentKind.Control, 1u), 0)
+        assertEquals(emptyList<String>(), answers)
+        assertTrue(question(ConsentKind.Control, 1u) != null)
+        service.handle(ask(ConsentKind.Screen, 2u), 0)
+        assertEquals("Unlock to share your screen for Studio", question(ConsentKind.Screen, 2u)!!.title())
+        Prefs(app).setPcAllow(PC, ConsentKind.Camera, Allow.Never)
+        service.handle(ask(ConsentKind.Camera, 3u), 0)
+        assertEquals(listOf("camera 3 false"), answers)
+    }
+
+    @Test
+    fun never_is_checked_before_a_share_is_resumed() {
+        for (kind in listOf(ConsentKind.Screen, ConsentKind.Camera)) Prefs(app).setPcAllow(PC, kind, Allow.Never)
+        service.handle((ask(ConsentKind.Screen, 1u) as PbEvent.ScreenRequest).copy(resume = true), 0)
+        service.handle((ask(ConsentKind.Camera, 2u) as PbEvent.CameraRequest).copy(resume = true), 0)
+        assertEquals(listOf("screen 1 false", "camera 2 false"), answers)
+    }
+
+    @Test
+    fun allow_once_on_the_notification_never_skips_the_unlock() {
+        fun allowOnce(id: ULong): Notification.Action {
+            service.handle(ask(ConsentKind.Control, id), 0)
+            return question(ConsentKind.Control, id)!!.actions.single { it.title == "Allow once" }
+        }
+        Prefs(app).unlockGate = false
+        val answers = allowOnce(1u)
+        assertTrue("answers by itself, behind Android's unlock", shadowOf(answers.actionIntent).isBroadcastIntent && answers.isAuthenticationRequired)
+        Prefs(app).unlockGate = true
+        assertTrue("opens the question, behind Relay's own gate", shadowOf(allowOnce(2u).actionIntent).isActivityIntent)
+    }
+
+    @Test
+    fun a_stopping_relay_refuses_at_once_and_shows_nothing() {
+        PbService::class.java.getDeclaredField("destroyed").apply { isAccessible = true }.setBoolean(service, true)
+        for (kind in ConsentKind.entries) service.handle(ask(kind, 9u), 0)
+        assertEquals(listOf("audio 9 refused 1", "camera 9 false", "offer 9 false", "screen 9 false"), answers.sorted())
+        assertEquals(0, notes.size())
+        assertNull(shadowOf(app).nextStartedActivity)
     }
 
     @Test

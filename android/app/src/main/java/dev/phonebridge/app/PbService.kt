@@ -406,7 +406,7 @@ class PbService : Service() {
         prefs.rememberPaired(n.peers().map { it.id })
         prefs.healHandsFree(n.peers().map { it.id })
         Bridge.applyPeerSwitches(this, n)
-        n.setAllowControl(false) // per-PC "Always allow" is applied in askControl
+        n.setAllowControl(false) // per-PC "Always allow" is applied in PcAsks.control
         n.setNotifyEnabled(prefs.notifyToPc)
         n.setNotifyHandler(NotifyActions)
         n.setAudioSink(AudioShare.sink)
@@ -465,7 +465,6 @@ class PbService : Service() {
         rediscoverSoon()
     }
 
-    /** Answered (from a notification button or a window): its end will not come. */
     fun askAnswered(id: ULong) = asks.answered(id)
 
     /** One event of the node, on the events thread. [gen]: the node it came from (see [Bridge.linksChanged]). */

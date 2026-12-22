@@ -247,7 +247,6 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
     fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
 }
 
-/// What the control with this id is and what a click on it does.
 fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
     let at = |base: u32| (id - base) as usize;
     let name = |i: usize| Some(&m.devices.get(i)?.0);

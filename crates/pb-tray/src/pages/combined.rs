@@ -312,7 +312,6 @@ fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
         .find(|e| super::timeline::entry_key(e) & KEY == id & KEY)
 }
 
-/// What the control with this id is and what a click on it does.
 fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
     let (name, action) = match id {
         PAIR => (

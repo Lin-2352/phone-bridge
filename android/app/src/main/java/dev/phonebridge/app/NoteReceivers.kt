@@ -24,7 +24,7 @@ class CopyReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getIntExtra("id", -1)
         val (text, sensitive) = synchronized(Bridge.pendingClips) { Bridge.pendingClips.remove(id) } ?: run {
-            // Phone Bridge restarted since this notification was posted.
+            // Relay restarted since this notification was posted.
             context.getSystemService(NotificationManager::class.java).cancel(id)
             android.widget.Toast.makeText(context, "That clip is no longer available", android.widget.Toast.LENGTH_SHORT).show()
             return

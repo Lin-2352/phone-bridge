@@ -14,8 +14,7 @@ import uniffi.pb_ffi.PbEvent
 private const val TAG = "PhoneBridge"
 
 /**
- * A paired PC asks for something: refuse, allow or put the question to the person. One notification and one window for
- * each question; the PC gives up after 30 s, and so does the question.
+ * A paired PC asks for something: refuse, allow or put the question to the person, one notification per question.
  */
 internal class PcAsks(private val svc: PbService, private val notes: EventNotes) {
     /** A question's notification on screen: its id (one per request, see [askNoteId]) and its kind (null: a file offer). */
@@ -206,7 +205,6 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         return true
     }
 
-    /** Whether this PC may start this without a question. */
     private fun allowsUnasked(kind: dev.phonebridge.app.devices.ConsentKind, peerId: String): Boolean =
         consentStep(Prefs(svc).pcAllow(peerId, kind), svc.keyguardLocked()) == ConsentStep.AutoAllow
 
@@ -251,12 +249,11 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         Log.i(TAG, "CONTROL request from ${e.peerName}")
     }
 
-    /** A PC offers a file and this phone asks first. */
     fun offer(e: PbEvent.IncomingOffer) {
         askNotes[e.id] = AskNote(notes.offer(e), null)
     }
 
-    /** The service is stopping: a PC waiting on a share is told now instead of waiting its time out. */
+    /** The service is stopping: a PC waiting on a share or control is told now instead of waiting its time out. */
     fun refuse(e: PbEvent) {
         when (e) {
             is PbEvent.ScreenRequest -> Bridge.node?.answerScreen(e.id, null)

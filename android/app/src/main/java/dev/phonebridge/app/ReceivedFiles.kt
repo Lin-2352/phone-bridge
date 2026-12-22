@@ -28,7 +28,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         p.halfSaved = null
     }
 
-    /** Into the folder the user picked, else Downloads/Phone Bridge. */
+    /** Into the folder the user picked, else Downloads/Relay. */
     fun save(e: PbEvent.FileReceived) {
         val src = File(e.path)
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(src.extension.lowercase()) ?: "application/octet-stream"
@@ -65,7 +65,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         saveToDownloads(e, src, mime)
     }
 
-    /** Move a received file into Downloads/Phone Bridge via MediaStore (no storage permission needed). */
+    /** Move a received file into Downloads/Relay via MediaStore (no storage permission needed). */
     private fun saveToDownloads(e: PbEvent.FileReceived, src: File, mime: String) {
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, e.name)

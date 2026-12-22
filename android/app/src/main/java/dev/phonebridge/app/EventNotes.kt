@@ -147,7 +147,7 @@ internal class EventNotes(private val ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).cancel(if (incoming) PROGRESS_IN_ID else PROGRESS_OUT_ID)
     }
 
-    /** Ids 100..139, reused: at most 40 of our notifications exist at once. */
+    /** Ids 100..139, reused: at most 40 event notes at once. */
     private fun nextId() = 100 + Math.floorMod(count.getAndIncrement(), 40)
 
     fun simple(title: String, text: String) {

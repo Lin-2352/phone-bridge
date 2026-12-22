@@ -439,7 +439,8 @@ object OutgoingShare {
     }
 }
 
-private val nextInfoId = java.util.concurrent.atomic.AtomicInteger(0)
+/** Starts anywhere: a restarted Relay must not always write over the last run's first message. */
+private val nextInfoId = java.util.concurrent.atomic.AtomicInteger((System.nanoTime() % 50).toInt())
 
 /** A plain one-off notification (e.g. a send that failed after its toast). */
 fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
@@ -452,6 +453,6 @@ fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
         .setContentTitle(title)
         .infoNote(ctx, text)
         .build()
-    // In turn, 200 to 249: a number taken from the clock let one message replace another.
+    // Ids 200 to 249 in turn, so a new message does not replace a recent one.
     nm.notify(200 + Math.floorMod(nextInfoId.getAndIncrement(), 50), n)
 }

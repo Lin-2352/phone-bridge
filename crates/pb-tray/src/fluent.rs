@@ -1184,18 +1184,6 @@ fn css_line(r: &RectF, deg: f32) -> ((f32, f32), (f32, f32)) {
     )
 }
 
-/// A colour with its saturation scaled and lifted toward white (the frost body's own colour).
-fn frosted(rgb: u32, sat: f32, lift: f32) -> u32 {
-    let ch = |sh: u32| ((rgb >> sh) & 0xFF) as f32;
-    let (r, g, b) = (ch(16), ch(8), ch(0));
-    let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-    let mix = |v: f32| {
-        let v = (l + (v - l) * sat).clamp(0.0, 255.0);
-        (v + (255.0 - v) * lift).round() as u32
-    };
-    mix(r) << 16 | mix(g) << 8 | mix(b)
-}
-
 /// One pane of the Relay look: a content surface, a small control, or the big page pane (frost, tint and grain),
 /// each with the one hairline. Inside the surface's BeginDraw/EndDraw.
 fn glass_pane(
@@ -1249,14 +1237,12 @@ fn glass_pane(
             }
             return;
         }
-        // Frost body: the window's own light repainted inside the pane, wider, with no colour added: this is the
-        // big content pane, and a page must not be louder than Home.
-        let (sat, lift) = (1.0, 0.0);
-        if let Some(b) = solid(frosted(light.base, sat, lift), 1.0) {
+        // The window's own light again, wider. No colour is added: a page must not be louder than Home.
+        if let Some(b) = solid(light.base, 1.0) {
             fill(&b, 0.0);
         }
         for blob in &light.blobs {
-            let rgb = frosted(blob.rgb, sat, lift);
+            let rgb = blob.rgb;
             let stops =
                 [(0.0, 1.0), (0.60, 0.88), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP {
                     position,
@@ -1279,7 +1265,7 @@ fn glass_pane(
         }
         // 2b. The orbs behind the window, blurred: a wider, softer falloff.
         for o in &light.orbs {
-            let rgb = frosted(o.rgb, sat, lift);
+            let rgb = o.rgb;
             // As strong as the orb itself in `paint_light`: a copy may not be louder than what it copies.
             let alpha = if dark { 0.33 } else { 0.60 };
             let pane = D2D1_ROUNDED_RECT {
@@ -1301,7 +1287,6 @@ fn glass_pane(
                 &pane,
             );
         }
-        // The tint lets the backdrop through.
         let tk = 0.55;
         let (t0, t1) = css_line(r, 158.0);
         let tint: [(f32, u32, f32); 2] = if dark {

@@ -861,6 +861,7 @@ pub fn free_bytes(dir: &Path) -> u64 {
     fs4::available_space(probe).unwrap_or(u64::MAX)
 }
 
+/// Twice the size: the app may copy the file once more (Android, into MediaStore). Plus room to stay usable.
 fn room_for(dir: &Path, size: u64) -> bool {
     // The directory may not exist yet; its parent is on the same volume.
     let probe = if dir.exists() {
@@ -928,9 +929,6 @@ pub async fn receive_offer_with(
             offer.kind
         )));
     };
-    // Too big for the cap, or for the disk: the file is written once here and
-    // may be copied once more by the app (Android moves it into MediaStore),
-    // and the device must keep some room to stay usable.
     let too_big = refused_anyway(&offer, dir, max_size);
     if !accept || too_big {
         session

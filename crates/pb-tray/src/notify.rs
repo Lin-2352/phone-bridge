@@ -220,7 +220,6 @@ pub enum Click {
     CopyCode,
     /// Codes are kept in memory only: gone after a restart until the phone sends the notification again.
     CodeGone,
-    /// Stop showing this app.
     Mute,
 }
 
@@ -244,7 +243,7 @@ pub fn click(
         ToastArgs::CopyOtp { .. } if e.otp.is_empty() => Click::CodeGone,
         ToastArgs::CopyOtp { .. } => Click::CopyCode,
         ToastArgs::Mute { .. } => Click::Mute,
-        // The last two never leave this PC.
+        // Nothing here goes to the phone.
         ToastArgs::Open { .. } | ToastArgs::CopyText { .. } | ToastArgs::Full { .. } => {
             Click::Nothing
         }

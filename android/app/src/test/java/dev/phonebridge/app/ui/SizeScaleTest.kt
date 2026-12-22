@@ -31,7 +31,7 @@ class SizeScaleTest {
         val call = Regex("""\b(padding|spacedBy|PaddingValues|RoundedCornerShape|pane|glass|frostRim)\(""")
         val number = Regex("""(?<![\w.])(\d+)\.dp\b""")
         val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.isDirectory }
-        val found = root.walkTopDown().filter { it.extension == "kt" && it.name != "Tokens.kt" }.associate { f ->
+        val found = root.walkTopDown().filter { it.extension == "kt" && it.name != "Tokens.kt" }.map { f ->
             val text = f.readText()
             var end = 0
             f.name to call.findAll(text).filter { it.range.last >= end }.flatMap { m ->
@@ -41,8 +41,8 @@ class SizeScaleTest {
                     depth == 0
                 }
                 number.findAll(text.substring(m.range.last, end)).map { it.groupValues[1].toInt() }.filter { it != 0 }.toList()
-            }.sorted().toList()
-        }.filterValues { it.isNotEmpty() }
+            }.toList()
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.flatten().sorted() }.filterValues { it.isNotEmpty() }
         assertEquals(known, found.toSortedMap())
     }
 }
