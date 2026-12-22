@@ -808,42 +808,52 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
 /// The row is found by its key, so a click that spans an insert still
 /// acts on the row that was pressed (or nothing, if it scrolled away).
 /// The row model of a hit id (a row, its Open or its Show in folder).
-fn row_of(id: u32, m: &TimelineModel) -> Option<(&RowModel, u8)> {
+/// What a hit id stands for.
+enum Control<'a> {
+    AllDays,
+    Day(&'a Group),
+    Row(&'a RowModel),
+    Open(&'a RowModel),
+    ShowInFolder(&'a RowModel),
+    More(&'a RowModel),
+}
+
+fn control(id: u32, m: &TimelineModel) -> Option<Control<'_>> {
+    if id == ALL_ID {
+        return Some(Control::AllDays);
+    }
+    if id >= DAY_BASE {
+        let day = m.groups.iter().find(|g| day_id(g.day) == id);
+        return day.map(Control::Day);
+    }
     m.items.iter().find_map(|i| match i {
-        Item::Row(x) if row_id(x.key) == id => Some((x, 0)),
-        Item::Row(x) if open_id(x.key) == id => Some((x, 1)),
-        Item::Row(x) if open_id(x.key) + 1 == id => Some((x, 2)),
-        Item::Row(x) if more_id(x.key) == id => Some((x, 3)),
+        Item::Row(x) if row_id(x.key) == id => Some(Control::Row(x)),
+        Item::Row(x) if open_id(x.key) == id => Some(Control::Open(x)),
+        Item::Row(x) if open_id(x.key) + 1 == id => Some(Control::ShowInFolder(x)),
+        Item::Row(x) if more_id(x.key) == id => Some(Control::More(x)),
         _ => None,
     })
 }
 
 pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
     use super::{Desc, Role};
-    if hit.id == ALL_ID {
-        let name = if m.all_open() {
-            "Collapse all days"
-        } else {
-            "Expand all days"
-        };
-        return Some(Desc::new(name, Role::Button));
-    }
-    if hit.id >= DAY_BASE {
-        let g = m.groups.iter().find(|g| day_id(g.day) == hit.id)?;
-        let open = m
-            .items
-            .iter()
-            .any(|i| matches!(i, Item::Day(d) if d.day == g.day && d.open));
-        let mut d = Desc::new(format!("{}, {} items", g.label, g.rows.len()), Role::Header);
-        d.expanded = Some(open);
-        return Some(d);
-    }
-    let (x, part) = row_of(hit.id, m)?;
-    Some(match part {
-        1 => Desc::new(format!("Open {}", x.title), Role::Button),
-        2 => Desc::new(format!("Show {} in folder", x.title), Role::Button),
-        3 => Desc::new(format!("More actions for {}", x.title), Role::Button),
-        _ => Desc::new(format!("{}, {}", x.title, x.meta), Role::Item),
+    let button = |name: String| Desc::new(name, Role::Button);
+    Some(match control(hit.id, m)? {
+        Control::AllDays if m.all_open() => button("Collapse all days".into()),
+        Control::AllDays => button("Expand all days".into()),
+        Control::Day(g) => {
+            let open = m
+                .items
+                .iter()
+                .any(|i| matches!(i, Item::Day(d) if d.day == g.day && d.open));
+            let mut d = Desc::new(format!("{}, {} items", g.label, g.rows.len()), Role::Header);
+            d.expanded = Some(open);
+            d
+        }
+        Control::Row(x) => Desc::new(format!("{}, {}", x.title, x.meta), Role::Item),
+        Control::Open(x) => button(format!("Open {}", x.title)),
+        Control::ShowInFolder(x) => button(format!("Show {} in folder", x.title)),
+        Control::More(x) => button(format!("More actions for {}", x.title)),
     })
 }
 
@@ -868,8 +878,8 @@ pub fn row_text_rooms(ir: RectF, s: f32, x: &RowModel, relay: bool) -> (f32, f32
 
 /// The row under a row body hit (not its buttons), for the tooltip.
 pub fn row_at<'a>(hit: &Hit, m: &'a TimelineModel) -> Option<&'a RowModel> {
-    match row_of(hit.id, m)? {
-        (x, 0) => Some(x),
+    match control(hit.id, m)? {
+        Control::Row(x) => Some(x),
         _ => None,
     }
 }
@@ -885,36 +895,17 @@ pub fn click_with(
     m: &TimelineModel,
     state: &dyn Fn(&str) -> FileState,
 ) -> Option<Action> {
-    if let Some((x, part)) = row_of(hit.id, m) {
-        match part {
-            // A kept file opens (the tray re-checks it is there); anything else shows its Details.
-            0 => {
-                return Some(match &x.file {
-                    Some(p) if state(p) != FileState::Missing => Action::OpenFile(p.clone()),
-                    _ => Action::TimelineDetails(x.key),
-                })
-            }
-            3 => return Some(Action::TimelineMenu(x.key)),
-            _ => {}
-        }
-    }
-    if hit.id == ALL_ID {
-        return Some(Action::TimelineAll(!m.all_open()));
-    }
-    if hit.id >= DAY_BASE {
-        let g = m.groups.iter().find(|g| day_id(g.day) == hit.id)?;
-        return Some(Action::TimelineDay(g.day));
-    }
-    let n = hit.id.checked_sub(1)?;
-    let key = n / 2;
-    let path = m.items.iter().find_map(|i| match i {
-        Item::Row(x) if x.key == key => x.file.clone(),
-        _ => None,
-    })?;
-    Some(if n % 2 == 0 {
-        Action::OpenFile(path)
-    } else {
-        Action::ShowInFolder(path)
+    Some(match control(hit.id, m)? {
+        Control::AllDays => Action::TimelineAll(!m.all_open()),
+        Control::Day(g) => Action::TimelineDay(g.day),
+        // A kept file opens (the tray re-checks it is there); anything else shows its Details.
+        Control::Row(x) => match &x.file {
+            Some(p) if state(p) != FileState::Missing => Action::OpenFile(p.clone()),
+            _ => Action::TimelineDetails(x.key),
+        },
+        Control::Open(x) => Action::OpenFile(x.file.clone()?),
+        Control::ShowInFolder(x) => Action::ShowInFolder(x.file.clone()?),
+        Control::More(x) => Action::TimelineMenu(x.key),
     })
 }
 

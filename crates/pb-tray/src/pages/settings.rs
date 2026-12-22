@@ -12,7 +12,7 @@ use crate::{
     fluent::{self, rectf, round_rect, text, text_width, text_wrapped, Align, Canvas, Font, RectF},
     pages::{Action, Hit},
     settings_groups::{label_of, page_of, page_title_of, pages, search},
-    settings_rows::{self, rows, Action as SAction, CameraAct, ChoiceKey, Key, Model, Row},
+    settings_rows::{self, rows, Action as SAction, CameraAct, Key, Model, Row},
     tokens::{RADIUS, SPACE},
     widgets,
 };
@@ -181,87 +181,11 @@ fn item_height(i: &Item) -> f32 {
     }
 }
 
-/// Hit ids. Page links, the theme, toggles and choices by position in fixed
-/// lists; an app or a device by a hash of what it is, so focus or a click in
-/// flight stays on it when the list changes around it.
+/// Hit ids: the page links by position; every other control by a hash of what it does.
 const LINK: u32 = 1;
-const THEME: u32 = 10;
-const LOOK: u32 = 13;
-const TOGGLE: u32 = 20;
-const CHOICE: u32 = 44;
-const OPEN_FOLDER: u32 = 50;
-const CHANGE_FOLDER: u32 = 51;
-const PAIR: u32 = 52;
-const CAMERA: u32 = 53;
-const REPAIR: u32 = 54;
-const CAMERA_WINDOW: u32 = 55;
-const CLEAR_HISTORY: u32 = 56;
-const OPEN_LOGS: u32 = 57;
-const CLEAR_LOGS: u32 = 58;
-const CHECK_UPDATES: u32 = 59;
-/// Toggles past the 24th in `KEYS` (TOGGLE..CHOICE is full).
-const TOGGLE_MORE: u32 = 100;
-const TOGGLE_MORE_END: u32 = 200;
-/// Choices past the two in CHOICE..OPEN_FOLDER, which is full.
-const CHOICE_MORE: u32 = 200;
-const CHOICE_MORE_END: u32 = 203;
 const APP_BIT: u32 = 0x1000_0000;
 const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
-
-const KEYS: [Key; 28] = [
-    Key::Share,
-    Key::ShareImages,
-    Key::Passwords,
-    Key::Keep,
-    Key::AutoCopyText,
-    Key::ToastShowText,
-    Key::AnnounceReceived,
-    Key::Auto,
-    Key::SendTo,
-    Key::Startup,
-    Key::Control,
-    Key::UnlockGate,
-    Key::GateFiles,
-    Key::GateAudio,
-    Key::GateControl,
-    Key::Notify,
-    Key::NotifyLock,
-    Key::NotifyClear,
-    Key::NotifyOpen,
-    Key::NotifyOtp,
-    Key::NotifyQuietMirror,
-    Key::KeepHistory,
-    Key::KeepLogs,
-    Key::AudioSkipConfirm,
-    // From here on the ids come from TOGGLE_MORE (TOGGLE..CHOICE holds 24).
-    Key::ScreenSharp,
-    Key::OpenLinks,
-    Key::NoteExpire,
-    Key::FollowRemoval,
-];
-
-/// Every key is in `KEYS` (a test checks), so this never falls back.
-fn toggle_id(k: Key) -> u32 {
-    let i = KEYS.iter().position(|x| *x == k);
-    debug_assert!(i.is_some(), "{k:?} missing from KEYS");
-    let i = i.unwrap_or(KEYS.len()) as u32;
-    let first = CHOICE - TOGGLE;
-    if i < first {
-        TOGGLE + i
-    } else {
-        TOGGLE_MORE + (i - first)
-    }
-}
-
-fn choice_id(k: ChoiceKey, i: u8) -> u32 {
-    let base = match k {
-        ChoiceKey::Content => CHOICE,
-        ChoiceKey::Sound => CHOICE + 3,
-        ChoiceKey::NoteTime => CHOICE_MORE,
-    };
-    base + u32::from(i)
-}
 
 fn hash28(v: impl std::hash::Hash) -> u32 {
     use std::hash::Hasher;
@@ -270,21 +194,23 @@ fn hash28(v: impl std::hash::Hash) -> u32 {
     (h.finish() as u32) & KEY_MASK
 }
 
-/// The app at `i`: its name, and which of the apps with that name it is.
-fn app_id(m: &Model, i: usize) -> u32 {
-    let name = &m.apps[i].0;
-    let nth = m.apps[..i].iter().filter(|a| a.0 == *name).count();
-    APP_BIT | hash28((name, nth))
-}
-
-/// The device at `i`: its name and fingerprint (and which of the same).
-fn device_id(m: &Model, i: usize) -> u32 {
-    let (name, fp, _) = &m.devices[i];
-    let nth = m.devices[..i]
-        .iter()
-        .filter(|d| d.0 == *name && d.1 == *fp)
-        .count();
-    DEVICE_BIT | hash28((name, fp, nth))
+/// An app goes by its name and a device by its name and fingerprint (and which of the same it is), so focus or a
+/// click in flight stays on it when the list changes around it.
+fn id_of(a: &SAction, m: &Model) -> u32 {
+    match *a {
+        SAction::Mute(i) => {
+            let name = &m.apps[i].0;
+            let nth = m.apps[..i].iter().filter(|a| a.0 == *name).count();
+            APP_BIT | hash28((name, nth))
+        }
+        SAction::Remove(i) => {
+            let (name, fp, _) = &m.devices[i];
+            let same = |d: &&(String, String, bool)| d.0 == *name && d.1 == *fp;
+            let nth = m.devices[..i].iter().filter(same).count();
+            DEVICE_BIT | hash28((name, fp, nth))
+        }
+        _ => hash28(a),
+    }
 }
 
 /// Whether a toggle can be flipped now (sub-options wait for their switch).
@@ -443,51 +369,44 @@ fn camera_repair(m: &Model) -> bool {
     m.camera.as_ref().is_some_and(|c| c.repair)
 }
 
-/// The clickable parts of a row in `card`, as (id, rect); a disabled
+/// The clickable parts of a row in `card`: what each does and where; a disabled
 /// control has none.
-fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(u32, RectF)> {
+fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> {
+    let button = |a, w, top| vec![(a, right_button(card, s, w, top))];
+    let one_of = |of: &dyn Fn(u8) -> SAction, buttons: &[RectF]| {
+        (0u8..).map(of).zip(buttons.iter().copied()).collect()
+    };
     match row {
         Row::Header(_) | Row::About => Vec::new(),
-        Row::Theme => theme_buttons(card, s, m.relay)
-            .iter()
-            .enumerate()
-            .map(|(k, b)| (THEME + k as u32, *b))
-            .collect(),
-        Row::Look => look_buttons(card, s, m.relay)
-            .iter()
-            .enumerate()
-            .map(|(k, b)| (LOOK + k as u32, *b))
-            .collect(),
-        Row::Toggle(k, ..) if toggle_enabled(m, *k) => vec![(toggle_id(*k), card)],
+        Row::Theme => one_of(&SAction::Theme, &theme_buttons(card, s, m.relay)),
+        Row::Look => one_of(&SAction::Look, &look_buttons(card, s, m.relay)),
+        Row::Toggle(k, ..) if toggle_enabled(m, *k) => vec![(SAction::Toggle(*k), card)],
         Row::Toggle(..) => Vec::new(),
-        Row::Choice(k, ..) if m.choice_on(*k) => choice_buttons(card, s, m.relay)
-            .iter()
-            .enumerate()
-            .map(|(i, b)| (choice_id(*k, i as u8), *b))
-            .collect(),
+        Row::Choice(k, ..) if m.choice_on(*k) => one_of(
+            &|i| SAction::Choice(*k, i),
+            &choice_buttons(card, s, m.relay),
+        ),
         Row::Choice(..) => Vec::new(),
-        Row::App(i) if m.notify && *i < m.apps.len() => vec![(app_id(m, *i), card)],
+        Row::App(i) if m.notify && *i < m.apps.len() => vec![(SAction::Mute(*i), card)],
         Row::App(_) => Vec::new(),
         Row::Folder => {
             let (open, change) = folder_buttons(card, s);
-            vec![(OPEN_FOLDER, open), (CHANGE_FOLDER, change)]
+            vec![(SAction::OpenFolder, open), (SAction::ChangeFolder, change)]
         }
-        Row::Device(i) if *i < m.devices.len() => {
-            vec![(device_id(m, *i), right_button(card, s, 88.0, 16.0))]
-        }
+        Row::Device(i) if *i < m.devices.len() => button(SAction::Remove(*i), 88.0, 16.0),
         Row::Device(_) => Vec::new(),
-        Row::Pair => vec![(PAIR, right_button(card, s, 128.0, 14.0))],
+        Row::Pair => button(SAction::Pair, 128.0, 14.0),
         Row::CameraStatus => {
             let (b, r) = camera_buttons(card, s, camera_repair(m));
-            let mut v = vec![(CAMERA, b)];
-            v.extend(r.map(|r| (REPAIR, r)));
+            let mut v = vec![(SAction::Camera(CameraAct::Toggle), b)];
+            v.extend(r.map(|r| (SAction::Camera(CameraAct::Repair), r)));
             v
         }
-        Row::CameraWindow => vec![(CAMERA_WINDOW, right_button(card, s, 100.0, 18.0))],
-        Row::ClearHistory => vec![(CLEAR_HISTORY, right_button(card, s, 100.0, 18.0))],
-        Row::LogFolder => vec![(OPEN_LOGS, right_button(card, s, 100.0, 18.0))],
-        Row::ClearLogs => vec![(CLEAR_LOGS, right_button(card, s, 100.0, 18.0))],
-        Row::Updates => vec![(CHECK_UPDATES, right_button(card, s, 100.0, 18.0))],
+        Row::CameraWindow => button(SAction::Camera(CameraAct::OpenWindow), 100.0, 18.0),
+        Row::ClearHistory => button(SAction::ClearHistory, 100.0, 18.0),
+        Row::LogFolder => button(SAction::OpenLogs, 100.0, 18.0),
+        Row::ClearLogs => button(SAction::ClearLogs, 100.0, 18.0),
+        Row::Updates => button(SAction::CheckUpdates, 100.0, 18.0),
     }
 }
 
@@ -504,7 +423,8 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &SettingsModel) -> Vec<Hit> {
     for (item, card) in placed(r, s, m) {
         let Item::Row(row) = item else { continue };
         let off = card.bottom <= area.top || card.top >= area.bottom;
-        for (id, b) in controls(&row, card, s, &m.rows) {
+        for (a, b) in controls(&row, card, s, &m.rows) {
+            let id = id_of(&a, &m.rows);
             let cut = rectf(
                 b.left,
                 b.top.max(area.top),
@@ -540,135 +460,80 @@ pub fn full_rect(id: u32, r: RectF, s: f32, m: &SettingsModel) -> Option<RectF> 
         let Item::Row(row) = item else { return None };
         controls(&row, card, s, &m.rows)
             .into_iter()
-            .find(|(i, _)| *i == id)
+            .find(|(a, _)| id_of(a, &m.rows) == id)
             .map(|(_, b)| b)
     })
 }
 
-/// The accessible description of a Settings hit: found by walking the
-/// same rows and controls the layout uses.
-pub fn describe(hit: &Hit, m: &SettingsModel) -> Option<super::Desc> {
+/// What the control with this id is and what a click on it does.
+fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
     use super::{Desc, Role};
-    if (LINK..THEME).contains(&hit.id) {
-        let (p, label) = pages().get((hit.id - LINK) as usize).copied()?;
+    if let Some((page, label)) = id
+        .checked_sub(LINK)
+        .and_then(|k| pages().get(k as usize).copied())
+    {
         let mut d = Desc::new(label, Role::Radio);
-        d.selected = m.sub == p;
-        return Some(d);
+        d.selected = m.sub == page;
+        return Some((d, Action::SettingsPage(page)));
     }
+    let rm = &m.rows;
     let card = rectf(0.0, 0.0, 800.0, 120.0);
-    for item in items(&m.rows, m.sub, &m.query) {
-        let Item::Row(row) = item else { continue };
-        for (k, (id, _)) in controls(&row, card, 1.0, &m.rows).into_iter().enumerate() {
-            if id != hit.id {
-                continue;
-            }
-            let rm = &m.rows;
-            return Some(match &row {
-                Row::Theme => {
-                    let n = ["System", "Light", "Dark"][k.min(2)];
-                    let mut d = Desc::new(format!("Theme: {n}"), Role::Radio);
-                    d.selected = usize::from(rm.theme) == k;
-                    d
-                }
-                Row::Look => {
-                    let n = ["Native glass", "Relay glass"][k.min(1)];
-                    let mut d = Desc::new(format!("Look: {n}"), Role::Radio);
-                    d.selected = usize::from(rm.look.min(1)) == k;
-                    d
-                }
-                Row::Toggle(key, title, _) => {
-                    let mut d = Desc::new(*title, Role::Toggle);
-                    d.toggled = Some(rm.get(*key));
-                    d
-                }
-                Row::Choice(key, title, labels) => {
-                    let mut d = Desc::new(format!("{title}: {}", labels[k.min(2)]), Role::Radio);
-                    d.selected = usize::from(rm.choice(*key)) == k;
-                    d
-                }
-                Row::App(i) => {
-                    let (name, shown) = rm.apps.get(*i)?;
-                    let mut d = Desc::new(format!("Show notifications from {name}"), Role::Toggle);
-                    d.toggled = Some(*shown);
-                    d
-                }
-                Row::Folder => Desc::new(
-                    if k == 0 {
-                        "Open received files folder"
-                    } else {
-                        "Change received files folder"
-                    },
-                    Role::Button,
-                ),
-                Row::Device(i) => {
-                    Desc::new(format!("Remove {}", rm.devices.get(*i)?.0), Role::Button)
-                }
-                Row::Pair => Desc::new(crate::strings::PAIR_DEVICE, Role::Button),
-                Row::CameraStatus => Desc::new(
-                    if k == 0 {
-                        "Camera: start or stop"
-                    } else {
-                        "Repair camera"
-                    },
-                    Role::Button,
-                ),
-                Row::CameraWindow => Desc::new("Open camera window", Role::Button),
-                Row::ClearHistory => Desc::new("Clear history", Role::Button),
-                Row::LogFolder => Desc::new("Open log folder", Role::Button),
-                Row::ClearLogs => Desc::new("Clear all logs", Role::Button),
-                Row::Updates => Desc::new("Check for updates", Role::Button),
-                Row::Header(_) | Row::About => return None,
-            });
+    let (row, a) = items(rm, m.sub, &m.query).into_iter().find_map(|item| {
+        let Item::Row(row) = item else { return None };
+        let mut all = controls(&row, card, 1.0, rm).into_iter();
+        let a = all.find(|(a, _)| id_of(a, rm) == id)?.0;
+        Some((row, a))
+    })?;
+    let button = |name: &str| Desc::new(name, Role::Button);
+    let toggle = |name: String, on| {
+        let mut d = Desc::new(name, Role::Toggle);
+        d.toggled = Some(on);
+        d
+    };
+    let one_of = |group: &str, name: &str, on| {
+        let mut d = Desc::new(format!("{group}: {name}"), Role::Radio);
+        d.selected = on;
+        d
+    };
+    let d = match (&row, &a) {
+        (_, SAction::Theme(k)) => {
+            let n = ["System", "Light", "Dark"][usize::from(*k)];
+            one_of("Theme", n, rm.theme == *k)
         }
-    }
-    None
+        (_, SAction::Look(k)) => {
+            let n = ["Native glass", "Relay glass"][usize::from(*k)];
+            one_of("Look", n, rm.look.min(1) == *k)
+        }
+        (Row::Choice(key, title, labels), SAction::Choice(_, k)) => {
+            one_of(title, labels[usize::from(*k)], rm.choice(*key) == *k)
+        }
+        (Row::Toggle(key, title, _), _) => toggle((*title).to_owned(), rm.get(*key)),
+        (_, SAction::Toggle(_) | SAction::Choice(..)) => return None,
+        (_, SAction::Mute(i)) => {
+            let (name, shown) = &rm.apps[*i];
+            toggle(format!("Show notifications from {name}"), *shown)
+        }
+        (_, SAction::Remove(i)) => button(&format!("Remove {}", rm.devices[*i].0)),
+        (_, SAction::OpenFolder) => button("Open received files folder"),
+        (_, SAction::ChangeFolder) => button("Change received files folder"),
+        (_, SAction::Pair) => button(crate::strings::PAIR_DEVICE),
+        (_, SAction::Camera(CameraAct::Toggle)) => button("Camera: start or stop"),
+        (_, SAction::Camera(CameraAct::Repair)) => button("Repair camera"),
+        (_, SAction::Camera(CameraAct::OpenWindow)) => button("Open camera window"),
+        (_, SAction::ClearHistory) => button("Clear history"),
+        (_, SAction::OpenLogs) => button("Open log folder"),
+        (_, SAction::ClearLogs) => button("Clear all logs"),
+        (_, SAction::CheckUpdates) => button("Check for updates"),
+    };
+    Some((d, Action::Settings(a)))
 }
 
-/// The action for a click on `hit`; an app or a device is looked up by its
-/// id, so a list that changed since the press acts on the same one (or none).
+pub fn describe(hit: &Hit, m: &SettingsModel) -> Option<super::Desc> {
+    control(hit.id, m).map(|c| c.0)
+}
+
 pub fn click(hit: &Hit, m: &SettingsModel) -> Option<Action> {
-    let id = hit.id;
-    let rm = &m.rows;
-    let a = match id {
-        _ if id & APP_BIT != 0 => SAction::Mute((0..rm.apps.len()).find(|&i| app_id(rm, i) == id)?),
-        _ if id & DEVICE_BIT != 0 => {
-            SAction::Remove((0..rm.devices.len()).find(|&i| device_id(rm, i) == id)?)
-        }
-        LINK..THEME => {
-            let (p, _) = pages().get((id - LINK) as usize).copied()?;
-            return Some(Action::SettingsPage(p));
-        }
-        THEME..LOOK => SAction::Theme(u8::try_from(id - THEME).ok().filter(|t| *t <= 2)?),
-        LOOK..TOGGLE => SAction::Look(u8::try_from(id - LOOK).ok().filter(|l| *l <= 1)?),
-        TOGGLE..CHOICE => SAction::Toggle(*KEYS.get((id - TOGGLE) as usize)?),
-        CHOICE..OPEN_FOLDER => {
-            let n = id - CHOICE;
-            let k = match n {
-                0..=2 => ChoiceKey::Content,
-                3..=5 => ChoiceKey::Sound,
-                _ => return None,
-            };
-            SAction::Choice(k, (n % 3) as u8)
-        }
-        OPEN_FOLDER => SAction::OpenFolder,
-        CHANGE_FOLDER => SAction::ChangeFolder,
-        PAIR => SAction::Pair,
-        CAMERA => SAction::Camera(CameraAct::Toggle),
-        REPAIR => SAction::Camera(CameraAct::Repair),
-        CAMERA_WINDOW => SAction::Camera(CameraAct::OpenWindow),
-        CLEAR_HISTORY => SAction::ClearHistory,
-        OPEN_LOGS => SAction::OpenLogs,
-        CLEAR_LOGS => SAction::ClearLogs,
-        CHECK_UPDATES => SAction::CheckUpdates,
-        CHOICE_MORE..CHOICE_MORE_END => {
-            SAction::Choice(ChoiceKey::NoteTime, (id - CHOICE_MORE) as u8)
-        }
-        TOGGLE_MORE..TOGGLE_MORE_END => {
-            SAction::Toggle(*KEYS.get((CHOICE - TOGGLE + id - TOGGLE_MORE) as usize)?)
-        }
-        _ => return None,
-    };
-    Some(Action::Settings(a))
+    control(hit.id, m).map(|c| c.1)
 }
 
 /// Title over a caption line, in the card's upper part between `l` and `r`.
@@ -1041,7 +906,7 @@ mod tests {
     use crate::{
         fluent::rectf,
         settings_groups::{label_of, pages, OPTIONS},
-        settings_rows::{rows, Action as SAction, CameraAct, ChoiceKey, Key, Model, Row},
+        settings_rows::{rows, Action as SAction, CameraAct, Key, Model, Row},
     };
 
     #[test]
@@ -1185,19 +1050,12 @@ mod tests {
             (Key::GateAudio, Page::Devices),
             (Key::GateControl, Page::Devices),
         ] {
-            let h = Hit {
-                id: toggle_id(k),
-                r: rectf(0.0, 0.0, 1.0, 1.0),
-            };
             let gated = Model {
                 unlock_gate: true,
                 unlock_available: true,
                 ..model()
             };
-            assert_eq!(
-                click(&h, &on(name, gated.clone())),
-                Some(set(SAction::Toggle(k)))
-            );
+            assert!(actions(&on(name, gated)).contains(&set(SAction::Toggle(k))));
         }
         assert!(!toggle_enabled(
             &Model {
@@ -1267,6 +1125,7 @@ mod tests {
             set(SAction::ClearLogs),
             set(SAction::CheckUpdates),
         ];
+        use crate::settings_rows::ChoiceKey;
         for k in [ChoiceKey::Content, ChoiceKey::Sound, ChoiceKey::NoteTime] {
             want.extend((0..3).map(|i| set(SAction::Choice(k, i))));
         }
@@ -1528,57 +1387,6 @@ mod tests {
         // SAFETY: our own test window, made above on this thread.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
-        }
-    }
-
-    #[test]
-    fn keys_cover_every_toggle() {
-        // Fails to compile when a Key is added: add it to KEYS too.
-        let numbered = |k: Key| match k {
-            Key::Share
-            | Key::ShareImages
-            | Key::Passwords
-            | Key::Keep
-            | Key::AutoCopyText
-            | Key::ToastShowText
-            | Key::AnnounceReceived
-            | Key::NoteExpire
-            | Key::OpenLinks
-            | Key::FollowRemoval
-            | Key::ScreenSharp
-            | Key::Auto
-            | Key::SendTo
-            | Key::Startup
-            | Key::Control
-            | Key::UnlockGate
-            | Key::GateFiles
-            | Key::GateAudio
-            | Key::GateControl
-            | Key::Notify
-            | Key::NotifyLock
-            | Key::NotifyClear
-            | Key::NotifyOpen
-            | Key::NotifyOtp
-            | Key::NotifyQuietMirror
-            | Key::KeepHistory
-            | Key::KeepLogs
-            | Key::AudioSkipConfirm => KEYS.contains(&k),
-        };
-        let m = on(Page::General, model());
-        for (i, k) in KEYS.iter().enumerate() {
-            assert!(numbered(*k));
-            assert!(!KEYS[..i].contains(k), "{k:?} twice");
-            let h = Hit {
-                id: toggle_id(*k),
-                r: rectf(0.0, 0.0, 1.0, 1.0),
-            };
-            assert_eq!(click(&h, &m), Some(set(SAction::Toggle(*k))));
-        }
-        assert_eq!(KEYS.len(), 28);
-        for r in rows(&model()) {
-            if let Row::Toggle(k, ..) = r {
-                assert!(KEYS.contains(&k), "{k:?} missing from KEYS");
-            }
         }
     }
 

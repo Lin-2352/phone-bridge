@@ -3,7 +3,7 @@
 
 use crate::camera_status::Summary;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Key {
     Share,
     ShareImages,
@@ -48,7 +48,7 @@ pub enum Key {
 }
 
 /// Three-way choices, painted as segmented buttons.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum ChoiceKey {
     /// Full / hidden while locked / sender only.
     Content,
@@ -180,7 +180,7 @@ impl Model {
 
 /// What the Camera page asks for; each is what the camera window and the
 /// tray entry already do.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum CameraAct {
     /// Start, Cancel or Stop, whichever the status card offers.
     Toggle,
@@ -188,7 +188,7 @@ pub enum CameraAct {
     OpenWindow,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
     Camera(CameraAct),
     Theme(u8),
