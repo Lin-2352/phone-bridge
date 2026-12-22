@@ -288,13 +288,40 @@ mod tests {
         }
     }
 
-    /// Laying a control out, naming it and acting on it are separate lists, so one can miss a control.
-    #[test]
-    fn every_control_on_every_page_has_a_name_and_an_action() {
-        let mut dead = Vec::new();
-        for relay in [false, true] {
-            let mut m = crate::review_samples::main_model();
-            m.set_relay(relay);
+    /// Every state the pages can be in, by name, for both looks.
+    fn scenes(relay: bool) -> Vec<(String, Model)> {
+        use transfers::Kind;
+        let mut base = crate::review_samples::main_model();
+        base.set_relay(relay);
+        let mut entries = crate::review_samples::history_entries();
+        entries[0].path = Some("C:\\Relay\\IMG_2041.jpg".into());
+        entries[2].path = Some("C:\\Relay\\gone.pdf".into());
+        base.home.recent = entries.clone();
+        let days = timeline::build(&entries, true, crate::review_samples::NOW, 0);
+        base.timeline = Arc::new(timeline::TimelineModel { relay, ..days });
+        let mut out = vec![("two phones".to_owned(), base.clone())];
+        let mut add = |name: &str, change: &dyn Fn(&mut Model)| {
+            let mut m = base.clone();
+            change(&mut m);
+            out.push((name.to_owned(), m));
+        };
+        add("one phone", &|m| m.devices.devices.truncate(1));
+        add("no phone", &|m| {
+            m.home.phone = None;
+            m.devices.devices.clear();
+            m.devices.default = None;
+            m.settings.rows.devices.clear();
+        });
+        add("paused", &|m| m.home.paused = true);
+        add("stopped", &|m| m.home.error = Some("no".into()));
+        add("away", &|m| {
+            m.home.phone.as_mut().unwrap().connected = false
+        });
+        add("asking", &|m| {
+            (m.home.camera_pending, m.home.screen_pending) = (true, true);
+            m.home.audio_pending = [true, true];
+        });
+        add("five sessions", &|m| {
             m.home.sessions = [
                 SessionKind::Screen,
                 SessionKind::Camera,
@@ -307,21 +334,133 @@ mod tests {
                 stop: Action::Stop(kind),
                 live: true,
             })
-            .into();
-            for page in Page::ALL {
-                let h = content_height(page, 900.0, 1.0, &m).max(900.0);
-                let r = rectf(0.0, 0.0, 900.0, h);
-                let hits = layout(page, r, r, 1.0, &m);
-                assert!(!hits.is_empty(), "{page:?} has controls");
-                for hit in hits {
-                    if describe(page, &hit, &m).is_none() {
-                        dead.push(format!("{page:?} relay={relay} id {} has no name", hit.id));
-                    }
-                    if click(page, &hit, &m).is_none() {
-                        dead.push(format!("{page:?} relay={relay} id {} does nothing", hit.id));
-                    }
+            .into()
+        });
+        let every_transfer = |m: &mut Model| {
+            let t = &mut m.transfers;
+            let one = t.rows[0].clone();
+            t.rows.clear();
+            for kind in [
+                Kind::Running,
+                Kind::Waiting,
+                Kind::Done,
+                Kind::Failed,
+                Kind::Cancelled,
+            ] {
+                for outgoing in [true, false] {
+                    t.rows.push(transfers::TransferRow {
+                        id: t.rows.len() as u64 + 1,
+                        name: format!("{kind:?} {outgoing}"),
+                        kind,
+                        outgoing,
+                        can_cancel: matches!(kind, Kind::Running | Kind::Waiting),
+                        can_retry: kind == Kind::Failed,
+                        path: outgoing.then(|| "C:\\a.mp4".into()),
+                        ..one.clone()
+                    });
                 }
             }
+            let q = t.queued[0].clone();
+            for (id, held, needs_file) in [(10, true, false), (11, false, true)] {
+                t.queued.push(transfers::QueuedRow {
+                    id,
+                    held,
+                    needs_file,
+                    ..q.clone()
+                });
+            }
+        };
+        add("every transfer", &every_transfer);
+        add("queue paused", &|m| {
+            every_transfer(m);
+            m.transfers.paused = true;
+        });
+        add("one ticked", &|m| {
+            every_transfer(m);
+            m.transfers.selected = m.transfers.keys()[..1].to_vec();
+        });
+        add("all ticked", &|m| {
+            every_transfer(m);
+            m.transfers.selected = m.transfers.keys();
+        });
+        add("no transfers", &|m| {
+            m.transfers.rows.clear();
+            m.transfers.queued.clear();
+        });
+        for open in [true, false] {
+            add(&format!("days open {open}"), &|m| {
+                let t = Arc::make_mut(&mut m.timeline);
+                let days: Vec<i64> = t.groups.iter().map(|g| g.day).collect();
+                let mut exp = t.exp.clone();
+                exp.set_all(&days, open);
+                *t = t.with_expansion(&exp);
+            });
+        }
+        add("history searched", &|m| {
+            m.timeline = Arc::new(m.timeline.filtered("img", &Default::default()))
+        });
+        for (sub, name) in settings_groups::pages() {
+            add(&format!("settings {name}"), &|m| m.settings.sub = sub);
+        }
+        for q in ["clip", "a"] {
+            add(&format!("settings search {q}"), &|m| {
+                m.settings.query = q.into()
+            });
+        }
+        out
+    }
+
+    /// Laying a control out, naming it and acting on it are separate steps, so one can miss a control. With
+    /// `PB_CONTROLS_OUT` set, every control's place, name and action is written there, to compare two builds.
+    #[test]
+    fn every_control_on_every_page_has_a_name_and_an_action() {
+        use std::fmt::Write;
+        let state = |p: &str| {
+            if p.contains("gone") {
+                timeline::FileState::Missing
+            } else {
+                timeline::FileState::Present
+            }
+        };
+        let (mut dead, mut all) = (Vec::new(), String::new());
+        for (relay, s) in [false, true]
+            .into_iter()
+            .flat_map(|l| [1.0f32, 1.25, 1.5].map(|s| (l, s)))
+        {
+            for (name, m) in scenes(relay) {
+                let mut note =
+                    |place: &str, hits: &[Hit], click: &dyn Fn(&Hit) -> Option<Action>| {
+                        let at = format!("relay={relay} x{s} {name} {place}");
+                        let mut ids = std::collections::HashSet::new();
+                        for h in hits {
+                            let page = Page::ALL.into_iter().find(|p| format!("{p:?}") == place);
+                            let d = describe(page.unwrap_or(Page::Home), h, &m);
+                            let a = click(h);
+                            if d.is_none() || a.is_none() || !ids.insert(h.id) {
+                                dead.push(format!("{at} id {}: {d:?} {a:?}", h.id));
+                            }
+                            writeln!(all, "{at} {:?} {d:?} {a:?}", h.r).unwrap();
+                        }
+                    };
+                for page in Page::ALL {
+                    let h = content_height(page, 900.0 * s, s, &m).max(900.0);
+                    let r = rectf(0.0, 0.0, 900.0 * s, h * s);
+                    if page == Page::Timeline {
+                        let hits = timeline::layout_with(r, r, s, &m.timeline, &state);
+                        let click = |h: &Hit| timeline::click_with(h, &m.timeline, &state);
+                        note("Timeline", &hits, &click);
+                    } else {
+                        let hits = layout(page, r, r, s, &m);
+                        note(&format!("{page:?}"), &hits, &|h| click(page, h, &m));
+                    }
+                }
+                let side = rectf(0.0, 0.0, 180.0 * s, 300.0 * s);
+                let hits = combined::side_layout(side, s, &m.devices);
+                note("side", &hits, &|h| click(Page::Home, h, &m));
+            }
+        }
+        if let Some(to) = std::env::var_os("PB_CONTROLS_OUT") {
+            std::fs::write(to, &all).unwrap();
         }
         assert!(dead.is_empty(), "{}", dead.join("\n"));
     }
