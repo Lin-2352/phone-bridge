@@ -3445,10 +3445,11 @@ mod tests {
         );
         // A picture over its own, smaller limit.
         assert_eq!(said(None, Error::TooLarge), Error::TooLarge.to_string());
-        // The app tells a cancel from a failure by this text.
+        // The app tells a cancel from a failure by these words (`isCancelled` in TransferText.kt).
+        assert_eq!(said(None, Error::Cancelled), "transfer cancelled");
         assert_eq!(
             said(None, Error::PeerCancelled),
-            Error::PeerCancelled.to_string()
+            "the other device cancelled the transfer"
         );
     }
 

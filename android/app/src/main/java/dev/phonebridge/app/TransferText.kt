@@ -1,7 +1,10 @@
 package dev.phonebridge.app
 
-/** The transport reports a user or peer cancel as text ("transfer cancelled" / "the other device cancelled ..."). */
-fun isCancelled(reason: String): Boolean = reason.contains("cancelled", ignoreCase = true)
+/** pb-transport's two cancel messages, word for word (pinned in pb-ffi's tests): other reasons may name a file. */
+private val CANCELS = setOf("transfer cancelled", "the other device cancelled the transfer")
+
+/** A failed send arrives as an exception, whose message starts with "reason=". */
+fun isCancelled(reason: String): Boolean = reason.removePrefix("reason=") in CANCELS
 
 /** "46 MB of 400 MB, 11 MB/s, 32 s left" for the progress notification; speed needs a moment of data. */
 fun transferLine(done: Long, total: Long, elapsedMs: Long): String {

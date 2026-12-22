@@ -10,7 +10,9 @@ class TransferTextTest {
     @Test fun cancelReasonsAreRecognised() {
         assertTrue(isCancelled("transfer cancelled"))
         assertTrue(isCancelled("the other device cancelled the transfer"))
+        assertTrue("a send", isCancelled(uniffi.pb_ffi.PbException.Failed("transfer cancelled").message))
         assertFalse(isCancelled("connection lost"))
+        assertFalse("a file's name says nothing about it", isCancelled("cancelled-invoice.zip is over the 4 GB limit"))
     }
 
     @Test fun progressLineHasSizesSpeedAndEta() {
