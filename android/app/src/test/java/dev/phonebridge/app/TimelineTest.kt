@@ -289,4 +289,12 @@ class TimelineTest {
         assertEquals(onDisk, f.text)
         assertEquals(0, f.writes)
     }
+
+    /** The length of a copied password is a hint about it: neither the row nor its details keep it. */
+    @Test
+    fun a_password_keeps_not_even_its_length() {
+        val e = clipTextEntry("PC", "hunter2", sensitive = true)
+        assertEquals(null, e.chars)
+        assertEquals("Text", summary(e))
+    }
 }

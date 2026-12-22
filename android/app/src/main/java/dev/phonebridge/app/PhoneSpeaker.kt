@@ -383,11 +383,9 @@ object PhoneSpeaker {
         guard = null
         route = null
         PcVolumeKeys.stop()
-        if (PcVolumeKeys.heldByFilter) {
-            PcVolumeKeys.heldByFilter = false
-            // Banking apps refuse to open while Relay control is on: it goes off once the share is over.
-            ControlService.instance?.maybeSwitchOff()
-        }
+        PcVolumeKeys.heldByFilter = false
+        // Banking apps refuse to open while Relay control is on: it goes off once the share that kept it on is over.
+        ControlService.instance?.maybeSwitchOff()
         if (listening) {
             listening = false
             runCatching { ctx.applicationContext.unregisterReceiver(changes) }

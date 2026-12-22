@@ -50,15 +50,15 @@ class ClipFingerprintTest {
         val mac = macWith(1)
         var stored: String? = null
         var onClipboard: String? = null
-        for (text in listOf("from the PC", "x".repeat(CLIP_TEXT_MAX + 10))) {
+        for (text in listOf("from the PC", "x".repeat(CLIP_TEXT_MAX))) {
             pcTextToClipboard(text, remember = { stored = clipFingerprint(it, mac) }) {
                 // Fingerprinted before it lands: the watcher may read the clipboard at once.
-                assertTrue(clipUnchanged(it.take(CLIP_TEXT_MAX), stored, mac))
+                assertTrue(clipUnchanged(it, stored, mac))
                 onClipboard = it
             }
-            // The clipboard watcher reads at most CLIP_TEXT_MAX characters and finds nothing new to send back.
+            // The clipboard watcher finds nothing new to send back.
             assertEquals(text, onClipboard)
-            assertTrue(clipUnchanged(onClipboard!!.take(CLIP_TEXT_MAX), stored, mac))
+            assertTrue(clipUnchanged(onClipboard!!, stored, mac))
         }
     }
 }
@@ -79,5 +79,13 @@ class FallbackMacTest {
     fun a_working_key_is_used() {
         val m = FallbackMac({ byteArrayOf(3) }, { fallback }) { error("no fallback expected") }
         assertEquals(3, m.mac(byteArrayOf(1))[0].toInt())
+    }
+
+    /** The limit is in bytes: 21,000 three-byte letters are over it, though far fewer characters. */
+    @Test
+    fun text_over_the_limit_is_known_by_its_bytes() {
+        assertTrue(!clipTooLong("x".repeat(CLIP_TEXT_MAX)))
+        assertTrue(clipTooLong("x".repeat(CLIP_TEXT_MAX + 1)))
+        assertTrue(clipTooLong("\u0905".repeat(21_000)))
     }
 }

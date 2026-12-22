@@ -69,7 +69,7 @@ class NotifyListener : NotificationListenerService() {
             )
         }
 
-        /** Apps whose icon the node already has (sent once per process). */
+        /** Apps whose icon the node already has (sent once per node). */
         private val iconSent: MutableSet<String> = ConcurrentHashMap.newKeySet()
     }
 
@@ -106,6 +106,8 @@ class NotifyListener : NotificationListenerService() {
     /** What is on the phone already: known to the node for sync, not sent. */
     fun seedAll() {
         val node = Bridge.node ?: return
+        // A new node has no icons yet.
+        iconSent.clear()
         val active = try { activeNotifications } catch (_: Throwable) { null } ?: return
         bg.execute {
             try {

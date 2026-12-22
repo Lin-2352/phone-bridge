@@ -620,6 +620,7 @@ class PbService : Service() {
 
     /** [gen]: this start's generation; the node's Links events carry it (see [Bridge.linksChanged]). */
     private suspend fun startNodeOnce(gen: Long) {
+        dropHalfSave()
         NativeInit.initContext(applicationContext)
         // Not cancellable: a stop that arrives while Rust is starting must still get the node back, so the orphan
         // path below shuts it down (cancelled, it would keep running unseen and hold the ports).
@@ -768,7 +769,7 @@ class PbService : Service() {
                 // Share clipboard: writing the clipboard is allowed in the background.
                 writeClipboard(e.text, e.sensitive)
                 Log.i(TAG, "CLIPSYNC received from ${e.peerName}${if (e.sensitive) " (sensitive)" else ""}")
-                Timeline.add(clipTextEntry(e.peerName, e.text, TlDir.ToPhone))
+                Timeline.add(clipTextEntry(e.peerName, e.text, TlDir.ToPhone, sensitive = e.sensitive))
             }
             is PbEvent.RemoteImage -> {
                 // Share copied images: a picture copied on the PC goes on the clipboard.
@@ -845,6 +846,16 @@ class PbService : Service() {
         android.os.Handler(mainLooper).post { getSystemService(ClipboardManager::class.java).setPrimaryClip(clip) }
     }
 
+    /** Once per process, before the received files are offered again: a copy the last process was killed in goes. */
+    private fun dropHalfSave() {
+        if (!halfSaveChecked.compareAndSet(false, true)) return
+        val p = Prefs(this)
+        val uri = p.halfSaved?.let(Uri::parse) ?: return
+        val gone = runCatching { DocumentsContract.deleteDocument(contentResolver, uri) }.getOrDefault(false)
+        Log.i(TAG, "FILE cut-off copy of the last run removed=$gone")
+        p.halfSaved = null
+    }
+
     /** Into the folder the user picked, else Downloads/Phone Bridge. */
     private fun saveReceived(e: PbEvent.FileReceived) {
         val src = File(e.path)
@@ -856,6 +867,8 @@ class PbService : Service() {
                 val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
                 val uri = DocumentsContract.createDocument(contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
                 created = uri
+                // Known before the first byte: a kill during the copy must not leave a cut-off file under the real name.
+                Prefs(this).halfSaved = uri.toString()
                 contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
                 // A file kept after an earlier failed save leaves the kept list now that it is saved.
                 if (afterSaveOf(e, src, uri.toString()).deleteReceived) src.delete()
@@ -869,6 +882,8 @@ class PbService : Service() {
                 // leaving no half-written copy behind.
                 Log.e(TAG, "FILE save to chosen folder failed: $t")
                 created?.let { runCatching { DocumentsContract.deleteDocument(contentResolver, it) } }
+            } finally {
+                Prefs(this).halfSaved = null
             }
         }
         saveToDownloads(e, src, mime)
@@ -1551,6 +1566,9 @@ class CameraReceiver : BroadcastReceiver() {
         }
     }
 }
+
+/** This process has looked for a copy the one before it was killed in. */
+private val halfSaveChecked = java.util.concurrent.atomic.AtomicBoolean(false)
 
 /**
  * Share notices and questions with no service behind them are stale: nothing is shared and nothing can answer. Run by a

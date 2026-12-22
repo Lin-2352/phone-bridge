@@ -117,7 +117,7 @@ class SendClipboardActivity : Activity() {
         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val uri = item?.uri
         val isImage = clip?.description?.hasMimeType("image/*") == true && uri != null
-        val text = if (isImage) null else item?.text?.toString()?.take(60 * 1024)
+        val text = if (isImage) null else item?.text?.toString()
         val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         val refusal = clipTileRefusal(sensitive, Prefs(this).sendSensitive)
         when {
@@ -147,13 +147,14 @@ class SendClipboardActivity : Activity() {
 
 /** Sends text to the default PC as a clipboard update; null when it went, else what to tell the user. */
 suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String? {
+    if (clipTooLong(text)) return CLIP_TOO_LONG
     val node = Bridge.awaitNode() ?: return "$APP_NAME is not running"
     val peer = Bridge.defaultPeer(app) ?: return "No PC paired. Pair a PC in $APP_NAME first"
     return try {
         node.sendClipboard(peer.id, text, sensitive)
         Log.i(TAG, "SENDCLIP text to ${peer.name}")
         Bridge.attemptDone(app, reached = true)
-        Timeline.add(clipTextEntry(peer.name, text))
+        Timeline.add(clipTextEntry(peer.name, text, sensitive = sensitive))
         null
     } catch (t: Throwable) {
         Log.e(TAG, "SENDCLIP failed: $t")

@@ -91,6 +91,11 @@ class ControlService : AccessibilityService(), InputListener {
 
     private fun switchOffIfIdle() {
         if (instance !== this) return
+        // Held on by a share: asked again later, or it would stay on for good and banking apps refuse to open.
+        if (!sessionSeen && !Prefs(this).keepControlOn && (ScreenShare.sharingWith.value != null || PcVolumeKeys.running || Bridge.controlledBy.value != null)) {
+            main.postDelayed({ switchOffIfIdle() }, CONTROL_IDLE_OFF_MS)
+            return
+        }
         if (!shouldSwitchOffIdle(Prefs(this).keepControlOn, sessionSeen, Bridge.controlledBy.value, ScreenShare.sharingWith.value, PcVolumeKeys.running)) return
         Log.i(TAG, "CONTROL switching the accessibility service off: no PC used it for 2 minutes")
         Toast.makeText(this, "$APP_NAME control switched off: no PC used it for 2 minutes. Turn it on again when you start control from the PC", Toast.LENGTH_LONG).show()

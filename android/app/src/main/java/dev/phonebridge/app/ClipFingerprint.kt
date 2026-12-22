@@ -19,15 +19,20 @@ fun clipFingerprint(text: String, mac: (ByteArray) -> ByteArray): String =
 fun clipUnchanged(text: String, stored: String?, mac: (ByteArray) -> ByteArray): Boolean =
     stored != null && stored.length == 64 && stored == clipFingerprint(text, mac)
 
-/** The most clipboard text the phone reads, fingerprints and sends. */
+/** The most text one clipboard send carries, in UTF-8 bytes: the limit Rust and the PC hold to. */
 const val CLIP_TEXT_MAX = 60 * 1024
+
+/** Said instead of sending the first part of a text: half a text that looks whole is worse than none. */
+const val CLIP_TOO_LONG = "The text is over 60 KB, too long for the clipboard. Share it as a file instead"
+
+fun clipTooLong(text: String): Boolean = text.length > CLIP_TEXT_MAX || text.toByteArray().size > CLIP_TEXT_MAX
 
 /**
  * Text a PC sent goes on the phone's clipboard: its fingerprint (of what the clipboard watcher reads) is kept first,
  * so the watcher, which may read at once, finds nothing new and never sends it back.
  */
 fun pcTextToClipboard(text: String, remember: (String) -> Unit, write: (String) -> Unit) {
-    remember(text.take(CLIP_TEXT_MAX))
+    remember(text)
     write(text)
 }
 

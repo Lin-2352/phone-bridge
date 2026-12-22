@@ -221,8 +221,5 @@ class AudioStreamer(
         const val FRAME_MS = 10
         private const val BUFFER_MS = 200
         private const val JOIN_MS = 1000L
-
-        @Volatile
-        var activeStreamer: AudioStreamer? = null
     }
 }

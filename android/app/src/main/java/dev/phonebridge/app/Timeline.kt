@@ -74,9 +74,9 @@ fun fileEntry(peer: String, dir: TlDir, name: String, size: Long, uri: String?, 
 /** Characters as the PC counts them (code points, not UTF-16 units). */
 private fun charCount(s: String) = s.codePointCount(0, s.length)
 
-/** Takes the text only to count its characters; the text itself is dropped. */
-fun clipTextEntry(peer: String, text: String, dir: TlDir = TlDir.ToPc, at: Long = System.currentTimeMillis()) =
-    TlEntry(TlKind.ClipText, dir, peer, at, chars = charCount(text))
+/** Takes the text only to count its characters; the text itself is dropped. A [sensitive] one (a password) keeps not even its length. */
+fun clipTextEntry(peer: String, text: String, dir: TlDir = TlDir.ToPc, at: Long = System.currentTimeMillis(), sensitive: Boolean = false) =
+    TlEntry(TlKind.ClipText, dir, peer, at, chars = if (sensitive) null else charCount(text))
 
 /** Like [clipTextEntry]: the link's length only, never the address. */
 fun linkEntry(peer: String, url: String, dir: TlDir = TlDir.ToPc, at: Long = System.currentTimeMillis()) =

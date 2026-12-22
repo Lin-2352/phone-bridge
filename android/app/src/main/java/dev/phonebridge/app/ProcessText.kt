@@ -13,11 +13,8 @@ import dev.phonebridge.app.ui.loadFrom
 import dev.phonebridge.app.ui.shareDialogModel
 import kotlinx.coroutines.launch
 
-/** The most text one "Send to PC" sends (the same cap as the clipboard sync). */
-const val PROCESS_TEXT_MAX = 60 * 1024
-
-/** The text to send from a selection: trimmed of nothing but the cap; null when there is nothing to send. */
-fun selectedTextToSend(selected: CharSequence?): String? = selected?.toString()?.take(PROCESS_TEXT_MAX)?.takeIf { it.isNotBlank() }
+/** The text to send from a selection, whole; null when there is nothing to send. */
+fun selectedTextToSend(selected: CharSequence?): String? = selected?.toString()?.takeIf { it.isNotBlank() }
 
 /**
  * "Send to PC" in the text-selection menu of any app (ACTION_PROCESS_TEXT). Android lets only the focused app read

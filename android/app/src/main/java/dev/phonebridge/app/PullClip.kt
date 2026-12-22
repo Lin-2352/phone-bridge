@@ -204,9 +204,14 @@ object PullClip {
                     if (retryPicture(failed.kind, attempt)) undo() else Log.i(PTAG, "PUSH picture not sent: ${failed.kind}")
                 }
             } else {
-                val text = item?.text?.toString()?.take(CLIP_TEXT_MAX)
+                val text = item?.text?.toString()
                 if (text.isNullOrEmpty() || (sensitive && !prefs.sendSensitive) || ClipFingerprints.unchanged(app, text)) return@withFocus
-                Log.i(PTAG, "PUSH sending text ${text.length} chars")
+                if (clipTooLong(text)) {
+                    Log.i(PTAG, "PUSH text not sent: too long")
+                    notifyInfo(app, "Couldn't send the clipboard", CLIP_TOO_LONG)
+                    return@withFocus
+                }
+                Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
                     runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).syncClipboard(text, sensitive) }
                         .onSuccess { ClipFingerprints.remember(app, text) }
@@ -273,7 +278,7 @@ object PullClip {
         val item = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
         val uri = item?.uri
         val isImage = clip?.description?.hasMimeType("image/*") == true && uri != null
-        val text = if (isImage) null else item?.text?.toString()?.take(60 * 1024)
+        val text = if (isImage) null else item?.text?.toString()
         val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         when (val a = pullAction(!text.isNullOrEmpty(), isImage, wantImage, prefs.clipboardImages, sensitive, prefs.sendSensitive)) {
             is PullAction.Refuse -> {
@@ -291,7 +296,12 @@ object PullClip {
                     Bridge.scope.launch { runCatching { Bridge.awaitNode()?.answerClipboardUnchanged(peerId) } }
                     return
                 }
-                Log.i(PTAG, "PULL answering with text ${text!!.length} chars")
+                if (clipTooLong(text!!)) {
+                    refuse(peerId, CLIP_TOO_LONG)
+                    if (auto) sent?.invoke()
+                    return
+                }
+                Log.i(PTAG, "PULL answering with text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
                     runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).answerClipboardPull(peerId, text, sensitive) }
                         .onSuccess {
@@ -314,8 +324,10 @@ object PullClip {
                         refuse(peerId, "The copied picture couldn't be read")
                         if (auto) sent?.invoke()
                     } else {
-                        val failed = ClipImages.sendBytes(app, bytes, requestedPeerId = peerId)
-                        if (failed != null) refuse(peerId, failed).also { if (auto) sent?.invoke() } else sent?.invoke()
+                        val problem = ClipImages.sendPicture(app, bytes, requestedPeerId = peerId)
+                        if (problem != null) refuse(peerId, problem.notice)
+                        // Only a lost link is worth another try, as for text; anything else is about this picture.
+                        if (problem?.kind == PictureFailure.NoLink) failed?.invoke() else if (problem == null || auto) sent?.invoke()
                     }
                 }
             }

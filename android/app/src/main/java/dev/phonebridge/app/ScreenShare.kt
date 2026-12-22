@@ -321,6 +321,7 @@ class ScreenCapture(
     private fun startEncoder() {
         lastConfig = null
         val enc = MediaCodec.createEncoderByType(caps.mime(codec))
+        encoder = enc // held at once: stopEncoder frees it when a step below fails
         enc.setCallback(object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -336,7 +337,6 @@ class ScreenCapture(
         enc.configure(format(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = enc.createInputSurface()
         enc.start()
-        encoder = enc
         startedAt = android.os.SystemClock.uptimeMillis()
         firstOutput = true
         bitrate = if (codec == CODEC_H264) 16_000_000 else 12_000_000
@@ -358,7 +358,15 @@ class ScreenCapture(
         measure()
         display?.surface = null
         stopEncoder()
-        startEncoder()
+        // A phone short of encoders ends the share and says so; uncaught here it would end the whole app.
+        try {
+            startEncoder()
+        } catch (e: Exception) {
+            Log.e(TAG, "SCREEN encoder did not restart: $e")
+            stopEncoder()
+            ScreenShare.encoderFailed()
+            return
+        }
         display?.resize(width, height, density())
         if (!paused) display?.surface = inputSurface
     }
@@ -586,7 +594,7 @@ object ScreenShare : ScreenListener {
         AppLog.event("events", "screen_encoder_failed")
         runCatching { screen?.notice("The phone's video encoder failed. Sharing stopped") }
         stop(userStopped = true)
-        PbService.instance?.let { notifyInfo(it, "Screen sharing stopped", "The video encoder failed. Start it again from your PC") }
+        PbService.instance?.let { notifyInfo(it, "Screen sharing stopped", "The video encoder failed. Start it again from your PC in half a minute") }
     }
 
     /** Touch, keys or Dim from the PC reach nothing while Relay control is off: say so once per session (F3). */

@@ -224,6 +224,7 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
     private fun startEncoder() {
         lastHeaders = null
         val enc = MediaCodec.createEncoderByType(caps.mime(codec))
+        encoder = enc // held at once: stopEncoder frees it when a step below fails
         enc.setCallback(object : MediaCodec.Callback() {
             override fun onInputBufferAvailable(codec: MediaCodec, index: Int) = Unit
             override fun onOutputBufferAvailable(codec: MediaCodec, index: Int, info: MediaCodec.BufferInfo) {
@@ -239,7 +240,6 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
         enc.configure(format(), null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         inputSurface = enc.createInputSurface()
         enc.start()
-        encoder = enc
         bitrate = if (codec == CODEC_H264) 10_000_000 else 8_000_000
         Log.i(TAG, "CAMERA encoder ${caps.encoderName} codec=$codec ${width}x$height rot=$rotation lens=$lens")
     }
@@ -266,7 +266,7 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
             android.os.Handler(Looper.getMainLooper()).post {
                 android.widget.Toast.makeText(
                     ctx,
-                    "The phone's camera is busy. Close the Camera app and try again",
+                    "The phone's camera is busy. Close the Camera app and try again in half a minute",
                     android.widget.Toast.LENGTH_LONG,
                 ).show()
             }
@@ -386,7 +386,14 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
                 width = size.first
                 height = size.second
                 rotation = newRotation
-                startEncoder()
+                try {
+                    startEncoder()
+                } catch (e: Exception) {
+                    Log.e(TAG, "CAMERA encoder did not restart: $e")
+                    stopEncoder()
+                    CameraShare.encoderFailed()
+                    return@post
+                }
             } else if (newRotation != rotation) {
                 rotation = newRotation
                 sendConfig()
@@ -547,7 +554,7 @@ object CameraShare : CameraListener {
         Log.e(TAG, "CAMERA share ended: encoder failed")
         AppLog.event("events", "camera_encoder_failed")
         stop(userStopped = true)
-        (PbService.instance ?: appContext)?.let { notifyInfo(it, "Camera sharing stopped", "The video encoder failed. Start the webcam again from your PC") }
+        (PbService.instance ?: appContext)?.let { notifyInfo(it, "Camera sharing stopped", "The video encoder failed. Start the webcam again from your PC in half a minute") }
     }
 
     /** End the session: the camera, the encoder and the service type go. */

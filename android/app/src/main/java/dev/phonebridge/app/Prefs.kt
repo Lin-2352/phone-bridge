@@ -620,6 +620,12 @@ class Prefs(context: Context) {
         e.apply()
     }
 
+    /** The file being copied into the chosen folder right now; written at once, for a kill can follow. */
+    var halfSaved: String?
+        get() = sp.getString("half_saved", null)
+        @android.annotation.SuppressLint("ApplySharedPref")
+        set(v) { sp.edit().putString("half_saved", v).commit() }
+
     /** Folder the user picked for received files (SAF tree), or null for Downloads/Phone Bridge. */
     var saveTree: Uri?
         get() = sp.getString("save_tree", null)?.let(Uri::parse)
