@@ -260,11 +260,11 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             )
         }
     }
-    // The Relay look's Home is the combined screen once there is a PC to talk to.
+    // The Relay look's Home is the combined screen, with a PC or without one.
     val highContrast = dev.phonebridge.app.ui.components.LocalModes.current.highContrast
-    val combinedPc = shown.name.takeIf { dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost }
+    val combined = dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost
     val barInset = dev.phonebridge.app.ui.LocalBarInset.current
-    if (combinedPc != null) {
+    if (combined) {
         val sessions = buildList {
             controller?.let { add(LiveSession("$it is controlling this phone", "Its mouse and keyboard work here") { Bridge.node?.stopControl() }) }
             screenTo?.let { add(LiveSession("Sharing your screen with $it", "Everything on this screen shows on your PC") { ScreenShare.stop(userStopped = true) }) }
@@ -281,10 +281,11 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
         }
         Box(Modifier.fillMaxSize()) {
             CombinedHome(
-                pc = combinedPc,
+                pc = shown.name,
                 status = when {
                     !running -> "$APP_NAME is off"
                     !ready -> "Starting…"
+                    shown.name == null -> "Pair it to begin"
                     else -> pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)
                 },
                 mood = mood,
@@ -308,6 +309,8 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 // The old tiles' rule: nothing to send to until Relay runs with a PC.
                 canSend = running && pc != null,
                 turnOn = { setBridgeEnabled(ctx, true) },
+                // Only once the node has read its pairings: before that nobody knows whether there is a PC.
+                pair = if (running && ready && shown.name == null) ({ ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) else null,
                 onTransfers = onTransfers,
                 needs = if (list.isEmpty()) null else ({ NeedsCard(list, Modifier, fix) }),
             )

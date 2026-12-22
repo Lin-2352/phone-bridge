@@ -122,7 +122,7 @@ private fun Modifier.pane(corner: androidx.compose.ui.unit.Dp, tier: Tier = Tier
  */
 @Composable
 fun CombinedHome(
-    pc: String,
+    pc: String?,
     status: String,
     mood: Mood,
     outOfReach: Boolean,
@@ -135,6 +135,8 @@ fun CombinedHome(
     actions: DockActions,
     canSend: Boolean,
     turnOn: () -> Unit,
+    /** Set when no PC is paired. */
+    pair: (() -> Unit)?,
     onTransfers: () -> Unit,
     needs: (@Composable () -> Unit)?,
 ) {
@@ -151,7 +153,7 @@ fun CombinedHome(
             Row(Modifier.fillMaxWidth().padding(top = 8.dp).pane(HOME_CORNER).padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Mark(Icons.Filled.Computer)
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(pc, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    Text(pc ?: if (pair != null) "No PC yet" else APP_NAME, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         // On the first line, also when a reason follows under it.
                         val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
@@ -162,11 +164,13 @@ fun CombinedHome(
                 }
                 if (mood == Mood.Paused) {
                     Button(onClick = turnOn, modifier = Modifier.semantics { contentDescription = "Turn on $APP_NAME" }) { Text("Turn on") }
+                } else if (pair != null) {
+                    Button(onClick = pair, modifier = Modifier.padding(end = 8.dp)) { Text("Pair a PC") }
                 } else {
                     TextButton(onClick = onTransfers) { Text("Transfers") }
                 }
             }
-            if (drawn) DrawnPc(pc, mood, outOfReach, passing, sessions.firstOrNull()?.title)
+            if (drawn) DrawnPc(pc, pair != null, mood, outOfReach, passing, sessions.firstOrNull()?.title)
             needs?.invoke()
             val zone = ZoneId.systemDefault()
             val list = rememberLazyListState()
@@ -186,7 +190,7 @@ fun CombinedHome(
                 if (keyed.isEmpty()) {
                     item(key = "empty") {
                         val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
-                        EmptyState(if (historyOn) "Nothing yet" else "History is off", if (historyOn) "Share a photo or file to $APP_NAME from any app." else "So nothing is listed here.", room, Icons.Filled.History)
+                        EmptyState(if (historyOn) "Nothing yet" else "History is off", if (historyOn && pair != null) "What you send or receive shows up here." else if (historyOn) "Share a photo or file to $APP_NAME from any app." else "So nothing is listed here.", room, Icons.Filled.History)
                     }
                 }
                 val shown = keyed.take(ROWS)
@@ -237,7 +241,7 @@ fun CombinedHome(
  * a slab (THEME-FINAL rule 2), so it never outweighs the conversation, and the wire between the two crosses nothing.
  */
 @Composable
-private fun DrawnPc(pc: String, mood: Mood, outOfReach: Boolean, passing: Float?, session: String?) {
+private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Boolean, passing: Float?, session: String?) {
     val colors = MaterialTheme.colorScheme
     val connected = mood == Mood.On || mood == Mood.Sending
     val edge = colors.onSurface.copy(alpha = 0.35f)
@@ -245,6 +249,7 @@ private fun DrawnPc(pc: String, mood: Mood, outOfReach: Boolean, passing: Float?
         mood == Mood.Paused -> "$APP_NAME is off"
         mood == Mood.Connecting -> "Connecting…"
         outOfReach -> "Out of reach"
+        unpaired -> "No PC yet"
         !connected -> "Not connected"
         passing != null -> "Moving ${(passing * 100).toInt()}%"
         session != null -> session
@@ -252,6 +257,7 @@ private fun DrawnPc(pc: String, mood: Mood, outOfReach: Boolean, passing: Float?
     }
     val sub = when {
         mood == Mood.Paused -> "Your PC cannot reach this phone."
+        unpaired -> "On your PC, open $APP_NAME\nand choose Pair a phone"
         connected && passing == null && session == null -> "Screen, camera and audio\nstart from the PC"
         else -> null
     }
@@ -274,7 +280,7 @@ private fun DrawnPc(pc: String, mood: Mood, outOfReach: Boolean, passing: Float?
         Box(Modifier.size(12.dp, 8.dp).background(edge))
         Box(Modifier.size(72.dp, 4.dp).background(edge, RoundedCornerShape(2.dp)))
         val ink = if (connected) colors.primary else colors.outline
-        val label = if (connected) "Connected to $pc" else "Not connected to $pc"
+        val label = if (connected) "Connected to $pc" else "Not connected to ${pc ?: "a PC"}"
         Canvas(Modifier.padding(vertical = 6.dp).size(16.dp, 16.dp).semantics { contentDescription = label }) {
             val x = size.width / 2
             val wide = 3.dp.toPx()

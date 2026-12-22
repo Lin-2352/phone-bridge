@@ -39,6 +39,14 @@ class ShotTest {
     @get:Rule
     val compose = createComposeRule()
 
+    /** A phone with room for the glass: the test phone's 0 bytes of memory would draw every screen in Lite mode. */
+    @org.junit.Before
+    fun enough_memory() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val info = android.app.ActivityManager.MemoryInfo().apply { totalMem = 8L shl 30 }
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).setMemoryInfo(info)
+    }
+
     @Test
     fun every_tab_in_light_and_dark() {
         val dir = System.getenv("RELAY_SHOTS")
@@ -139,6 +147,8 @@ class ShotTest {
         change { fontScale.value = 1.3f }
         shot("large")
         change { fontScale.value = 1f }
+        change { bridge.linked.value = null; bridge.links.value = emptyMap(); dev.phonebridge.app.Timeline.clear() }
+        shot("no-pc")
         bridge.running.value = false
         bridge.linked.value = null
         bridge.links.value = emptyMap()
