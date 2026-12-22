@@ -464,12 +464,14 @@ fn send(state: &UdpSocketState, socket: UdpSockRef<'_>, transmit: &Transmit<'_>)
     };
     if let Some((src, dst)) = pair {
         let refused = *state.refused_source.lock().unwrap();
-        if refused.is_some_and(|(s, d, at)| (s, d) == (src, dst) && at.elapsed() < REFUSED_SOURCE_TTL) {
+        if refused
+            .is_some_and(|(s, d, at)| (s, d) == (src, dst) && at.elapsed() < REFUSED_SOURCE_TTL)
+        {
             return send_or_stop_gso(state, &socket, &unhinted);
         }
         match send_msg(state, &socket, transmit) {
             // Only when Windows picks this very source by itself: another one means another adapter (a VPN).
-            Err(e) if e.raw_os_error() == Some(WinSock::WSAEINVAL) && route_source(dst) == Some(src) => {
+            Err(e) if refuses_source(&e) && route_source(dst) == Some(src) => {
                 *state.refused_source.lock().unwrap() = Some((src, dst, Instant::now()));
                 return send_or_stop_gso(state, &socket, &unhinted);
             }
@@ -478,6 +480,15 @@ fn send(state: &UdpSocketState, socket: UdpSockRef<'_>, transmit: &Transmit<'_>)
         }
     }
     send_or_stop_gso(state, &socket, transmit)
+}
+
+/// The two codes of a refused source: `WSAEINVAL` for a single datagram, `WSAEHOSTUNREACH` for a segmented batch.
+/// A host that really is unreachable fails again without the hint, and that error is the one returned.
+fn refuses_source(e: &io::Error) -> bool {
+    matches!(
+        e.raw_os_error(),
+        Some(WinSock::WSAEINVAL | WinSock::WSAEHOSTUNREACH)
+    )
 }
 
 /// The source address Windows' routing table picks for `dst`.
@@ -503,7 +514,11 @@ fn send_or_stop_gso(
     send_msg(state, socket, transmit).or_else(|e| stop_gso_after(state, transmit, e))
 }
 
-fn stop_gso_after(state: &UdpSocketState, transmit: &Transmit<'_>, err: io::Error) -> io::Result<()> {
+fn stop_gso_after(
+    state: &UdpSocketState,
+    transmit: &Transmit<'_>,
+    err: io::Error,
+) -> io::Result<()> {
     if err.kind() == io::ErrorKind::InvalidInput && transmit.segment_size.is_some() {
         // GSO send failed. Some older versions of Windows report GSO support but
         // fail on sending. Disable GSO for future sends. Existing GSO transmits may
@@ -811,6 +826,17 @@ mod tests {
     #[test]
     fn the_route_names_the_source_windows_would_use() {
         assert_eq!(route_source(Ipv4Addr::LOCALHOST), Some(Ipv4Addr::LOCALHOST));
+    }
+
+    /// Seen 2026-12-23: audio went silent 5 s in, because only the first code was known and batches get the second.
+    #[test]
+    fn a_batch_and_a_single_datagram_are_refused_with_different_codes() {
+        for code in [WinSock::WSAEINVAL, WinSock::WSAEHOSTUNREACH] {
+            assert!(refuses_source(&io::Error::from_raw_os_error(code)));
+        }
+        assert!(!refuses_source(&io::Error::from_raw_os_error(
+            WinSock::WSAEMSGSIZE
+        )));
     }
 
     /// A source the route does not have (an address that is gone, another adapter's) is never replaced silently.
