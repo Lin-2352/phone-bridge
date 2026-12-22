@@ -19,6 +19,8 @@ import android.util.Log
 import android.view.WindowManager
 import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -258,6 +260,7 @@ class QuickPanelActivity : FragmentActivity() {
                 .clip(RoundedCornerShape(32.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 .clickable(remember { MutableInteractionSource() }, null) {}
+                .verticalScroll(rememberScrollState())
                 .padding(vertical = 16.dp),
         ) {
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -275,33 +278,34 @@ class QuickPanelActivity : FragmentActivity() {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 72.dp, bottom = 8.dp),
             )
-            ListItem(
-                colors = itemColors,
-                headlineContent = { Text("Share clipboard") },
-                supportingContent = { Text("Copy on one device, paste on the other") },
-                trailingContent = {
-                    dev.phonebridge.app.ui.components.RelaySwitch(clipboard.checked, { v ->
-                        // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
-                        flipSwitch(SwitchKey.ShareClipboard, v) { clip = v; prefs.clipboardSync = v; Bridge.node?.setClipboardSync(v); requestClipboardOverlay(this@QuickPanelActivity, v) }
-                    }, enabled = on)
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = "Share clipboard",
+                supporting = "Copy on one device, paste on the other",
+                checked = clipboard.checked,
+                onChecked = { v ->
+                    // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
+                    flipSwitch(SwitchKey.ShareClipboard, v) { clip = v; prefs.clipboardSync = v; Bridge.node?.setClipboardSync(v); requestClipboardOverlay(this@QuickPanelActivity, v) }
                 },
+                switchEnabled = on,
             )
             ListItem(
                 headlineContent = { Text("Send clipboard now") },
                 supportingContent = { Text("Send copied text to every PC with Share clipboard on. For pictures, use the Send clipboard tile") },
                 modifier = Modifier.clickable(enabled = clipboard.canSend) { shareClipboardIfChanged(this@QuickPanelActivity, prefs, manual = true) },
             )
-            ListItem(
-                colors = itemColors,
-                headlineContent = { Text("Passwords and codes") },
-                supportingContent = { Text("Share them too. Kept out of clipboard history") },
-                trailingContent = { dev.phonebridge.app.ui.components.RelaySwitch(sens, { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } }, enabled = on && clip) },
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = "Passwords and codes",
+                supporting = "Share them too. Kept out of clipboard history",
+                checked = sens,
+                onChecked = { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } },
+                switchEnabled = clipboard.canSend,
             )
-            ListItem(
-                colors = itemColors,
-                headlineContent = { Text("Accept files automatically") },
-                supportingContent = { Text("From your paired PC only") },
-                trailingContent = { dev.phonebridge.app.ui.components.RelaySwitch(auto, { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } }, enabled = on) },
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = "Accept files automatically",
+                supporting = "From your paired PC only",
+                checked = auto,
+                onChecked = { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } },
+                switchEnabled = on,
             )
             ListItem(
                 colors = itemColors,

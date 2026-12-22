@@ -148,7 +148,7 @@ private class TouchpadSession(private val appContext: android.content.Context) {
             val node = Bridge.awaitNode()
             val peer = if (node == null) null else Bridge.defaultPeer(appContext)
             if (node == null || peer == null) {
-                fail(if (node == null) "$APP_NAME did not start. Try again" else "No PC paired")
+                if (generation.get() == gen) fail(if (node == null) "$APP_NAME did not start. Try again" else "No PC paired")
                 return@launch
             }
             try {
@@ -166,7 +166,8 @@ private class TouchpadSession(private val appContext: android.content.Context) {
                 status = linkText(LinkPhase.Connected, peer.name)
                 Log.i(TAG, "INPUT started to ${peer.name}")
             } catch (t: Throwable) {
-                fail(startFailureText(peer.name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message, dev.phonebridge.app.LanRoute.fact))
+                // A start the person already left must not write over what runs now.
+                if (generation.get() == gen) fail(startFailureText(peer.name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message, dev.phonebridge.app.LanRoute.fact))
                 Log.i(TAG, "INPUT refused: $t")
             }
         }

@@ -26,7 +26,6 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Settings, "Lite mode", "No blur and no idle animation; turns on by itself when the phone needs it"),
     SettingEntry(Group.Connection, "Paired PCs", "Remove a PC you no longer use"),
     SettingEntry(Group.Connection, "Pair a new PC", "Scan the QR code shown on your PC"),
-    SettingEntry(Group.Connection, "Status notification", "Hide it in Android's settings for this category"),
     SettingEntry(Group.Camera, "PCs always allowed to use the camera", "Skip the question; Android's camera indicator still shows"),
     SettingEntry(Group.Screen, "Let my PC control this phone", "Use the PC's mouse and keyboard here; needs Accessibility permission"),
     SettingEntry(Group.Screen, "Keep Control on between sessions", "Don't switch Relay control off after each session"),

@@ -69,7 +69,6 @@ import kotlinx.coroutines.launch
  */
 class MainActivity : FragmentActivity() {
     private val sas = Bridge.sas
-    private val message = Bridge.pairMessage
     private lateinit var prefs: Prefs
     /** Bumped on every resume: rows showing system settings re-read them. */
     private val resumed = mutableIntStateOf(0)
@@ -258,9 +257,6 @@ class MainActivity : FragmentActivity() {
                 onDismiss = { PairingFlow.dismiss() },
             ) { Text(ph.text, style = MaterialTheme.typography.bodyMedium) }
             PairPhase.Idle -> {}
-        }
-        message.value?.let { m ->
-            RelayDialog(title = null, onDismissRequest = { message.value = null }, confirmText = "OK", onConfirm = { message.value = null }) { Text(m, style = MaterialTheme.typography.bodyMedium) }
         }
     }
 }

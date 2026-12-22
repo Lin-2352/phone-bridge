@@ -14,13 +14,13 @@ sealed interface TransferSignal {
         val incoming: Boolean,
     ) : TransferSignal
 
-    /** A transfer with this peer failed or was cancelled; its running rows stop. */
-    data class Failed(val peerId: String, val cancelled: Boolean) : TransferSignal
+    /** That file's transfer is over, with [state] as its outcome. */
+    data class Ended(val peerId: String, val name: String, val incoming: Boolean, val state: TransferState) : TransferSignal
 }
 
 /**
- * The list after a signal. Progress finds the row for (peer, file, direction) or adds one; reaching the total
- * marks it done. A failure ends every running row of that peer. Ids grow, so newer rows sort first once done.
+ * The list after a signal. Progress finds the row for (peer, file, direction) or adds one, and never ends it: the check
+ * after the last byte can still fail. Only [TransferSignal.Ended] ends a row, and only that file's. Ids grow, so newer rows sort first once done.
  */
 fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List<TransferItem> {
     val next = when (signal) {
@@ -29,9 +29,8 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
                 it.peerId == signal.peerId && it.name == signal.name && it.outgoing == !signal.incoming &&
                     (it.state == TransferState.Running || it.state == TransferState.Waiting)
             }
-            val state = if (signal.total > 0 && signal.done >= signal.total) TransferState.Done else TransferState.Running
             if (at >= 0) {
-                items.toMutableList().also { it[at] = it[at].copy(done = signal.done, size = signal.total, state = state) }
+                items.toMutableList().also { it[at] = it[at].copy(done = signal.done, size = signal.total, state = TransferState.Running) }
             } else {
                 items + TransferItem(
                     id = (items.maxOfOrNull { it.id } ?: 0L) + 1,
@@ -41,16 +40,15 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
                     size = signal.total,
                     done = signal.done,
                     outgoing = !signal.incoming,
-                    state = state,
+                    state = TransferState.Running,
                 )
             }
         }
-        is TransferSignal.Failed -> items.map {
-            if (it.peerId == signal.peerId && it.state == TransferState.Running) {
-                it.copy(state = if (signal.cancelled) TransferState.Cancelled else TransferState.Failed)
-            } else {
-                it
+        is TransferSignal.Ended -> {
+            val at = items.indexOfFirst {
+                it.peerId == signal.peerId && it.name == signal.name && it.outgoing == !signal.incoming && it.state == TransferState.Running
             }
+            items.toMutableList().also { if (at >= 0) it[at] = it[at].copy(state = signal.state) }
         }
     }
     if (next.size <= MAX_TRANSFERS) return next

@@ -628,7 +628,9 @@ class Prefs(context: Context) {
 
     /** Folder the user picked for received files (SAF tree), or null for Downloads/Phone Bridge. */
     var saveTree: Uri?
+        // A folder Relay lost its access to (Android drops it with the folder) saves nothing: files go to Downloads.
         get() = sp.getString("save_tree", null)?.let(Uri::parse)
+            ?.takeIf { t -> appCtx.contentResolver.persistedUriPermissions.any { it.uri == t && it.isWritePermission } }
         set(v) = sp.edit().putString("save_tree", v?.toString()).apply()
 }
 

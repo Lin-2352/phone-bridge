@@ -31,6 +31,19 @@ fun identityLostAfter(was: Boolean, failure: StartFailure?): Boolean = when (fai
 /** Whether opening the app or sharing to it starts Relay: not while its identity is lost, as that start can only fail again. */
 fun startsOnOpen(enabled: Boolean, identityLost: Boolean): Boolean = enabled && !identityLost
 
+/**
+ * A tap on one of Relay's surfaces needs the service, which Android may have stopped: it starts again.
+ * Null when it may run, else why not. Call it from a visible window only.
+ */
+fun wakeForTap(ctx: android.content.Context): String? {
+    honourUserStop(ctx)
+    val prefs = Prefs(ctx)
+    if (!prefs.enabled) return "$APP_NAME is off. Turn it on from its Quick Settings tile"
+    if (!startsOnOpen(enabled = true, identityLost = prefs.identityLost)) return "$APP_NAME can't open its keys. Open $APP_NAME to reset it"
+    ctx.startForegroundService(android.content.Intent(ctx, PbService::class.java))
+    return null
+}
+
 /** The line under Settings' master switch. */
 fun relayRowLine(running: Boolean, identityLost: Boolean): String = when {
     running -> "On: your PC can reach this phone. Quick Settings tile turns it off"

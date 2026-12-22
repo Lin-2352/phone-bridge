@@ -33,8 +33,8 @@ class ProcessTextActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         val text = selectedTextToSend(intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT))
         val prefs = Prefs(this)
-        if (text == null || !prefs.enabled || !Bridge.shownOn()) {
-            val why = if (text == null) "Nothing selected to send" else "$APP_NAME is off. Turn it on from its Quick Settings tile"
+        val why = if (text == null) "Nothing selected to send" else wakeForTap(this)
+        if (text == null || why != null) {
             Toast.makeText(this, why, Toast.LENGTH_LONG).show()
             finish()
             return

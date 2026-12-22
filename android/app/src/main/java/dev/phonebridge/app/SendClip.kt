@@ -13,6 +13,7 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.compose.setContent
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import dev.phonebridge.app.ui.DevicePickerSheet
 import dev.phonebridge.app.ui.RelayTheme
 import dev.phonebridge.app.ui.ThemeChoice
@@ -64,7 +65,15 @@ class ChoosePcActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        val peers = Bridge.node?.peers().orEmpty()
+        wakeForTap(this)?.let {
+            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+            finish()
+            return
+        }
+        lifecycleScope.launch { show(Bridge.awaitNode()?.peers().orEmpty()) }
+    }
+
+    private fun show(peers: List<uniffi.pb_ffi.PbPeer>) {
         if (peers.size < 2) {
             finish()
             return
@@ -120,9 +129,9 @@ class SendClipboardActivity : Activity() {
         val text = if (isImage) null else item?.text?.toString()
         val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         val refusal = clipTileRefusal(sensitive, Prefs(this).sendSensitive)
+        val off = wakeForTap(this)
         when {
-            !Prefs(this).enabled || !Bridge.shownOn() ->
-                Toast.makeText(this, "$APP_NAME is off. Turn it on from its Quick Settings tile", Toast.LENGTH_LONG).show()
+            off != null -> Toast.makeText(this, off, Toast.LENGTH_LONG).show()
             !isImage && text.isNullOrEmpty() ->
                 Toast.makeText(this, "Nothing copied to send", Toast.LENGTH_SHORT).show()
             refusal != null -> Toast.makeText(this, refusal, Toast.LENGTH_LONG).show()

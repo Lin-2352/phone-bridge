@@ -238,6 +238,13 @@ pub enum PbEvent {
         name: String,
         size: u64,
     },
+    /// A file offer that showed progress is over: saved (`failed` empty) or stopped, and why.
+    /// Reaching the last byte is not the end: the check after it can still fail.
+    TransferEnded {
+        peer_id: String,
+        name: String,
+        failed: Option<String>,
+    },
     TransferFailed {
         peer_name: String,
         peer_id: String,
@@ -1784,6 +1791,14 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 )
                 .await;
                 drop(guard);
+                push(
+                    &sh.events,
+                    PbEvent::TransferEnded {
+                        peer_id: pid.clone(),
+                        name: file_name.clone(),
+                        failed: received.as_ref().err().map(ToString::to_string),
+                    },
+                );
                 match received {
                     Ok(Received::File { path, size }) => {
                         applog::file_done(

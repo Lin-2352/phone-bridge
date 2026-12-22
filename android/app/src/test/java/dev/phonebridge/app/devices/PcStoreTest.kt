@@ -174,21 +174,6 @@ class PcStoreTest {
     }
 
     @Test
-    fun widget_label_names_the_default() {
-        assertEquals("Desk", widgetLabel("Desk", "Connected"))
-        assertEquals("No PC paired", widgetLabel(null, "No PC paired"))
-    }
-
-    @Test
-    fun no_default_with_several_pcs_opens_the_picker() {
-        val ps = listOf(peer("a", "Alpha"), peer("b", "Bravo"))
-        assertEquals(true, needsPicker(ps, null))
-        assertEquals(true, needsPicker(ps, "gone"))
-        assertEquals(false, needsPicker(ps, "b"))
-        assertEquals(false, needsPicker(listOf(peer("a", "Alpha")), null))
-    }
-
-    @Test
     fun the_all_pcs_switch_reads_on_only_when_every_pc_has_it_on() {
         // A freshly paired PC starts off, so the master switch must not claim "on" for it.
         assertEquals(false, allPcsSwitch(listOf(true, false), stored = true))

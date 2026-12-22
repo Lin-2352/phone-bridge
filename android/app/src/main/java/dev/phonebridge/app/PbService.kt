@@ -82,7 +82,6 @@ object Bridge {
     val pendingClips = java.util.LinkedHashMap<Int, Pair<String, Boolean>>()
     /** Pairing code check in progress (survives screen rotation). */
     val sas = mutableStateOf<String?>(null)
-    val pairMessage = mutableStateOf<String?>(null)
     /** The node is up (until then the UI says "Starting", not "Not paired"). */
     val nodeReady = mutableStateOf(false)
     /** Name of the PC controlling this phone right now, or null. */
@@ -267,21 +266,6 @@ object Bridge {
             kotlinx.coroutines.delay(100)
         }
         return node
-    }
-
-    /** Pairing, step 1: join with the scanned code; the code check shows next. */
-    suspend fun join(code: String) {
-        val n = awaitNode() ?: run { pairMessage.value = "$APP_NAME is off"; return }
-        try {
-            val s = n.joinPairing(code.trim())
-            Log.i(TAG, "SAS shown (${s.length} digits)")
-            AppLog.event("events", "pair_step", "step" to "code_shown")
-            sas.value = s
-        } catch (e: Throwable) {
-            Log.i(TAG, "Pairing failed: ${e.message}")
-            AppLog.event("events", "pair_step", "step" to "join_failed", "type" to e.javaClass.simpleName)
-            pairMessage.value = "Pairing failed: ${e.message}"
-        }
     }
 
 }
@@ -794,8 +778,8 @@ class PbService : Service() {
             is PbEvent.IncomingOffer -> notifyOffer(e)
             is PbEvent.ControlRequest -> askControl(e)
             is PbEvent.ControlServiceNeeded -> sendToControlSettings(e.peerName)
+            is PbEvent.TransferEnded -> transferEnded(e.peerId, e.name, incoming = true, e.failed)
             is PbEvent.TransferFailed -> {
-                dev.phonebridge.app.ui.Transfers.feed(dev.phonebridge.app.ui.TransferSignal.Failed(e.peerId, isCancelled(e.reason)))
                 cancelProgress(true)
                 if (isCancelled(e.reason)) notifySimple("Transfer cancelled", e.reason.replaceFirstChar { it.uppercase() })
                 else notifySimple("Transfer from ${e.peerName} failed", e.reason)

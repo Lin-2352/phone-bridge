@@ -147,6 +147,9 @@ object PairingFlow {
             val prefs = Prefs(ctx)
             // The new PC starts at "Ask each time" (ruling P12; moved here from the unused Bridge.confirm, M9).
             prefs.applyNewPcs(pairedBefore, pairedAfter)
+            if ((pairedAfter - pairedBefore.toSet()).any { !prefs.pcFlag(it, "clipboard_sync") }) {
+                dev.phonebridge.app.notifyInfo(ctx, "Paired with $name", dev.phonebridge.app.NEW_PC_CLIPBOARD_NOTICE)
+            }
             Bridge.allowControl.value = prefs.allowControl
             // The node and the touch window follow the new list (each PC's own clipboard, notification and accept switches).
             Bridge.applyPeerSwitches(ctx, n)

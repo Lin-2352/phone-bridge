@@ -166,6 +166,12 @@ class ScanActivity : ComponentActivity() {
                 primary = "Allow camera",
                 onPrimary = { askCamera.launch(Manifest.permission.CAMERA) },
             )
+            ScanMode.Busy -> CameraPage(
+                title = "The camera is not available",
+                body = "Close other apps that use it and try again, or paste the pairing code instead.",
+                primary = "Try again",
+                onPrimary = { beginScanning() },
+            )
             ScanMode.Denied -> CameraPage(
                 title = "Camera access is off",
                 body = if (denial == DenialAction.TryAgain) {
@@ -259,8 +265,8 @@ class ScanActivity : ComponentActivity() {
             } catch (t: Throwable) {
                 // No back camera, or the camera is busy (Relay's own webcam session): say so instead of crashing.
                 Log.e(TAG, "SCAN camera could not start: ${t.javaClass.simpleName}")
-                android.widget.Toast.makeText(this, "The camera is not available. Close other apps that use it and try again", android.widget.Toast.LENGTH_LONG).show()
-                finish()
+                cameraStarted = false
+                mode = ScanMode.Busy
             }
         }, mainExecutor)
     }
@@ -289,4 +295,4 @@ class ScanActivity : ComponentActivity() {
     }
 }
 
-private enum class ScanMode { Explain, Denied, Scanning }
+private enum class ScanMode { Explain, Denied, Busy, Scanning }

@@ -67,8 +67,8 @@ fun openMakerSettings(ctx: android.content.Context) {
             .setComponent(android.content.ComponentName(pkg, if (cls.startsWith(".")) pkg + cls else cls))
             .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
         if (intent.resolveActivity(ctx.packageManager) != null) {
-            ctx.startActivity(intent)
-            return
+            // Some makers list the screen but let only their own apps open it.
+            if (runCatching { ctx.startActivity(intent) }.isSuccess) return
         }
     }
     ctx.startActivity(

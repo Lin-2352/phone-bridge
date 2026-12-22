@@ -462,13 +462,14 @@ private fun NotificationsOnPc() {
     RelayRow(
         title = "Notifications on PC",
         supporting = when {
-            !on -> "Off"
+            !on && !prefs.notifyToPc -> "Off"
             !access && needsRestrictedSettingsHelp(Build.VERSION.SDK_INT, packageSource(ctx), false) ->
                 "Not allowed yet. Tap Grant and turn on $APP_NAME. If Android says “Restricted setting”: App info › ⋮ › Allow restricted settings first"
             !access -> "Not allowed yet. Tap Grant, then turn on $APP_NAME"
             !NotifyListener.connected.value -> "Allowed, but Android hasn't connected it yet. Turn it off and on if this stays"
             // Android 15+ hides one-time codes from notification listeners (A2).
             Build.VERSION.SDK_INT >= 35 -> "Showing on your PC. Android hides one-time codes from apps like this one"
+            !on -> "On for some PCs"
             else -> "Showing on your PC"
         },
         checked = on,
@@ -573,7 +574,10 @@ fun SettingsTab(onDone: () -> Unit) {
             if (snack.showSnackbar(text, action, duration = androidx.compose.material3.SnackbarDuration.Long) == androidx.compose.material3.SnackbarResult.ActionPerformed) onAction()
         }
     }
-    var clipOn by remember(resumed) { mutableStateOf(prefs.clipboardSyncAll) }
+    // A PC's own dialog, a new pairing and a removal change what the all-PCs switches say.
+    val answers = Bridge.answersChanged.intValue
+    var clipOn by remember(resumed, answers) { mutableStateOf(prefs.clipboardSyncAll) }
+    val clipAny = clipOn || remember(resumed, answers) { prefs.clipboardSync }
     var confirmDisconnect by rememberSaveable { mutableStateOf(false) }
     var sens by remember(resumed) { mutableStateOf(prefs.sendSensitive) }
     var images by remember(resumed) { mutableStateOf(prefs.clipboardImages) }
@@ -602,8 +606,8 @@ fun SettingsTab(onDone: () -> Unit) {
             }
         }
     }
-    var auto by remember(resumed) { mutableStateOf(prefs.autoAcceptAll) }
-    var tree by remember { mutableStateOf(prefs.saveTree) }
+    var auto by remember(resumed, answers) { mutableStateOf(prefs.autoAcceptAll) }
+    var tree by remember(resumed) { mutableStateOf(prefs.saveTree) }
     var sendNow by remember(resumed) { mutableStateOf(prefs.sendWithoutConfirm) }
     val peers = remember(resumed, Bridge.linked.value, Bridge.links.value.keys, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
     // Which PC a dialog is open for, by id so it survives rotation (AND-11); the PC itself is looked up in the list.
@@ -688,7 +692,7 @@ fun SettingsTab(onDone: () -> Unit) {
                         supporting = if (key == "clipboard_sync" && !on) "Off for this PC. Enable here and in Relay on the PC to share copies" else null,
                         trailing = {
                             dev.phonebridge.app.ui.components.RelaySwitch(checked = on, onCheckedChange = { v ->
-                                val apply = { prefs.setPcFlag(p.id, key, v); Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v); tick++ }
+                                val apply = { prefs.setPcFlag(p.id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v); tick++ }
                                 // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
                                 val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }
                                 if (gate != null) ctx.flipSwitch(gate, v) { apply() } else apply()
@@ -905,24 +909,6 @@ fun SettingsTab(onDone: () -> Unit) {
                                 )
                             }
                         }
-                        item { SectionHeader("Notification") }
-                        item {
-                            RelayCard {
-                                RelayRow(
-                                    title = "Status notification",
-                                    supporting = "Android keeps it while $APP_NAME runs. Hide it in Android's settings for this category",
-                                    onClick = {
-                                        runCatching {
-                                            ctx.startActivity(
-                                                Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
-                                                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, ctx.packageName)
-                                                    .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, "status"),
-                                            )
-                                        }
-                                    },
-                                )
-                            }
-                        }
                     }
                     Group.Camera -> item { RelayCard { CameraForPc(say) } }
                     Group.Screen -> {
@@ -1023,8 +1009,8 @@ fun SettingsTab(onDone: () -> Unit) {
                         item {
                             RelayCard {
                                 // An unlock needs a screen lock; without one the switch says so and stays off.
-                                val secure = remember { ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
-                                var gateOn by remember { mutableStateOf(prefs.unlockGate && secure) }
+                                val secure = remember(resumed) { ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true }
+                                var gateOn by remember(resumed) { mutableStateOf(prefs.unlockGate && secure) }
                                 RelayRow(
                                     title = "Ask for unlock before sensitive actions",
                                     supporting = if (secure) "Allowing, always-allow and pairing ask for your fingerprint or screen lock"
@@ -1107,10 +1093,10 @@ fun SettingsTab(onDone: () -> Unit) {
                                 RowDivider()
                                 RelayRow(
                                     title = "Passwords and codes",
-                                    supporting = (if (!clipOn) "Turn on Share clipboard first. " else "") + "Off: text an app marks sensitive never leaves this phone. On: it is sent, kept out of clipboard history and hidden in notifications on the PC",
+                                    supporting = (if (!clipAny) "Turn on Share clipboard first. " else "") + "Off: text an app marks sensitive never leaves this phone. On: it is sent, kept out of clipboard history and hidden in notifications on the PC",
                                     checked = sens,
                                     onChecked = { v -> ctx.flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } },
-                                    switchEnabled = clipOn,
+                                    switchEnabled = clipAny,
                                 )
                                 RowDivider()
                                 RelayRow(
@@ -1118,7 +1104,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                     supporting = "Pictures copied on your PC land on this phone's clipboard. Needs Share clipboard, and Share images on your PC",
                                     checked = images,
                                     onChecked = { images = it; prefs.clipboardImages = it; Bridge.node?.setClipboardImages(it) },
-                                    switchEnabled = clipOn,
+                                    switchEnabled = clipAny,
                                 )
                                 RowDivider()
                                 RelayRow(

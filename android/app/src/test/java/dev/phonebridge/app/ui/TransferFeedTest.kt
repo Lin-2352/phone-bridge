@@ -7,6 +7,9 @@ class TransferFeedTest {
     private fun progress(done: Long, total: Long = 10, incoming: Boolean = true, name: String = "a.bin", peer: String = "p") =
         TransferSignal.Progress(peer, "Pixel", name, done, total, incoming)
 
+    private fun ended(state: TransferState = TransferState.Done, name: String = "a.bin", peer: String = "p", incoming: Boolean = true) =
+        TransferSignal.Ended(peer, name, incoming, state)
+
     @Test
     fun progress_creates_a_running_row_then_updates_it() {
         var list = applyTransferSignal(emptyList(), progress(2))
@@ -19,33 +22,37 @@ class TransferFeedTest {
     }
 
     @Test
-    fun reaching_the_total_marks_the_row_done() {
-        val list = applyTransferSignal(applyTransferSignal(emptyList(), progress(5)), progress(10))
-        assertEquals(TransferState.Done, list.single().state)
+    fun the_last_byte_is_not_the_end_of_a_transfer() {
+        // The check after it can still fail: the row must not say Done and then be out of reach.
+        val full = applyTransferSignal(applyTransferSignal(emptyList(), progress(5)), progress(10))
+        assertEquals(TransferState.Running, full.single().state)
+        assertEquals(TransferState.Failed, applyTransferSignal(full, ended(TransferState.Failed)).single().state)
+        assertEquals(TransferState.Done, applyTransferSignal(full, ended()).single().state)
     }
 
     @Test
     fun a_finished_name_sent_again_gets_a_new_row() {
-        var list = applyTransferSignal(emptyList(), progress(10))
+        var list = applyTransferSignal(applyTransferSignal(emptyList(), progress(10)), ended())
         list = applyTransferSignal(list, progress(1))
         assertEquals(2, list.size)
     }
 
     @Test
-    fun a_failure_stops_the_running_rows_of_that_peer_only() {
+    fun an_end_touches_only_its_own_file_and_direction() {
         var list = applyTransferSignal(emptyList(), progress(2, peer = "p"))
         list = applyTransferSignal(list, progress(2, peer = "q", name = "b.bin"))
-        list = applyTransferSignal(list, TransferSignal.Failed("p", cancelled = false))
-        assertEquals(TransferState.Failed, list.first { it.peerId == "p" }.state)
-        assertEquals(TransferState.Running, list.first { it.peerId == "q" }.state)
-        val c = applyTransferSignal(list, TransferSignal.Failed("q", cancelled = true))
-        assertEquals(TransferState.Cancelled, c.first { it.peerId == "q" }.state)
+        list = applyTransferSignal(list, progress(2, peer = "p", incoming = false))
+        list = applyTransferSignal(list, ended(TransferState.Failed))
+        assertEquals(listOf(TransferState.Failed, TransferState.Running, TransferState.Running), list.map { it.state })
+        list = applyTransferSignal(list, ended(TransferState.Cancelled, peer = "q", name = "b.bin"))
+        assertEquals(listOf(TransferState.Failed, TransferState.Cancelled, TransferState.Running), list.map { it.state })
+        assertEquals("an end nobody saw start adds no row", list, applyTransferSignal(list, ended(name = "other.bin")))
     }
 
     @Test
     fun the_list_keeps_the_newest_fifty_and_never_drops_a_running_row() {
         var list = emptyList<TransferItem>()
-        for (i in 1..60) list = applyTransferSignal(list, progress(10, name = "f$i"))
+        for (i in 1..60) list = applyTransferSignal(applyTransferSignal(list, progress(10, name = "f$i")), ended(name = "f$i"))
         list = applyTransferSignal(list, progress(1, name = "live"))
         assertEquals(MAX_TRANSFERS, list.size)
         assertEquals(true, list.any { it.name == "live" && it.state == TransferState.Running })
