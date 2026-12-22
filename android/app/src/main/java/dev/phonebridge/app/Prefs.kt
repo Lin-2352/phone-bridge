@@ -383,6 +383,11 @@ class Prefs(context: Context) {
             setForAllPcs("auto_accept", v)
         }
 
+    /** When a PC removes this phone, remove that PC here too. */
+    var followRemoval: Boolean
+        get() = sp.getBoolean("follow_removal", true)
+        set(v) = sp.edit().putBoolean("follow_removal", v).apply()
+
     /** 0 = follow system, 1 = light, 2 = dark. */
     var theme: Int
         get() = sp.getInt("theme", 0)

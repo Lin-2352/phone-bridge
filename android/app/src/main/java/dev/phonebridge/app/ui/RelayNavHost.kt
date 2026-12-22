@@ -19,6 +19,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -155,14 +156,18 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
             }
             if (lit) {
                 // The floating bar of the combined design.
-                val shape = RoundedCornerShape(32.dp)
+                // One column with Home's head and dock: the same edges and corners.
+                val corner = dev.phonebridge.app.ui.home.HOME_CORNER
+                val label = with(androidx.compose.ui.platform.LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
                 NavigationBar(
                     Modifier
                         .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                        .padding(horizontal = 24.dp, vertical = 6.dp)
-                        .glass(32.dp, dev.phonebridge.app.ui.components.Tier.Floating)
-                        .lens(lens, 32.dp)
-                        .clip(shape),
+                        .padding(horizontal = dev.phonebridge.app.ui.home.HOME_MARGIN, vertical = 8.dp)
+                        // 64 dp, and higher only when the words are set larger.
+                        .height(48.dp + label)
+                        .glass(corner, dev.phonebridge.app.ui.components.Tier.Floating)
+                        .lens(lens, corner)
+                        .clip(RoundedCornerShape(corner)),
                     containerColor = if (dev.phonebridge.app.ui.components.glassOn()) androidx.compose.ui.graphics.Color.Transparent else cardColor(),
                     windowInsets = WindowInsets(0),
                     content = tabs,

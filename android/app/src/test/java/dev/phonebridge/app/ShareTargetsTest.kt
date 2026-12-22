@@ -11,6 +11,12 @@ class ShareTargetsTest {
     private val b = PcRef("bbbb", "Laptop")
     private val c = PcRef("cccc", "Work")
 
+    @Test
+    fun a_pc_that_removed_this_phone_says_whether_it_is_gone_here_too() {
+        assertEquals("ROG removed this phone" to "It was removed here too. Pair again to use it.", removedThereText("ROG", removed = true))
+        assertTrue("still in your list" in removedThereText("ROG", removed = false).second)
+    }
+
     @Test fun every_paired_pc_is_a_share_target() {
         val t = shareTargets(listOf(a, b, c), defaultId = null, maxCount = 10)
         assertEquals(listOf("aaaa", "bbbb", "cccc"), t.map { it.pcId })

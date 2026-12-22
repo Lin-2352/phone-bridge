@@ -605,7 +605,7 @@ fun SettingsTab(onDone: () -> Unit) {
     var auto by remember(resumed) { mutableStateOf(prefs.autoAcceptAll) }
     var tree by remember { mutableStateOf(prefs.saveTree) }
     var sendNow by remember(resumed) { mutableStateOf(prefs.sendWithoutConfirm) }
-    val peers = remember(resumed, Bridge.linked.value, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
+    val peers = remember(resumed, Bridge.linked.value, Bridge.links.value.keys, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
     // Which PC a dialog is open for, by id so it survives rotation (AND-11); the PC itself is looked up in the list.
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -738,13 +738,7 @@ fun SettingsTab(onDone: () -> Unit) {
                     runCatching { Bridge.node?.tryUnpair(p.id) }.exceptionOrNull()?.let {
                         notifyInfo(ctx, "Couldn't remove ${pcLabel(p)}", "It is still paired. Try again.")
                     }
-                    // A removal is always explained in the log: which PC, from where, how many remain.
-                    AppLog.event("events", "pc_removed", "id" to p.id.take(8), "from" to "settings", "left" to (Bridge.node?.peers()?.size ?: -1))
-                    Prefs(ctx).dropAllowancesExcept(Bridge.node?.peers()?.map { q -> q.id }.orEmpty())
-                    Prefs(ctx).forgetPc(p.id, Bridge.node?.peers().orEmpty())
-                    Bridge.linked.value = Bridge.defaultLabel(ctx)
-                    dev.phonebridge.app.publishShareTargets(ctx)
-                    PbService.refresh(ctx)
+                    dev.phonebridge.app.afterPcRemoved(ctx, p.id, "settings")
                     onDone()
                 }
                 // Unpairing is guarded: an unlock first (a failed or cancelled one leaves the PC paired).
@@ -1061,6 +1055,14 @@ fun SettingsTab(onDone: () -> Unit) {
                                 )
                                 RowDivider()
                                 BankingAppsRow(onSwitchedOff = { touchPush = false })
+                                RowDivider()
+                                var follow by remember { mutableStateOf(prefs.followRemoval) }
+                                RelayRow(
+                                    title = "Remove on both devices",
+                                    supporting = "When a PC removes this phone, remove the PC here too",
+                                    checked = follow,
+                                    onChecked = { on -> follow = on; prefs.followRemoval = on; Bridge.node?.setFollowRemoval(on) },
+                                )
                                 RowDivider()
                                 RelayRow(
                                     title = "Disconnect everything",

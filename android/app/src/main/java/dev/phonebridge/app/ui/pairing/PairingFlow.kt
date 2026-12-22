@@ -18,10 +18,14 @@ import uniffi.pb_ffi.PbException
 
 private const val TAG = "PhoneBridge"
 
-/** Where pairing is, for the UI: nothing, contacting the PC (with a start time), or a failure to explain. */
+/**
+ * Where pairing is, for the UI: nothing, contacting the PC (with a start time), waiting for the answer on the PC after
+ * the user's own yes, or a failure to explain.
+ */
 sealed interface PairPhase {
     data object Idle : PairPhase
     data class Joining(val startedAt: Long) : PairPhase
+    data object Confirming : PairPhase
     data class Failed(val text: String) : PairPhase
 }
 
@@ -46,7 +50,7 @@ object PairingFlow {
     /** Join with a scanned or typed [code]; the progress shows at once. A second call while joining is ignored. */
     fun start(ctx: Context, code: String) {
         synchronized(lock) {
-            if (phase.value is PairPhase.Joining) return
+            if (phase.value is PairPhase.Joining || phase.value is PairPhase.Confirming) return
             appCtx = ctx.applicationContext
             phase.value = PairPhase.Joining(SystemClock.elapsedRealtime())
             val g = ++gen
@@ -57,6 +61,13 @@ object PairingFlow {
     /** The user gave up waiting: the attempt is dropped, and a code check that arrives later is refused. */
     fun cancel() {
         synchronized(lock) {
+            if (phase.value is PairPhase.Confirming) {
+                // The waiting [confirm] ends by itself and, seeing this, says nothing.
+                phase.value = PairPhase.Idle
+                AppLog.event("events", "pair_step", "step" to "wait_cancelled")
+                runCatching { Bridge.node?.cancelPairing() }
+                return
+            }
             if (phase.value !is PairPhase.Joining) return
             gen++
             job?.cancel()
@@ -96,6 +107,15 @@ object PairingFlow {
             AppLog.event("events", "pair_step", "step" to "code_shown")
             Bridge.sas.value = sas
             phase.value = PairPhase.Idle
+            // A No on the PC ends the question here at once.
+            Bridge.scope.launch {
+                runCatching { node.pairingEnded() }
+                val open = synchronized(lock) { (gen == g && Bridge.sas.value == sas).also { if (it) Bridge.sas.value = null } }
+                if (open) {
+                    runCatching { node.confirmPairing(false) }
+                    fail(confirmErrorText(true, "declined"))
+                }
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
@@ -115,10 +135,12 @@ object PairingFlow {
         Bridge.sas.value = null
         AppLog.event("events", "pair_step", "step" to if (accept) "confirmed" else "rejected")
         val n = Bridge.node ?: run { fail("Relay stopped. Turn it on and scan again."); return }
+        if (accept) phase.value = PairPhase.Confirming
         try {
             // Taken before the answer: the PC this pairing adds is the one not in this list.
             val pairedBefore = n.peers().map { it.id }
             val name = n.confirmPairing(accept)
+            phase.value = PairPhase.Idle
             Log.i(TAG, "PAIRED with $name")
             AppLog.event("events", "pair_step", "step" to "paired", "paired_now" to n.peers().size)
             val pairedAfter = n.peers().map { it.id }
@@ -143,7 +165,7 @@ object PairingFlow {
             Log.i(TAG, "Pairing not completed: ${e.javaClass.simpleName}")
             AppLog.event("events", "pair_step", "step" to "not_completed", "type" to e.javaClass.simpleName)
             // Saying No is not a failure: the dialog already went away, so no second one.
-            if (accept) fail(confirmErrorText(true, reason))
+            if (accept && phase.value is PairPhase.Confirming) fail(confirmErrorText(true, reason))
         }
     }
 }

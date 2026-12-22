@@ -13,6 +13,7 @@ import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.startTab
 import dev.phonebridge.app.ui.pairing.PairPhase
 import dev.phonebridge.app.ui.pairing.PairingFlow
+import dev.phonebridge.app.ui.pairing.CONFIRM_ON_PC
 import dev.phonebridge.app.ui.pairing.pairingProgressText
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.security.gated
@@ -247,6 +248,7 @@ class MainActivity : FragmentActivity() {
         }
         when (val ph = PairingFlow.phase.value) {
             is PairPhase.Joining -> PairingProgress(ph.startedAt)
+            PairPhase.Confirming -> PairingProgress(startedAt = null)
             is PairPhase.Failed -> RelayDialog(
                 title = "Pairing did not work",
                 onDismissRequest = { PairingFlow.dismiss() },
@@ -263,19 +265,19 @@ class MainActivity : FragmentActivity() {
     }
 }
 
-/** Shown from the scan until the code check or an error: what is happening, with a way out. */
+/** What is happening, with a way out: from the scan until the code check, and ([startedAt] null) while the PC has to confirm. */
 @Composable
-private fun PairingProgress(startedAt: Long) {
+private fun PairingProgress(startedAt: Long?) {
     var elapsed by remember { mutableLongStateOf(0L) }
     LaunchedEffect(startedAt) {
-        while (true) {
+        while (startedAt != null) {
             elapsed = android.os.SystemClock.elapsedRealtime() - startedAt
             kotlinx.coroutines.delay(1000)
         }
     }
     val animate = animationsEnabled(androidx.compose.ui.platform.LocalContext.current)
     RelayDialog(
-        title = "Pairing with your PC…",
+        title = if (startedAt != null) "Pairing with your PC…" else "Confirm on your PC",
         onDismissRequest = {},
         // Its only action is to stop waiting: a text button, not the filled main action (C2.3).
         confirmText = null,
@@ -284,7 +286,7 @@ private fun PairingProgress(startedAt: Long) {
     ) {
         if (animate) androidx.compose.material3.LinearProgressIndicator(Modifier.fillMaxWidth())
         Text(
-            pairingProgressText(elapsed),
+            if (startedAt != null) pairingProgressText(elapsed) else CONFIRM_ON_PC,
             style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite },
         )

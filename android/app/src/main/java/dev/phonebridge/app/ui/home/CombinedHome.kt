@@ -21,7 +21,9 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.ui.LocalBarInset
+import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLens
+import dev.phonebridge.app.ui.components.Mark
 import dev.phonebridge.app.ui.components.TINT_BUTTONS
 import dev.phonebridge.app.ui.components.Tier
 import dev.phonebridge.app.ui.components.lens
@@ -50,12 +52,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Computer
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -65,10 +69,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
@@ -76,6 +77,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +99,12 @@ class LiveSession(val title: String, val body: String, val onStop: () -> Unit)
 /** What the send dock does; [stopAudio] is null while no audio is shared. */
 class DockActions(val sendFiles: () -> Unit, val sendClipboard: () -> Unit, val touchpad: () -> Unit, val stopAudio: (() -> Unit)?)
 
+/** The one margin of the page: the head, the dock and the tab bar share both edges. */
+val HOME_MARGIN = 16.dp
+
+/** The corner the head, the dock and the tab bar share. */
+val HOME_CORNER = 28.dp
+
 /** How much of its own surface a dock button lays on the glass. */
 internal const val BUTTON_FILL = 0.55f
 
@@ -117,6 +125,7 @@ fun CombinedHome(
     pc: String,
     status: String,
     mood: Mood,
+    outOfReach: Boolean,
     passing: Float?,
     keyed: List<Pair<String, TlEntry>>,
     historyOn: Boolean,
@@ -135,18 +144,18 @@ fun CombinedHome(
     val lens = LocalLens.current
     val density = LocalDensity.current
     var dockHeight by remember { mutableStateOf(0.dp) }
-    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = 12.dp)) {
+    BoxWithConstraints(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = HOME_MARGIN)) {
         // The drawn PC gives way first: to the card that needs attention, and on a short screen.
         val drawn = maxHeight >= if (needs != null) 760.dp else 560.dp
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp).pane(28.dp).padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(44.dp).background(colors.primary, CircleShape), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Computer, null, tint = colors.onPrimary)
-                }
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp).pane(HOME_CORNER).padding(start = 16.dp, top = 12.dp, end = 8.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                Mark(Icons.Filled.Computer)
                 Column(Modifier.padding(start = 12.dp).weight(1f)) {
-                    Text(pc, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        val dot = Modifier.size(9.dp)
+                    Text(pc, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        // On the first line, also when a reason follows under it.
+                        val line = with(density) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }
+                        val dot = Modifier.padding(top = (line - 8.dp) / 2).size(8.dp)
                         Box(if (connected) dot.background(colors.primary, CircleShape) else dot.border(1.5.dp, colors.onSurfaceVariant, CircleShape))
                         Text(status, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 3)
                     }
@@ -157,16 +166,16 @@ fun CombinedHome(
                     TextButton(onClick = onTransfers) { Text("Transfers") }
                 }
             }
-            if (drawn) DrawnPc(pc, mood, passing, sessions.firstOrNull()?.title)
+            if (drawn) DrawnPc(pc, mood, outOfReach, passing, sessions.firstOrNull()?.title)
             needs?.invoke()
             val zone = ZoneId.systemDefault()
             val list = rememberLazyListState()
             // A new line at the bottom is followed: the list would otherwise hold on to what was newest before.
             LaunchedEffect(keyed.firstOrNull()?.first, sessions.map { it.title }, connected) { list.scrollToItem(0) }
             // The list ends above the dock's rounded lower corners: below them a message would show in the gap beside it.
-            val foot = 28.dp
+            val foot = HOME_CORNER
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).padding(bottom = barInset + 4.dp + foot).lensSource(lens),
+                Modifier.fillMaxWidth().weight(1f).padding(bottom = barInset + foot).lensSource(lens),
                 state = list,
                 reverseLayout = true,
                 verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom),
@@ -174,9 +183,11 @@ fun CombinedHome(
             ) {
                 // Newest at the bottom: the list is laid out from the bottom up.
                 items(sessions, key = { it.title }) { SessionLine(it) }
-                if (mood == Mood.Off) item(key = "away") { Event("$pc is out of reach") }
                 if (keyed.isEmpty()) {
-                    item(key = "empty") { Event(if (historyOn) "Nothing yet. Share a photo or file to $APP_NAME from any app." else "History is off, so nothing is listed here.") }
+                    item(key = "empty") {
+                        val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
+                        EmptyState(if (historyOn) "Nothing yet" else "History is off", if (historyOn) "Share a photo or file to $APP_NAME from any app." else "So nothing is listed here.", room, Icons.Filled.History)
+                    }
                 }
                 val shown = keyed.take(ROWS)
                 // By instance: two entries that read the same are still two rows.
@@ -192,19 +203,19 @@ fun CombinedHome(
         Column(
             Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = barInset + 4.dp)
-                .onSizeChanged { dockHeight = with(density) { it.height.toDp() } + 4.dp }
+                .padding(bottom = barInset)
+                .onSizeChanged { dockHeight = with(density) { it.height.toDp() } }
                 .fillMaxWidth()
                 // The dock floats as the tab bar does: it casts the one shadow (THEME-FINAL rule 1).
-                .pane(28.dp, Tier.Floating)
-                .lens(lens, 28.dp, TINT_BUTTONS)
-                .padding(10.dp),
+                .pane(HOME_CORNER, Tier.Floating)
+                .lens(lens, HOME_CORNER, TINT_BUTTONS)
+                .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             val on = canSend
-            val why = when (mood) {
-                Mood.Paused -> "Turn $APP_NAME on to send."
-                Mood.Off -> "$pc is out of reach, so sending may fail."
+            val why = when {
+                mood == Mood.Paused -> "Turn $APP_NAME on to send."
+                outOfReach -> "$pc is out of reach, so sending may fail."
                 else -> null
             }
             if (why != null) Text(why, Modifier.fillMaxWidth().background(colors.surface.copy(alpha = BUTTON_FILL), RoundedCornerShape(12.dp)).padding(4.dp), textAlign = TextAlign.Center, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
@@ -213,78 +224,69 @@ fun CombinedHome(
                 DockButton("Send clipboard", Icons.Filled.ContentPaste, null, solid = false, Modifier.weight(1f), actions.sendClipboard.takeIf { on })
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                DockButton("Touchpad", Icons.Filled.TouchApp, "Mouse for the PC", solid = false, Modifier.weight(1f), actions.touchpad.takeIf { on })
+                DockButton("Touchpad", Icons.Filled.TouchApp, null, solid = false, Modifier.weight(1f), actions.touchpad.takeIf { on })
                 val stop = actions.stopAudio
-                DockButton(if (stop != null) "Stop audio" else "Phone audio", Icons.AutoMirrored.Filled.VolumeUp, if (stop != null) "Playing now" else "Start it from the PC", solid = false, Modifier.weight(1f), stop)
+                DockButton(if (stop != null) "Stop audio" else "Phone audio", Icons.AutoMirrored.Filled.VolumeUp, "Start it from the PC".takeIf { stop == null }, solid = false, Modifier.weight(1f), stop)
             }
         }
     }
 }
 
 /**
- * The PC drawn on its stand, with the contact running down to this phone. It is an outline in the text colour over the
- * page, not a slab (THEME-FINAL rule 2): only its words sit on a surface, so it never outweighs the conversation.
+ * The PC drawn on its stand over this phone, one centred column. It is an outline in the text colour over the page, not
+ * a slab (THEME-FINAL rule 2), so it never outweighs the conversation, and the wire between the two crosses nothing.
  */
 @Composable
-private fun DrawnPc(pc: String, mood: Mood, passing: Float?, session: String?) {
+private fun DrawnPc(pc: String, mood: Mood, outOfReach: Boolean, passing: Float?, session: String?) {
     val colors = MaterialTheme.colorScheme
     val connected = mood == Mood.On || mood == Mood.Sending
     val edge = colors.onSurface.copy(alpha = 0.35f)
     val title = when {
         mood == Mood.Paused -> "$APP_NAME is off"
         mood == Mood.Connecting -> "Connecting…"
-        !connected -> "Out of reach"
+        outOfReach -> "Out of reach"
+        !connected -> "Not connected"
         passing != null -> "Moving ${(passing * 100).toInt()}%"
         session != null -> session
         else -> "Ready"
     }
     val sub = when {
         mood == Mood.Paused -> "Your PC cannot reach this phone."
-        connected && passing == null && session == null -> "Screen and camera start from the PC"
+        connected && passing == null && session == null -> "Screen, camera and audio\nstart from the PC"
         else -> null
     }
-    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(
             Modifier
-                .fillMaxWidth(0.86f)
-                .heightIn(min = 92.dp)
-                .border(1.5.dp, edge, RoundedCornerShape(20.dp)),
-            contentAlignment = Alignment.Center,
+                .widthIn(max = 260.dp)
+                .fillMaxWidth()
+                .heightIn(min = 88.dp)
+                .border(1.5.dp, edge, RoundedCornerShape(16.dp))
+                .padding(12.dp),
+            Arrangement.Center,
+            Alignment.CenterHorizontally,
         ) {
-            Column(
-                Modifier.padding(8.dp).pane(14.dp).padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
-                if (sub != null) {
-                    Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
-                }
+            Text(title, color = colors.onSurface, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+            if (sub != null) {
+                Text(sub, color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
             }
         }
-        // The stand, and the wire from this phone to it.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).pane(12.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhoneAndroid, "This phone", tint = colors.onSurface) }
-            val ink = if (connected) colors.primary else colors.outline
-            val label = if (connected) "Connected to $pc" else "Not connected to $pc"
-            Canvas(Modifier.weight(1f).height(40.dp).semantics { contentDescription = label }) {
-                val y = size.height / 2
-                val end = size.width * 0.52f
-                if (connected) {
-                    drawLine(ink, Offset(0f, y), Offset(end, y), 3.dp.toPx(), StrokeCap.Round)
-                } else {
-                    val mid = end / 2
-                    val gap = 12.dp.toPx()
-                    drawLine(ink, Offset(0f, y), Offset(mid - gap, y), 2.dp.toPx(), StrokeCap.Round)
-                    drawLine(ink, Offset(mid - gap, y), Offset(mid + gap * 0.7f, y - gap * 0.8f), 2.dp.toPx(), StrokeCap.Round)
-                    drawLine(ink, Offset(mid + gap, y), Offset(end, y), 2.dp.toPx(), StrokeCap.Round)
-                }
-                if (connected && passing != null) drawCircle(ink, 6.dp.toPx(), Offset(end * passing.coerceIn(0f, 1f), y))
-                // Neck and foot, under the middle of the screen (the disc took 40dp on the left).
-                val cx = (size.width + 40.dp.toPx()) / 2 - 40.dp.toPx()
-                drawRect(edge, Offset(cx - 6.dp.toPx(), 0f), Size(12.dp.toPx(), y))
-                drawRoundRect(edge, Offset(cx - 48.dp.toPx(), y - 3.dp.toPx()), Size(96.dp.toPx(), 9.dp.toPx()), CornerRadius(6.dp.toPx()))
+        Box(Modifier.size(12.dp, 8.dp).background(edge))
+        Box(Modifier.size(72.dp, 4.dp).background(edge, RoundedCornerShape(2.dp)))
+        val ink = if (connected) colors.primary else colors.outline
+        val label = if (connected) "Connected to $pc" else "Not connected to $pc"
+        Canvas(Modifier.padding(vertical = 6.dp).size(16.dp, 16.dp).semantics { contentDescription = label }) {
+            val x = size.width / 2
+            val wide = 3.dp.toPx()
+            if (connected) {
+                drawLine(ink, Offset(x, wide / 2), Offset(x, size.height - wide / 2), wide, StrokeCap.Round)
+                if (passing != null) drawCircle(ink, 5.dp.toPx(), Offset(x, size.height * (1f - passing.coerceIn(0f, 1f))))
+            } else {
+                // Cut in the middle.
+                for (y in listOf(wide / 2, size.height - 4.dp.toPx())) drawLine(ink, Offset(x, y), Offset(x, y + 2.dp.toPx()), wide, StrokeCap.Round)
             }
         }
+        Box(Modifier.size(40.dp).pane(12.dp), contentAlignment = Alignment.Center) { Icon(Icons.Filled.PhoneAndroid, "This phone", tint = colors.onSurface) }
     }
 }
 
@@ -328,14 +330,6 @@ private fun Message(key: String, e: TlEntry, zone: ZoneId, handler: EntryHandler
     }
 }
 
-/** A system event, centred in the conversation. */
-@Composable
-private fun Event(text: String) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        Text(text, Modifier.pane(18.dp).padding(horizontal = 14.dp, vertical = 8.dp), style = MaterialTheme.typography.labelLarge, textAlign = TextAlign.Center)
-    }
-}
-
 @Composable
 private fun SessionLine(s: LiveSession) {
     Row(Modifier.fillMaxWidth().pane(20.dp).padding(start = 14.dp, top = 4.dp, bottom = 4.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -347,31 +341,30 @@ private fun SessionLine(s: LiveSession) {
     }
 }
 
-/** A dock button; with no [onClick] it is drawn disabled and says why in [sub]. */
+/** A dock button, one line; with no [onClick] it is drawn disabled, and a screen reader hears [why]. */
 @Composable
-private fun DockButton(label: String, icon: ImageVector, sub: String?, solid: Boolean, modifier: Modifier, onClick: (() -> Unit)?) {
+private fun DockButton(label: String, icon: ImageVector, why: String?, solid: Boolean, modifier: Modifier, onClick: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(HOME_CORNER - 8.dp)
     val ink = when {
         onClick == null -> colors.onSurfaceVariant
         solid -> colors.onPrimary
         else -> colors.onSurface
     }
-    Column(
+    Row(
         modifier
-            .heightIn(min = 52.dp)
-            .clip(RoundedCornerShape(26.dp))
+            .heightIn(min = 48.dp)
+            .clip(shape)
             // A disabled button is never solid: its grey words would vanish into the fill.
             .background(if (solid && onClick != null) colors.primary else colors.surface.copy(alpha = BUTTON_FILL))
-            .border(1.dp, colors.outlineVariant, RoundedCornerShape(26.dp))
+            .then(if (solid && onClick != null) Modifier else Modifier.border(1.dp, colors.outlineVariant, shape))
             .clickable(enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
+            .semantics { if (why != null) stateDescription = why }
+            .padding(horizontal = 8.dp),
+        Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+        Alignment.CenterVertically,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Icon(icon, null, Modifier.size(20.dp), tint = ink)
-            Text(label, color = ink, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
-        }
-        if (sub != null) Text(sub, color = ink, style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center)
+        Icon(icon, null, Modifier.size(20.dp), tint = ink)
+        Text(label, color = ink, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
     }
 }

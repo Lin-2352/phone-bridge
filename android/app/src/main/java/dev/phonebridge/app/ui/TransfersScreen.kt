@@ -6,10 +6,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -19,10 +21,15 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import dev.phonebridge.app.ui.components.EmptyState
+import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.Radius
+import dev.phonebridge.app.ui.components.glass
 
 /** The Transfers screen: files moving now, waiting, and finished, fed from [Transfers.items]. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -44,6 +51,11 @@ fun TransfersScreen(onBack: () -> Unit) {
             )
         },
     ) { pad ->
+        val lit = LocalLit.current
+        if (rows.isEmpty() && lit) {
+            EmptyState(emptyTransfersText(), "Files you send or receive show up here.", Modifier.padding(pad).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
+            return@Scaffold
+        }
         if (rows.isEmpty()) {
             Text(
                 emptyTransfersText(),
@@ -56,10 +68,10 @@ fun TransfersScreen(onBack: () -> Unit) {
             items(rows, key = { it.id }) { r ->
                 val (done, total) = sizes[r.id] ?: (0L to 0L)
                 Column(
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp)
+                    (if (lit) Modifier.padding(vertical = 4.dp).glass(Radius.card).fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp) else Modifier.fillMaxWidth().padding(vertical = 8.dp))
                         .semantics(mergeDescendants = true) { contentDescription = "${r.title}, ${r.status}, ${r.percentText}" },
                 ) {
-                    Text(r.title, style = MaterialTheme.typography.bodyLarge)
+                    Text(r.title, style = MaterialTheme.typography.bodyLarge, color = if (lit) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Unspecified)
                     Text(r.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (r.state == TransferState.Running && total > 0) {
                         Spacer(Modifier.height(6.dp))

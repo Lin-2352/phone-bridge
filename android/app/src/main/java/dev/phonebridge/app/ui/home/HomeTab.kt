@@ -24,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
@@ -287,6 +288,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                     else -> pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)
                 },
                 mood = mood,
+                outOfReach = running && ready && homeLink?.state in setOf(dev.phonebridge.app.LinkState.Away, dev.phonebridge.app.LinkState.CantReach),
                 passing = passing,
                 keyed = keyed,
                 historyOn = historyOn,
@@ -314,6 +316,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
         EntryDetails(handler, keyed, zone)
         return
     }
+    val lit = dev.phonebridge.app.ui.components.LocalLit.current
     Scaffold(
         modifier = Modifier.padding(bottom = barInset),
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
@@ -359,7 +362,9 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 }
             }
             if (recent.isEmpty()) {
-                item(key = "recent-empty") { Text(if (historyOn) "Nothing yet. Share a photo or file to $APP_NAME from any app." else "History is off, so nothing is listed here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.sm)) }
+                if (lit) item(key = "recent-empty") {
+                    dev.phonebridge.app.ui.components.EmptyState(if (historyOn) "Nothing yet" else "History is off", if (historyOn) "Share a photo or file to $APP_NAME from any app." else "So nothing is listed here.", icon = Icons.Filled.History)
+                } else item(key = "recent-empty") { Text(if (historyOn) "Nothing yet. Share a photo or file to $APP_NAME from any app." else "History is off, so nothing is listed here.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.sm)) }
             }
             // The History row and tap rule (COMPONENTS C5.1, C5.2); Home's list already has the side inset.
             items(recent, key = { it.first }) { (key, e) ->
@@ -418,10 +423,13 @@ private fun HeroText(title: String, body: String?, accent: Boolean = false) {
 /** The single "Needs attention" card: one row per [needs] entry, each with its fix. */
 @Composable
 internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> Unit) {
+    // The Relay look keeps the tinted card for what is wrong; the rest is a content surface like its neighbours.
+    val plain = dev.phonebridge.app.ui.components.glassOn() && Need.PcForgotPhone !in needs
     Card(
         shape = RoundedCornerShape(Radius.card),
-        colors = CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
-        modifier = modifier.fillMaxWidth().animateContentSize(),
+        colors = if (plain) CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface)
+        else CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
+        modifier = modifier.fillMaxWidth().then(if (plain) Modifier.glass(Radius.card) else Modifier).animateContentSize(),
     ) {
         Column(Modifier.padding(vertical = Spacing.md)) {
             Text("Needs attention", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = Spacing.lg))
@@ -497,7 +505,8 @@ private fun QuickGrid(tiles: List<QuickTile>, running: Boolean, paired: Boolean,
                         if (tile.enabled) onTap(tile.quick) else say(tileDisabledReason(running, paired))
                     }
                 }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
+                // Alone in its row it fills it in the Relay look, so no hole is left beside it.
+                if (row.size == 1 && !dev.phonebridge.app.ui.components.LocalLit.current) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -589,12 +598,8 @@ private fun removeForgottenPcs(ctx: Context) {
             runCatching { node.tryUnpair(p.id) }.exceptionOrNull()?.let {
                 notifyInfo(ctx, "Couldn't remove ${p.name}", "It is still paired. Try again.")
             }
-            AppLog.event("events", "pc_removed", "id" to p.id.take(8), "from" to "pc_forgot_phone", "left" to node.peers().size)
+            dev.phonebridge.app.afterPcRemoved(ctx, p.id, "pc_forgot_phone")
         }
-        val prefs = Prefs(ctx)
-        prefs.dropAllowancesExcept(node.peers().map { it.id })
-        Bridge.linked.value = Bridge.defaultLabel(ctx)
-        PbService.refresh(ctx)
     }
 }
 

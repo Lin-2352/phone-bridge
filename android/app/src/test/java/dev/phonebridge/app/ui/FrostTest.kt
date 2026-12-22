@@ -49,7 +49,9 @@ class FrostTest {
     fun the_light_follows_what_is_true() {
         assertEquals(Mood.Paused, moodFor(running = false, link = LinkState.Connected, passing = true))
         assertEquals(Mood.On, moodFor(true, LinkState.Connected, false))
-        assertEquals(Mood.On, moodFor(true, LinkState.Ready, false))
+        // Home says "Not connected" then, so nothing may look connected.
+        assertEquals(Mood.Off, moodFor(true, LinkState.Ready, false))
+        assertEquals(Mood.Sending, moodFor(true, LinkState.Ready, true))
         assertEquals(Mood.Sending, moodFor(true, LinkState.Connected, true))
         assertEquals(Mood.Connecting, moodFor(true, LinkState.Connecting, false))
         assertEquals(Mood.Off, moodFor(true, LinkState.Away, true))

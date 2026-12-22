@@ -651,6 +651,7 @@ class PbService : Service() {
         n.setClipboardSync(prefs.clipboardSync)
         n.setClipboardImages(prefs.clipboardImages)
         n.setAutoAccept(prefs.autoAccept)
+        n.setFollowRemoval(prefs.followRemoval)
         prefs.migrateAllowances(n.peers().map { it.id })
         prefs.migrateToPerPc(n.peers().map { it.id })
         // What a PC removed while Relay was away was allowed (or refused) goes with it, for all four kinds (G9).
@@ -811,6 +812,11 @@ class PbService : Service() {
             is PbEvent.Disconnected -> {
                 Log.i(TAG, "Disconnected: ${e.peerName} (${e.reason})")
                 Bridge.pcContact(this, opened = false)
+            }
+            is PbEvent.RemovedByPeer -> {
+                if (e.removed) afterPcRemoved(this, e.peerId, "removed_there")
+                val (title, text) = removedThereText(e.peerName, e.removed)
+                notifyInfo(this, title, text)
             }
             is PbEvent.Reached -> Bridge.attemptDone(this, reached = true)
             // A stopping service's node is not the current one either (onDestroy clears the links after this flag).

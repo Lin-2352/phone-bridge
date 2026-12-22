@@ -77,9 +77,6 @@ class ShotTest {
         val at = System.currentTimeMillis()
         val Pc = "Studio PC"
         dev.phonebridge.app.Timeline.init(androidx.test.core.app.ApplicationProvider.getApplicationContext())
-        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPhone, Pc, at - 3_600_000, "Invoice-October.pdf", 340_000))
-        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.ClipText, dev.phonebridge.app.TlDir.ToPc, Pc, at - 600_000, chars = 14))
-        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPc, Pc, at - 60_000, "IMG_2041.jpg", 2_100_000))
         // The "needs attention" card has its own scene; elsewhere it would hide the conversation.
         val prefs = dev.phonebridge.app.Prefs(androidx.test.core.app.ApplicationProvider.getApplicationContext())
         prefs.notifyToPc = false
@@ -102,6 +99,10 @@ class ShotTest {
             }
         }
         fun state(s: dev.phonebridge.app.LinkState) = change { link(s) }
+        shot("empty")
+        change { dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPhone, Pc, at - 3_600_000, "Invoice-October.pdf", 340_000)) }
+        change { dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.ClipText, dev.phonebridge.app.TlDir.ToPc, Pc, at - 600_000, chars = 14)) }
+        change { dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPc, Pc, at - 60_000, "IMG_2041.jpg", 2_100_000)) }
         shot("on")
         state(dev.phonebridge.app.LinkState.Connecting)
         shot("connecting")
@@ -204,6 +205,30 @@ class ShotTest {
                 compose.onRoot().captureRoboImage("$dir/mood-${mood?.name?.lowercase() ?: "transfers"}-$name.png")
             }
         }
+    }
+
+    /** Transfers with files in every state, beside the empty one above. */
+    @Test
+    fun transfers_with_rows() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        ThemeChoice.look.intValue = 1
+        val states = dev.phonebridge.app.ui.TransferState.entries
+        dev.phonebridge.app.ui.Transfers.items.addAll(states.mapIndexed { i, st -> dev.phonebridge.app.ui.TransferItem(i + 1L, "", "Studio PC", "photo-$i.jpg", 2_000_000, 900_000, i % 2 == 0, st) })
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RelayTheme {
+                androidx.compose.runtime.CompositionLocalProvider(LocalLit provides true) {
+                    Box(Modifier.fillMaxSize().relayLight(Mood.On, isDark())) { TransfersScreen(onBack = {}) }
+                }
+            }
+        }
+        for ((mode, name) in listOf(1 to "light", 2 to "dark")) {
+            change { ThemeChoice.mode.intValue = mode }
+            compose.mainClock.advanceTimeBy(2_000)
+            compose.onRoot().captureRoboImage("$dir/transfers-rows-$name.png")
+        }
+        dev.phonebridge.app.ui.Transfers.items.clear()
     }
 
     /** With the clock driven by hand, a change is only seen once it is made on the UI thread and announced. */

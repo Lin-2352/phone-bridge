@@ -157,7 +157,9 @@ fun paneRim(dark: Boolean): Color = if (dark) Color(0xFFC4D8FF).copy(alpha = 0.2
 /** Relay switched off wins; a file moving over a live link is "sending"; otherwise the link decides. */
 fun moodFor(running: Boolean, link: LinkState?, passing: Boolean): Mood = when {
     !running -> Mood.Paused
-    link == LinkState.Connected || link == LinkState.Ready -> if (passing) Mood.Sending else Mood.On
+    link == LinkState.Connected -> if (passing) Mood.Sending else Mood.On
+    // Nothing is open: Home says "Not connected", so the light rests too. A file on its way opens the link itself.
+    link == LinkState.Ready && passing -> Mood.Sending
     link == LinkState.Connecting -> Mood.Connecting
     else -> Mood.Off
 }
@@ -251,12 +253,12 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
         val root = LightRoot.size
         if (root.width > 0f) {
             for (o in orbs(mood, light)) {
-                val c = frosted(o.c, sat, lift).copy(alpha = if (dark) 0.40f else 0.62f)
+                val c = frosted(o.c, sat, lift).copy(alpha = if (dark) 0.33f else 0.60f)
                 fill(
                     Brush.radialGradient(
-                        0f to c, 0.5f to c.copy(alpha = c.alpha * 0.8f), 1f to c.copy(alpha = 0f),
+                        0f to c, 0.48f to c.copy(alpha = c.alpha * 0.47f), 1f to c.copy(alpha = 0f),
                         center = Offset(root.width * o.x - origin.x, root.height * o.y - origin.y),
-                        radius = root.width * o.r * 1.3f,
+                        radius = root.width * o.r * 1.35f,
                     ),
                 )
             }
@@ -342,19 +344,17 @@ fun Modifier.relayLight(mood: Mood, dark: Boolean): Modifier {
         drop(c2, 0.94f, 0.94f, 0.50f)
         drop(c3, 0.70f, 0.12f, 0.34f)
         drop(c1, 0.34f, 0.84f, 0.28f)
-        // The orbs: lit from the top left, soft at the edge. The panes show them blurred.
+        // The orbs fade all the way out, so none shows an edge beside a pane. The panes show them blurred.
         val shown = LightColors(base, c1, c2, c3)
         for (o in orbs(mood, shown)) {
-            val centre = Offset(size.width * o.x, size.height * o.y)
-            val r = size.width * o.r
             val fade = if (dark) 0.55f else 1f
+            val shine = lerp(o.c, Color.White, if (dark) 0.15f else 0.35f)
+            val centre = Offset(size.width * o.x, size.height * o.y)
+            val r = size.width * o.r * 1.35f
             drawCircle(
-                Brush.radialGradient(0.62f to o.c.copy(alpha = 0.9f * fade), 0.9f to o.c.copy(alpha = 0.5f * fade), 1f to o.c.copy(alpha = 0f), center = centre, radius = r),
+                Brush.radialGradient(0f to shine.copy(alpha = 0.6f * fade), 0.5f to o.c.copy(alpha = 0.28f * fade), 1f to o.c.copy(alpha = 0f), center = centre, radius = r),
                 r, centre,
             )
-            val shine = lerp(o.c, Color.White, if (dark) 0.15f else 0.75f)
-            val at = centre - Offset(r * 0.36f, r * 0.44f)
-            drawCircle(Brush.radialGradient(0f to shine.copy(alpha = 0.85f * fade), 1f to shine.copy(alpha = 0f), center = at, radius = r * 0.55f), r * 0.55f, at)
         }
         drawRect(lightWash(dark))
     }.onSizeChanged { LightRoot.size = it.toSize() }

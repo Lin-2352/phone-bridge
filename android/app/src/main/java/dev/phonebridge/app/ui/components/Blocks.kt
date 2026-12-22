@@ -120,16 +120,20 @@ fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifie
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (lit && icon != null) {
-            val accent = MaterialTheme.colorScheme.primary
-            Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
-                Icon(icon, contentDescription = null, tint = accent)
-            }
-        }
+        if (lit && icon != null) Mark(icon)
         val line = if (lit) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
         Text(title, style = line, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
         if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         action?.invoke()
+    }
+}
+
+/** A tonal square with an icon in the accent: what Home's head and every empty page of the Relay look open with. */
+@Composable
+fun Mark(icon: ImageVector) {
+    val accent = MaterialTheme.colorScheme.primary
+    Box(Modifier.size(40.dp).background(accent.copy(alpha = 0.10f), RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+        Icon(icon, contentDescription = null, tint = accent)
     }
 }
 

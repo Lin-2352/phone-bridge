@@ -55,6 +55,9 @@ fun pairingProgressText(elapsedMs: Long): String =
     if (elapsedMs < 10_000) "Contacting your PC\u2026"
     else "Still trying. Your PC may be asleep or on another network. You can Cancel."
 
+/** After the user's own yes, until the PC answers: that is where the next step is. */
+const val CONFIRM_ON_PC = "On your PC, choose Yes, it matches. Windows Hello may then ask for you there."
+
 private val HEX = Regex("[0-9a-fA-F]+")
 
 /** Shape check for a pasted code `pb1:<64 hex>:<32 hex>:<addresses>`, so an obvious mistake is caught before dialling. */

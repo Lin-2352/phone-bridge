@@ -44,6 +44,28 @@ const val SEND_WITHOUT_CONFIRM_KEY = "send_without_confirm"
 /** The stored switch: off unless an explicit true is there, so older preferences without the key read as off. */
 fun sendWithoutConfirmOn(all: Map<String, Any?>): Boolean = all[SEND_WITHOUT_CONFIRM_KEY] as? Boolean ?: false
 
+/**
+ * After PC [id] left the paired list, by the person here ([from]: which screen) or because it was removed on that PC:
+ * what it was allowed, its settings and its sharing shortcut go with it.
+ */
+fun afterPcRemoved(ctx: Context, id: String, from: String) {
+    val left = Bridge.node?.peers() ?: return // nothing is dropped on an unknown list
+    // A removal is always explained in the log: which PC, from where, how many remain.
+    AppLog.event("events", "pc_removed", "id" to id.take(8), "from" to from, "left" to left.size)
+    // A removal that couldn't be saved keeps the PC, and then everything it was allowed.
+    if (left.any { it.id == id }) return
+    Prefs(ctx).dropAllowancesExcept(left.map { it.id })
+    Prefs(ctx).forgetPc(id, left)
+    Bridge.linked.value = Bridge.defaultLabel(ctx)
+    publishShareTargets(ctx)
+    PbService.refresh(ctx)
+}
+
+/** What the phone says when the person removed it on PC [name]: title and text. */
+fun removedThereText(name: String, removed: Boolean): Pair<String, String> =
+    "$name removed this phone" to
+        if (removed) "It was removed here too. Pair again to use it." else "It is still in your list here. To use it again, pair it again."
+
 /** Publishes every paired PC as a sharing shortcut, replacing the old set (a removed or renamed PC changes with it). */
 fun publishShareTargets(ctx: Context) {
     val peers = Bridge.node?.peers() ?: return // no node yet: leave what is published
