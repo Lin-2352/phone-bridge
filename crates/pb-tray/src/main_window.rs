@@ -86,9 +86,11 @@ const DEFAULT_H: f32 = 700.0;
 const MIN_W: f32 = 640.0;
 const MIN_H: f32 = 480.0;
 const RAIL_W: f32 = 80.0;
-/// The Relay look names its pages beside the icons from this window width up.
-const SIDE_W: f32 = 200.0;
-const SIDE_FROM: f32 = 900.0;
+/// The Relay side bar names its pages beside the icons from the window width where the page still holds two columns
+/// next to it: `MARGIN` left and right of the bar and right of the page.
+const SIDE_W: f32 = 192.0;
+const MARGIN: f32 = SPACE[2];
+const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + pages::combined::TWO_FROM;
 /// Frame timer: about 60 fps, only while something animates.
 const FRAME_TIMER: usize = 1;
 const FRAME_MS: u32 = 16;
@@ -220,22 +222,20 @@ struct Frame {
     /// The pane minus its padding: what a page lays out into.
     content: RectF,
     nav: Vec<(RectF, Page)>,
-    /// The Relay side bar's devices block, above the pages.
+    /// The Relay side bar, and with words in it the devices block above its pages.
+    bar: Option<RectF>,
     side: Option<RectF>,
 }
 
-fn frame(w: f32, h: f32, s: f32) -> Frame {
-    frame_for(fluent::look(), w, h, s)
-}
-
-/// The shortest window whose side bar holds the devices block (logical px).
-const SIDE_TALL: f32 = 600.0;
-
-fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
+/// `phones`: how many are paired. The Relay side bar lists them above the pages, so whoever draws, clicks or reads the
+/// window has to say.
+fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32, phones: usize) -> Frame {
     let cap = titlebar::layout(w, s);
+    if look == crate::look::Look::Relay {
+        return relay_frame(cap, w, h, s, phones);
+    }
     let top = cap.close.bottom;
-    let wide = look == crate::look::Look::Relay && w >= SIDE_FROM * s;
-    let rail = rectf(0.0, top, if wide { SIDE_W } else { RAIL_W } * s, h);
+    let rail = rectf(0.0, top, RAIL_W * s, h);
     let pane = rectf(rail.right, top, w.max(rail.right), h.max(top));
     let pad = SPACE[4] * s;
     let content = rectf(
@@ -245,35 +245,81 @@ fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32) -> Frame {
         (pane.bottom - pad).max(pane.top + pad),
     );
     let labels = Page::ALL.map(Page::label);
-    let mut nav: Vec<(RectF, Page)> = widgets::nav_rail(rail, s, &labels, 0)
+    let nav = widgets::nav_rail(rail, s, &labels, 0)
         .into_iter()
         .map(|(r, i)| (r, Page::ALL[i]))
         .collect();
-    // In the sidebar the last page (Settings) sits at the foot, and the devices sit above the pages.
-    let mut side = None;
-    if wide && h >= SIDE_TALL * s {
-        let held = pages::combined::SIDE_H * s;
-        side = nav
-            .first()
-            .map(|(r, _)| rectf(r.left, r.top, r.right, r.top + held));
-        for (r, _) in &mut nav {
-            r.top += held;
-            r.bottom += held;
-        }
-    }
-    if wide {
-        if let Some((r, _)) = nav.last_mut() {
-            let high = r.bottom - r.top;
-            r.bottom = h - SPACE[1] * s;
-            r.top = r.bottom - high;
-        }
-    }
     Frame {
         cap,
         pane,
         content,
         nav,
+        bar: None,
+        side: None,
+    }
+}
+
+/// The page of a Relay window `w` by `h` (logical px) with one phone, for tests that measure a page.
+#[cfg(test)]
+pub fn relay_page(w: f32, h: f32, s: f32) -> RectF {
+    frame_for(crate::look::Look::Relay, w * s, h * s, s, 1).content
+}
+
+/// The Relay frame: the side bar and the page are two panes with one margin around and between them, so they start and
+/// end on the same lines. Every page has its own padding inside its pane.
+fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize) -> Frame {
+    let (margin, inset, gap) = (MARGIN * s, SPACE[1] * s, SPACE[0] * s);
+    let wide = w >= SIDE_FROM * s;
+    let (bar_w, row) = if wide {
+        (SIDE_W * s, pages::combined::SIDE_ROW * s)
+    } else {
+        (RAIL_W * s, 52.0 * s)
+    };
+    let top = cap.close.bottom;
+    let bottom = (h - margin).max(top);
+    let bar = rectf(margin, top, margin + bar_w, bottom);
+    let left = bar.right + margin;
+    let pane = rectf(left, top, (w - margin).max(left), bottom);
+    let (l, r) = (bar.left + inset, bar.right - inset);
+    // The phones, Pair a phone and a rule, then the pages; the last page (Settings) sits at the foot.
+    let side = wide.then(|| {
+        let y = bar.top + inset;
+        rectf(l, y, r, y + pages::combined::side_height(phones) * s)
+    });
+    let first = side.map_or(bar.top, |b| b.bottom) + inset;
+    let foot = Page::ALL.len() - 1;
+    let nav = Page::ALL
+        .iter()
+        .enumerate()
+        .map(|(k, &page)| {
+            let y = if k == foot {
+                bar.bottom - inset - row
+            } else {
+                first + k as f32 * (row + gap)
+            };
+            (rectf(l, y, r, y + row), page)
+        })
+        .collect();
+    Frame {
+        cap,
+        pane,
+        content: pane,
+        nav,
+        bar: Some(bar),
         side,
+    }
+}
+
+impl Frame {
+    /// Top and length of the scroll bar's track: along the content, or on a pane with round corners between them.
+    fn track(&self, s: f32) -> (f32, f32) {
+        let clear = if self.bar.is_some() {
+            RADIUS[2] * s
+        } else {
+            0.0
+        };
+        let (top, bottom) = (self.content.top + clear, self.content.bottom - clear);
+        (top, (bottom - top).max(0.0))
     }
 }
 
@@ -471,14 +517,21 @@ impl State {
 
     /// The current page's scrollbar for a frame `f`; its offset is where
     /// the scroll is heading, so a held track click pages from there.
+    /// The window's regions for a client area of `w` by `h` pixels.
+    fn frame(&self, w: f32, h: f32) -> Frame {
+        let phones = self.model.devices.devices.len();
+        frame_for(fluent::look(), w, h, self.scale, phones)
+    }
+
     fn bar(&self, f: &Frame) -> Bar {
         let sc = &self.scroll[self.page.index()];
+        let (top, len) = f.track(self.scale);
         Bar {
             content: sc.content,
             view: sc.view,
             offset: sc.target(),
-            top: f.content.top,
-            len: f.content.bottom - f.content.top,
+            top,
+            len,
             s: self.scale,
         }
     }
@@ -584,7 +637,7 @@ pub fn wants_camera() -> bool {
 fn sync_search(hwnd: HWND) {
     let (w, h) = client_size(hwnd);
     let Some(place) = with(hwnd, |st| {
-        let f = frame(w, h, st.scale);
+        let f = st.frame(w, h);
         let r = search_now(st, &f)?;
         Some(if st.page == Page::Settings {
             (r, st.scale, st.query.clone(), "Search settings")
@@ -676,7 +729,7 @@ fn side_hits(f: &Frame, s: f32, m: &pages::Model) -> Vec<Hit> {
 /// The frame and the current page's hits, from the live client size.
 fn layout_now(hwnd: HWND, st: &State) -> (Frame, Vec<Hit>) {
     let (w, h) = client_size(hwnd);
-    let f = frame(w, h, st.scale);
+    let f = st.frame(w, h);
     let sc = &st.scroll[st.page.index()];
     let mut hits = side_hits(&f, st.scale, &st.model);
     hits.extend(pages::layout(
@@ -693,7 +746,7 @@ fn layout_now(hwnd: HWND, st: &State) -> (Frame, Vec<Hit>) {
 fn fit_scroll(hwnd: HWND) {
     let (w, h) = client_size(hwnd);
     with(hwnd, |st| {
-        let f = frame(w, h, st.scale);
+        let f = st.frame(w, h);
         let (cw, ch) = (
             f.content.right - f.content.left,
             f.content.bottom - f.content.top,
@@ -1434,7 +1487,7 @@ fn paint(hwnd: HWND) {
     let mut snap = snap;
     let place = with(hwnd, |st| {
         let (w, h) = client_size(hwnd);
-        search_now(st, &frame(w, h, st.scale)).map(|r| (r, st.scale))
+        search_now(st, &st.frame(w, h)).map(|r| (r, st.scale))
     })
     .flatten();
     if let (Some(sn), Some((r, s))) = (snap.as_mut(), place) {
@@ -1478,11 +1531,22 @@ use fluent::focus_ring;
 
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
-    let f = frame_for(snap.look, area.right, area.bottom, s);
+    let f = frame_for(
+        snap.look,
+        area.right,
+        area.bottom,
+        s,
+        snap.model.devices.devices.len(),
+    );
 
     // Content layer: a rounded top-left corner and a hairline edge; its right
-    // and bottom edges sit outside the window. Over Mica it is translucent.
-    let over = RADIUS[1] * s * 2.0;
+    // and bottom edges sit outside the window. Over Mica it is translucent. In the Relay look the page is a pane of
+    // its own, whole and beside the side bar.
+    let (over, round) = if f.bar.is_some() {
+        (0.0, RADIUS[2])
+    } else {
+        (RADIUS[1] * s * 2.0, RADIUS[1])
+    };
     let layer = rectf(
         f.pane.left,
         f.pane.top,
@@ -1499,7 +1563,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             &layer,
             Some((p.card, 1.0)),
             Some(p.stroke),
-            RADIUS[1] * s,
+            round * s,
             false,
         );
     }
@@ -1523,33 +1587,24 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     );
 
     // The Relay side bar is a glass panel with the devices above the pages.
-    let side = side_hits(&f, s, &snap.model);
-    if let (Some(block), Some((last, _))) = (f.side, f.nav.last()) {
-        let panel = rectf(
-            block.left - 4.0 * s,
-            block.top - 8.0 * s,
-            block.right + 4.0 * s,
-            last.bottom + 6.0 * s,
-        );
-        if !crate::lens::bar(
-            c,
-            panel,
-            12.0,
-            crate::lens::tint_bare(crate::fluent::dark()),
-        ) {
+    if let Some(panel) = f.bar {
+        let tint = crate::lens::tint_bare(crate::fluent::dark());
+        if !crate::lens::bar(c, panel, RADIUS[2], tint) {
             round_rect(
                 c,
                 &panel,
                 Some((p.card, 1.0)),
                 Some(p.stroke),
-                RADIUS[3] * s,
+                RADIUS[2] * s,
                 false,
             );
         }
+    }
+    if let Some(block) = f.side {
         pages::combined::side_draw(c, block, &snap.model);
-        for h in &side {
+        for h in side_hits(&f, s, &snap.model) {
             if snap.hover == Some(Target::Hit(h.id)) {
-                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[2] * s, false);
+                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
             }
             if snap.focus == Some(focus_id(Target::Hit(h.id))) {
                 focus_ring(c, h.r);
@@ -1634,12 +1689,13 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
 /// always drawn when the page scrolls (lighter at rest).
 fn draw_scrollbar(c: &Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
+    let (top, len) = f.track(s);
     let bar = Bar {
         content: snap.scroll.content,
         view: snap.scroll.view,
         offset: snap.scroll.offset,
-        top: f.content.top,
-        len: f.content.bottom - f.content.top,
+        top,
+        len,
         s,
     };
     let Some((top, len)) = bar.thumb() else {
@@ -1770,7 +1826,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // the field from the keyboard).
             let field_at = with(hwnd, |st| {
                 let (w, h) = client_size(hwnd);
-                let f = frame(w, h, st.scale);
+                let f = st.frame(w, h);
                 let r = search_now(st, &f)?;
                 let mut p = POINT { x: sx, y: sy };
                 if from_key {
@@ -2080,7 +2136,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(Drag::Track { y, next }) = st.drag {
                     if now >= next {
                         let (w, h) = client_size(hwnd);
-                        let f = frame(w, h, st.scale);
+                        let f = st.frame(w, h);
                         let hit = st.bar(&f).page_at(y);
                         if let Some(t) = hit {
                             st.scroll[st.page.index()].ease_to(t, now);
@@ -2106,8 +2162,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     return None;
                 }
                 let (w, h) = client_size(hwnd);
-                search_now(st, &frame(w, h, st.scale))
-                    .map(|r| search_box::edit_rect(r, st.scale).left)
+                search_now(st, &st.frame(w, h)).map(|r| search_box::edit_rect(r, st.scale).left)
             })
             .flatten();
             if let Some(left) = select {
@@ -2118,7 +2173,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Dragging the thumb: the pointer may be anywhere (captured).
                 if let Some(Drag::Thumb { grab_y, start }) = st.drag {
                     let (w, h) = client_size(hwnd);
-                    let f = frame(w, h, st.scale);
+                    let f = st.frame(w, h);
                     let to = st.bar(&f).drag_to(start, grab_y, y);
                     st.scroll[st.page.index()].jump(to);
                     return (true, false);
@@ -2163,7 +2218,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // The scrollbar first: its hit area is wider than what is drawn.
             let grabbed = with(hwnd, |st| {
                 let (w, h) = client_size(hwnd);
-                let f = frame(w, h, st.scale);
+                let f = st.frame(w, h);
                 let bar = st.bar(&f);
                 let sc = &mut st.scroll[st.page.index()];
                 let part = bar.part_at(f.pane.right, x, y)?;
@@ -2267,7 +2322,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             let on_undo = with(hwnd, |st| {
                 let (w, h) = client_size(hwnd);
-                let f = frame(w, h, st.scale);
+                let f = st.frame(w, h);
                 st.undo.is_some() && within(&undo_rects(&f, st.scale).1, x, y)
             })
             .unwrap_or(false);
@@ -2304,7 +2359,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let (hand, ibeam) = with(hwnd, |st| {
                 let ibeam = cursor_client(hwnd).is_some_and(|(x, y)| {
                     let (w, h) = client_size(hwnd);
-                    let f = frame(w, h, st.scale);
+                    let f = st.frame(w, h);
                     search_now(st, &f).is_some_and(|r| {
                         within(&f.pane, x, y) && within(&search_box::edit_rect(r, st.scale), x, y)
                     })
@@ -2944,42 +2999,183 @@ mod tests {
         assert_eq!(min_size(1.5), (960, 720));
     }
 
-    /// REDESIGN-COMBINED B10: the Relay look names its pages beside the icons where there is room for it.
+    fn near(got: f32, want: f32) -> bool {
+        (got - want).abs() < 0.05
+    }
+
+    /// Relay's frame at a logical window size.
+    fn relay(w: f32, h: f32, s: f32, phones: usize) -> Frame {
+        frame_for(crate::look::Look::Relay, w * s, h * s, s, phones)
+    }
+
+    /// Part 23: the side bar began 24 px above the page, and the margins were 4, 24 and 28 px.
     #[test]
-    fn the_relay_look_has_a_sidebar_with_words_when_wide() {
+    fn the_side_bar_and_the_page_share_their_edges_and_one_margin() {
+        let f = relay(1000.0, 700.0, 1.0, 1);
+        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 204.0, 688.0)));
+        assert_eq!(f.pane, rectf(216.0, 40.0, 988.0, 688.0));
+        let f = relay(640.0, 480.0, 1.0, 1);
+        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 92.0, 468.0)));
+        assert_eq!(f.pane, rectf(104.0, 40.0, 628.0, 468.0));
         for s in [1.0, 1.25, 1.5, 1.75] {
-            let wide = frame_for(crate::look::Look::Relay, 900.0 * s, 700.0 * s, s);
-            assert_eq!(wide.pane.left, SIDE_W * s, "scale {s}");
-            let narrow = frame_for(crate::look::Look::Relay, 899.0 * s, 700.0 * s, s);
-            assert_eq!(narrow.pane.left, RAIL_W * s, "scale {s}");
-            let native = frame_for(crate::look::Look::Native, 1600.0 * s, 700.0 * s, s);
-            assert_eq!(native.pane.left, RAIL_W * s, "scale {s}");
+            for (w, h) in [
+                (640.0, 480.0),
+                (979.0, 700.0),
+                (980.0, 480.0),
+                (1000.0, 700.0),
+                (1920.0, 1040.0),
+            ] {
+                for phones in 0..=3 {
+                    let (f, at) = (
+                        relay(w, h, s, phones),
+                        format!("{w}x{h}@{s}, {phones} phones"),
+                    );
+                    let bar = f.bar.expect("a side bar");
+                    assert_eq!((bar.top, bar.bottom), (f.pane.top, f.pane.bottom), "{at}");
+                    assert_eq!(bar.top, f.cap.close.bottom, "{at}");
+                    for margin in [
+                        bar.left,
+                        f.pane.left - bar.right,
+                        w * s - f.pane.right,
+                        h * s - f.pane.bottom,
+                    ] {
+                        assert!(near(margin, 12.0 * s), "{at}: a margin of {margin}");
+                    }
+                    assert_eq!(f.content, f.pane, "{at}: each page has its own padding");
+                }
+            }
         }
     }
 
-    /// Settings sits at the foot of the sidebar, and every row is a full target in reading order.
+    /// The bar kept room for two phones, so one phone left a hole above Home.
     #[test]
-    fn the_sidebar_rows_are_in_reading_order_with_settings_at_the_foot() {
-        for (h, s) in [(480.0, 1.0), (700.0, 1.0), (480.0, 1.75)] {
-            let f = frame_for(crate::look::Look::Relay, 1000.0 * s, h * s, s);
-            assert_eq!(f.nav.len(), Page::ALL.len());
-            for pair in f.nav.windows(2) {
-                assert!(pair[0].0.bottom <= pair[1].0.top, "height {h} scale {s}");
+    fn the_side_bar_rows_are_evenly_spaced_for_any_number_of_phones() {
+        for s in [1.0, 1.25, 1.5, 1.75] {
+            for (w, h) in [(640.0, 480.0), (980.0, 480.0), (1000.0, 700.0)] {
+                for phones in 0..=3 {
+                    let (f, at) = (
+                        relay(w, h, s, phones),
+                        format!("{w}x{h}@{s}, {phones} phones"),
+                    );
+                    let bar = f.bar.expect("a side bar");
+                    let m = pages::devices::DevicesModel {
+                        devices: (0..phones)
+                            .map(|k| (format!("Phone {k}"), String::new(), false))
+                            .collect(),
+                        default: None,
+                    };
+                    let block: Vec<RectF> = f
+                        .side
+                        .map_or_else(Vec::new, |r| pages::combined::side_layout(r, s, &m))
+                        .iter()
+                        .map(|h| h.r)
+                        .collect();
+                    let wide = w >= 980.0;
+                    assert_eq!(
+                        block.len(),
+                        if wide { phones.min(2) + 1 } else { 0 },
+                        "{at}: two phones and Pair a phone at most"
+                    );
+                    let nav: Vec<RectF> = f.nav.iter().map(|(r, _)| *r).collect();
+                    let (settings, pages) = nav.split_last().expect("pages");
+                    for r in block.iter().chain(&nav) {
+                        assert!(
+                            near(r.left - bar.left, 8.0 * s) && near(bar.right - r.right, 8.0 * s),
+                            "{at}: a row is off its inset"
+                        );
+                        assert!(r.bottom - r.top >= 36.0 * s - 0.05, "{at}: a small target");
+                    }
+                    for rows in [&block[..], pages] {
+                        for two in rows.windows(2) {
+                            assert!(
+                                near(two[1].top - two[0].bottom, 4.0 * s),
+                                "{at}: uneven rows"
+                            );
+                        }
+                    }
+                    let first = block.first().unwrap_or(&pages[0]);
+                    assert!(
+                        near(first.top - bar.top, 8.0 * s),
+                        "{at}: a hole at the top"
+                    );
+                    if let Some(pair) = block.last() {
+                        // 8 px, the rule, 8 px.
+                        assert!(
+                            near(pages[0].top - pair.bottom, 17.0 * s),
+                            "{at}: a hole above Home"
+                        );
+                    }
+                    assert!(near(bar.bottom - settings.bottom, 8.0 * s), "{at}");
+                    assert!(
+                        settings.top >= pages[3].bottom + 4.0 * s - 0.05,
+                        "{at}: Settings runs into the pages"
+                    );
+                    assert_eq!(f.nav[4].1, Page::Settings);
+                }
             }
-            for (r, _) in &f.nav {
-                assert!(
-                    r.bottom - r.top >= 44.0 * s && r.right <= f.pane.left && r.bottom <= h * s
-                );
+        }
+    }
+
+    /// The words take 112 px from the page. They come only where the page still holds two columns beside them, so a
+    /// window that gets wider never loses Recent.
+    #[test]
+    fn recent_stays_while_the_window_gets_wider() {
+        for s in [1.0, 1.25, 1.5] {
+            let recent = |w: u32| {
+                let r = relay(w as f32, 700.0, s, 1).content;
+                pages::combined::two_columns(r.right - r.left, s)
+            };
+            let first = (640..=1920).find(|&w| recent(w)).expect("a wide window");
+            let gone: Vec<u32> = (first..=1920).filter(|&w| !recent(w)).collect();
+            assert!(gone.is_empty(), "@{s}: Recent goes away at {gone:?}");
+            // The window Relay opens with is 1000 wide; its borders take 2 to 3 px.
+            assert!(relay(996.0, 700.0, s, 1).side.is_some() && recent(996));
+        }
+    }
+
+    /// The search box and the page list of Settings do not scroll, so they work out their own top: it must be where the
+    /// first row starts from, in both looks.
+    #[test]
+    fn the_fixed_part_of_settings_starts_at_the_page_padding() {
+        for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+            for s in [1.0, 1.25, 1.5] {
+                let f = frame_for(look, 1000.0 * s, 700.0 * s, s, 1);
+                let search = settings::search_rect(f.content, f.pane, s);
+                let top = search.top - f.content.top;
+                assert!(near(top, 26.0 * s), "{look:?}@{s}: {top}");
             }
-            let (last, page) = f.nav[f.nav.len() - 1];
-            assert_eq!(page, Page::Settings);
-            assert_eq!(last.bottom, h * s - SPACE[1] * s);
+        }
+    }
+
+    #[test]
+    fn the_scroll_bar_stays_clear_of_the_panes_round_corners() {
+        for s in [1.0, 1.25, 1.5] {
+            let f = relay(1000.0, 700.0, s, 1);
+            let (top, len) = f.track(s);
+            assert!(near(top - f.pane.top, 12.0 * s));
+            assert!(near(f.pane.bottom - top - len, 12.0 * s));
+            let f = frame_for(crate::look::Look::Native, 1000.0 * s, 700.0 * s, s, 1);
+            assert_eq!(
+                f.track(s),
+                (f.content.top, f.content.bottom - f.content.top)
+            );
+        }
+    }
+
+    #[test]
+    fn the_native_look_keeps_its_rail_at_every_width() {
+        for s in [1.0, 1.25, 1.5, 1.75] {
+            for phones in 0..=2 {
+                let f = frame_for(crate::look::Look::Native, 1600.0 * s, 700.0 * s, s, phones);
+                assert_eq!(f.pane.left, RAIL_W * s, "scale {s}");
+                assert!(f.bar.is_none() && f.side.is_none());
+            }
         }
     }
 
     #[test]
     fn frame_has_rail_left_of_pane_under_caption() {
-        let f = frame_for(crate::look::Look::Native, 1000.0, 700.0, 1.0);
+        let f = frame_for(crate::look::Look::Native, 1000.0, 700.0, 1.0, 1);
         assert_eq!(f.pane.top, f.cap.close.bottom);
         assert_eq!(f.pane.left, RAIL_W);
         assert_eq!(f.nav.len(), Page::ALL.len());
@@ -3060,7 +3256,7 @@ mod tests {
     #[test]
     fn a_typed_query_is_visible_in_the_render() {
         let (w, h) = (1000u32, 700u32);
-        let f = frame(w as f32, h as f32, 1.0);
+        let f = frame_for(crate::look::Look::Native, w as f32, h as f32, 1.0, 0);
         let outer = settings::search_rect(f.content, f.pane, 1.0);
         let tr = search_box::edit_rect(outer, 1.0);
         for dark in [false, true] {
@@ -3117,7 +3313,7 @@ mod tests {
     fn write_search_review_pngs() {
         let dir = crate::d2d::eyes_dir();
         let (w, h) = (900u32, 520u32);
-        let f = frame(w as f32, h as f32, 1.0);
+        let f = frame_for(crate::look::Look::Native, w as f32, h as f32, 1.0, 0);
         let outer = settings::search_rect(f.content, f.pane, 1.0);
         let long = "a very long query that does not fit in the field at all, typed to the end";
         let n = long.encode_utf16().count() as u32;
@@ -3390,7 +3586,7 @@ mod tests {
 
     #[test]
     fn the_history_search_box_scrolls_with_its_page() {
-        let f = frame(1000.0, 700.0, 1.0);
+        let f = frame_for(crate::look::Look::Native, 1000.0, 700.0, 1.0, 0);
         let mut sc = Scroll::new(3000.0, 500.0);
         let top0 = search_frame(Page::Timeline, &f, 1.0, &sc, true)
             .expect("History with rows has a search box")
@@ -3414,7 +3610,7 @@ mod tests {
     #[test]
     fn rows_under_the_search_box_take_no_clicks() {
         for s in [1.0, 1.5] {
-            let f = frame(1200.0, 800.0, s);
+            let f = frame_for(crate::look::Look::Native, 1200.0, 800.0, s, 0);
             let mut scrolled_down = Scroll::new(3000.0, 500.0);
             scrolled_down.offset = 10.0;
             for (page, sc) in [
@@ -3444,7 +3640,7 @@ mod tests {
     #[test]
     fn both_pages_use_one_search_box_height() {
         for s in [1.0, 1.5] {
-            let f = frame(1200.0, 800.0, s);
+            let f = frame_for(crate::look::Look::Native, 1200.0, 800.0, s, 0);
             let sc = Scroll::new(0.0, 0.0);
             for page in [Page::Settings, Page::Timeline] {
                 let r = search_frame(page, &f, s, &sc, true).expect("box");
@@ -3459,7 +3655,7 @@ mod tests {
 
     #[test]
     fn clicks_map_to_nav_items_and_page_hits() {
-        let f = frame(1000.0, 700.0, 1.5);
+        let f = frame_for(crate::look::Look::Native, 1000.0, 700.0, 1.5, 0);
         let (r, _) = f.nav[1];
         assert_eq!(
             target_at(&f, &[], None, r.left + 2.0, r.top + 2.0),

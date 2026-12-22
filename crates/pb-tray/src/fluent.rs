@@ -147,6 +147,8 @@ pub struct Palette {
     pub outline_strong: u32,
     pub text: u32,
     pub text2: u32,
+    /// The fill of a button that is not the accent one.
+    pub control: u32,
     /// The one accent: selection, the primary button, the focus ring.
     pub primary: u32,
     pub on_primary: u32,
@@ -187,6 +189,7 @@ pub fn hc_palette(get: impl Fn(i32) -> u32) -> Palette {
         outline_strong: rgb(SYS_WINDOWTEXT),
         text: rgb(SYS_WINDOWTEXT),
         text2: rgb(SYS_GRAYTEXT),
+        control: rgb(SYS_WINDOW),
         primary: rgb(SYS_HIGHLIGHT),
         on_primary: rgb(SYS_HIGHLIGHTTEXT),
         danger: rgb(SYS_WINDOWTEXT),
@@ -243,6 +246,11 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         outline_strong: t.outline_strong,
         text: t.text,
         text2: t.text_muted,
+        control: if look == Look::Relay {
+            t.secondary_container
+        } else {
+            t.surface_variant
+        },
         primary: t.primary,
         on_primary: t.on_primary,
         danger: t.danger,
@@ -251,6 +259,18 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         attention: t.attention,
         frost: None,
         relay: look == Look::Relay,
+    }
+}
+
+impl Palette {
+    /// The words and icons of a control that is off now. Relay's muted text is nearly as dark as its text, so there it
+    /// is lighter still; it keeps 4.5:1 on a card.
+    pub fn off(&self) -> u32 {
+        if self.relay {
+            mix(self.card, self.text2, 0.7)
+        } else {
+            self.text2
+        }
     }
 }
 
@@ -475,7 +495,7 @@ thread_local! {
     /// The dashed outline style per scale.
     static DASHES: RefCell<HashMap<u32, ID2D1StrokeStyle>> = RefCell::new(HashMap::new());
     /// Word-wrapping, top-aligned formats per (font, scale).
-    static WRAPPED: RefCell<HashMap<(Font, u32), IDWriteTextFormat>> =
+    static WRAPPED: RefCell<HashMap<FormatKey, IDWriteTextFormat>> =
         RefCell::new(HashMap::new());
 }
 
@@ -698,14 +718,14 @@ fn spaced_width(font: Font, s: f32, t: &str, trailing: f32) -> f32 {
 }
 
 /// The word-wrapping, top-aligned format for `font` at scale `s`.
-fn wrapped_format(font: Font, s: f32) -> Option<IDWriteTextFormat> {
-    let key = (font, s.to_bits());
+fn wrapped_format(font: Font, s: f32, align: Align) -> Option<IDWriteTextFormat> {
+    let key = (font, s.to_bits(), align);
     WRAPPED.with(|m| {
         let mut m = m.borrow_mut();
         if let Some(f) = m.get(&key) {
             return Some(f.clone());
         }
-        let f = make_format(font, s, Align::Left).ok()?;
+        let f = make_format(font, s, align).ok()?;
         // SAFETY: setters on the fresh format made above (not shared yet).
         unsafe {
             f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
@@ -721,7 +741,7 @@ fn wrapped_format(font: Font, s: f32) -> Option<IDWriteTextFormat> {
 /// height of one line (to cap a box at whole lines). Zero for empty text.
 /// Call only once a `Surface` exists (it needs the DirectWrite factory).
 pub fn wrapped_height(font: Font, s: f32, text: &str, width: f32) -> (f32, f32) {
-    let Some(f) = wrapped_format(font, s) else {
+    let Some(f) = wrapped_format(font, s, Align::Left) else {
         return (0.0, 0.0);
     };
     let (_, dwrite) = d2d::factories();
@@ -743,13 +763,13 @@ pub fn wrapped_height(font: Font, s: f32, text: &str, width: f32) -> (f32, f32) 
     (measure(text).unwrap_or(0.0), line)
 }
 
-/// `s` wrapped onto as many lines as fit in `r`, from its top-left; what
-/// does not fit is clipped.
-pub fn text_wrapped(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32) {
+/// `s` wrapped onto as many lines as fit in `r`, from its top; what does
+/// not fit is clipped.
+pub fn text_wrapped(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32, align: Align) {
     if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
         return;
     }
-    let Some(f) = wrapped_format(font, c.s) else {
+    let Some(f) = wrapped_format(font, c.s, align) else {
         return;
     };
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
@@ -1176,108 +1196,6 @@ fn frosted(rgb: u32, sat: f32, lift: f32) -> u32 {
     mix(r) << 16 | mix(g) << 8 | mix(b)
 }
 
-/// The one soft shadow of a floating layer (`frost::tier_shadow`): cosine-stacked rings from `frost::shadow_rings`,
-/// so there are no bands and no edge of its own. Content casts none. It falls only outside the pane: under glass
-/// it would show through as a grey smear. Inside the surface's BeginDraw/EndDraw.
-pub fn paint_elevation(c: &Canvas, r: &RectF, radius: f32, tier: crate::frost::Tier, dark: bool) {
-    use windows::Win32::Graphics::Direct2D::{
-        ID2D1Layer, D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1,
-    };
-    let Some((dy, blur, rgb, alpha)) = crate::frost::tier_shadow(tier, dark) else {
-        return;
-    };
-    // SAFETY: one brush, recoloured per ring, and one layer pushed and popped here, inside the surface's
-    // BeginDraw/EndDraw.
-    unsafe {
-        let Ok(b) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) else {
-            return;
-        };
-        let reach = (blur + dy.abs()) * c.s + 1.0;
-        let Some(mask) = outside(c.dc, r, radius, reach) else {
-            return;
-        };
-        let layer = D2D1_LAYER_PARAMETERS1 {
-            contentBounds: rectf(
-                f32::NEG_INFINITY,
-                f32::NEG_INFINITY,
-                f32::INFINITY,
-                f32::INFINITY,
-            ),
-            geometricMask: std::mem::ManuallyDrop::new(Some(mask)),
-            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-            maskTransform: windows_numerics::Matrix3x2::identity(),
-            opacity: 1.0,
-            opacityBrush: std::mem::ManuallyDrop::new(None),
-            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
-        };
-        c.dc.PushLayer(&layer, None::<&ID2D1Layer>);
-        for (grow, a) in crate::frost::shadow_rings(blur, alpha) {
-            let g = grow * c.s;
-            let q = D2D1_ROUNDED_RECT {
-                rect: rectf(
-                    r.left - g,
-                    r.top - g + dy * c.s,
-                    r.right + g,
-                    r.bottom + g + dy * c.s,
-                ),
-                radiusX: radius + g,
-                radiusY: radius + g,
-            };
-            b.SetColor(&color(rgb, a));
-            c.dc.FillRoundedRectangle(&q, &b);
-        }
-        c.dc.PopLayer();
-        drop(std::mem::ManuallyDrop::into_inner(layer.geometricMask));
-    }
-}
-
-/// Everything within `reach` of the rounded pane `r` except the pane itself: the mask a shadow is painted through.
-///
-/// # Safety
-/// Direct2D calls on the surface's device context.
-unsafe fn outside(
-    dc: &ID2D1DeviceContext,
-    r: &RectF,
-    radius: f32,
-    reach: f32,
-) -> Option<windows::Win32::Graphics::Direct2D::ID2D1Geometry> {
-    use windows::Win32::Graphics::Direct2D::{
-        D2D1_COMBINE_MODE_EXCLUDE, D2D1_DEFAULT_FLATTENING_TOLERANCE,
-    };
-    // SAFETY: plain factory and geometry calls; the sink is closed before the geometry is used.
-    unsafe {
-        let f = dc.GetFactory().ok()?;
-        let outer = f
-            .CreateRectangleGeometry(&rectf(
-                r.left - reach,
-                r.top - reach,
-                r.right + reach,
-                r.bottom + reach,
-            ))
-            .ok()?;
-        let pane = f
-            .CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT {
-                rect: *r,
-                radiusX: radius,
-                radiusY: radius,
-            })
-            .ok()?;
-        let path = f.CreatePathGeometry().ok()?;
-        let sink = path.Open().ok()?;
-        outer
-            .CombineWithGeometry(
-                &pane,
-                D2D1_COMBINE_MODE_EXCLUDE,
-                None,
-                D2D1_DEFAULT_FLATTENING_TOLERANCE,
-                &sink,
-            )
-            .ok()?;
-        sink.Close().ok()?;
-        path.cast().ok()
-    }
-}
-
 /// One frosted, glossy glass pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, lit
 /// rim, specular line and grain. Inside the surface's BeginDraw/EndDraw.
 fn glass_pane(
@@ -1311,7 +1229,6 @@ fn glass_pane(
         // A content surface (a group, a row, a bubble): a near-opaque tonal fill and a hairline, no shadow, sheen,
         // glow or grain. Glass is for the chrome (the window, the side bar, the dock), not for what is read.
         if full {
-            paint_elevation(c, r, radius, crate::frost::Tier::Content, dark);
             let (fc, fa) = crate::frost::content_fill(dark);
             if let Some(b) = solid(fc, fa) {
                 fill(&b, 0.0);
@@ -1531,18 +1448,43 @@ pub fn toggle(c: &Canvas, right: f32, cy: f32, on: bool, enabled: bool) -> RectF
     r
 }
 
+/// What a button is: the page's main action, any other, or one that takes no clicks now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ButtonKind {
+    Accent,
+    Plain,
+    Off,
+}
+
 /// Standard button (accent or neutral) with a centred label.
-#[allow(dead_code)] // used by the widgets (pages use them from Task 8 on)
 pub fn button(c: &Canvas, r: RectF, label: &str, accent: bool) {
-    let radius = tokens::RADIUS[0] * c.s;
-    let p = c.p;
-    if accent {
-        round_rect(c, &r, Some((p.primary, 1.0)), None, radius, false);
-        text(c, Font::Body, label, r, p.on_primary, Align::Center);
+    let kind = if accent {
+        ButtonKind::Accent
     } else {
-        round_rect(c, &r, Some((p.card, 1.0)), Some(p.stroke), radius, false);
-        text(c, Font::Body, label, r, p.text, Align::Center);
-    }
+        ButtonKind::Plain
+    };
+    button_of(c, r, None, label, kind);
+}
+
+/// The one painter of a button, with an icon before the label if it has one.
+pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: ButtonKind) {
+    let p = c.p;
+    let (fill, stroke, ink) = match kind {
+        ButtonKind::Accent => (Some((p.primary, 1.0)), None, p.on_primary),
+        ButtonKind::Plain => (Some((p.control, 1.0)), Some(p.stroke), p.text),
+        ButtonKind::Off => (None, Some(p.stroke), p.off()),
+    };
+    round_rect(c, &r, fill, stroke, tokens::RADIUS[0] * c.s, false);
+    let Some(glyph) = glyph else {
+        return text(c, Font::Body, label, r, ink, Align::Center);
+    };
+    // The icon (16), 8 px and the label are centred as one.
+    let (size, gap) = (16.0 * c.s, tokens::SPACE[1] * c.s);
+    let w = size + gap + text_width(c, Font::Body, label);
+    let x = ((r.left + r.right - w) / 2.0).max(r.left);
+    icon(c, glyph, rectf(x, r.top, x + size, r.bottom), ink);
+    let l = rectf(x + size + gap, r.top, r.right, r.bottom);
+    text(c, Font::Body, label, l, ink, Align::Left);
 }
 
 /// The radius that makes `r` a pill (or a circle when it is square): half its shorter side.

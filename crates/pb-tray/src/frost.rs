@@ -100,42 +100,6 @@ const fn calm(base: u32, rgb: u32) -> u32 {
     ch(base, rgb, 16) << 16 | ch(base, rgb, 8) << 8 | ch(base, rgb, 0)
 }
 
-/// The two tiers of the calm glass that a surface can be: content (groups, rows, bubbles) is a near-opaque
-/// tonal fill with a hairline and casts no shadow; a floating layer casts the one shadow token.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tier {
-    Content,
-    Floating,
-}
-
-/// The shadow a tier casts: offset y, blur (logical px), colour and alpha. Content casts none.
-pub fn tier_shadow(t: Tier, dark: bool) -> Option<(f32, f32, u32, f32)> {
-    use crate::tokens::surface::{SHADOW_ALPHA, SHADOW_BLUR, SHADOW_DY, SHADOW_RGB};
-    let d = usize::from(dark);
-    match t {
-        Tier::Content => None,
-        Tier::Floating => Some((SHADOW_DY, SHADOW_BLUR, SHADOW_RGB[d], SHADOW_ALPHA[d])),
-    }
-}
-
-/// The rings of one soft shadow, outermost first: (distance beyond the pane, alpha of that ring). Stacked in order
-/// they build a cosine falloff from the token's alpha at the pane's edge to nothing at `blur`, in steps of under two
-/// 8-bit levels, so the shadow has no bands and no edge of its own.
-pub fn shadow_rings(blur: f32, alpha: f32) -> Vec<(f32, f32)> {
-    // Enough rings that the steepest step is under 1.5 levels of 8 bits.
-    let n = ((alpha * std::f32::consts::FRAC_PI_2 / (1.5 / 255.0)).ceil() as usize).max(8);
-    let target = |x: f32| alpha * 0.5 * (1.0 + (std::f32::consts::PI * x / blur).cos());
-    let mut out = Vec::with_capacity(n);
-    let mut outer = 0.0f32; // opacity already built by the rings further out
-    for k in (0..n).rev() {
-        let grow = blur * k as f32 / n as f32;
-        let want = target(grow);
-        out.push((grow, (1.0 - (1.0 - want) / (1.0 - outer)).max(0.0)));
-        outer = want.max(outer);
-    }
-    out
-}
-
 /// The fill of a content surface: colour and alpha.
 pub const fn content_fill(dark: bool) -> (u32, f32) {
     if dark {
@@ -374,39 +338,6 @@ mod tests {
         assert!(!set_mood(Mood::Paused));
         assert_eq!(mood(), Mood::Paused);
         set_mood(Mood::On);
-    }
-
-    #[test]
-    fn content_casts_no_shadow_and_only_floating_things_cast_the_token() {
-        for dark in [false, true] {
-            assert_eq!(tier_shadow(Tier::Content, dark), None);
-            let (dy, blur, _, a) = tier_shadow(Tier::Floating, dark).unwrap();
-            assert_eq!((dy, blur), (4.0, 24.0));
-            assert!(a > 0.0 && a <= 0.35);
-        }
-    }
-
-    #[test]
-    fn a_shadow_falls_off_without_steps() {
-        for dark in [false, true] {
-            let (_, blur, _, a) = tier_shadow(Tier::Floating, dark).unwrap();
-            let rings = shadow_rings(blur, a);
-            // Stack the rings outermost first, as the painter does, and read the opacity at each ring's edge.
-            let mut seen = 1.0f32;
-            let mut profile = Vec::new();
-            for &(grow, ra) in &rings {
-                seen *= 1.0 - ra;
-                profile.push((grow, 1.0 - seen));
-            }
-            // It rises toward the pane, never falls, and no step is more than two 8-bit levels.
-            for w in profile.windows(2) {
-                assert!(w[1].1 >= w[0].1 - 1e-6, "not monotonic: {w:?}");
-                assert!(w[1].1 - w[0].1 <= 2.0 / 255.0, "a visible step: {w:?}");
-            }
-            // The edge of the pane holds the whole token alpha, and the outer end fades to nothing.
-            assert!((profile.last().unwrap().1 - a).abs() < 1.0 / 255.0);
-            assert!(profile[0].1 <= 2.0 / 255.0);
-        }
     }
 
     #[test]

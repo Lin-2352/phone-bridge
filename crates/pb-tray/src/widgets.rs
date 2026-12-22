@@ -175,13 +175,19 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
     let p = c.p;
     let radius = tokens::RADIUS[1] * c.s;
     let (fill, ink) = selected_style(&p);
+    // Relay's rows are shorter and lie on a glass panel: a bar of one size, and words in the full text colour.
+    let (quiet, bar_gap) = if p.relay {
+        (p.text, ((r.bottom - r.top) / c.s - 16.0) / 2.0)
+    } else {
+        (p.text2, 16.0)
+    };
     if selected {
         round_rect(c, &r, Some(fill), None, radius, false);
         let bar = rectf(
             r.left,
-            r.top + 16.0 * c.s,
+            r.top + bar_gap * c.s,
             r.left + 3.0 * c.s,
-            r.bottom - 16.0 * c.s,
+            r.bottom - bar_gap * c.s,
         );
         round_rect(
             c,
@@ -199,7 +205,7 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             Font::IconLarge,
             glyph,
             g,
-            if selected { p.primary } else { p.text2 },
+            if selected { p.primary } else { quiet },
         );
         let l = rectf(
             g.right + SPACE[2] * c.s,
@@ -207,21 +213,26 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             r.right - 8.0 * c.s,
             r.bottom,
         );
-        let rgb = if selected { ink } else { p.text2 };
+        let rgb = if selected { ink } else { quiet };
         text(c, Font::Body, label, l, rgb, Align::Left);
         return;
     }
-    let g = rectf(r.left, r.top + 8.0 * c.s, r.right, r.top + 30.0 * c.s);
+    // Icon and word as one block in the middle of the row.
+    let (icon, word) = if p.relay {
+        ((7.0, 27.0), (30.0, 46.0))
+    } else {
+        ((8.0, 30.0), (32.0, (r.bottom - r.top) / c.s - 4.0))
+    };
+    let line = |(a, b): (f32, f32)| rectf(r.left, r.top + a * c.s, r.right, r.top + b * c.s);
     icon_sized(
         c,
         Font::IconLarge,
         glyph,
-        g,
-        if selected { p.primary } else { p.text2 },
+        line(icon),
+        if selected { p.primary } else { quiet },
     );
-    let l = rectf(r.left, r.top + 32.0 * c.s, r.right, r.bottom - 4.0 * c.s);
-    let rgb = if selected { p.text } else { p.text2 };
-    text(c, Font::Caption, label, l, rgb, Align::Center);
+    let rgb = if selected { ink } else { quiet };
+    text(c, Font::Caption, label, line(word), rgb, Align::Center);
 }
 
 /// Row parts as (icon, title, meta, trailing). The trailing column
@@ -341,34 +352,11 @@ pub fn info_bar(c: &Canvas, r: RectF, kind: InfoKind, message: &str) {
     text(c, Font::Body, message, t, p.text, Align::Left);
 }
 
-/// Centred glyph, title and body, as one block centred in `r`.
+/// What a page says when it has nothing to show: glyph, title and body as one block in the middle of `r`.
 pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     let p = c.p;
     if p.relay {
-        let s = c.s;
-        let (ih, th, bh, gap) = (40.0 * s, 28.0 * s, 20.0 * s, SPACE[2] * s);
-        let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
-        let cx = (r.left + r.right) / 2.0;
-        let square = rectf(cx - ih / 2.0, top, cx + ih / 2.0, top + ih);
-        round_rect(
-            c,
-            &square,
-            Some((p.primary, 0.10)),
-            None,
-            tokens::RADIUS[2] * s,
-            false,
-        );
-        icon_sized(c, Font::IconLarge, glyph, square, p.primary);
-        let t = rectf(
-            r.left,
-            square.bottom + gap,
-            r.right,
-            square.bottom + gap + th,
-        );
-        text(c, Font::Title, title, t, p.text, Align::Center);
-        let b = rectf(r.left, t.bottom, r.right, t.bottom + bh);
-        text(c, Font::Body, body, b, p.text2, Align::Center);
-        return;
+        return empty_block(c, r, glyph, (Font::Title, 28.0), title, body);
     }
     let (ih, th, bh, gap) = (32.0 * c.s, 24.0 * c.s, 20.0 * c.s, SPACE[1] * c.s);
     let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
@@ -378,6 +366,38 @@ pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     text(c, Font::BodyStrong, title, t, p.text, Align::Center);
     let b = rectf(r.left, t.bottom, r.right, t.bottom + bh);
     text(c, Font::Body, body, b, p.text2, Align::Center);
+}
+
+/// The same for one pane of a page: its title is no bigger than the pane's heading.
+pub fn empty_pane(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
+    empty_block(c, r, glyph, (Font::BodyStrong, 20.0), title, body);
+}
+
+fn empty_block(
+    c: &Canvas,
+    r: RectF,
+    glyph: char,
+    (font, title_h): (Font, f32),
+    title: &str,
+    body: &str,
+) {
+    let (s, p) = (c.s, c.p);
+    let cx = (r.left + r.right) / 2.0;
+    // Lines of about 40 letters, or as wide as there is room.
+    let half = (r.right - r.left).min(320.0 * s) / 2.0;
+    let body_h = fluent::wrapped_height(Font::Body, s, body, 2.0 * half).0;
+    let (icon, gap) = (40.0 * s, SPACE[2] * s);
+    let high = icon + gap + title_h * s + SPACE[0] * s + body_h;
+    let top = ((r.top + r.bottom - high) / 2.0).max(r.top).round();
+    let square = rectf(cx - icon / 2.0, top, cx + icon / 2.0, top + icon);
+    let radius = tokens::RADIUS[1] * s;
+    round_rect(c, &square, Some((p.primary, 0.10)), None, radius, false);
+    icon_sized(c, Font::IconLarge, glyph, square, p.primary);
+    let y = square.bottom + gap;
+    let t = rectf(r.left, y, r.right, y + title_h * s);
+    text(c, font, title, t, p.text, Align::Center);
+    let b = rectf(cx - half, t.bottom + SPACE[0] * s, cx + half, r.bottom);
+    fluent::text_wrapped(c, Font::Body, body, b, p.text2, Align::Center);
 }
 
 /// Pulse period of loading placeholders.

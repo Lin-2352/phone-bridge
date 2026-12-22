@@ -172,7 +172,7 @@ fn ux_run() {
     let hwnd = current().expect("window");
     pump(600);
     let (w, h) = client_size(hwnd);
-    let f = |st: &State| frame(w, h, st.scale);
+    let f = |st: &State| st.frame(w, h);
     let geom = |hwnd: HWND| {
         with(hwnd, |st| {
             let fr = f(st);

@@ -1,13 +1,14 @@
-//! The combined Home of the Relay look (spike, round five): the head bar, the two devices with the contact
-//! between them, the start dock, the composer, and what passed as a conversation. One `parts` places what is
-//! painted and what is clicked. The Native look keeps the page in `home.rs`.
+//! The combined Home of the Relay look: the device bar, the two devices with the wire between them, the start tiles,
+//! the send buttons, and what passed between the devices as a conversation. One `parts` places what is painted and
+//! what is clicked. The Native look keeps the page in `home.rs`.
 
 use super::home::{contact, resume_label, status_text, HomeModel, Quick, SessionKind};
 use super::{devices::DevicesModel, Action, Desc, Hit, Role};
 use crate::{
-    fluent::{self, rectf, round_rect, text, Align, Canvas, Font, RectF},
+    fluent::{self, rectf, round_rect, text, Align, ButtonKind, Canvas, Font, RectF},
     flyout, timeline,
     tokens::{RADIUS, SPACE},
+    widgets,
 };
 
 /// How many history entries the conversation may take.
@@ -56,15 +57,24 @@ const STARTS: [(Quick, &str); 5] = [
     (Quick::Control, "Control"),
 ];
 
+/// The device bar, the start bar and the send box are one height, so what stands side by side lines up (logical px).
+const BAR: f32 = 64.0;
 const GAP: f32 = SPACE[2];
-/// The narrowest content that holds the conversation beside the stage (logical px).
-const TWO_FROM: f32 = 640.0;
+/// From the edge of a pane to what is in it.
+const INSET: f32 = SPACE[3];
+const BUTTON_H: f32 = 32.0;
+/// Start tiles and send buttons grow with their bar up to these widths, then stay together in its middle.
+const TILE_MAX: f32 = 96.0;
+const SEND_MAX: f32 = 200.0;
+/// Recent's heading, above its rows.
+const HEADING: f32 = 48.0;
+/// The narrowest page that holds the conversation beside the stage (logical px).
+pub const TWO_FROM: f32 = 752.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
     Day(String),
     Entry(usize),
-    Event(&'static str),
 }
 
 struct Parts {
@@ -74,7 +84,6 @@ struct Parts {
     dock: RectF,
     cells: [RectF; 5],
     composer: RectF,
-    hint: Option<RectF>,
     send: RectF,
     clip: RectF,
     /// The conversation's card; none in a narrow window (History holds it all).
@@ -83,118 +92,90 @@ struct Parts {
     rows: Vec<(RectF, Row, Option<[RectF; 2]>)>,
 }
 
-fn grow(r: RectF, d: f32) -> RectF {
-    rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
+/// Whether a page `w` pixels wide holds Recent beside the drawing.
+pub fn two_columns(w: f32, s: f32) -> bool {
+    w >= TWO_FROM * s
+}
+
+/// `N` equal boxes side by side in `r`, `gap` apart and at most `max` wide, in its middle. On whole pixels, so their
+/// edges stay sharp.
+fn row_of<const N: usize>(r: RectF, gap: f32, max: f32) -> [RectF; N] {
+    let gaps = (N as f32 - 1.0) * gap;
+    let w = ((r.right - r.left - gaps) / N as f32).min(max).floor();
+    let left = ((r.left + r.right - N as f32 * w - gaps) / 2.0).round();
+    std::array::from_fn(|k| {
+        let x = left + k as f32 * (w + gap);
+        rectf(x, r.top, x + w, r.bottom)
+    })
+}
+
+/// The strip in the middle of a bar that a button takes, inside the bar's inset.
+fn button_strip(bar: RectF, s: f32) -> RectF {
+    let top = (bar.top + bar.bottom - BUTTON_H * s) / 2.0;
+    rectf(
+        bar.left + INSET * s,
+        top,
+        bar.right - INSET * s,
+        top + BUTTON_H * s,
+    )
 }
 
 fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
-    let w = r.right - r.left;
-    let wide = w >= TWO_FROM * s;
-    let gap = GAP * s;
-    let line_w = if wide {
-        (w * 0.43).clamp(280.0 * s, 400.0 * s)
-    } else {
-        0.0
-    };
-    let mid_r = if wide {
-        r.right - line_w - gap
-    } else {
-        r.right
-    };
-
-    let head_h = if wide { 84.0 } else { 68.0 } * s;
-    let head = rectf(r.left, r.top, mid_r, r.top + head_h);
-    let pause_h = 40.0 * s;
-    let cy = (head.top + head.bottom) / 2.0;
-    let pause_w = if m.phone.is_some() { 108.0 } else { 160.0 };
-    let pause = rectf(
-        head.right - pause_w * s,
-        cy - pause_h / 2.0,
-        head.right - 12.0 * s,
-        cy + pause_h / 2.0,
-    );
-
-    // The composer sits under the conversation when wide, else under the dock.
-    let (hint_h, send_h, pad) = if wide {
-        (24.0 * s, 68.0 * s, 8.0 * s)
-    } else {
-        (0.0, 56.0 * s, 4.0 * s)
-    };
-    let composer_h = hint_h + send_h + 2.0 * pad;
-    let (c_left, c_right) = if wide {
-        (r.right - line_w, r.right)
-    } else {
-        (r.left, mid_r)
-    };
-    let composer = rectf(c_left, r.bottom - composer_h, c_right, r.bottom);
-    let hint = wide.then(|| {
-        rectf(
-            composer.left,
-            composer.top + pad,
-            composer.right,
-            composer.top + pad + hint_h,
+    let (gap, bar) = (GAP * s, BAR * s);
+    let head = rectf(r.left, r.top, r.right, r.top + bar);
+    let top = head.bottom + gap;
+    let two = two_columns(r.right - r.left, s);
+    let (stage, dock, composer, line) = if two {
+        let a = ((r.left + r.right - gap) / 2.0).round();
+        let (b, foot) = (a + gap, r.bottom - bar);
+        (
+            rectf(r.left, top, a, foot - gap),
+            rectf(r.left, foot, a, r.bottom),
+            rectf(b, foot, r.right, r.bottom),
+            Some(rectf(b, top, r.right, foot - gap)),
         )
-    });
-    let top = composer.top + pad + hint_h;
-    let half = (composer.right - composer.left - 2.0 * pad - gap) / 2.0;
-    let send = rectf(
-        composer.left + pad,
-        top,
-        composer.left + pad + half,
-        top + send_h,
-    );
-    let clip = rectf(send.right + gap, top, composer.right - pad, top + send_h);
-
-    let dock_h = if wide { 100.0 } else { 92.0 } * s;
-    let dock_bottom = if wide { r.bottom } else { composer.top - gap };
-    let dock = rectf(r.left, dock_bottom - dock_h, mid_r, dock_bottom);
-    let inner = grow(dock, 6.0 * s);
-    let cell = (inner.right - inner.left) / 5.0;
-    let cells = std::array::from_fn(|k| {
-        let at = |k: usize| inner.left + k as f32 * cell;
-        rectf(at(k), inner.top, at(k + 1), inner.bottom)
-    });
-    let stage = rectf(
-        r.left,
-        head.bottom + gap,
-        mid_r,
-        (dock.top - gap).max(head.bottom + gap),
-    );
-
-    let line = wide.then(|| rectf(r.right - line_w, r.top, r.right, composer.top - gap));
-    let rows = line.map_or_else(Vec::new, |l| conversation(l, s, m));
+    } else {
+        let composer = rectf(r.left, r.bottom - bar, r.right, r.bottom);
+        let foot = composer.top - gap;
+        let dock = rectf(r.left, foot - bar, r.right, foot);
+        let stage = rectf(r.left, top, r.right, (dock.top - gap).max(top));
+        (stage, dock, composer, None)
+    };
+    // Pair a phone is the longer word, and the page's one action while there is no phone.
+    let pause_w = if m.phone.is_some() { 88.0 } else { 136.0 } * s;
+    let mut pause = button_strip(head, s);
+    pause.left = pause.right - pause_w;
+    let [send, clip] = row_of(button_strip(composer, s), SPACE[1] * s, SEND_MAX * s);
     Parts {
         head,
         pause,
         stage,
         dock,
-        cells,
+        cells: row_of(grow(dock, SPACE[0] * s), SPACE[0] * s, TILE_MAX * s),
         composer,
-        hint,
         send,
         clip,
         line,
-        rows,
+        rows: line.map_or_else(Vec::new, |l| conversation(l, s, m)),
     }
+}
+
+fn grow(r: RectF, d: f32) -> RectF {
+    rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
 }
 
 /// The rows that fit in the conversation's card, newest at the bottom.
 fn conversation(card: RectF, s: f32, m: &HomeModel) -> Vec<(RectF, Row, Option<[RectF; 2]>)> {
     use super::timeline::{day_label, local_day};
-    let inner = grow(card, 8.0 * s);
-    let head = inner.top + 36.0 * s;
+    let inner = rectf(
+        card.left + INSET * s,
+        card.top + HEADING * s,
+        card.right - INSET * s,
+        card.bottom - INSET * s,
+    );
     let today = local_day(m.now, m.tz);
     // Newest first, as they are placed from the bottom up.
     let mut list: Vec<Row> = Vec::new();
-    if m.phone.as_ref().is_some_and(|p| !p.connected) {
-        list.push(Row::Event("The phone is out of reach"));
-    }
-    if m.sessions
-        .iter()
-        .any(|x| x.kind == SessionKind::PhoneAudio && x.live)
-    {
-        list.push(Row::Event("Phone audio is playing here"));
-    }
     for (k, e) in m.recent.iter().enumerate() {
         list.push(Row::Entry(k));
         let day = local_day(e.at, m.tz);
@@ -205,52 +186,40 @@ fn conversation(card: RectF, s: f32, m: &HomeModel) -> Vec<(RectF, Row, Option<[
             list.push(Row::Day(day_label(day, today)));
         }
     }
+    let width = ((inner.right - inner.left) * 0.82).min(420.0 * s).floor();
     let mut out = Vec::new();
     let mut bottom = inner.bottom;
     for row in list {
-        let (h, mine, file) = match &row {
-            Row::Day(_) => (24.0, false, false),
-            Row::Event(_) => (32.0, false, false),
+        let (h, left, right, file) = match &row {
+            Row::Day(_) => (16.0, inner.left, inner.right, false),
             Row::Entry(k) => {
                 let e = &m.recent[*k];
+                let (left, right) = if e.dir == timeline::Dir::ToPhone {
+                    (inner.right - width, inner.right)
+                } else {
+                    (inner.left, inner.left + width)
+                };
                 let file = e.path.is_some();
-                (
-                    if file { 94.0 } else { 54.0 },
-                    e.dir == timeline::Dir::ToPhone,
-                    file,
-                )
+                (if file { 100.0 } else { 60.0 }, left, right, file)
             }
         };
         let top = bottom - h * s;
-        if top < head {
+        if top < inner.top {
             break;
         }
-        let full = inner.right - inner.left;
-        let width = if matches!(row, Row::Entry(_)) {
-            full * 0.82
-        } else {
-            full
-        };
-        let left = if mine {
-            inner.right - width
-        } else {
-            inner.left
-        };
-        let r = rectf(left, top, left + width, bottom);
+        let r = rectf(left, top, right, bottom);
         let acts = file.then(|| {
-            let y = r.bottom - 40.0 * s;
-            let split = r.left + (r.right - r.left) * 0.36;
-            [
-                rectf(r.left + 8.0 * s, y, split - 3.0 * s, y + 32.0 * s),
-                rectf(split + 3.0 * s, y, r.right - 8.0 * s, y + 32.0 * s),
-            ]
+            let (x, y) = (r.left + SPACE[2] * s, r.bottom - (SPACE[2] + BUTTON_H) * s);
+            let open = rectf(x, y, x + 72.0 * s, y + BUTTON_H * s);
+            let x = open.right + SPACE[1] * s;
+            [open, rectf(x, y, x + 120.0 * s, open.bottom)]
         });
         out.push((r, row, acts));
-        bottom = top - 6.0 * s;
+        bottom = top - SPACE[1] * s;
     }
     out.reverse();
     // While it does not fill the card it reads from the top.
-    let lift = out.first().map_or(0.0, |(r, _, _)| r.top - head);
+    let lift = out.first().map_or(0.0, |(r, _, _)| r.top - inner.top);
     for (r, _, acts) in &mut out {
         *r = rectf(r.left, r.top - lift, r.right, r.bottom - lift);
         for a in acts.iter_mut().flatten() {
@@ -378,32 +347,33 @@ pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
     Some(Desc::new(name, Role::Button))
 }
 
-/// The side bar's devices block: two devices and Pair a phone (logical px).
-pub const SIDE_H: f32 = 2.0 * SIDE_ROW + SIDE_PAIR + 16.0;
-const SIDE_ROW: f32 = 52.0;
-const SIDE_PAIR: f32 = 40.0;
+/// The side bar's rows: a phone has two lines, Pair a phone and the pages have one (logical px).
+const SIDE_PHONE: f32 = 48.0;
+pub const SIDE_ROW: f32 = 36.0;
+/// The phones the side bar lists at most (the Devices page has them all).
+const SIDE_PHONES: usize = 2;
 const SIDE: u32 = 0x3000_0000;
 const PAIR_AT: u32 = SIDE + 0xFF;
+
+/// The devices block of the side bar with `phones` paired (logical px): their rows, Pair a phone, 8 px and the rule.
+pub fn side_height(phones: usize) -> f32 {
+    phones.min(SIDE_PHONES) as f32 * (SIDE_PHONE + SPACE[0]) + SIDE_ROW + SPACE[1] + 1.0
+}
 
 /// The devices listed (the one sends go to first) with their rows, and Pair a phone under them.
 fn side_parts(r: RectF, s: f32, m: &DevicesModel) -> (Vec<(RectF, usize)>, RectF) {
     let first = m.default.filter(|&i| i < m.devices.len()).unwrap_or(0);
     let mut order: Vec<usize> = (0..m.devices.len()).collect();
     order.sort_by_key(|&i| i != first);
+    let at = |k: usize| r.top + k as f32 * (SIDE_PHONE + SPACE[0]) * s;
     let rows: Vec<(RectF, usize)> = order
         .into_iter()
-        .take(2)
+        .take(SIDE_PHONES)
         .enumerate()
-        .map(|(k, i)| {
-            let top = r.top + k as f32 * SIDE_ROW * s;
-            (rectf(r.left, top, r.right, top + (SIDE_ROW - 6.0) * s), i)
-        })
+        .map(|(k, i)| (rectf(r.left, at(k), r.right, at(k) + SIDE_PHONE * s), i))
         .collect();
-    let top = r.top + rows.len() as f32 * SIDE_ROW * s;
-    (
-        rows,
-        rectf(r.left, top, r.right, top + (SIDE_PAIR - 6.0) * s),
-    )
+    let top = at(rows.len());
+    (rows, rectf(r.left, top, r.right, top + SIDE_ROW * s))
 }
 
 pub fn side_layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
@@ -448,14 +418,8 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
     let (s, pal) = (c.s, c.p);
     let (rows, pair) = side_parts(r, s, &m.devices);
     for (row, i) in rows {
-        let chosen = m.devices.default == Some(i);
-        // Not the page colour: it is a black hole in dark.
-        let fill = if chosen {
-            crate::widgets::selected_style(&pal).0
-        } else {
-            quiet_fill(c)
-        };
-        round_rect(c, &row, Some(fill), Some(pal.stroke), RADIUS[3] * s, false);
+        // With one phone there is nothing to choose, so nothing marks it.
+        let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
         let name = &m.devices.devices[i].0;
         // Only the phone Home describes has a known state here.
         let state = match &m.home.phone {
@@ -463,44 +427,54 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
             Some(p) if p.name == *name => "Not connected",
             _ => "Paired",
         };
-        let g = rectf(row.left + 8.0 * s, row.top, row.left + 34.0 * s, row.bottom);
+        // The icon and the words start where the pages' do (`widgets::draw_nav_item`).
+        let g = rectf(
+            row.left + 12.0 * s,
+            row.top,
+            row.left + 36.0 * s,
+            row.bottom,
+        );
         fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, g, pal.text);
-        let mid = (row.top + row.bottom) / 2.0;
-        let l = g.right + 8.0 * s;
-        text(
-            c,
-            Font::BodyStrong,
-            name,
-            rectf(l, mid - 19.0 * s, row.right - 6.0 * s, mid),
-            pal.text,
-            Align::Left,
+        let check = rectf(
+            row.right - 28.0 * s,
+            row.top,
+            row.right - 12.0 * s,
+            row.bottom,
         );
-        text(
-            c,
-            Font::Caption,
-            state,
-            rectf(l, mid, row.right - 6.0 * s, mid + 17.0 * s),
-            pal.text2,
-            Align::Left,
-        );
+        if chosen {
+            fluent::icon(c, fluent::glyph::CHECK, check, pal.primary);
+        }
+        let l = row.left + 48.0 * s;
+        let end = if chosen { check.left } else { row.right } - 8.0 * s;
+        let title = rectf(l, row.top + 6.0 * s, end, row.top + 26.0 * s);
+        text(c, Font::BodyStrong, name, title, pal.text, Align::Left);
+        let line = rectf(l, title.bottom, end, title.bottom + 16.0 * s);
+        text(c, Font::Caption, state, line, pal.text2, Align::Left);
     }
-    button(c, pair, "Pair a phone", false);
-    let y = pair.bottom + 10.0 * s;
-    let rule = rectf(r.left + 12.0 * s, y, r.right - 12.0 * s, y + 1.0 * s);
+    crate::widgets::draw_nav_item(c, pair, fluent::glyph::ADD, "Pair a phone", false);
+    let rule = rectf(
+        r.left + 8.0 * s,
+        r.bottom - 1.0 * s,
+        r.right - 8.0 * s,
+        r.bottom,
+    );
     round_rect(c, &rule, Some((pal.stroke, 1.0)), None, 0.0, false);
 }
 
-/// What the drawn phone says: a title, a line under it and the progress of what is passing.
+/// What the drawn phone says: a title, a line under it (broken where it wraps best) and the progress of what is passing.
 fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
-    let connected = m.phone.as_ref().is_some_and(|p| p.connected);
+    let say = |title: &str, line| (title.to_owned(), line, None);
+    if m.error.is_some() {
+        return say("Stopped", "Restart Relay to go on");
+    }
     if m.paused {
-        return ("Paused".into(), "Nothing moves until you resume", None);
+        return say("Paused", "Nothing moves\nuntil you resume");
     }
-    if m.phone.is_none() {
-        return ("No phone yet".into(), "Pair one to begin", None);
-    }
-    if !connected {
-        return ("Out of reach".into(), "Files wait for it", None);
+    let Some(phone) = &m.phone else {
+        return say("No phone yet", "Pair one to begin");
+    };
+    if !phone.connected {
+        return say("Out of reach", "Files wait for it");
     }
     if let Some(p) = m.passing {
         let word = if p.way == crate::contact_line::Way::Sending {
@@ -508,23 +482,19 @@ fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
         } else {
             "Receiving"
         };
-        return (
-            format!("{word} {}%", (p.progress * 100.0).round() as i32),
-            "",
-            Some(p.progress),
-        );
+        let percent = (p.progress * 100.0).round() as i32;
+        return (format!("{word} {percent}%"), "", Some(p.progress));
+    }
+    if STARTS.iter().any(|(q, _)| q.waiting(m)) {
+        return say("Asking", "Answer on your phone");
     }
     if m.sessions
         .iter()
         .any(|x| x.kind == SessionKind::PhoneAudio && x.live)
     {
-        return (
-            "Playing its sound here".into(),
-            "Drop a file to send it",
-            None,
-        );
+        return say("Playing", "Its sound comes\nout of this PC");
     }
-    ("Ready".into(), "Drop a file to send it", None)
+    say("Ready", "Drop files here,\nor press Ctrl+V")
 }
 
 pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
@@ -532,46 +502,33 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     let placeholder = unpaired();
     let card = m.phone.as_ref().unwrap_or(&placeholder);
     let p = parts(r, s, m);
-    let pane = |c: &mut Canvas, r: RectF, radius: f32| {
+    for pane in [p.head, p.dock, p.composer].iter().chain(&p.line) {
         round_rect(
             c,
-            &r,
+            pane,
             Some((pal.card, 1.0)),
             Some(pal.stroke),
-            radius * s,
+            RADIUS[2] * s,
             false,
         );
-    };
-    let disc = |c: &Canvas, r: RectF, glyph: char, fill: u32, ink: u32| {
-        round_rect(c, &r, Some((fill, 1.0)), None, fluent::pill(&r), false);
-        fluent::icon_sized(c, Font::IconLarge, glyph, r, ink);
-    };
+    }
 
-    // Head: the device's name is the biggest text, then its state with a filled or hollow dot.
-    pane(c, p.head, 24.0);
-    let cy = (p.head.top + p.head.bottom) / 2.0;
-    let av = rectf(
-        p.head.left + 14.0 * s,
-        cy - 22.0 * s,
-        p.head.left + 58.0 * s,
-        cy + 22.0 * s,
-    );
-    disc(c, av, fluent::glyph::PHONE, pal.primary, pal.on_primary);
-    let tx = av.right + SPACE[2] * s;
-    let name = rectf(tx, cy - 32.0 * s, p.pause.left - SPACE[1] * s, cy + 4.0 * s);
-    text(
+    // The device: its name, then its state with a filled or hollow dot.
+    let (x, top) = (p.head.left + INSET * s, p.head.top);
+    let icon = rectf(x, top + 16.0 * s, x + 32.0 * s, top + 48.0 * s);
+    round_rect(
         c,
-        if p.head.bottom - p.head.top > 80.0 * s {
-            Font::Display
-        } else {
-            Font::Title
-        },
-        &card.name,
-        name,
-        pal.text,
-        Align::Left,
+        &icon,
+        Some((pal.primary, 0.10)),
+        None,
+        RADIUS[1] * s,
+        false,
     );
-    let dot = rectf(tx, cy + 9.0 * s, tx + 8.0 * s, cy + 17.0 * s);
+    fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, icon, pal.primary);
+    let (x, end) = (icon.right + SPACE[2] * s, p.pause.left - SPACE[2] * s);
+    let name = rectf(x, top + 8.0 * s, end, top + 36.0 * s);
+    text(c, Font::Title, &card.name, name, pal.text, Align::Left);
+    let dot = rectf(x + 1.0 * s, top + 42.0 * s, x + 9.0 * s, top + 50.0 * s);
     let live = card.connected && !m.paused;
     round_rect(
         c,
@@ -586,140 +543,53 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         None if m.phone.is_none() => "Pair it to begin".to_owned(),
         None => status_text(card, m.now, m.paused),
     };
-    let line = rectf(
-        dot.right + 6.0 * s,
-        cy + 2.0 * s,
-        p.pause.left - SPACE[1] * s,
-        cy + 24.0 * s,
-    );
+    let line = rectf(x + 16.0 * s, top + 36.0 * s, end, top + 56.0 * s);
     text(c, Font::Body, &status, line, pal.text2, Align::Left);
-    let resume = m.paused || m.error.is_some();
-    if m.phone.is_none() {
-        button(c, p.pause, crate::strings::PAIR_DEVICE, true);
+    let (label, accent) = if m.phone.is_none() {
+        (crate::strings::PAIR_DEVICE, true)
+    } else if m.paused || m.error.is_some() {
+        (resume_label(m), true)
     } else {
-        button(
-            c,
-            p.pause,
-            if resume { resume_label(m) } else { "Pause" },
-            resume,
-        );
-    }
+        ("Pause", false)
+    };
+    fluent::button(c, p.pause, label, accent);
 
     stage(c, p.stage, m);
 
-    // Dock: round start buttons with their state word; a running one fills solid, Control sits apart.
-    // The dock is the one floating layer on Home: it casts the one soft shadow.
-    let glass = crate::lens::floating(c, p.dock, 32.0, crate::lens::TINT_BUTTONS);
-    if !glass {
-        pane(c, p.dock, 32.0);
-    }
-    for (k, ((q, label), cell)) in STARTS.iter().zip(&p.cells).enumerate() {
-        let on = q.on(m);
-        let ink = if start_action(*q, m).is_some() {
-            pal.text
+    // The start tiles: an icon over a word. A running one is solid and says Stop.
+    for ((q, label), tile) in STARTS.iter().zip(&p.cells) {
+        let (waiting, on) = (q.waiting(m), q.on(m));
+        let (fill, icon, ink, word) = if waiting {
+            (Some(0.12), pal.primary, pal.text, "Cancel")
+        } else if on {
+            (Some(1.0), pal.on_primary, pal.on_primary, "Stop")
+        } else if q.enabled(m) {
+            (None, pal.primary, pal.text, *label)
         } else {
-            pal.text2
+            (None, pal.off(), pal.off(), *label)
         };
-        let mid = (cell.left + cell.right) / 2.0;
-        let tile = grow(*cell, 2.0 * s);
-        let edge = if on { pal.primary } else { pal.stroke };
-        if glass {
-            // A frosted tile would repaint the light over the lens: this one only lays its colour on it.
-            let frost = c.p.frost.take();
-            round_rect(
-                c,
-                &tile,
-                Some((pal.card, 0.55)),
-                Some(edge),
-                RADIUS[3] * s,
-                false,
-            );
-            c.p.frost = frost;
-        } else {
-            round_rect(
-                c,
-                &tile,
-                Some((pal.card, 1.0)),
-                Some(edge),
-                RADIUS[3] * s,
-                false,
-            );
+        if let Some(alpha) = fill {
+            let fill = Some((pal.primary, alpha));
+            round_rect(c, tile, fill, None, RADIUS[1] * s, false);
         }
-        let (d, drop) = if cell.bottom - cell.top > 82.0 * s {
-            (42.0, 8.0)
-        } else {
-            (34.0, 6.0)
-        };
-        let (d, drop) = (d * s, drop * s);
-        let circle = rectf(
-            mid - d / 2.0,
-            cell.top + drop,
-            mid + d / 2.0,
-            cell.top + drop + d,
-        );
-        // The same tonal mark as a list row's icon; solid only while the action runs.
-        let (fill, glyph_ink) = if on {
-            ((pal.primary, 1.0), pal.on_primary)
-        } else if start_action(*q, m).is_some() {
-            ((pal.primary, 0.10), pal.primary)
-        } else {
-            ((pal.primary, 0.06), pal.text2)
-        };
-        round_rect(c, &circle, Some(fill), None, fluent::pill(&circle), false);
-        fluent::icon_sized(c, Font::IconLarge, q.glyph(), circle, glyph_ink);
-        let word = rectf(
-            cell.left,
-            circle.bottom + 2.0 * s,
-            cell.right,
-            circle.bottom + 20.0 * s,
-        );
-        text(c, Font::Caption, label, word, ink, Align::Center);
-        let state = rectf(
-            cell.left,
-            word.bottom - 2.0 * s,
-            cell.right,
-            word.bottom + 14.0 * s,
-        );
-        text(
-            c,
-            Font::Caption,
-            state_word(*q, m),
-            state,
-            pal.text2,
-            Align::Center,
-        );
-        if k == 4 {
-            let x = cell.left;
-            // The emphasised action sits behind a separator.
-            let rule = rectf(x, cell.top + 8.0 * s, x + 1.0 * s, cell.bottom - 8.0 * s);
-            round_rect(c, &rule, Some((pal.outline_strong, 1.0)), None, 0.0, false);
-        }
+        let line =
+            |a: f32, b: f32| rectf(tile.left, tile.top + a * s, tile.right, tile.top + b * s);
+        fluent::icon_sized(c, Font::IconLarge, q.glyph(), line(8.0, 28.0), icon);
+        text(c, Font::Caption, word, line(32.0, 48.0), ink, Align::Center);
     }
 
     // The conversation.
-    if let Some(card_r) = p.line {
-        pane(c, card_r, 24.0);
-        let title = rectf(
-            card_r.left,
-            card_r.top + 8.0 * s,
-            card_r.right,
-            card_r.top + 36.0 * s,
-        );
-        text(c, Font::Subtitle, "Recent", title, pal.text, Align::Center);
+    if let Some(card) = p.line {
+        let (l, r) = (card.left + INSET * s, card.right - INSET * s);
+        let title = rectf(l, card.top + 13.0 * s, r, card.top + 35.0 * s);
+        text(c, Font::Subtitle, "Recent", title, pal.text, Align::Left);
         if p.rows.is_empty() {
-            let t = rectf(
-                card_r.left,
-                title.bottom,
-                card_r.right,
-                title.bottom + 40.0 * s,
-            );
-            text(
+            widgets::empty_pane(
                 c,
-                Font::Body,
+                rectf(l, card.top + HEADING * s, r, card.bottom - INSET * s),
+                fluent::glyph::CLOCK,
                 "Nothing has moved yet",
-                t,
-                pal.text2,
-                Align::Center,
+                "What you send or receive shows up here.",
             );
         }
         for (r, row, acts) in &p.rows {
@@ -727,308 +597,192 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         }
     }
 
-    // Composer.
-    pane(c, p.composer, 24.0);
-    if let Some(h) = p.hint {
-        text(
-            c,
-            Font::Caption,
-            "Drop files anywhere here, or press Ctrl+V",
-            h,
-            pal.text2,
-            Align::Center,
-        );
-    }
-    for (r, glyph, label, sub, solid, q) in [
+    for (r, glyph, label, kind, q) in [
         (
             p.send,
             fluent::glyph::SEND,
             "Send files",
-            "Choose or drop",
-            true,
+            ButtonKind::Accent,
             Quick::SendFile,
         ),
         (
             p.clip,
             fluent::glyph::CLIPBOARD,
             "Send clipboard",
-            "Ctrl+V works too",
-            false,
+            ButtonKind::Plain,
             Quick::Clipboard,
         ),
     ] {
-        let on = q.enabled(m);
-        let (fill, ink) = match (solid, on) {
-            (true, true) => (pal.primary, pal.on_primary),
-            (_, true) => (pal.card, pal.text),
-            _ => (pal.card, pal.text2),
+        let kind = if q.enabled(m) { kind } else { ButtonKind::Off };
+        fluent::button_of(c, r, Some(glyph), label, kind);
+    }
+}
+
+/// The two devices on the stage, the wire between them, and where their words go.
+#[derive(Clone, Copy, Debug)]
+struct Drawing {
+    /// The phone stands above this PC with the words on its screen; else both lie side by side over the words.
+    tall: bool,
+    phone: RectF,
+    pc: RectF,
+    wire: RectF,
+    title: RectF,
+    line: RectF,
+    /// The progress bar while a file passes (there is no line then).
+    bar: RectF,
+}
+
+/// The shortest stage whose standing phone is wide enough for its words (logical px).
+const TALL_FROM: f32 = 400.0;
+/// The drawn phone's corners.
+const PHONE_ROUND: f32 = 28.0;
+
+/// The drawing in the middle of the stage, on whole pixels.
+fn drawing(stage: RectF, s: f32) -> Drawing {
+    let gap = SPACE[1] * s;
+    let (w, h) = (stage.right - stage.left, stage.bottom - stage.top);
+    let cx = ((stage.left + stage.right) / 2.0).round();
+    let from = |high: f32| ((stage.top + stage.bottom - high) / 2.0).round();
+    let thin = (3.0 * s).round();
+    let bar = |y: f32| rectf(cx - 60.0 * s, y, cx + 60.0 * s, y + 4.0 * s);
+    if h >= TALL_FROM * s {
+        let (pc, wire) = (48.0 * s, 32.0 * s);
+        let ph = (h - 24.0 * s - pc - wire - 2.0 * gap)
+            .min(360.0 * s)
+            .round();
+        let half = (ph * 0.27).round();
+        let y = from(ph + wire + pc + 2.0 * gap);
+        let phone = rectf(cx - half, y, cx + half, y + ph);
+        let mid = y + ph / 2.0;
+        let (x, y) = (cx - (thin / 2.0).floor(), phone.bottom + gap);
+        let wire = rectf(x, y, x + thin, y + wire);
+        let y = wire.bottom + gap;
+        let words = |pad: f32, a: f32, b: f32| {
+            rectf(
+                phone.left + pad * s,
+                mid + a * s,
+                phone.right - pad * s,
+                mid + b * s,
+            )
         };
-        round_rect(
-            c,
-            &r,
-            Some((fill, 1.0)),
-            Some(pal.stroke),
-            RADIUS[3] * s,
-            false,
-        );
-        let tall = r.bottom - r.top > 60.0 * s;
-        let mut y = r.top + 4.0 * s;
-        if tall {
-            let g = rectf(r.left, y + 2.0 * s, r.right, y + 24.0 * s);
-            fluent::icon_sized(c, Font::IconLarge, glyph, g, ink);
-            y = g.bottom;
-        } else {
-            y += 4.0 * s;
-        }
-        let t = rectf(r.left + 4.0 * s, y, r.right - 4.0 * s, y + 20.0 * s);
-        text(c, Font::BodyStrong, label, t, ink, Align::Center);
-        let u = rectf(t.left, t.bottom, t.right, t.bottom + 16.0 * s);
-        text(c, Font::Caption, sub, u, ink, Align::Center);
+        return Drawing {
+            tall: true,
+            phone,
+            pc: rectf(cx - pc / 2.0, y, cx + pc / 2.0, y + pc),
+            wire,
+            title: words(12.0, -30.0, -8.0),
+            line: words(12.0, -4.0, 30.0),
+            bar: bar(mid + 2.0 * s),
+        };
+    }
+    let (d, wire) = (if h < 160.0 * s { 56.0 } else { 72.0 } * s, 72.0 * s);
+    let y = from(d + 58.0 * s);
+    let half = (d + gap + wire / 2.0).min(w / 2.0);
+    let pc = rectf(cx - half, y, cx - half + d, y + d);
+    let phone = rectf(cx + half - d, y, cx + half, y + d);
+    let thread = (y + d / 2.0 - thin / 2.0).round();
+    let words = |a: f32, b: f32| rectf(stage.left, y + d + a * s, stage.right, y + d + b * s);
+    Drawing {
+        tall: false,
+        phone,
+        pc,
+        wire: rectf(pc.right + gap, thread, phone.left - gap, thread + thin),
+        title: words(16.0, 38.0),
+        line: words(42.0, 58.0),
+        bar: bar(y + d + 48.0 * s),
     }
 }
 
-/// The fill every quiet chip and button shares over glass: Fluent's control fill, a white veil (0.70 in light, 0.06 in
-/// dark) that always sits a step lighter than what is under it, never the page colour (a black hole in dark). The
-/// card colour without glass.
-fn quiet_fill(c: &Canvas) -> (u32, f32) {
-    match c.p.frost {
-        Some(dark) => (0xFFFFFF, if dark { 0.06 } else { 0.70 }),
-        None => (c.p.card, 1.0),
-    }
-}
-
-/// A pill button.
-fn button(c: &Canvas, r: RectF, label: &str, solid: bool) {
-    let p = c.p;
-    let (fill, ink) = if solid {
-        ((p.primary, 1.0), p.on_primary)
-    } else {
-        (quiet_fill(c), p.text)
-    };
-    round_rect(
-        c,
-        &r,
-        Some(fill),
-        Some(if solid { p.primary } else { p.stroke }),
-        fluent::pill(&r),
-        false,
-    );
-    text(c, Font::Body, label, r, ink, Align::Center);
-}
-
-/// The part of the stage the two devices use: on a wide window they stay together in the middle.
-fn fit_stage(area: RectF, s: f32) -> RectF {
-    let spare = (area.right - area.left - 760.0 * s).max(0.0) / 2.0;
-    rectf(area.left + spare, area.top, area.right - spare, area.bottom)
-}
-
-/// Where the drawn phone sits on the stage, and whether it lies on its side (a short stage).
-fn drawn_phone(area: RectF, s: f32) -> (RectF, bool) {
-    let (w, h) = (area.right - area.left, area.bottom - area.top);
-    let cy = (area.top + area.bottom) / 2.0;
-    // A short stage lays the phone on its side, so its words stay whole.
-    let flat = h < 230.0 * s;
-    // Capped so a tall window does not turn the drawing into the page: the actions are what Home is for.
-    let ph = h.min(520.0 * s);
-    let pw = (ph * 204.0 / 380.0).min(w * 0.56);
-    let ph = pw * 380.0 / 204.0;
-    let (pw, ph) = if flat {
-        ((w * 0.52).min(260.0 * s), h.min(112.0 * s))
-    } else {
-        (pw, ph)
-    };
-    let right = area.right - 8.0 * s;
-    (rectf(right - pw, cy - ph / 2.0, right, cy + ph / 2.0), flat)
-}
-
-/// This PC, the contact, and the phone drawn large with what is happening on it.
+/// This PC, the wire and the phone, with what is happening in words.
 fn stage(c: &mut Canvas, area: RectF, m: &HomeModel) {
     let (s, pal) = (c.s, c.p);
-    let area = fit_stage(area, s);
-    let (w, h) = (area.right - area.left, area.bottom - area.top);
-    if h < 60.0 * s || w < 160.0 * s {
+    let d = drawing(area, s);
+    // A page this small does not happen in a window (`MIN_H`), only while it is being made.
+    if area.bottom - area.top < 120.0 * s {
         return;
     }
-    let cy = (area.top + area.bottom) / 2.0;
-    let (phone, flat) = drawn_phone(area, s);
-    let pw = phone.right - phone.left;
-    let d = 56.0 * s;
-    let pc = rectf(
-        area.left + 4.0 * s,
-        cy - d / 2.0,
-        area.left + 4.0 * s + d,
-        cy + d / 2.0,
-    );
-    round_rect(
-        c,
-        &pc,
-        Some((pal.card, 1.0)),
-        Some(pal.stroke),
-        RADIUS[3] * s,
-        false,
-    );
-    fluent::icon_sized(c, Font::IconLarge, '\u{E7F8}', pc, pal.text);
-    crate::contact_line::draw::paint_wire(
-        c,
-        pc.right + 8.0 * s,
-        phone.left - 8.0 * s,
-        cy,
-        &contact(m),
-    );
-
-    let round = (pw * 0.2).min(40.0 * s);
-    // Outline only, so the drawing never outweighs the actions.
-    fluent::outline(c, &phone, round, pal.text, 0.35, 1.5 * s);
-    let words = grow(phone, 7.0 * s);
-    let (title, sub, progress) = screen_words(m);
-    let inset = rectf(
-        words.left + 7.0 * s,
-        (words.top + words.bottom) / 2.0 - 36.0 * s,
-        words.right - 7.0 * s,
-        (words.top + words.bottom) / 2.0 + 34.0 * s,
-    );
-    if !flat {
-        round_rect(
-            c,
-            &inset,
-            Some((pal.card, 1.0)),
-            Some(pal.stroke),
-            RADIUS[3] * s,
-            false,
-        );
-    }
-    let mid = (words.top + words.bottom) / 2.0;
-    let side = 8.0 * s;
-    let inset = if flat { grow(words, 6.0 * s) } else { inset };
-    if flat {
-        round_rect(
-            c,
-            &inset,
-            Some((pal.card, 1.0)),
-            Some(pal.stroke),
-            RADIUS[2] * s,
-            false,
-        );
-    }
-    let t = rectf(
-        words.left + side,
-        mid - 20.0 * s,
-        words.right - side,
-        mid + 2.0 * s,
-    );
-    let font = if pw < 150.0 * s {
-        Font::Caption
-    } else {
-        Font::BodyStrong
+    let device = |c: &Canvas, r: RectF, glyph: char| {
+        let fill = Some((pal.card, 1.0));
+        round_rect(c, &r, fill, Some(pal.stroke), RADIUS[1] * s, false);
+        fluent::icon_sized(c, Font::IconLarge, glyph, r, pal.primary);
     };
-    // "Sending 42%" counts up: tabular figures keep it still.
-    fluent::text_figures(c, font, &title, t, pal.text, Align::Center);
-    let u = rectf(t.left, t.bottom + 2.0 * s, t.right, t.bottom + 20.0 * s);
-    text(c, Font::Caption, sub, u, pal.text2, Align::Center);
-    if let Some(at) = progress.filter(|_| !flat) {
-        // The ring above the card, filled clockwise from the top.
-        const DOTS: i32 = 48;
-        let (cx, cy) = ((words.left + words.right) / 2.0, inset.top - 38.0 * s);
-        for k in 0..DOTS {
-            let a = std::f32::consts::TAU * k as f32 / DOTS as f32;
-            let (x, y) = (cx + 26.0 * s * a.sin(), cy - 26.0 * s * a.cos());
-            let dot = rectf(x - 2.5 * s, y - 2.5 * s, x + 2.5 * s, y + 2.5 * s);
-            let rgb = if (k as f32) < at * DOTS as f32 {
-                pal.primary
-            } else {
-                pal.stroke
-            };
-            round_rect(c, &dot, Some((rgb, 1.0)), None, fluent::pill(&dot), false);
-        }
+    device(c, d.pc, '\u{E7F8}');
+    if d.tall {
+        // Outline only, so the drawing never outweighs the actions.
+        fluent::outline(c, &d.phone, PHONE_ROUND * s, pal.text, 0.35, 1.5 * s);
+    } else {
+        device(c, d.phone, fluent::glyph::PHONE);
     }
-    // On its side the phone has no room for the ring: a bar under the words.
-    if let Some(at) = progress.filter(|_| flat) {
-        let track = rectf(
-            t.left + 8.0 * s,
-            mid + 12.0 * s,
-            t.right - 8.0 * s,
-            mid + 18.0 * s,
-        );
-        round_rect(
-            c,
-            &track,
-            Some((pal.stroke, 1.0)),
-            None,
-            fluent::pill(&track),
-            false,
-        );
-        let done = rectf(
-            track.left,
-            track.top,
-            track.left + (track.right - track.left) * at,
-            track.bottom,
-        );
-        round_rect(
-            c,
-            &done,
-            Some((pal.primary, 1.0)),
-            None,
-            fluent::pill(&done),
-            false,
-        );
+    wire(
+        c,
+        d.wire,
+        contact(m).wire == crate::contact_line::Wire::Closed,
+    );
+    let (title, line, progress) = screen_words(m);
+    // "Sending 42%" counts up: tabular figures keep it still.
+    fluent::text_figures(c, Font::Subtitle, &title, d.title, pal.text, Align::Center);
+    let line = if d.tall {
+        line.to_owned()
+    } else {
+        line.replace('\n', " ")
+    };
+    fluent::text_wrapped(c, Font::Caption, &line, d.line, pal.text2, Align::Center);
+    if let Some(at) = progress {
+        let done = d.bar.left + (d.bar.right - d.bar.left) * at.clamp(0.0, 1.0);
+        for (right, ink) in [(d.bar.right, pal.stroke), (done, pal.primary)] {
+            let r = rectf(d.bar.left, d.bar.top, right, d.bar.bottom);
+            round_rect(c, &r, Some((ink, 1.0)), None, fluent::pill(&d.bar), false);
+        }
     }
 }
 
-/// One row of the conversation: a day, a system event, or a message (theirs left, yours right).
+/// The wire along the longer side of `r`: whole while the devices are connected, else cut into 6 px pieces.
+fn wire(c: &Canvas, r: RectF, whole: bool) {
+    let (s, pal) = (c.s, c.p);
+    let round = fluent::pill(&r);
+    if whole {
+        return round_rect(c, &r, Some((pal.primary, 1.0)), None, round, false);
+    }
+    let (w, h, bit) = (r.right - r.left, r.bottom - r.top, 6.0 * s);
+    let n = ((w.max(h) + bit) / (2.0 * bit)).floor();
+    let start = (w.max(h) - (2.0 * n - 1.0) * bit) / 2.0;
+    for k in 0..n as i32 {
+        let a = start + k as f32 * 2.0 * bit;
+        let piece = if w > h {
+            rectf(r.left + a, r.top, r.left + a + bit, r.bottom)
+        } else {
+            rectf(r.left, r.top + a, r.right, r.top + a + bit)
+        };
+        round_rect(c, &piece, Some((pal.text2, 1.0)), None, round, false);
+    }
+}
+
+/// One row of the conversation: a day, or a message (theirs left, yours right).
 fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &HomeModel) {
     let (s, pal) = (c.s, c.p);
-    match row {
-        Row::Day(label) => text(c, Font::Caption, label, r, pal.text2, Align::Center),
-        Row::Event(label) => {
-            let chip = grow(r, 3.0 * s);
-            round_rect(
-                c,
-                &chip,
-                Some((pal.card, 1.0)),
-                Some(pal.stroke),
-                fluent::pill(&chip),
-                false,
-            );
-            text(c, Font::Caption, label, chip, pal.text, Align::Center);
-        }
-        Row::Entry(k) => {
-            let e = &m.recent[*k];
-            let mine = e.dir == timeline::Dir::ToPhone;
-            let (fill, ink, soft) = if mine {
-                (pal.primary, pal.on_primary, pal.on_primary)
-            } else {
-                (pal.card, pal.text, pal.text2)
-            };
-            round_rect(
-                c,
-                &r,
-                Some((fill, 1.0)),
-                Some(pal.stroke),
-                RADIUS[3] * s,
-                false,
-            );
-            let left = r.left + 12.0 * s;
-            let title = rectf(left, r.top + 7.0 * s, r.right - 10.0 * s, r.top + 27.0 * s);
-            text(
-                c,
-                Font::BodyStrong,
-                &timeline::summary(e),
-                title,
-                ink,
-                Align::Left,
-            );
-            let meta = format!(
-                "{}, {}",
-                if mine { "Sent" } else { "Received" },
-                super::timeline::clock(e.at, m.tz)
-            );
-            let below = rectf(left, title.bottom, title.right, title.bottom + 18.0 * s);
-            text(c, Font::Caption, &meta, below, soft, Align::Left);
-            if let Some([open, folder]) = acts {
-                button(c, open, "Open", false);
-                button(c, folder, "Show in folder", false);
-            }
-        }
+    let k = match row {
+        Row::Day(label) => return text(c, Font::Caption, label, r, pal.text2, Align::Center),
+        Row::Entry(k) => *k,
+    };
+    let e = &m.recent[k];
+    let mine = e.dir == timeline::Dir::ToPhone;
+    let (fill, stroke) = if mine {
+        (Some((pal.primary, 0.12)), None)
+    } else {
+        (None, Some(pal.stroke))
+    };
+    round_rect(c, &r, fill, stroke, RADIUS[1] * s, false);
+    let (left, right) = (r.left + SPACE[2] * s, r.right - SPACE[2] * s);
+    let title = rectf(left, r.top + 12.0 * s, right, r.top + 32.0 * s);
+    let name = timeline::summary(e);
+    text(c, Font::BodyStrong, &name, title, pal.text, Align::Left);
+    let word = if mine { "Sent" } else { "Received" };
+    let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
+    let below = rectf(left, title.bottom, right, title.bottom + 16.0 * s);
+    text(c, Font::Caption, &meta, below, pal.text2, Align::Left);
+    if let Some([open, folder]) = acts {
+        fluent::button(c, open, "Open", false);
+        fluent::button(c, folder, "Show in folder", false);
     }
 }
 
@@ -1036,49 +790,248 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_wide_window_keeps_the_two_devices_together() {
-        // Maximised, the wire used to run more than a thousand pixels between this PC and the phone.
-        assert_eq!(
-            fit_stage(rectf(0.0, 100.0, 1330.0, 700.0), 1.0),
-            rectf(285.0, 100.0, 1045.0, 700.0)
-        );
-        assert_eq!(
-            fit_stage(rectf(0.0, 100.0, 1330.0, 700.0), 1.25),
-            rectf(190.0, 100.0, 1140.0, 700.0)
-        );
-        let narrow = rectf(200.0, 100.0, 640.0, 500.0);
-        assert_eq!(fit_stage(narrow, 1.0), narrow);
-    }
-
-    #[test]
-    fn the_drawn_phone_stays_on_its_stage_and_keeps_a_modest_size() {
-        // The actions are the point of Home: the drawing never runs under the dock and never fills a tall window.
-        for (h, s) in [(400.0, 1.0), (760.0, 1.0), (520.0, 1.25), (180.0, 1.0)] {
-            let area = rectf(300.0, 100.0, 900.0, 100.0 + h);
-            let (body, flat) = drawn_phone(area, s);
-            assert!(
-                body.top >= area.top && body.bottom <= area.bottom,
-                "h={h} s={s}: {body:?}"
-            );
-            assert!(
-                body.bottom - body.top <= 520.0 * s + 0.5,
-                "h={h} s={s}: {}",
-                body.bottom - body.top
-            );
-            assert_eq!(flat, h < 230.0 * s, "h={h} s={s}");
-        }
-    }
-
     fn overlap(a: &RectF, b: &RectF) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
     }
 
-    /// The content rect of a window `w` by `h` (logical) at scale `s`: the side bar or rail, title bar and
-    /// padding taken off.
+    /// Home's page in a window `w` by `h` (logical) at scale `s`, from the window's own frame.
     fn content(w: f32, h: f32, s: f32) -> RectF {
-        let side = if w >= 900.0 { 200.0 } else { 80.0 };
-        rectf((side + 16.0) * s, 48.0 * s, (w - 16.0) * s, (h - 16.0) * s)
+        crate::main_window::relay_page(w, h, s)
+    }
+
+    /// The states Home can be in, by name. The model for tests has every action available.
+    fn states() -> Vec<(&'static str, HomeModel)> {
+        let mut on = crate::review_samples::main_model().home;
+        on.relay = true;
+        let (mut fresh, mut empty, mut files, mut paused, mut away) =
+            (on.clone(), on.clone(), on.clone(), on.clone(), on.clone());
+        fresh.phone = None;
+        fresh.recent.clear();
+        empty.recent.clear();
+        files.recent = files
+            .recent
+            .iter()
+            .cloned()
+            .cycle()
+            .take(LINE_ROWS)
+            .collect();
+        for e in &mut files.recent {
+            e.path = e.name.clone();
+        }
+        paused.paused = true;
+        if let Some(p) = away.phone.as_mut() {
+            p.connected = false;
+        }
+        vec![
+            ("on", on),
+            ("no phone", fresh),
+            ("empty", empty),
+            ("files", files),
+            ("paused", paused),
+            ("away", away),
+        ]
+    }
+
+    const WINDOWS: [(f32, f32); 7] = [
+        (640.0, 480.0),
+        (867.0, 700.0),
+        (868.0, 700.0),
+        (980.0, 480.0),
+        (998.0, 700.0),
+        (1000.0, 1000.0),
+        (1920.0, 1040.0),
+    ];
+
+    /// `f` for every state in every window at every scale, with the case's name.
+    fn everywhere(f: impl Fn(&str, &HomeModel, RectF, f32)) {
+        for (name, m) in states() {
+            for (w, h) in WINDOWS {
+                for s in [1.0, 1.25, 1.5] {
+                    f(&format!("{name}, {w}x{h}@{s}"), &m, content(w, h, s), s);
+                }
+            }
+        }
+    }
+
+    /// Two lengths in pixels are the same but for rounding to a whole one.
+    fn near(got: f32, want: f32) -> bool {
+        (got - want).abs() <= 1.01
+    }
+
+    /// Part 23, the owner's screenshot: the start bar began 8 px above the send box's top, and the columns were 417 and
+    /// 323 px wide.
+    #[test]
+    fn home_is_an_even_grid() {
+        let m = &states()[0].1;
+        let p = parts(content(1000.0, 700.0, 1.0), 1.0, m);
+        assert_eq!(p.head, rectf(216.0, 40.0, 988.0, 104.0));
+        assert_eq!(p.stage, rectf(216.0, 116.0, 596.0, 612.0));
+        assert_eq!(p.line, Some(rectf(608.0, 116.0, 988.0, 612.0)));
+        assert_eq!(p.dock, rectf(216.0, 624.0, 596.0, 688.0));
+        assert_eq!(p.composer, rectf(608.0, 624.0, 988.0, 688.0));
+        everywhere(|at, m, r, s| {
+            let p = parts(r, s, m);
+            let gap = 12.0 * s;
+            assert_eq!(
+                (p.head.left, p.head.top, p.head.right),
+                (r.left, r.top, r.right),
+                "{at}"
+            );
+            for bar in [p.head, p.dock, p.composer] {
+                assert!(
+                    near(bar.bottom - bar.top, 64.0 * s),
+                    "{at}: a bar of another height"
+                );
+            }
+            assert!(near(p.stage.top - p.head.bottom, gap), "{at}");
+            assert!(near(p.dock.top - p.stage.bottom, gap), "{at}");
+            assert_eq!(
+                (p.stage.left, p.stage.right),
+                (p.dock.left, p.dock.right),
+                "{at}"
+            );
+            assert_eq!(
+                (p.composer.bottom, p.composer.right),
+                (r.bottom, r.right),
+                "{at}"
+            );
+            match p.line {
+                Some(line) => {
+                    assert_eq!(
+                        (line.top, line.bottom),
+                        (p.stage.top, p.stage.bottom),
+                        "{at}"
+                    );
+                    assert_eq!(
+                        (line.left, line.right),
+                        (p.composer.left, p.composer.right),
+                        "{at}"
+                    );
+                    assert_eq!(
+                        (p.dock.top, p.dock.bottom),
+                        (p.composer.top, p.composer.bottom),
+                        "{at}"
+                    );
+                    let wide = |r: RectF| r.right - r.left;
+                    assert!(near(wide(p.stage), wide(line)), "{at}: uneven columns");
+                    assert!(near(line.left - p.stage.right, gap), "{at}");
+                }
+                None => {
+                    assert_eq!(
+                        (p.composer.left, p.dock.left, p.dock.right),
+                        (r.left, r.left, r.right),
+                        "{at}"
+                    );
+                    assert!(near(p.composer.top - p.dock.bottom, gap), "{at}");
+                }
+            }
+        });
+    }
+
+    #[test]
+    fn every_button_on_home_is_a_standard_one_and_sits_even_in_its_bar() {
+        everywhere(|at, m, r, s| {
+            let p = parts(r, s, m);
+            let folders = p.rows.iter().filter_map(|(_, _, acts)| *acts).flatten();
+            for b in [p.pause, p.send, p.clip].into_iter().chain(folders) {
+                assert!(near(b.bottom - b.top, 32.0 * s), "{at}: {b:?}");
+            }
+            assert!(near(p.head.right - p.pause.right, 16.0 * s), "{at}");
+            for (bar, b) in [
+                (p.head, p.pause),
+                (p.composer, p.send),
+                (p.composer, p.clip),
+            ] {
+                assert!(
+                    near(b.top - bar.top, bar.bottom - b.bottom),
+                    "{at}: off the middle"
+                );
+            }
+            assert_eq!(
+                p.send.right - p.send.left,
+                p.clip.right - p.clip.left,
+                "{at}"
+            );
+            assert!(near(p.clip.left - p.send.right, 8.0 * s), "{at}");
+            assert!(
+                near(
+                    p.send.left - p.composer.left,
+                    p.composer.right - p.clip.right
+                ),
+                "{at}: the send buttons are off centre"
+            );
+        });
+    }
+
+    #[test]
+    fn the_start_tiles_are_even() {
+        everywhere(|at, m, r, s| {
+            let p = parts(r, s, m);
+            let wide = p.cells[0].right - p.cells[0].left;
+            assert!(wide <= 96.0 * s, "{at}: {wide}");
+            for c in &p.cells {
+                assert_eq!(c.right - c.left, wide, "{at}");
+                assert!(
+                    near(c.top - p.dock.top, 4.0 * s) && near(p.dock.bottom - c.bottom, 4.0 * s),
+                    "{at}"
+                );
+            }
+            for two in p.cells.windows(2) {
+                assert!(near(two[1].left - two[0].right, 4.0 * s), "{at}");
+            }
+            let (l, r) = (
+                p.cells[0].left - p.dock.left,
+                p.dock.right - p.cells[4].right,
+            );
+            assert!(
+                near(l, r) && l >= 4.0 * s - 0.05,
+                "{at}: {l} and {r} beside the tiles"
+            );
+        });
+    }
+
+    #[test]
+    fn recent_has_one_inset_and_shows_the_newest() {
+        everywhere(|at, m, r, s| {
+            let p = parts(r, s, m);
+            let Some(line) = p.line else {
+                return assert!(p.rows.is_empty(), "{at}");
+            };
+            let inset = 16.0 * s;
+            for (r, row, acts) in &p.rows {
+                assert!(
+                    r.top >= line.top + 48.0 * s - 0.05 && r.bottom <= line.bottom - inset + 0.05,
+                    "{at}: a row leaves the pane"
+                );
+                if let Row::Entry(k) = row {
+                    let mine = m.recent[*k].dir == timeline::Dir::ToPhone;
+                    let side = if mine {
+                        line.right - r.right
+                    } else {
+                        r.left - line.left
+                    };
+                    assert!(near(side, inset), "{at}: {side}");
+                }
+                for b in acts.iter().flatten() {
+                    assert!(
+                        near(r.bottom - b.bottom, 12.0 * s) && b.right <= r.right - 12.0 * s + 0.05,
+                        "{at}"
+                    );
+                }
+            }
+            for two in p.rows.windows(2) {
+                assert!(
+                    near(two[1].0.top - two[0].0.bottom, 8.0 * s),
+                    "{at}: uneven rows"
+                );
+            }
+            if !m.recent.is_empty() {
+                assert!(
+                    matches!(p.rows.last(), Some((_, Row::Entry(0), _))),
+                    "{at}: the newest entry is not at the end"
+                );
+            }
+        });
     }
 
     #[test]
@@ -1144,8 +1097,8 @@ mod tests {
                     "the conversation needs room: {w}"
                 );
                 assert!(
-                    p.stage.bottom - p.stage.top >= 100.0 * s,
-                    "{w}x{h}@{s}: no room for the phone"
+                    p.stage.bottom - p.stage.top >= 150.0 * s,
+                    "{w}x{h}@{s}: no room for the drawing"
                 );
             }
         }

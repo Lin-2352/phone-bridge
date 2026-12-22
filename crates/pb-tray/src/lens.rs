@@ -73,7 +73,6 @@ pub(crate) const fn tint_bare(dark: bool) -> f32 {
         0.55
     }
 }
-pub(crate) const TINT_BUTTONS: f32 = 0.45;
 
 /// A floating bar in glass over what is painted so far. False where there is no glass (Native, high contrast,
 /// transparency off) or the effect failed: the caller then paints its frost. No clip may be pushed.
@@ -99,22 +98,6 @@ pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tin
             false
         }
     }
-}
-
-/// A floating bar: the glass and the one soft shadow a floating layer casts. The glass copies what is under the bar
-/// first; the shadow comes after, around the bar only. False where there is no glass; the caller then paints its
-/// frost. No clip may be pushed.
-pub(crate) fn floating(
-    c: &mut crate::fluent::Canvas,
-    r: D2D_RECT_F,
-    radius: f32,
-    tint: f32,
-) -> bool {
-    let glass = bar(c, r, radius, tint);
-    if let Some(dark) = c.p.frost {
-        crate::fluent::paint_elevation(c, &r, radius * c.s, crate::frost::Tier::Floating, dark);
-    }
-    glass
 }
 
 /// The edge of a floating bar: the hairline all round and a faint highlight along the top that is gone by 45 % of
@@ -633,7 +616,7 @@ mod tests {
             400,
             200,
             |c, _| {
-                super::bar(c, bar, 32.0, super::TINT_BUTTONS);
+                super::bar(c, bar, 32.0, super::tint_bare(true));
             },
         );
         let at = |x: usize, y: usize| {
@@ -650,57 +633,6 @@ mod tests {
             assert!(
                 bottom - above <= 32,
                 "bottom edge at x={x}: {bottom} vs {above} just inside"
-            );
-        }
-    }
-
-    #[test]
-    fn a_floating_shadow_never_darkens_its_bar() {
-        // The shadow belongs outside the bar. Painted before the glass copies what is under the bar, it would be
-        // blurred into the bar itself: a grey smear inside the dock.
-        let bar = crate::fluent::rectf(40.0, 60.0, 360.0, 140.0);
-        for dark in [false, true] {
-            let shot = crate::d2d::Shot {
-                look: crate::look::Look::Relay,
-                dark,
-                high_contrast: false,
-                s: 1.0,
-            };
-            let draw = |shadow: bool| {
-                crate::d2d::render_surface(
-                    crate::look::SurfaceKind::MainWindow,
-                    shot,
-                    400,
-                    200,
-                    |c, _| {
-                        if shadow {
-                            super::floating(c, bar, 32.0, super::TINT_BUTTONS);
-                        } else {
-                            super::bar(c, bar, 32.0, super::TINT_BUTTONS);
-                        }
-                    },
-                )
-            };
-            let (with, without) = (draw(true), draw(false));
-            let at = |px: &[u8], x: usize, y: usize| {
-                let i = (y * 400 + x) * 4;
-                [px[i], px[i + 1], px[i + 2]]
-            };
-            for (x, y) in [(200, 100), (64, 100), (336, 100), (200, 72), (200, 128)] {
-                let (a, b) = (at(&with, x, y), at(&without, x, y));
-                let off = (0..3)
-                    .map(|k| (a[k] as i32 - b[k] as i32).abs())
-                    .max()
-                    .unwrap();
-                assert!(
-                    off <= 1,
-                    "dark={dark} ({x},{y}): {a:?} with the shadow, {b:?} without"
-                );
-            }
-            let (a, b) = (at(&with, 200, 152), at(&without, 200, 152));
-            assert!(
-                a[1] < b[1],
-                "dark={dark}: no shadow below the bar ({a:?} vs {b:?})"
             );
         }
     }

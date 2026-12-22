@@ -581,7 +581,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         if snap.relay {
             text(c, Font::Caption, &t.label, tr, fg, Align::Center);
         } else {
-            text_wrapped(c, Font::Caption, &t.label, tr, fg);
+            text_wrapped(c, Font::Caption, &t.label, tr, fg, Align::Left);
         }
     }
 

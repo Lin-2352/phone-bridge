@@ -120,9 +120,7 @@ pub fn shorten_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
     format!("\u{2026}\\{last}")
 }
 
-/// Sizes in logical px. `PANE_PAD` is the window's padding around the
-/// content rect (`main_window::frame`).
-const PANE_PAD: f32 = SPACE[4];
+/// Sizes in logical px.
 const PAD: f32 = 24.0;
 const TITLE_H: f32 = 40.0;
 const COL_W: f32 = 168.0;
@@ -286,9 +284,11 @@ fn toggle_enabled(m: &Model, k: Key) -> bool {
 }
 
 /// Where the fixed parts begin: the content rect's unscrolled top plus the
-/// page padding, from the pane (`view`) so scrolling never moves them.
-fn fixed_top(view: RectF, s: f32) -> f32 {
-    view.top + (PANE_PAD + PAD) * s
+/// page padding, from the pane (`view`) so scrolling never moves them. The
+/// window pads the content alike at the top and the left, and only the top
+/// scrolls.
+fn fixed_top(r: RectF, view: RectF, s: f32) -> f32 {
+    view.top + (r.left - view.left) + PAD * s
 }
 
 /// (links left, links right, rows left, rows right) in pixels.
@@ -304,7 +304,7 @@ fn columns(r: RectF, s: f32) -> (f32, f32, f32, f32) {
 /// line. `r` is the content rect (scrolled or not: only its sides count).
 pub fn search_rect(r: RectF, view: RectF, s: f32) -> RectF {
     let (_, _, l, rr) = columns(r, s);
-    let top = fixed_top(view, s) + SEARCH_TOP * s;
+    let top = fixed_top(r, view, s) + SEARCH_TOP * s;
     rectf(l, top, rr, top + SEARCH_H * s)
 }
 
@@ -316,7 +316,7 @@ fn list_area(r: RectF, view: RectF, s: f32) -> RectF {
 
 fn link_rect(r: RectF, view: RectF, s: f32, k: usize) -> RectF {
     let (l, rr, _, _) = columns(r, s);
-    let top = fixed_top(view, s) + (TITLE_H + SPACE[1] + k as f32 * (LINK_H + LINK_GAP)) * s;
+    let top = fixed_top(r, view, s) + (TITLE_H + SPACE[1] + k as f32 * (LINK_H + LINK_GAP)) * s;
     rectf(l, top, rr, top + LINK_H * s)
 }
 
@@ -653,12 +653,6 @@ fn two_lines(c: &Canvas, card: RectF, l: f32, r: f32, title: &str, sub: &str, rg
     text(c, Font::Caption, sub, b, c.p.text2, Align::Left);
 }
 
-/// A button that takes no clicks: outline only, muted label.
-fn disabled_button(c: &Canvas, r: RectF, label: &str) {
-    round_rect(c, &r, None, Some(c.p.stroke), RADIUS[0] * c.s, false);
-    text(c, Font::Body, label, r, c.p.text2, Align::Center);
-}
-
 /// The text column left of a right-hand control at `x`.
 fn left_of(il: f32, x: f32, s: f32) -> f32 {
     (x - SPACE[2] * s).max(il)
@@ -708,7 +702,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
                 if on {
                     fluent::button(c, *b, labels[i], m.choice(*k) == i as u8);
                 } else {
-                    disabled_button(c, *b, labels[i]);
+                    fluent::button_of(c, *b, None, labels[i], fluent::ButtonKind::Off);
                 }
             }
         }
@@ -814,7 +808,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             let t = rectf(l, card.top + 12.0 * s, right, card.top + 36.0 * s);
             text(c, Font::Body, title, t, p.text, Align::Left);
             let d = rectf(l, card.top + 40.0 * s, right, card.bottom - 10.0 * s);
-            text_wrapped(c, Font::Caption, detail, d, p.text2);
+            text_wrapped(c, Font::Caption, detail, d, p.text2, Align::Left);
             let label = match button {
                 CameraButton::Start => "Start camera",
                 CameraButton::Cancel => "Cancel",
@@ -914,7 +908,7 @@ fn card_runs(items: &[(Item, RectF)]) -> Vec<(usize, usize)> {
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[Hit]) {
     let (s, p) = (c.s, c.p);
     let (col_l, col_r, _, _) = columns(r, s);
-    let top = fixed_top(view, s);
+    let top = fixed_top(r, view, s);
     let title = rectf(col_l, top, col_r, top + TITLE_H * s);
     text(c, Font::Title, "Settings", title, p.text, Align::Left);
     let searching = !m.query.trim().is_empty();

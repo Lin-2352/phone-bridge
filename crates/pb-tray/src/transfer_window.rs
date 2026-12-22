@@ -697,6 +697,7 @@ fn paint_rows(
             &row.status_line(),
             from_rect(l.status),
             status_ink,
+            Align::Left,
         );
         // The bar: track, then the done part (indeterminate-looking at 0 %).
         let bar = from_rect(l.bar);

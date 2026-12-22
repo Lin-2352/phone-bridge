@@ -99,7 +99,7 @@ fn draw(c: &mut Canvas, client: RectF, text: &str) {
     } else {
         // A longer message wraps over as many lines as the pill was made tall for.
         let r = rectf(r.left, r.top + 16.0 * c.s, r.right, r.bottom - 8.0 * c.s);
-        fluent::text_wrapped(c, Font::Body, text, r, c.p.text);
+        fluent::text_wrapped(c, Font::Body, text, r, c.p.text, fluent::Align::Left);
     }
 }
 

@@ -455,8 +455,22 @@ struct View<'a> {
 fn paint_dialog(c: &mut Canvas, v: &View) {
     let (s, p) = (c.s, c.p);
     let (l, d) = (&v.layout, v.dialog);
-    text_wrapped(c, Font::Subtitle, &d.heading, from_rect(l.heading), p.text);
-    text_wrapped(c, Font::Body, &d.body, from_rect(l.body), p.text2);
+    text_wrapped(
+        c,
+        Font::Subtitle,
+        &d.heading,
+        from_rect(l.heading),
+        p.text,
+        Align::Left,
+    );
+    text_wrapped(
+        c,
+        Font::Body,
+        &d.body,
+        from_rect(l.body),
+        p.text2,
+        Align::Left,
+    );
     if let (Some(r), Some(code)) = (l.code, &d.code) {
         let r = from_rect(r);
         round_rect(

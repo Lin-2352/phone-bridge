@@ -7,10 +7,10 @@
 use std::{ops::Range, sync::Arc};
 
 use crate::{
-    fluent::{self, rectf, round_rect, text, Align, Canvas, Font, RectF},
+    fluent::{self, rectf, text, Align, Canvas, Font, RectF},
     pages::{timeline_view::Expansion, Action, Hit},
     timeline::{self, Dir, Entry, Kind},
-    tokens::{RADIUS, SPACE},
+    tokens::SPACE,
     widgets,
 };
 
@@ -680,13 +680,6 @@ fn glyph(k: Kind) -> char {
     }
 }
 
-/// A button that takes no clicks: outline only, muted label.
-fn disabled_button(c: &Canvas, r: RectF, label: &str) {
-    let radius = RADIUS[0] * c.s;
-    round_rect(c, &r, None, Some(c.p.stroke), radius, false);
-    text(c, Font::Body, label, r, c.p.text2, Align::Center);
-}
-
 /// A day header row: chevron (down when open, right when closed), the day
 /// and how many entries it holds.
 fn day_header(c: &Canvas, r: RectF, d: &DayHead) {
@@ -782,8 +775,8 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
                     fluent::button(c, open, "Open", false);
                     fluent::button(c, show, "Show in folder", false);
                 } else {
-                    disabled_button(c, open, "Open");
-                    disabled_button(c, show, "Show in folder");
+                    fluent::button_of(c, open, None, "Open", fluent::ButtonKind::Off);
+                    fluent::button_of(c, show, None, "Show in folder", fluent::ButtonKind::Off);
                 }
             }
         }
