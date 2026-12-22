@@ -317,7 +317,6 @@ pub(crate) struct AudioHub {
     sink: Mutex<Option<Arc<dyn AudioSink>>>,
     dirs: [Dir; 2],
     pending: Mutex<HashMap<u64, oneshot::Sender<Answer>>>,
-    next_id: AtomicU64,
     /// The receiving session's last stats line (PC to phone).
     rx_line: Mutex<String>,
     /// A phone-to-PC share whose link died, kept for that PC's retry.
@@ -340,7 +339,6 @@ impl AudioHub {
             sink: Mutex::new(None),
             dirs: [Dir::default(), Dir::default()],
             pending: Mutex::default(),
-            next_id: AtomicU64::new(1),
             rx_line: Mutex::default(),
             grace: Mutex::default(),
         }
@@ -465,7 +463,7 @@ impl AudioHub {
                 let _ = serve_audio(s, start, Err(AudioReason::Declined), &self.slots).await;
                 return "audio retry declined: nothing kept to resume".into();
             }
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let id = crate::next_ask();
             let (tx, rx) = oneshot::channel();
             lock(&self.pending).insert(id, tx);
             // Stop works while the user is still being asked.

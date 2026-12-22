@@ -1051,9 +1051,7 @@ struct Shared {
     /// Unix ms of the last control request refused because "Relay control"
     /// was not running (0: none since the node started).
     control_refused: RefusalStamp,
-    /// Ids for questions to the user (offers, control requests), chosen here:
-    /// the peer's own ids may repeat.
-    next_ask: std::sync::atomic::AtomicU64,
+
     /// Phone notifications to paired PCs ("Notifications on PC").
     notify: pb_transport::notify::NotifyOutbox,
     notify_enabled: std::sync::atomic::AtomicBool,
@@ -1198,6 +1196,14 @@ fn image_file_name(png: &[u8]) -> String {
 /// Folder inside incoming/ for received clipboard pictures. Its dot keeps it
 /// apart from received files, whose names never start with one.
 const IMAGE_DIR: &str = ".clipboard";
+
+/// The id of a question to the user (the peer's own ids may repeat). None is used twice, by another kind of question or
+/// by the next process: the Accept button of a notification left on screen would answer that question instead.
+pub(crate) fn next_ask() -> u64 {
+    static NEXT: std::sync::LazyLock<std::sync::atomic::AtomicU64> =
+        std::sync::LazyLock::new(|| std::sync::atomic::AtomicU64::new(unix_ms()));
+    NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
 
 /// Drop the pending question `id`; if the app never answered it (its entry
 /// is still there: answering removes it), tell the app it is over.
@@ -1353,7 +1359,7 @@ pub async fn start_node(
         control: Mutex::new(None),
         control_busy: std::sync::atomic::AtomicBool::new(false),
         control_refused: RefusalStamp::default(),
-        next_ask: std::sync::atomic::AtomicU64::new(1),
+
         notify: pb_transport::notify::NotifyOutbox::new(node.clone()),
         notify_enabled: std::sync::atomic::AtomicBool::new(false),
         notify_handler: Mutex::new(None),
@@ -1574,9 +1580,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     ControlGate::Busy | ControlGate::NoService => false,
                     ControlGate::Allowed => true,
                     ControlGate::Ask => {
-                        let ask = sh
-                            .next_ask
-                            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let ask = next_ask();
                         let (tx, rx) = tokio::sync::oneshot::channel();
                         sh.pending
                             .lock()
@@ -1681,9 +1685,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 } else if sh.auto_accept_peers.allows(&sh.auto_accept, &pid) {
                     true
                 } else {
-                    let ask = sh
-                        .next_ask
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let ask = next_ask();
                     let (tx, rx) = tokio::sync::oneshot::channel();
                     sh.pending
                         .lock()
@@ -1907,7 +1909,7 @@ async fn camera_session(
         &peer,
         now,
     );
-    let ask = sh.next_ask.fetch_add(1, Ordering::Relaxed);
+    let ask = next_ask();
     let (tx, rx) = tokio::sync::oneshot::channel();
     sh.camera_pending
         .lock()
@@ -2061,7 +2063,7 @@ async fn screen_session(
         &peer,
         now,
     );
-    let ask = sh.next_ask.fetch_add(1, Ordering::Relaxed);
+    let ask = next_ask();
     let (tx, rx) = tokio::sync::oneshot::channel();
     sh.screen_pending
         .lock()
@@ -3708,6 +3710,15 @@ mod attention_tests {
         assert_eq!(stamp.get(), 3_000);
         stamp.served();
         assert_eq!(stamp.get(), 0);
+    }
+
+    /// A file notice left by a killed process said "Accept" for question 1, and so did the new process's first
+    /// question: whether the PC may control the phone.
+    #[test]
+    fn a_question_never_gets_the_id_of_one_an_earlier_process_asked() {
+        let started = unix_ms() - 60_000;
+        let (a, b) = (next_ask(), next_ask());
+        assert!(a > started && b > a, "{a} and {b} may be on screen already");
     }
 
     #[test]
