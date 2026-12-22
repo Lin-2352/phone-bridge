@@ -413,3 +413,13 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 - Not done, needs a push to try: a pinned Inno Setup and NDK in the signing jobs, a tag check for the release APK, a cargo cache in CI.
 - Not proven: a lost graphics device (screen, camera), the preview's sharing mode, stuck modifiers after Ctrl+Alt+Del, the cost of dialling a PC that is away.
 - Results and what is still owed: DEVICE-CHECKS "Part 23".
+
+## Part 24 (2026-12-23)
+- Done, code only: one list of controls per page, the decisions out of `ui.rs`, one size scale on the phone, `PbService` split, one rule for files that cannot be saved (DECISIONS "Five code improvements").
+- Bugs found and fixed on the way:
+  - In a list of over 2,000 transfers a checkbox could press another row's button.
+  - Muting an app in the PC's Settings left its notifications in Windows and their pictures on disk.
+  - On the phone, one message could replace another that had just arrived.
+  - The phone asked about files it could not save.
+- Not installed yet: the owner checks p23 first (DEVICE-CHECKS "Part 23").
+- Suspected, not proven: `a_replayed_pbd2_probe_gets_no_second_answer` failed once under load and passed in every later run.
