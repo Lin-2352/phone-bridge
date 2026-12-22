@@ -70,6 +70,8 @@ const MAX_PAIRING: usize = pairing::MAX_PAIRING_SLOTS;
 pub const CONFIRM_TIMEOUT: Duration = Duration::from_secs(120);
 
 const CLOSE_NOT_PAIRED: u32 = 403;
+/// The reason sent with [`CLOSE_NOT_PAIRED`] only when a person removed the peer here.
+const REASON_UNPAIRED: &[u8] = b"unpaired";
 const CLOSE_PAIR_FAILED: u32 = 400;
 /// Closed by a side whose watchdog ran out: if the link is back before the other side notices, it reads this and
 /// still treats the session as a lost link (it may resume), not as a stop.
@@ -248,8 +250,36 @@ pub struct Joining {
     node: Node,
 }
 
+/// A handle on a pairing this device joined, usable while [`Joining::decide`] waits.
+#[derive(Clone)]
+pub struct JoinWatch(Connection);
+
+impl JoinWatch {
+    /// Resolves when the pairing is over, also when the other user said no before this one answered.
+    pub async fn ended(&self) {
+        let _ = self.0.closed().await;
+    }
+
+    /// The user stopped waiting. If the other device just saved the pairing, it takes it back.
+    pub fn cancel(&self) {
+        self.0.close(CLOSE_PAIR_NOT_SAVED.into(), b"cancelled");
+    }
+}
+
 impl Joining {
-    pub async fn decide(mut self, accept: bool) -> Result<PairedPeer, Error> {
+    pub fn watch(&self) -> JoinWatch {
+        JoinWatch(self.conn.clone())
+    }
+
+    pub async fn decide(self, accept: bool) -> Result<PairedPeer, Error> {
+        let conn = self.conn.clone();
+        // The host closes at once when its user says no: that, not "connection closed", is what happened.
+        self.settle(accept)
+            .await
+            .map_err(|e| closed_by_peer(&conn, e))
+    }
+
+    async fn settle(mut self, accept: bool) -> Result<PairedPeer, Error> {
         write_frame(
             &mut self.send,
             &Pair::from(PairMsg::Confirm(PairConfirm { accepted: accept })),
@@ -284,6 +314,14 @@ impl Joining {
             self.conn
                 .close(CLOSE_PAIR_NOT_SAVED.into(), b"pairing not saved");
             return Err(e);
+        }
+        if matches!(
+            self.conn.close_reason(),
+            Some(ConnectionError::LocallyClosed)
+        ) {
+            // Cancelled while it was being saved: the host takes its side back too.
+            let _ = self.node.store_try_remove(self.peer.id).await;
+            return Err(Error::Rejected);
         }
         self.conn.close(0u32.into(), b"paired");
         // Paired again just now: whatever answered before is this device.
@@ -329,6 +367,13 @@ struct Inner {
     presence_tx: tokio::sync::watch::Sender<u64>,
     /// A paired peer was just heard from (an authenticated discovery packet, or a session it opened).
     contact_tx: tokio::sync::broadcast::Sender<PeerId>,
+    /// Pairings counted per peer: a removal heard on a connection of an earlier pairing is stale.
+    pairing_no: Mutex<HashMap<PeerId, u64>>,
+    /// Remove a peer here when it removed this device ([`Node::set_follow_removal`]).
+    follow_removal: std::sync::atomic::AtomicBool,
+    /// The pairings whose removal by the peer was reported and not followed.
+    removal_told: Mutex<HashMap<PeerId, u64>>,
+    removals: mpsc::Sender<RemovedByPeer>,
     /// Set while this device refuses every new session (the PC is paused): the reason sent with the refusal.
     away: Mutex<Option<&'static [u8]>>,
     /// The quiet sessions held while this device's screen is on (see [`link`]).
@@ -371,6 +416,17 @@ pub struct Node {
 pub struct NodeEvents {
     pub pairings: mpsc::Receiver<PendingPairing>,
     pub sessions: mpsc::Receiver<Session>,
+    pub removals: mpsc::Receiver<RemovedByPeer>,
+}
+
+/// The person at the other device removed this one there (its "unpaired" close; a device that only lost its list
+/// says "not paired", which proves nothing and removes nothing).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemovedByPeer {
+    pub peer: PeerId,
+    pub name: String,
+    /// It was removed here too ([`Node::set_follow_removal`]). `false` is reported once per pairing.
+    pub removed: bool,
 }
 
 /// Ports to try in turn: the fixed one, then any port the system picks.
@@ -431,6 +487,7 @@ impl Node {
         let endpoint = builder.bind().await.map_err(tx)?;
         let (pair_tx, pair_rx) = mpsc::channel(4);
         let (sess_tx, sess_rx) = mpsc::channel(16);
+        let (removal_tx, removal_rx) = mpsc::channel(16);
         let node = Self {
             audio_slots: Default::default(),
             inner: Arc::new(Inner {
@@ -456,6 +513,10 @@ impl Node {
                 presence: Mutex::default(),
                 presence_tx: tokio::sync::watch::channel(0u64).0,
                 contact_tx: tokio::sync::broadcast::channel(16).0,
+                pairing_no: Mutex::default(),
+                follow_removal: std::sync::atomic::AtomicBool::new(false),
+                removal_told: Mutex::default(),
+                removals: removal_tx,
                 away: Mutex::new(None),
                 links: link::Links::new(),
             }),
@@ -469,6 +530,7 @@ impl Node {
             NodeEvents {
                 pairings: pair_rx,
                 sessions: sess_rx,
+                removals: removal_rx,
             },
         ))
     }
@@ -595,6 +657,55 @@ impl Node {
     /// After an error nothing changed: it is still paired (in memory and on
     /// disk), its connections stay open, and the user must be told.
     pub fn try_unpair(&self, peer: &PeerId) -> Result<bool, Error> {
+        let removed = self.remove_peer(peer, REASON_UNPAIRED)?;
+        if removed {
+            // Off or away right now: it is told when it next asks (`accept_session`).
+            lock(&self.inner.store).note_removed(peer);
+        }
+        Ok(removed)
+    }
+
+    /// Remove a peer here too when the person at the other device removed this one there. Off until the app says so.
+    pub fn set_follow_removal(&self, on: bool) {
+        self.inner
+            .follow_removal
+            .store(on, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    fn pairing_no(&self, peer: &PeerId) -> u64 {
+        lock(&self.inner.pairing_no).get(peer).copied().unwrap_or(0)
+    }
+
+    /// The peer closed a connection of pairing `pairing_no` with "unpaired".
+    async fn removed_by_peer(self, peer: PeerId, pairing_no: u64) {
+        let Some(known) = lock(&self.inner.store).get(&peer) else {
+            return;
+        };
+        if self.pairing_no(&peer) != pairing_no {
+            return;
+        }
+        let follow = self
+            .inner
+            .follow_removal
+            .load(std::sync::atomic::Ordering::SeqCst);
+        let node = self.clone();
+        // The store writes and flushes a file. A removal that can't be saved is tried again at the next contact.
+        let removed = follow
+            && tokio::task::spawn_blocking(move || node.remove_peer(&peer, b"not paired"))
+                .await
+                .is_ok_and(|r| r.is_ok_and(|gone| gone));
+        if !removed && lock(&self.inner.removal_told).insert(peer, pairing_no) == Some(pairing_no) {
+            return;
+        }
+        let _ = self.inner.removals.try_send(RemovedByPeer {
+            peer,
+            name: known.name,
+            removed,
+        });
+    }
+
+    /// Takes a peer out of the store and out of everything this node keeps about it, and closes its connections.
+    fn remove_peer(&self, peer: &PeerId, reason: &'static [u8]) -> Result<bool, Error> {
         // Store first: a mismatch noted after the bump below sees it gone.
         let removed = lock(&self.inner.store).try_remove(peer).map_err(storage)?;
         // `untrusted` stays (see there). The epoch entry stays too, so a
@@ -612,7 +723,7 @@ impl Node {
                 return true;
             }
             if let Some(c) = w.upgrade() {
-                c.close(CLOSE_NOT_PAIRED.into(), b"unpaired");
+                c.close(CLOSE_NOT_PAIRED.into(), reason);
             }
             false
         });
@@ -624,6 +735,7 @@ impl Node {
     /// Save a pairing the user is told about, off the async threads (the
     /// store writes and flushes a file).
     async fn store_try_pin(&self, peer: PairedPeer) -> Result<(), Error> {
+        *lock(&self.inner.pairing_no).entry(peer.id).or_default() += 1;
         let store = self.inner.store.clone();
         tokio::task::spawn_blocking(move || lock(&store).try_pin(peer))
             .await
@@ -688,13 +800,23 @@ impl Node {
         // closed here and not as lost.
         let watched = mark.clone();
         let closed = weak.closed();
+        let pairing_no = self.pairing_no(&peer);
         tokio::spawn(async move {
-            let end = match closed.await {
+            let closed = closed.await;
+            watched.ended(match &closed {
                 Some(closed) => end_of(&closed.reason),
                 // Dropped without a close: this device let it go.
                 None => presence::End::Local,
-            };
-            watched.ended(end);
+            });
+            if closed.is_some_and(|c| removed_us(&c.reason)) {
+                if let Some(inner) = watched.inner.upgrade() {
+                    let node = Node {
+                        inner,
+                        audio_slots: Default::default(),
+                    };
+                    node.removed_by_peer(peer, pairing_no).await;
+                }
+            }
         });
         mark
     }
@@ -912,7 +1034,7 @@ impl Node {
         let mark = self.track(*peer, &conn);
         // Unpaired while we were dialling: do not use the new connection.
         if lock(&self.inner.store).get(peer).is_none() {
-            conn.close(CLOSE_NOT_PAIRED.into(), b"unpaired");
+            conn.close(CLOSE_NOT_PAIRED.into(), REASON_UNPAIRED);
             return (Err(Error::UnknownPeer), None);
         }
         let started = async {
@@ -1142,8 +1264,18 @@ impl Node {
 
     async fn accept_session(&self, conn: Connection, peer: PeerId) {
         // Authorisation happens before any application stream is read.
-        let Some(known) = lock(&self.inner.store).get(&peer) else {
-            conn.close(CLOSE_NOT_PAIRED.into(), b"not paired");
+        let (known, was_removed) = {
+            let store = lock(&self.inner.store);
+            (store.get(&peer), store.was_removed(&peer))
+        };
+        let Some(known) = known else {
+            // It proved its key in the handshake, so it learns that the person removed it here.
+            let reason: &[u8] = if was_removed {
+                REASON_UNPAIRED
+            } else {
+                b"not paired"
+            };
+            conn.close(CLOSE_NOT_PAIRED.into(), reason);
             return;
         };
         // Away (the PC is paused): refused before Hello, with the reason, so the peer never reads this as a
@@ -1170,7 +1302,7 @@ impl Node {
         // Unpaired between the check above and `track`: `unpair` closed only
         // the connections it could see, not this one.
         if lock(&self.inner.store).get(&peer).is_none() {
-            conn.close(CLOSE_NOT_PAIRED.into(), b"unpaired");
+            conn.close(CLOSE_NOT_PAIRED.into(), REASON_UNPAIRED);
             return;
         }
         let Ok(Ok((send, recv))) = tokio::time::timeout(HEARTBEAT * 3, conn.accept_bi()).await
@@ -1266,6 +1398,12 @@ impl Node {
             r = tokio::time::timeout(CONFIRM_TIMEOUT, decide_rx) => r.unwrap_or(Ok(false)).unwrap_or(false),
             _ = conn.closed() => false,
         };
+        if !accept {
+            // The other user learns it now, also when still comparing the codes.
+            conn.close(CLOSE_PAIR_FAILED.into(), b"declined");
+            let _ = done_tx.send(Err(Error::Rejected));
+            return Ok(());
+        }
         // The joiner sends its Confirm before reading ours, so read it first:
         // the pairing is then saved (or not) before we answer, and the joiner
         // never believes in a pairing this side failed to save.
@@ -1281,7 +1419,7 @@ impl Node {
             name: pb_identity::clean_peer_name(&start.device_name),
             addrs: pb_identity::clean_peer_addrs(&start.addrs),
         };
-        let mut result = if accept && remote_ok {
+        let mut result = if remote_ok {
             self.store_try_pin(peer.clone()).await.map(|()| peer)
         } else {
             Err(Error::Rejected)
@@ -1424,6 +1562,12 @@ impl ConnMark {
     fn lost(&self) {
         self.ended(presence::End::Lost);
     }
+}
+
+/// The peer said that the person there removed this device.
+fn removed_us(reason: &ConnectionError) -> bool {
+    matches!(reason, ConnectionError::ApplicationClosed(c)
+        if c.error_code == CLOSE_NOT_PAIRED.into() && c.reason.as_ref() == REASON_UNPAIRED)
 }
 
 /// How a connection ended, from its close reason.

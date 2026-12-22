@@ -255,12 +255,23 @@ pub trait PeerStore {
     fn try_remove(&mut self, id: &PeerId) -> std::io::Result<bool> {
         Ok(self.remove(id))
     }
+    /// The person removed this peer here and it may not know yet: it is told when it next asks
+    /// ([`Self::was_removed`]). Best effort: unsaved, it lasts until the app restarts. Pairing it again forgets it.
+    fn note_removed(&mut self, _id: &PeerId) {}
+    /// Whether [`Self::note_removed`] holds for this peer.
+    fn was_removed(&self, _id: &PeerId) -> bool {
+        false
+    }
 }
+
+/// How many removed peers are remembered; the oldest goes first.
+const REMOVED_MAX: usize = 16;
 
 /// In-memory [`PeerStore`] used in tests and as the base for persistent stores.
 #[derive(Clone, Default)]
 pub struct MemoryPeerStore {
     peers: BTreeMap<PeerId, PairedPeer>,
+    removed: Vec<PeerId>,
 }
 
 impl PeerStore for MemoryPeerStore {
@@ -269,6 +280,7 @@ impl PeerStore for MemoryPeerStore {
     }
 
     fn pin(&mut self, peer: PairedPeer) {
+        self.removed.retain(|id| *id != peer.id);
         self.peers.insert(peer.id, peer);
     }
 
@@ -278,6 +290,18 @@ impl PeerStore for MemoryPeerStore {
 
     fn list(&self) -> Vec<PairedPeer> {
         self.peers.values().cloned().collect()
+    }
+
+    fn note_removed(&mut self, id: &PeerId) {
+        self.removed.retain(|x| x != id);
+        self.removed.push(*id);
+        if self.removed.len() > REMOVED_MAX {
+            self.removed.remove(0);
+        }
+    }
+
+    fn was_removed(&self, id: &PeerId) -> bool {
+        self.removed.contains(id)
     }
 }
 
@@ -307,7 +331,19 @@ impl FilePeerStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
         }
+        // Only a courtesy to the removed device, so an unreadable list is an empty one.
+        let removed = std::fs::read_to_string(removed_path(&path)).unwrap_or_default();
+        for id in removed.lines().filter_map(|l| PeerId::from_hex(l).ok()) {
+            if mem.get(&id).is_none() {
+                mem.note_removed(&id);
+            }
+        }
         Ok(Self { path, mem })
+    }
+
+    fn save_removed(&self) {
+        let ids: String = self.mem.removed.iter().map(|i| format!("{i}\n")).collect();
+        let _ = write_atomic(&removed_path(&self.path), ids.as_bytes());
     }
 
     fn save(&self, peers: &MemoryPeerStore) -> std::io::Result<()> {
@@ -320,6 +356,11 @@ impl FilePeerStore {
         }
         write_atomic(&self.path, out.as_bytes())
     }
+}
+
+/// The removed peers' ids, one per line, beside the store (`peers.removed` for `peers.txt`).
+fn removed_path(store: &std::path::Path) -> std::path::PathBuf {
+    store.with_extension("removed")
 }
 
 /// Replace `path` so that a crash or power loss leaves the old content or the
@@ -417,9 +458,13 @@ impl PeerStore for FilePeerStore {
 
     fn try_pin(&mut self, peer: PairedPeer) -> std::io::Result<()> {
         let mut next = self.mem.clone();
+        let forget = next.was_removed(&peer.id);
         next.pin(peer.cleaned());
         self.save(&next)?;
         self.mem = next;
+        if forget {
+            self.save_removed();
+        }
         Ok(())
     }
 
@@ -431,6 +476,15 @@ impl PeerStore for FilePeerStore {
         self.save(&next)?;
         self.mem = next;
         Ok(true)
+    }
+
+    fn note_removed(&mut self, id: &PeerId) {
+        self.mem.note_removed(id);
+        self.save_removed();
+    }
+
+    fn was_removed(&self, id: &PeerId) -> bool {
+        self.mem.was_removed(id)
     }
 }
 
@@ -466,6 +520,37 @@ mod tests {
 
     fn id(seed: u8) -> Identity {
         Identity::from_seed([seed; 32])
+    }
+
+    /// The device that was off when it was removed is told at its next visit, also after a restart here, and never
+    /// once it is paired again.
+    #[test]
+    fn a_removed_peer_is_remembered_until_it_is_paired_again() {
+        let dir = std::env::temp_dir().join(format!("pb-removed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("peers.txt");
+        let peer = |n: u8| PairedPeer {
+            id: id(n).peer_id(),
+            name: "Phone".into(),
+            addrs: vec![],
+        };
+        let mut s = FilePeerStore::open(&path).unwrap();
+        s.try_pin(peer(1)).unwrap();
+        assert!(s.try_remove(&peer(1).id).unwrap());
+        assert!(
+            !s.was_removed(&peer(1).id),
+            "only a person's removal counts"
+        );
+        s.note_removed(&peer(1).id);
+        let mut s = FilePeerStore::open(&path).unwrap();
+        assert!(s.was_removed(&peer(1).id));
+        s.try_pin(peer(1)).unwrap();
+        assert!(!FilePeerStore::open(&path).unwrap().was_removed(&peer(1).id));
+        for n in 10..40 {
+            s.note_removed(&peer(n).id);
+        }
+        assert!(!s.was_removed(&peer(23).id) && s.was_removed(&peer(24).id));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -163,6 +163,12 @@ pub enum PbEvent {
         peer_id: String,
         reason: String,
     },
+    /// The person removed this phone on that PC. `removed`: the PC is removed here too (`set_follow_removal`).
+    RemovedByPeer {
+        peer_name: String,
+        peer_id: String,
+        removed: bool,
+    },
     /// This phone opened a session to the PC to send something (a notification): the PC is reachable now.
     Reached {
         peer_id: String,
@@ -987,6 +993,8 @@ fn push(events: &Events, e: PbEvent) {
 pub struct PbNode {
     node: Node,
     joining: tokio::sync::Mutex<Option<Joining>>,
+    /// The pairing [`Self::join_pairing`] started last, also while [`Self::confirm_pairing`] waits for the PC.
+    join_watch: Mutex<Option<pb_transport::JoinWatch>>,
     shared: Arc<Shared>,
     spawner: Mutex<Option<tokio::task::JoinHandle<()>>>,
     /// Sends [`PbEvent::Links`] on every change; holds the node, so it is ended at shutdown.
@@ -1025,6 +1033,16 @@ fn notify_wanted(sh: &Shared) -> bool {
 }
 
 /// State shared between the node object and the session pumps.
+/// Half-received files from a removed PC are not kept.
+fn forget_partials(shared: &Shared, peer: pb_identity::PeerId) {
+    if let Some(r) = &shared.resume {
+        r.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .forget_peer(peer);
+    }
+}
+
 struct Shared {
     events: Events,
     incoming_dir: std::path::PathBuf,
@@ -1395,6 +1413,26 @@ pub async fn start_node(
     }
     // The phone only joins pairings; drop host-side requests.
     drop(ev.pairings);
+    let mut removals = ev.removals;
+    {
+        let (l, sh) = (listener.clone(), shared.clone());
+        // Ends with the node, which holds the sender.
+        tokio::spawn(async move {
+            while let Some(r) = removals.recv().await {
+                if r.removed {
+                    forget_partials(&sh, r.peer);
+                }
+                push(
+                    &l,
+                    PbEvent::RemovedByPeer {
+                        peer_name: r.name,
+                        peer_id: r.peer.to_string(),
+                        removed: r.removed,
+                    },
+                );
+            }
+        });
+    }
     let mut sessions = ev.sessions;
     let sh = shared.clone();
     let spawner = tokio::spawn(async move {
@@ -1425,6 +1463,7 @@ pub async fn start_node(
     Ok(Arc::new(PbNode {
         node,
         joining: tokio::sync::Mutex::new(None),
+        join_watch: Mutex::new(None),
         shared,
         spawner: Mutex::new(Some(spawner)),
         link_watch: Mutex::new(Some(link_watch)),
@@ -2256,8 +2295,33 @@ impl PbNode {
         let code: PairingCode = code.parse().map_err(fail)?;
         let joining = self.node.join(&code).await.map_err(fail)?;
         let sas = joining.sas.clone();
+        *self.join_watch.lock().unwrap_or_else(|p| p.into_inner()) = Some(joining.watch());
         *self.joining.lock().await = Some(joining);
         Ok(sas)
+    }
+
+    /// Returns when the pairing [`Self::join_pairing`] started is over: the PC's user said no, or it is done.
+    pub async fn pairing_ended(&self) {
+        let watch = self
+            .join_watch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
+        if let Some(w) = watch {
+            w.ended().await;
+        }
+    }
+
+    /// The user stopped waiting for the PC's answer.
+    pub fn cancel_pairing(&self) {
+        let watch = self
+            .join_watch
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+        if let Some(w) = watch {
+            w.cancel();
+        }
     }
 
     /// The user's answer to "does the other device show the same code?".
@@ -2330,13 +2394,7 @@ impl PbNode {
         {
             Some(p) => {
                 let removed = self.node.try_unpair(&p.id).map_err(fail)?;
-                // Half-received files from a removed PC are not kept.
-                if let Some(r) = &self.shared.resume {
-                    r.store
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .forget_peer(p.id);
-                }
+                forget_partials(&self.shared, p.id);
                 Ok(removed)
             }
             None => Ok(false),
@@ -2699,6 +2757,11 @@ impl PbNode {
         {
             c.close(b"stopped on the phone");
         }
+    }
+
+    /// Remove a PC here too when the person removed this phone there (off until set).
+    pub fn set_follow_removal(&self, on: bool) {
+        self.node.set_follow_removal(on);
     }
 
     /// Which PCs may send files without a prompt. Replaces the global switch for the PCs it names.

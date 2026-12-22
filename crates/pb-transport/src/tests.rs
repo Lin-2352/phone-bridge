@@ -544,6 +544,109 @@ async fn unpairing_ends_a_session_that_is_open() {
     );
 }
 
+/// "No" on the PC ends the phone's question at once; it used to stay until the phone answered or two minutes passed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_no_on_the_pc_ends_the_phones_question_at_once() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (phone, _ph_ev, ph_store) = node(2, "Phone").await;
+    let code = pc.open_pairing(loopback(&pc)).unwrap();
+    let joining = phone.join(&code).await.unwrap();
+    let pending = pc_ev.pairings.recv().await.unwrap();
+    let answered = tokio::time::timeout(Duration::from_secs(5), pending.decide(false)).await;
+    assert!(matches!(
+        answered.expect("the PC does not wait"),
+        Err(Error::Rejected)
+    ));
+    let ended = tokio::time::timeout(Duration::from_secs(5), joining.watch().ended()).await;
+    assert!(ended.is_ok(), "the phone hears it");
+    assert!(matches!(joining.decide(true).await, Err(Error::Rejected)));
+    assert!(lock(&ph_store).list().is_empty());
+}
+
+/// The phone said yes and stops waiting for the PC: neither side is left paired alone.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_phone_that_stops_waiting_pairs_nobody() {
+    let (pc, mut pc_ev, pc_store) = node(1, "PC").await;
+    let (phone, _ph_ev, ph_store) = node(2, "Phone").await;
+    let code = pc.open_pairing(loopback(&pc)).unwrap();
+    let joining = phone.join(&code).await.unwrap();
+    let pending = pc_ev.pairings.recv().await.unwrap();
+    let watch = joining.watch();
+    let waiting = tokio::spawn(joining.decide(true));
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert!(!waiting.is_finished(), "it waits for the PC");
+    watch.cancel();
+    assert!(waiting.await.unwrap().is_err());
+    let gone = tokio::time::timeout(Duration::from_secs(5), pending.withdrawn()).await;
+    assert!(gone.is_ok(), "the PC's question closes");
+    assert!(pending.decide(true).await.is_err());
+    assert!(lock(&pc_store).list().is_empty() && lock(&ph_store).list().is_empty());
+}
+
+async fn removal(ev: &mut NodeEvents, wait_ms: u64) -> Option<RemovedByPeer> {
+    tokio::time::timeout(Duration::from_millis(wait_ms), ev.removals.recv())
+        .await
+        .ok()
+        .flatten()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_removed_there_is_removed_here_too_when_asked() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (phone, mut ph_ev, ph_store) = node(2, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    phone.set_follow_removal(true);
+    let _s = phone.connect(&pc.peer_id()).await.unwrap();
+    assert!(pc.unpair(&phone.peer_id()));
+    let told = removal(&mut ph_ev, 5000).await.expect("the phone hears it");
+    assert_eq!((told.name.as_str(), told.removed), ("PC", true));
+    assert!(lock(&ph_store).get(&pc.peer_id()).is_none());
+    assert_eq!(removal(&mut pc_ev, 300).await, None, "no echo back");
+
+    // Paired again within seconds: the old removal is over, on both sides.
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    assert!(phone.connect(&pc.peer_id()).await.is_ok());
+    assert_eq!(removal(&mut ph_ev, 300).await, None);
+}
+
+/// The other device was off when it was removed: it hears it at its next contact.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_while_apart_is_told_at_the_next_contact() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (phone, mut ph_ev, ph_store) = node(2, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    assert!(pc.unpair(&phone.peer_id()));
+
+    // Not asked to follow: reported once, however often it asks, and nothing is removed.
+    assert!(phone.connect(&pc.peer_id()).await.is_err());
+    assert!(!removal(&mut ph_ev, 5000).await.expect("told").removed);
+    assert!(phone.connect(&pc.peer_id()).await.is_err());
+    assert_eq!(removal(&mut ph_ev, 300).await, None);
+    assert!(lock(&ph_store).get(&pc.peer_id()).is_some());
+
+    phone.set_follow_removal(true);
+    assert!(phone.connect(&pc.peer_id()).await.is_err());
+    assert!(removal(&mut ph_ev, 5000).await.expect("told").removed);
+    assert!(lock(&ph_store).get(&pc.peer_id()).is_none());
+}
+
+/// A PC that was reset, or lost its list, refuses the phone too; that is nobody's decision, so nothing is removed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_device_that_only_forgot_us_removes_nothing_here() {
+    let (pc, mut pc_ev, pc_store) = node(1, "PC").await;
+    let (phone, mut ph_ev, ph_store) = node(2, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    phone.set_follow_removal(true);
+    assert!(lock(&pc_store).remove(&phone.peer_id()));
+    assert!(phone.connect(&pc.peer_id()).await.is_err());
+    assert_eq!(removal(&mut ph_ev, 500).await, None);
+    assert!(lock(&ph_store).get(&pc.peer_id()).is_some());
+}
+
 /// A store whose saves fail while `fail` is set (a locked or full disk).
 #[derive(Default)]
 struct FlakyStore {
