@@ -1655,7 +1655,10 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             } else {
                 0.06
             };
-            round_rect(c, &h.r, Some((p.text, a)), None, RADIUS[0] * s, false);
+            // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's.
+            let tall = p.relay && h.r.bottom - h.r.top > 40.0 * s;
+            let radius = RADIUS[usize::from(tall)];
+            round_rect(c, &h.r, Some((p.text, a)), None, radius * s, false);
         }
     }
     if let Some(field) = &snap.search {
@@ -3239,6 +3242,45 @@ mod tests {
             draw(&mut c, rectf(0.0, 0.0, w as f32, h as f32), &snap);
         })
         .expect("render")
+    }
+
+    /// THEME-FINAL rule 1: every pane has the same quiet hairline. The list pages' big pane had a rim three times as
+    /// bright as the side bar's and Home's panes.
+    #[test]
+    fn the_big_pane_has_the_same_edge_as_a_small_one() {
+        for dark in [false, true] {
+            let shot = crate::d2d::Shot {
+                look: crate::look::Look::Relay,
+                dark,
+                high_contrast: false,
+                s: 1.0,
+            };
+            let (big, small) = (
+                rectf(300.0, 20.0, 980.0, 680.0),
+                rectf(20.0, 20.0, 280.0, 680.0),
+            );
+            let kind = crate::look::SurfaceKind::MainWindow;
+            let px = crate::d2d::render_surface(kind, shot, 1000, 700, |c, _| {
+                for r in [big, small] {
+                    let fill = Some((c.p.card, 1.0));
+                    round_rect(c, &r, fill, Some(c.p.stroke), 12.0, false);
+                }
+            });
+            // How far the left edge stands out from the pane behind it, over 200 rows (one row is grain).
+            let step = |x: usize| {
+                let sum = |x: usize| -> i32 {
+                    (100..300)
+                        .map(|y| i32::from(px[(y * 1000 + x) * 4 + 1]))
+                        .sum()
+                };
+                (sum(x) - sum(x + 3)).abs() / 200
+            };
+            let (b, s) = (step(300), step(20));
+            assert!(
+                (b - s).abs() <= 8,
+                "dark={dark}: the big pane's edge {b}, a small one's {s}"
+            );
+        }
     }
 
     fn field_with(

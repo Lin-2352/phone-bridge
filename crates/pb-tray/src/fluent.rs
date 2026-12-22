@@ -1111,7 +1111,7 @@ pub fn round_rect(
         if let (Some(dark), Some(_)) = (frost, fill) {
             if w.min(h) >= 28.0 * c.s && !dashed {
                 if let Some((light, _)) = FRAME_LIGHT.with(|l| l.get()) {
-                    glass_pane(c, r, radius, dark, stroke, &rounded, &light);
+                    glass_pane(c, r, radius, dark, &rounded, &light);
                     return;
                 }
             }
@@ -1196,14 +1196,13 @@ fn frosted(rgb: u32, sat: f32, lift: f32) -> u32 {
     mix(r) << 16 | mix(g) << 8 | mix(b)
 }
 
-/// One frosted, glossy glass pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, lit
-/// rim, specular line and grain. Inside the surface's BeginDraw/EndDraw.
+/// One pane of the Relay look: a content surface, a small control, or the big page pane (frost, tint and grain),
+/// each with the one hairline. Inside the surface's BeginDraw/EndDraw.
 fn glass_pane(
     c: &Canvas,
     r: &RectF,
     radius: f32,
     dark: bool,
-    stroke: Option<u32>,
     rounded: &dyn Fn(f32) -> D2D1_ROUNDED_RECT,
     light: &crate::frost::Light,
 ) {
@@ -1218,7 +1217,7 @@ fn glass_pane(
     unsafe {
         let size = dc.GetSize();
         let (win_w, win_h) = (size.width, size.height);
-        // Three material levels: the main pane is frost only, a card is full glass, a small control is flat.
+        // Three levels: the page pane is frost, a content surface and a small control are flat.
         let main = w * h > 0.50 * win_w * win_h;
         let ctrl = w.min(h) < 56.0 * s && !(w.min(h) >= 36.0 * s && w > 120.0 * s);
         let full = !main && !ctrl;
@@ -1302,8 +1301,8 @@ fn glass_pane(
                 &pane,
             );
         }
-        // 3. Tint: a 158 degree gradient.
-        let tk = if main { 0.55 } else { 1.0 }; // the main pane lets more of the backdrop through
+        // 3. Tint: a 158 degree gradient that lets the backdrop through.
+        let tk = 0.55;
         let (t0, t1) = css_line(r, 158.0);
         let tint: [(f32, u32, f32); 2] = if dark {
             [(0.0, 0x1A2248, 0.66 * tk), (1.0, 0x0B1022, 0.60 * tk)]
@@ -1313,57 +1312,7 @@ fn glass_pane(
         if let Some(b) = linear(dc, t0, t1, &tint) {
             fill(&b, 0.0);
         }
-        // 4. Gloss sheen, from ONE light source: the gradient runs across the whole window, so a pane takes the part
-        // of it that falls on that pane (bright top-left of the window, a cool pool bottom-right).
-        let (g0, g1) = css_line(&rectf(0.0, 0.0, win_w, win_h), 118.0);
-        // A glass reflection: a bright diagonal band that fades quickly, then clear, then a cool pool.
-        let sheen: [(f32, u32, f32); 5] = if dark {
-            [
-                (0.0, 0xDCE6FF, 0.18),
-                (0.30, 0xB4CDFF, 0.07),
-                (0.40, 0xB4CDFF, 0.0),
-                (0.72, 0x6A92FF, 0.0),
-                (1.0, 0x6A92FF, 0.18),
-            ]
-        } else {
-            [
-                (0.0, 0xFFFFFF, 0.72),
-                (0.30, 0xFFFFFF, 0.34),
-                (0.40, 0xFFFFFF, 0.0),
-                (0.72, 0xB0D0FF, 0.0),
-                (1.0, 0xB0D0FF, 0.34),
-            ]
-        };
-        if let (true, Some(b)) = (full, linear(dc, g0, g1, &sheen)) {
-            fill(&b, 0.0);
-        }
-        // 5. Inner glow: the bottom band glows, with a 1 px line along the bottom.
-        let (glow_rgb, glow_a, line_a) = if dark {
-            (0x6A92FF, 0.14, 0.40)
-        } else {
-            (0xFFFFFF, 0.34, 0.70)
-        };
-        let (glow_a, line_a) = if full { (glow_a, line_a) } else { (0.0, 0.0) };
-        let top = r.bottom - h * 0.28;
-        if let Some(b) = linear(
-            dc,
-            (0.0, top),
-            (0.0, r.bottom),
-            &[(0.0, glow_rgb, 0.0), (1.0, glow_rgb, glow_a)],
-        ) {
-            fill(&b, 0.0);
-        }
-        if let Some(b) = solid(if dark { 0xB4CDFF } else { 0xFFFFFF }, line_a) {
-            let inset = radius.min(h / 2.0);
-            let line = rectf(
-                r.left + inset,
-                r.bottom - 1.5,
-                r.right - inset,
-                r.bottom - 0.5,
-            );
-            dc.FillRectangle(&line, &b);
-        }
-        // 8. Grain, only inside the pane.
+        // 4. Grain, only inside the pane.
         if let Some(bmp) = d2d::grain_bitmap(dc) {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
                 extendModeX: D2D1_EXTEND_MODE_WRAP,
@@ -1371,42 +1320,15 @@ fn glass_pane(
                 interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
             };
             if let Ok(b) = dc.CreateBitmapBrush(&bmp, Some(&props), None) {
-                b.SetOpacity(if dark { 0.045 } else { 0.035 });
+                // As much as the window around it has.
+                b.SetOpacity(tokens::RELAY_DARK.grain);
                 fill(&b, 0.0);
             }
         }
-        // The control's own boundary, where one is asked for, softened under the lit rim.
-        if let Some(rgb) = stroke {
-            if let Some(b) = solid(rgb, 0.55) {
-                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
-            }
-        }
-        // 6. Lit rim: bright at the top-left, fading to the bottom-right.
-        let rim: [(f32, u32, f32); 2] = if dark {
-            [(0.0, 0xE4EEFF, 0.80), (1.0, 0xC4D8FF, 0.22)]
-        } else {
-            [(0.0, 0xFFFFFF, 0.95), (1.0, 0xFFFFFF, 0.35)]
-        };
-        let (m0, m1) = css_line(r, 135.0);
-        if let Some(b) = linear(dc, m0, m1, &rim) {
+        // 5. The same hairline as every other pane.
+        let (hc, ha) = crate::frost::hairline(dark);
+        if let Some(b) = solid(hc, ha) {
             dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
-        }
-        // 7. Specular line: a short bright streak just inside the top edge.
-        let (x0, x1) = (r.left + w * 0.06, r.left + w * 0.62);
-        let spec_a = if !full {
-            0.0
-        } else if dark {
-            0.55
-        } else {
-            1.0
-        };
-        let streak = [
-            (0.0, 0xFFFFFF, 0.0),
-            (0.5, 0xFFFFFF, spec_a),
-            (1.0, 0xFFFFFF, 0.0),
-        ];
-        if let Some(b) = linear(dc, (x0, 0.0), (x1, 0.0), &streak) {
-            dc.FillRectangle(&rectf(x0, r.top + 1.0, x1, r.top + 2.0), &b);
         }
     }
 }
