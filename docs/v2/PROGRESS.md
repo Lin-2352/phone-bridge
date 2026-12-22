@@ -398,3 +398,18 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
   - The M5 font fallback (only Windows 11 is supported).
   - Windows Hello boxes opening behind other windows: found while pairing, fix planned, needs one try with the owner.
 - Results and what is still owed: DEVICE-CHECKS "Part 22".
+
+## Part 23 (2026-12-22 to 2026-12-23)
+- Done:
+  - The even layout and standard buttons on both apps (THEME-FINAL "The layout rules"), approved by the owner as a mock first.
+  - All five *Stop* buttons work; the PC sends its full name; *Pause* says what it does.
+  - *Remove on both devices*: a removal on one side removes the pairing on the other, with a switch on both (on by default).
+  - Three network causes behind "it does not connect" on this PC (DECISIONS "Windows can refuse a valid source address"). The second one, sound and screen falling silent after about 5 s, was in every build before p23c.
+  - A deep review in six areas. Confirmed findings are fixed with a test where one is possible; the rest are listed below.
+- Not done, each needs the owner's decision:
+  - Whether sound should follow when Windows' or the phone's default output changes (it could play aloud).
+  - Whether the README should still promise Windows 10 (DECISIONS says Windows 11 22H2).
+  - Whether the unused Haze library stays.
+- Not done, needs a push to try: a pinned Inno Setup and NDK in the signing jobs, a tag check for the release APK, a cargo cache in CI.
+- Not proven: a lost graphics device (screen, camera), the preview's sharing mode, stuck modifiers after Ctrl+Alt+Del, the cost of dialling a PC that is away.
+- Results and what is still owed: DEVICE-CHECKS "Part 23".
