@@ -1099,11 +1099,10 @@ pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
         _ if (QUICK..QUICK + Quick::ALL.len() as u32).contains(&id) => {
             Desc::new(Quick::ALL[(id - QUICK) as usize].label_for(m), Role::Button)
         }
-        _ if (STOP..STOP + 3).contains(&id) => {
-            let s = m.sessions.get((id - STOP) as usize)?;
+        _ => {
+            let s = m.sessions.get(id.checked_sub(STOP)? as usize)?;
             Desc::new(format!("Stop {}", s.text().1), Role::Button)
         }
-        _ => return None,
     })
 }
 
@@ -1121,10 +1120,10 @@ pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
         {
             Some(Quick::ALL[(id - QUICK) as usize].action())
         }
-        id if (STOP..STOP + 3).contains(&id) => {
-            m.sessions.get((id - STOP) as usize).map(|x| x.stop.clone())
-        }
-        _ => None,
+        id => m
+            .sessions
+            .get(id.checked_sub(STOP)? as usize)
+            .map(|x| x.stop.clone()),
     }
 }
 
@@ -1409,7 +1408,7 @@ mod tests {
         assert_eq!(kinds, vec![SessionKind::Camera, SessionKind::Control]);
         let stops: Vec<Hit> = layout(page(), 1.0, &m)
             .into_iter()
-            .filter(|h| (STOP..STOP + 3).contains(&h.id))
+            .filter(|h| (STOP..SEE_ALL).contains(&h.id))
             .collect();
         assert_eq!(stops.len(), 2);
         assert_eq!(
@@ -1662,7 +1661,7 @@ mod tests {
         });
         assert!(!Quick::Screen.enabled(&m), "the tile is not a second Stop");
         let hits = layout(rectf(0.0, 0.0, 900.0, 1200.0), 1.0, &m);
-        assert!(hits.iter().any(|h| (STOP..STOP + 3).contains(&h.id)));
+        assert!(hits.iter().any(|h| (STOP..SEE_ALL).contains(&h.id)));
     }
 
     #[test]

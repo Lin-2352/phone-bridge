@@ -228,3 +228,49 @@ pub fn click(page: Page, hit: &Hit, m: &Model) -> Option<Action> {
         Page::Settings => settings::click(hit, &m.settings),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fluent::rectf;
+    use home::{Session, SessionKind};
+
+    /// What can be clicked has a name (screen readers, tooltips) and does something. Laying a control out, naming it
+    /// and acting on it are separate lists: Home once listed five Stop buttons of which two did nothing.
+    #[test]
+    fn every_control_on_every_page_has_a_name_and_an_action() {
+        let mut dead = Vec::new();
+        for relay in [false, true] {
+            let mut m = crate::review_samples::main_model();
+            m.home.relay = relay;
+            m.home.sessions = [
+                SessionKind::Screen,
+                SessionKind::Camera,
+                SessionKind::Control,
+                SessionKind::PhoneAudio,
+                SessionKind::PcAudio,
+            ]
+            .map(|kind| Session {
+                kind,
+                stop: Action::Stop(kind),
+                live: true,
+            })
+            .into();
+            for page in Page::ALL {
+                let h = content_height(page, 900.0, 1.0, &m).max(900.0);
+                let r = rectf(0.0, 0.0, 900.0, h);
+                let hits = layout(page, r, r, 1.0, &m);
+                assert!(!hits.is_empty(), "{page:?} has controls");
+                for hit in hits {
+                    if describe(page, &hit, &m).is_none() {
+                        dead.push(format!("{page:?} relay={relay} id {} has no name", hit.id));
+                    }
+                    if click(page, &hit, &m).is_none() {
+                        dead.push(format!("{page:?} relay={relay} id {} does nothing", hit.id));
+                    }
+                }
+            }
+        }
+        assert!(dead.is_empty(), "{}", dead.join("\n"));
+    }
+}
