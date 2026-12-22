@@ -4740,6 +4740,19 @@ mod identity_changed {
         /// than the audio must not leave a backlog behind it.
         #[tokio::test(flavor = "multi_thread")]
         async fn audio_is_current_again_right_after_a_blackout() {
+            // Now and then the two nodes find each other's real address at once and the stream never touches the
+            // impaired link. Such a run proves nothing about the blackout and is repeated, but its audio must live
+            // too: a direct stream that fell silent after 5 s is how the refused batches (vendor/noq-udp) were found.
+            for _ in 0..5 {
+                if audio_through_a_blackout().await > 200_000 {
+                    return;
+                }
+            }
+            panic!("the audio must really cross the relay");
+        }
+
+        /// One run; the bytes that crossed the impaired link.
+        async fn audio_through_a_blackout() -> u64 {
             use std::sync::atomic::Ordering::Relaxed;
             const STEREO_5MS: usize = 960;
             let (pc, mut pc_ev, pc_store) = super::node(61, "PC").await;
@@ -4823,16 +4836,15 @@ mod identity_changed {
             eprintln!(
                 "blackout: worst age before {worst_before} ms, after {worst_after} ms,                  {after} frames after, {forwarded} bytes relayed"
             );
-            // The relay must have carried the stream at the start (about 1.7 MB in a normal run). The link may
-            // move to a direct path after the blackout, and then less crosses it: two failed CI runs saw about
-            // 420 KB relayed with 1201 frames flowing normally afterwards. 200 KB still proves it started on
-            // the impaired link.
-            assert!(forwarded > 200_000, "the audio must really cross the relay");
+            // About 1.7 MB in a normal run. The link may move to a direct path after the blackout, and then less
+            // crosses it: two failed CI runs saw about 420 KB with 1201 frames flowing normally afterwards. 200 KB
+            // still proves it started on the impaired link.
             assert!(after > 50, "audio must flow again after the blackout");
             assert!(
                 worst_after < 400,
                 "audio was {worst_after} ms old a second after the blackout"
             );
+            forwarded
         }
 
         /// Raw responder for hostile-peer tests: accepts with `accept` itself.
