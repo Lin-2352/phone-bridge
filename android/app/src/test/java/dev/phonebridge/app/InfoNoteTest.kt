@@ -56,7 +56,7 @@ class InfoNoteTest {
     @Test
     fun information_notes_go_through_one_helper() {
         for ((file, functions) in mapOf(
-            "PbService.kt" to listOf("fun notifyFile(", "fun notifyLink(", "fun notifyClip(", "fun notifySimple("),
+            "EventNotes.kt" to listOf("fun file(", "fun link(", "fun clip(", "fun simple("),
             "EntryPoints.kt" to listOf("fun notifyInfo("),
             "AudioShare.kt" to listOf("fun notice("),
         )) {

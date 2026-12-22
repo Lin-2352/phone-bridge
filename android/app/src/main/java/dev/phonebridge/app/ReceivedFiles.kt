@@ -1,0 +1,118 @@
+package dev.phonebridge.app
+
+import android.content.ContentValues
+import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
+import android.util.Log
+import android.webkit.MimeTypeMap
+import java.io.File
+import uniffi.pb_ffi.PbEvent
+
+private const val TAG = "PhoneBridge"
+
+/** This process has looked for a copy the one before it was killed in. */
+private val halfSaveChecked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** Puts a received file where the person keeps them, and never loses the only copy. */
+internal class ReceivedFiles(private val ctx: Context, private val notes: EventNotes) {
+    /** Once per process, before the received files are offered again: a copy the last process was killed in goes. */
+    fun dropHalfSave() {
+        if (!halfSaveChecked.compareAndSet(false, true)) return
+        val p = Prefs(ctx)
+        val uri = p.halfSaved?.let(Uri::parse) ?: return
+        val gone = runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false)
+        Log.i(TAG, "FILE cut-off copy of the last run removed=$gone")
+        p.halfSaved = null
+    }
+
+    /** Into the folder the user picked, else Downloads/Phone Bridge. */
+    fun save(e: PbEvent.FileReceived) {
+        val src = File(e.path)
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(src.extension.lowercase()) ?: "application/octet-stream"
+        val tree = Prefs(ctx).saveTree
+        if (tree != null) {
+            var created: Uri? = null
+            val saved = try {
+                val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val uri = DocumentsContract.createDocument(ctx.contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
+                created = uri
+                // Known before the first byte: a kill during the copy must not leave a cut-off file under the real name.
+                Prefs(ctx).halfSaved = uri.toString()
+                ctx.contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
+                uri
+            } catch (t: Throwable) {
+                // Folder removed, access revoked or full: fall back to Downloads,
+                // leaving no half-written copy behind.
+                Log.e(TAG, "FILE save to chosen folder failed: $t")
+                created?.let { runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, it) } }
+                null
+            } finally {
+                Prefs(ctx).halfSaved = null
+            }
+            if (saved != null) {
+                // Only now, with the copy complete and no longer marked half-saved, may the received file go.
+                // A file kept after an earlier failed save leaves the kept list too.
+                if (afterSaveOf(e, src, saved.toString()).deleteReceived) src.delete()
+                Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
+                Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), saved.toString()))
+                notes.file(e.peerName, e.name, e.size, saved, mime, treeLabel(tree))
+                return
+            }
+        }
+        saveToDownloads(e, src, mime)
+    }
+
+    /** Move a received file into Downloads/Phone Bridge via MediaStore (no storage permission needed). */
+    private fun saveToDownloads(e: PbEvent.FileReceived, src: File, mime: String) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, e.name)
+            put(MediaStore.Downloads.MIME_TYPE, mime)
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/$APP_NAME")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val uri = try {
+            ctx.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+        } catch (t: Throwable) {
+            null
+        }
+        if (uri == null) return keepReceived(e, src, "storage is not available")
+        try {
+            ctx.contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
+            ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
+        } catch (t: Throwable) {
+            // No half-written copy in Downloads; the received file itself stays.
+            runCatching { ctx.contentResolver.delete(uri, null, null) }
+            return keepReceived(e, src, t.javaClass.simpleName)
+        }
+        // Saved: only now does the received copy go (nothing after this can undo the save).
+        val after = afterSaveOf(e, src, uri.toString())
+        if (after.deleteReceived) src.delete()
+        Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
+        Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), after.rowUri))
+        notes.file(e.peerName, e.name, e.size, uri, mime, "Downloads/$APP_NAME")
+    }
+
+    /**
+     * Saving failed after the PC was told the file arrived: it stays in Relay's received folder, never deleted. A
+     * later start of Relay offers it again, so the save is tried once more then.
+     */
+    private fun keepReceived(e: PbEvent.FileReceived, src: File, why: String) {
+        val after = afterSaveOf(e, src, null)
+        if (after.deleteReceived) src.delete()
+        Log.e(TAG, "FILE save to Downloads failed ($why), kept ext=${LogFields.extOnly(e.name)}")
+        // Offered again at a later start and still not saved: no second row or notice.
+        after.rowUri?.let { Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), it)) }
+        after.notice?.let { (title, text) -> notes.simple(title, text) }
+    }
+
+    /** [afterSave] for this file, with the kept list updated (a saved file leaves it, a newly kept one joins it). */
+    private fun afterSaveOf(e: PbEvent.FileReceived, src: File, savedUri: String?): AfterSave {
+        val prefs = Prefs(ctx)
+        val after = afterSave(e.name, savedUri, src.absolutePath, Uri.fromFile(src).toString(), prefs.keptReceived)
+        if (after.kept != prefs.keptReceived) prefs.keptReceived = after.kept
+        return after
+    }
+}
