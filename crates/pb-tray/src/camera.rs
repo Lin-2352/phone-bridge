@@ -257,6 +257,23 @@ pub fn stop() {
     drop(device);
 }
 
+/// Starts under way. A start counts itself before it takes the [`DEVICE`] lock, so [`close_unused`] sees it.
+static STARTING: AtomicU32 = AtomicU32::new(0);
+
+/// Ends a virtual camera that nothing shows and no start is waiting for. Not [`stop`]: that would also turn away a
+/// start the user asked for in the meantime.
+fn close_unused() {
+    let device = {
+        let mut d = lock(&DEVICE);
+        if STARTING.load(Ordering::SeqCst) > 0 || PRESENT.streaming() {
+            return;
+        }
+        PRESENT.device.store(false, Ordering::Release);
+        d.take()
+    };
+    drop(device);
+}
+
 /// Begin a session whose records arrive in `view`. The virtual camera is
 /// created on the first session and kept across reconnects. `asked_at`: [`stops`] when the phone was asked; false
 /// when the camera was stopped since then, and nothing runs.
@@ -267,7 +284,12 @@ pub fn start(
     rt: &tokio::runtime::Handle,
     asked_at: u32,
 ) -> Result<bool, String> {
+    STARTING.fetch_add(1, Ordering::SeqCst);
     let r = start_session(view, codec, opts, rt, asked_at);
+    STARTING.fetch_sub(1, Ordering::SeqCst);
+    if r == Ok(false) {
+        close_unused();
+    }
     set_last_error(r.clone().err());
     r
 }
@@ -309,9 +331,6 @@ fn start_session(
     };
     if stopped {
         remote.close();
-        if !PRESENT.streaming() {
-            self::stop();
-        }
         return Ok(false);
     }
     let (tx, rx) = mpsc::channel::<Record>();

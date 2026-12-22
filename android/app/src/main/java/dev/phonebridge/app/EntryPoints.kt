@@ -310,7 +310,6 @@ internal fun sharedUris(intent: Intent?): List<Uri>? {
     }
 }
 
-/** Sending files: shared by the share sheet and Retry. */
 /** The Transfers list and Home learn how a file's transfer really ended ([failed]: why it did not arrive). */
 internal fun transferEnded(peerId: String, name: String, incoming: Boolean, failed: String?) {
     val state = when {
@@ -321,6 +320,7 @@ internal fun transferEnded(peerId: String, name: String, incoming: Boolean, fail
     dev.phonebridge.app.ui.Transfers.feed(dev.phonebridge.app.ui.TransferSignal.Ended(peerId, name, incoming, state))
 }
 
+/** Sending files: shared by the share sheet and Retry. */
 object OutgoingShare {
     /** Cancel was tapped on the progress notification: the rest of the batch is not sent. */
     @Volatile var cancelRequested = false
@@ -366,7 +366,6 @@ object OutgoingShare {
         try {
             node.sendFileResumable(peerId, KeptFile(f.fd, f.keep), f.name, f.size.toULong(), f.mime, f.token)
             Log.i(TAG, "SHARE sent file ext=${LogFields.extOnly(f.name)} (${f.size} bytes)")
-            transferEnded(peerId, f.name, incoming = false, failed = null)
             Bridge.attemptDone(app, reached = true)
             AppLog.event("events", "share_sent", "kind" to "file", "ext" to LogFields.extOnly(f.name), "bytes" to f.size)
             // No uri: the share grant ends with this send, so it could not be opened later.
@@ -375,7 +374,6 @@ object OutgoingShare {
         } catch (t: Throwable) {
             val cancelled = isCancelled(t.message.orEmpty())
             Log.e(TAG, "SHARE failed: $t")
-            transferEnded(peerId, f.name, incoming = false, failed = t.message.orEmpty())
             if (!cancelled) Bridge.attemptDone(app, reached = false)
             AppLog.event("events", "share_failed", "kind" to "file", "ext" to LogFields.extOnly(f.name), "type" to t.javaClass.simpleName, "cancelled" to cancelled)
             PbService.cancelOutgoingProgress(app)

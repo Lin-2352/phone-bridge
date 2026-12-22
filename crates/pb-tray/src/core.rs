@@ -1748,7 +1748,7 @@ pub async fn run(
                         tokio::task::spawn_blocking(crate::camera::stop);
                     }
                     match node.try_unpair(&id) {
-                        Ok(_) => {
+                        Ok(removed) => {
                             refresh_changed(&node);
                             log.line(&format!("UNPAIRED {id}"));
                             if let Some(r) = RESUME.get() {
@@ -1788,7 +1788,10 @@ pub async fn run(
                             }
                             // Its toasts go with it.
                             ui(UiEvent::NotifySync { peer: id, keys: Vec::new() });
-                            ui(UiEvent::Info("Device removed".into()));
+                            // Already gone when the phone removed this PC: that has its own message, saying why.
+                            if removed {
+                                ui(UiEvent::Info("Device removed".into()));
+                            }
                         }
                         Err(e) => {
                             // Not saved: the device is still paired.

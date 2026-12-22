@@ -255,9 +255,11 @@ pub struct Joining {
 pub struct JoinWatch(Connection);
 
 impl JoinWatch {
-    /// Resolves when the pairing is over, also when the other user said no before this one answered.
-    pub async fn ended(&self) {
+    /// Resolves when the pairing is over, also when the other user said no before this one answered
+    /// ([`Error::Rejected`]); a lost link reads as what it is.
+    pub async fn ended(&self) -> Error {
         let _ = self.0.closed().await;
+        closed_by_peer(&self.0, Error::Closed)
     }
 
     /// The user stopped waiting. If the other device just saved the pairing, it takes it back.

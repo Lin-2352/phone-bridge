@@ -238,11 +238,12 @@ pub enum PbEvent {
         name: String,
         size: u64,
     },
-    /// A file offer that showed progress is over: saved (`failed` empty) or stopped, and why.
+    /// A file that showed progress is over, either way: arrived (`failed` empty) or stopped, and why.
     /// Reaching the last byte is not the end: the check after it can still fail.
     TransferEnded {
         peer_id: String,
         name: String,
+        incoming: bool,
         failed: Option<String>,
     },
     TransferFailed {
@@ -1039,7 +1040,6 @@ fn notify_wanted(sh: &Shared) -> bool {
     sh.notify_peers.any(&sh.notify_enabled)
 }
 
-/// State shared between the node object and the session pumps.
 /// Half-received files from a removed PC are not kept.
 fn forget_partials(shared: &Shared, peer: pb_identity::PeerId) {
     if let Some(r) = &shared.resume {
@@ -1050,6 +1050,7 @@ fn forget_partials(shared: &Shared, peer: pb_identity::PeerId) {
     }
 }
 
+/// State shared between the node object and the session pumps.
 struct Shared {
     events: Events,
     incoming_dir: std::path::PathBuf,
@@ -1796,6 +1797,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     PbEvent::TransferEnded {
                         peer_id: pid.clone(),
                         name: file_name.clone(),
+                        incoming: true,
                         failed: received.as_ref().err().map(ToString::to_string),
                     },
                 );
@@ -2322,15 +2324,17 @@ impl PbNode {
         Ok(sas)
     }
 
-    /// Returns when the pairing [`Self::join_pairing`] started is over: the PC's user said no, or it is done.
-    pub async fn pairing_ended(&self) {
+    /// Returns when the pairing [`Self::join_pairing`] started is over, with why: the PC's user said no, or the
+    /// connection was lost.
+    pub async fn pairing_ended(&self) -> String {
         let watch = self
             .join_watch
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .clone();
-        if let Some(w) = watch {
-            w.ended().await;
+        match watch {
+            Some(w) => w.ended().await.to_string(),
+            None => "no pairing in progress".into(),
         }
     }
 
@@ -2646,6 +2650,16 @@ impl PbNode {
             Ok(_) => applog::file_done("sent", &name, size, started.elapsed().as_secs_f64()),
             Err(e) => applog::file_failed("sent", &name, &e.to_string()),
         }
+        // By the way its progress went, so it cannot overtake the last of it.
+        push(
+            &self.shared.events,
+            PbEvent::TransferEnded {
+                peer_id: peer.to_string(),
+                name,
+                incoming: false,
+                failed: sent.as_ref().err().map(ToString::to_string),
+            },
+        );
         sent.map(|_| ()).map_err(fail)
     }
 

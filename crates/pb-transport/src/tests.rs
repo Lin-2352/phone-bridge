@@ -558,9 +558,26 @@ async fn a_no_on_the_pc_ends_the_phones_question_at_once() {
         Err(Error::Rejected)
     ));
     let ended = tokio::time::timeout(Duration::from_secs(5), joining.watch().ended()).await;
-    assert!(ended.is_ok(), "the phone hears it");
+    assert!(
+        matches!(ended, Ok(Error::Rejected)),
+        "the phone hears the no"
+    );
     assert!(matches!(joining.decide(true).await, Err(Error::Rejected)));
     assert!(lock(&ph_store).list().is_empty());
+}
+
+/// The PC goes away while the codes are on screen: the phone must not say its user refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_pc_is_not_a_no() {
+    let (pc, mut pc_ev, _) = node(1, "PC").await;
+    let (phone, _ph_ev, _) = node(2, "Phone").await;
+    let code = pc.open_pairing(loopback(&pc)).unwrap();
+    let joining = phone.join(&code).await.unwrap();
+    let _pending = pc_ev.pairings.recv().await.unwrap();
+    pc.shutdown().await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), joining.watch().ended()).await;
+    let why = ended.expect("the phone hears it");
+    assert!(!matches!(why, Error::Rejected), "{why}");
 }
 
 /// The phone said yes and stops waiting for the PC: neither side is left paired alone.

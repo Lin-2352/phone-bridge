@@ -578,9 +578,9 @@ mod tests {
         let bad: Vec<_> = files
             .iter()
             .filter(|p| {
+                // The whole file: a test-only item near the top must not hide what follows it.
                 let src = std::fs::read_to_string(p).unwrap();
-                let code = src.split("#[cfg(test)]").next().unwrap();
-                code.contains("fs::write(&tmp")
+                src.contains(concat!("fs::write", "(&tmp"))
             })
             .collect();
         assert!(bad.is_empty(), "use timeline::write_atomic in {bad:?}");

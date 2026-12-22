@@ -767,7 +767,8 @@ fun SettingsTab(onDone: () -> Unit) {
                 android.widget.Toast.makeText(ctx, "That folder cannot be kept. Choose another one", android.widget.Toast.LENGTH_LONG).show()
                 return@rememberLauncherForActivityResult
             }
-            prefs.saveTree?.let { old -> runCatching { ctx.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
+            // Picking the same folder again must not give its access back.
+            prefs.saveTree?.takeIf { it != uri }?.let { old -> runCatching { ctx.contentResolver.releasePersistableUriPermission(old, Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION) } }
             prefs.saveTree = uri
             tree = uri
         }

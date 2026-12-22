@@ -347,6 +347,10 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         feedback("Not sent: Passwords and codes is off")
         return
     }
+    if (manual && clipTooLong(text)) {
+        feedback(CLIP_TOO_LONG)
+        return
+    }
     // Only when it changed since the last sync in either direction.
     if (!manual && ClipFingerprints.unchanged(ctx, text)) return
     if (!Bridge.shownOn()) {
@@ -364,7 +368,7 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
             .onSuccess {
                 // Only an actual delivery counts; skipped/failed sends are retried next focus.
                 ClipFingerprints.remember(ctx, text)
-                Log.i(TAG, "CLIPSYNC sent ${text.length} chars")
+                Log.i(TAG, if (sensitive) "CLIPSYNC sent (marked sensitive)" else "CLIPSYNC sent ${text.length} chars")
                 feedback("Copied text sent to your enabled PCs")
             }
             .onFailure {

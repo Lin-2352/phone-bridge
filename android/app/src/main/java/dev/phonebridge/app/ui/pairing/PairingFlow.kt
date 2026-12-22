@@ -107,13 +107,13 @@ object PairingFlow {
             AppLog.event("events", "pair_step", "step" to "code_shown")
             Bridge.sas.value = sas
             phase.value = PairPhase.Idle
-            // A No on the PC ends the question here at once.
+            // A No on the PC, or a lost link, ends the question here at once.
             Bridge.scope.launch {
-                runCatching { node.pairingEnded() }
+                val why = runCatching { node.pairingEnded() }.getOrDefault("connection closed")
                 val open = synchronized(lock) { (gen == g && Bridge.sas.value == sas).also { if (it) Bridge.sas.value = null } }
                 if (open) {
                     runCatching { node.confirmPairing(false) }
-                    fail(confirmErrorText(true, "declined"))
+                    fail(confirmErrorText(true, why))
                 }
             }
         } catch (e: CancellationException) {

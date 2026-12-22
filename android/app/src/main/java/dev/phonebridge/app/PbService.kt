@@ -627,7 +627,8 @@ class PbService : Service() {
                             }
                         }
                     } catch (_: Throwable) {
-                        // Executor shut down: the service is going away.
+                        // Executor shut down: the service is going away. The list outlives it, so its row still ends.
+                        if (event is PbEvent.TransferEnded) transferEnded(event.peerId, event.name, event.incoming, event.failed)
                     }
                 }
             },
@@ -778,7 +779,7 @@ class PbService : Service() {
             is PbEvent.IncomingOffer -> notifyOffer(e)
             is PbEvent.ControlRequest -> askControl(e)
             is PbEvent.ControlServiceNeeded -> sendToControlSettings(e.peerName)
-            is PbEvent.TransferEnded -> transferEnded(e.peerId, e.name, incoming = true, e.failed)
+            is PbEvent.TransferEnded -> transferEnded(e.peerId, e.name, e.incoming, e.failed)
             is PbEvent.TransferFailed -> {
                 cancelProgress(true)
                 if (isCancelled(e.reason)) notifySimple("Transfer cancelled", e.reason.replaceFirstChar { it.uppercase() })
@@ -847,27 +848,31 @@ class PbService : Service() {
         val tree = Prefs(this).saveTree
         if (tree != null) {
             var created: Uri? = null
-            try {
+            val saved = try {
                 val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
                 val uri = DocumentsContract.createDocument(contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
                 created = uri
                 // Known before the first byte: a kill during the copy must not leave a cut-off file under the real name.
                 Prefs(this).halfSaved = uri.toString()
                 contentResolver.openOutputStream(uri)!!.use { out -> src.inputStream().use { it.copyTo(out, 256 * 1024) } }
-                // A file kept after an earlier failed save leaves the kept list now that it is saved.
-                if (afterSaveOf(e, src, uri.toString()).deleteReceived) src.delete()
-                val label = treeLabel(tree)
-                Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
-                Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), uri.toString()))
-                notifyFile(e.peerName, e.name, e.size, uri, mime, label)
-                return
+                uri
             } catch (t: Throwable) {
                 // Folder removed, access revoked or full: fall back to Downloads,
                 // leaving no half-written copy behind.
                 Log.e(TAG, "FILE save to chosen folder failed: $t")
                 created?.let { runCatching { DocumentsContract.deleteDocument(contentResolver, it) } }
+                null
             } finally {
                 Prefs(this).halfSaved = null
+            }
+            if (saved != null) {
+                // Only now, with the copy complete and no longer marked half-saved, may the received file go.
+                // A file kept after an earlier failed save leaves the kept list too.
+                if (afterSaveOf(e, src, saved.toString()).deleteReceived) src.delete()
+                Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
+                Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), saved.toString()))
+                notifyFile(e.peerName, e.name, e.size, saved, mime, treeLabel(tree))
+                return
             }
         }
         saveToDownloads(e, src, mime)
