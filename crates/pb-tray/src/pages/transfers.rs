@@ -393,9 +393,9 @@ const SELECT_ALL: u32 = 7;
 /// One per bulk button, in [`BULK`] order.
 const BULK_BASE: u32 = 20;
 /// One checkbox per row, by position.
-const CHECK_BASE: u32 = 2000;
+const CHECK_BASE: u32 = 0x1000_0000;
 /// Up to [`SLOTS`] buttons per row, by position and slot.
-const ROW_BASE: u32 = 4000;
+const ROW_BASE: u32 = 0x2000_0000;
 const SLOTS: u32 = 4;
 
 /// Sizes in logical px.
@@ -749,43 +749,6 @@ fn queue_label(m: &TransfersModel) -> &'static str {
     }
 }
 
-pub fn describe(hit: &Hit, m: &TransfersModel) -> Option<Desc> {
-    match hit.id {
-        QUEUE_BUTTON => return Some(Desc::new(queue_label(m).to_owned(), Role::Button)),
-        CANCEL_ALL => return Some(Desc::new("Cancel all", Role::Button)),
-        SELECT_ALL => {
-            let mut d = Desc::new("Select all", Role::Toggle);
-            d.toggled = Some(m.all_selected());
-            return Some(d);
-        }
-        id if (BULK_BASE..BULK_BASE + 4).contains(&id) => {
-            return Some(Desc::new(
-                BULK[(id - BULK_BASE) as usize].name(),
-                Role::Button,
-            ));
-        }
-        id if (CHECK_BASE..ROW_BASE).contains(&id) => {
-            let p = (id - CHECK_BASE) as usize;
-            let key = m.key_at(p)?;
-            let mut d = Desc::new(format!("Select {}", name_at(m, p)), Role::Toggle);
-            d.toggled = Some(m.selected.contains(&key));
-            return Some(d);
-        }
-        _ => {}
-    }
-    let (p, slot) = row_slot(hit.id)?;
-    let b = *buttons_at(m, p).get(slot)?;
-    Some(Desc::new(
-        format!("{} {}", b.label(), name_at(m, p)),
-        Role::Button,
-    ))
-}
-
-fn row_slot(id: u32) -> Option<(usize, usize)> {
-    let n = id.checked_sub(ROW_BASE)?;
-    Some(((n / SLOTS) as usize, (n % SLOTS) as usize))
-}
-
 /// Everything the bar does ends by unticking the rows it acted on.
 fn then_clear(mut v: Vec<Action>) -> Option<Action> {
     if v.is_empty() {
@@ -795,41 +758,70 @@ fn then_clear(mut v: Vec<Action>) -> Option<Action> {
     Some(Action::Many(v))
 }
 
-pub fn click(hit: &Hit, m: &TransfersModel) -> Option<Action> {
-    match hit.id {
-        QUEUE_BUTTON => {
-            return Some(if m.paused {
-                Action::QueueResume
-            } else {
-                Action::QueuePause
-            })
+/// What the control with this id is and what a click on it does.
+fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
+    let button = |name: String, action| Some((Desc::new(name, Role::Button), action));
+    let toggle = |name: String, on, action| {
+        let mut d = Desc::new(name, Role::Toggle);
+        d.toggled = Some(on);
+        Some((d, action))
+    };
+    match id {
+        QUEUE_BUTTON if m.paused => button(queue_label(m).into(), Action::QueueResume),
+        QUEUE_BUTTON => button(queue_label(m).into(), Action::QueuePause),
+        CANCEL_ALL => button("Cancel all".into(), Action::QueueCancelAll),
+        SELECT_ALL if m.all_selected() => toggle("Select all".into(), true, Action::ClearSelection),
+        SELECT_ALL => toggle("Select all".into(), false, Action::SelectAll(m.keys())),
+        BULK_BASE..CHECK_BASE => {
+            let b = *BULK.get((id - BULK_BASE) as usize)?;
+            button(b.name().into(), then_clear(bulk_actions(m, b))?)
         }
-        CANCEL_ALL => return Some(Action::QueueCancelAll),
-        SELECT_ALL => {
-            return Some(if m.all_selected() {
-                Action::ClearSelection
-            } else {
-                Action::SelectAll(m.keys())
-            })
+        CHECK_BASE..ROW_BASE => {
+            let p = (id - CHECK_BASE) as usize;
+            let key = m.key_at(p)?;
+            let on = m.selected.contains(&key);
+            toggle(
+                format!("Select {}", name_at(m, p)),
+                on,
+                Action::ToggleSelect(key),
+            )
         }
-        id if (BULK_BASE..BULK_BASE + 4).contains(&id) => {
-            return then_clear(bulk_actions(m, BULK[(id - BULK_BASE) as usize]));
+        _ => {
+            let n = id.checked_sub(ROW_BASE)?;
+            let p = (n / SLOTS) as usize;
+            let b = *buttons_at(m, p).get((n % SLOTS) as usize)?;
+            button(
+                format!("{} {}", b.label(), name_at(m, p)),
+                row_action(m, p, b)?,
+            )
         }
-        id if (CHECK_BASE..ROW_BASE).contains(&id) => {
-            return m
-                .key_at((id - CHECK_BASE) as usize)
-                .map(Action::ToggleSelect);
-        }
-        _ => {}
     }
-    let (p, slot) = row_slot(hit.id)?;
-    let b = *buttons_at(m, p).get(slot)?;
-    row_action(m, p, b)
+}
+
+pub fn describe(hit: &Hit, m: &TransfersModel) -> Option<Desc> {
+    control(hit.id, m).map(|c| c.0)
+}
+
+pub fn click(hit: &Hit, m: &TransfersModel) -> Option<Action> {
+    control(hit.id, m).map(|c| c.1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A dropped folder can queue thousands of files.
+    #[test]
+    fn in_a_list_of_thousands_every_checkbox_ticks_its_own_row() {
+        let m = TransfersModel {
+            rows: (0..2_500).map(|i| row(i, Kind::Done, 1, 1)).collect(),
+            ..Default::default()
+        };
+        let mut ids = std::collections::HashSet::new();
+        for h in layout(rectf(0.0, 0.0, 900.0, 200_000.0), 1.0, &m) {
+            assert!(ids.insert(h.id), "id {} names two controls", h.id);
+        }
+    }
     use crate::fluent::rectf;
 
     fn row(id: u64, kind: Kind, done: u64, total: u64) -> TransferRow {
