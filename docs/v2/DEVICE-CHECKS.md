@@ -400,3 +400,17 @@ Builds: PC `d9d57f4eb407` (zip `3d4b1bc01a89`), phone `b39955c901f2`, both from 
   - To try with the owner present: a visible owner window in the middle of the screen, in front, that keeps pumping messages while the box is up. Draft test: `hello-draft.rs` in the Part 22 ledger folder.
 - Not run, on purpose, because the PC speaker was on (21 %) at night and an arriving file chimes: a file each way, a test notification, clipboard both ways. They last passed on 2026-12-07 and this round changed no transfer code.
 - Still needs hands: everything in "Owed after Part 15", "Owed after Part 17" and "Owed after Part 18" (the camera, a headset, held mouse button, Wi-Fi drops, fingerprint for *Accept*, banking apps, the per-app volume test, dragging the PC window across screens), and the look on his own wallpaper.
+
+## Part 23 (2026-12-22 to 2026-12-23): the even layout, removal on both devices, the silence bug
+Builds now installed: PC `fffd8b8a3bbc` (p23d, zip `d00cd29390ef`, from `4271b6d`); phone p23e (from the commit "Home keeps one layout without a PC too"). Phone: realme RMX3561, Android 13, on USB.
+- [x] PC: p23d swapped in, `READY`. Phone: p23e installed over p23b, Relay's service came back by itself, no crash or ANR in the log.
+- [x] Phone, on the real screen: Home without a PC in the new layout (head, drawn PC, dock and tab bar share both edges).
+- [x] The PC's pictures for 0, 1 and 2 phones, the owner's own state at 125 %, 640x480 to 1920x1040, light and dark. Native: PC 38 of 42 identical and the 4 Settings pages differ only by the added row; phone 8 of 8.
+- Owed, each needs the owner:
+  - Pair the phone, and say whether the Windows Hello box opens in front. Until then the pairing fixes are proven by tests only.
+  - Sound from the phone for longer than a minute (the 10065 bug ended it after about 5 s).
+  - Remove the pairing on one device: it goes on the other too. Again with the switch off: it stays.
+  - Pause and resume; the PC's full name on the phone.
+  - A camera start cancelled at once, the camera preview, surround sound, and Relay control ending when the phone locks.
+  - A file each way, with a cancel and a resume. These four are also the baseline for the next build.
+- Not run: the fuzz targets (no nightly toolchain on this PC; they compile), idle power on the finished build.
