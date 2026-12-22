@@ -2931,17 +2931,18 @@ fn gated_setting(
     }
 }
 
-/// The window in front, when it is one of Relay's.
-fn own_front_window() -> Option<isize> {
+/// The window in front, when it is one of Relay's; the Hello box may then come in front of it.
+fn let_hello_come_forward() -> Option<isize> {
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, GetForegroundWindow, GetWindowThreadProcessId, ASFW_ANY,
     };
     let mut pid = 0;
-    // SAFETY: plain queries; as the front process Relay lets the Hello box come forward.
+    // SAFETY: the only pointer is to a live local.
     unsafe {
         let front = GetForegroundWindow();
         GetWindowThreadProcessId(front, Some(&mut pid));
         (pid == std::process::id()).then(|| {
+            // Only the front process may let another one come forward.
             let _ = AllowSetForegroundWindow(ASFW_ANY);
             front.0 as isize
         })
@@ -2960,8 +2961,8 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             if !first_ask(&mut ASKING.lock().unwrap_or_else(|p| p.into_inner()), &a) {
                 return;
             }
-            // Hello opens over the window the switch is in, not over the hidden tray window (it hid behind others).
-            let over = own_front_window().unwrap_or(raw);
+            // Hello opens over the window the switch is in, not over the hidden tray window.
+            let over = let_hello_come_forward().unwrap_or(raw);
             crate::unlock::guard(what, enabled, over, message.into(), move |ok| {
                 answered(
                     &mut ASKING.lock().unwrap_or_else(|p| p.into_inner()),

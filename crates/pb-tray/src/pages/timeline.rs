@@ -154,7 +154,7 @@ pub struct TimelineModel {
     pub cards: Vec<(u32, u32)>,
     /// The search text this list is filtered by (empty: everything).
     pub query: String,
-    /// The Relay look is on (Native keeps its own insets and gaps).
+    /// The Relay look is on.
     pub relay: bool,
 }
 

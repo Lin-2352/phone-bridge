@@ -250,7 +250,6 @@ mod tests {
     use crate::fluent::rectf;
     use home::{Session, SessionKind};
 
-    /// Part 23: each list page of the Relay look had its own insets, so the rows jumped from page to page.
     #[test]
     fn every_list_page_shares_one_grid() {
         let mut m = crate::review_samples::main_model();
@@ -260,7 +259,7 @@ mod tests {
             let r = crate::main_window::relay_page(1000.0, 700.0, s);
             for page in [Page::Timeline, Page::Devices, Page::Transfers] {
                 let hits = layout(page, r, r, s, &m);
-                // Every button is 32 high and none passes the inset; the rows' last buttons end on it.
+                // Of the 32 px buttons none passes the inset; the rows' last buttons end on it.
                 let edge = r.right - (24.0 + 16.0) * s;
                 let buttons: Vec<_> = hits
                     .iter()
@@ -289,8 +288,7 @@ mod tests {
         }
     }
 
-    /// What can be clicked has a name (screen readers, tooltips) and does something. Laying a control out, naming it
-    /// and acting on it are separate lists: Home once listed five Stop buttons of which two did nothing.
+    /// Laying a control out, naming it and acting on it are separate lists, so one can miss a control.
     #[test]
     fn every_control_on_every_page_has_a_name_and_an_action() {
         let mut dead = Vec::new();

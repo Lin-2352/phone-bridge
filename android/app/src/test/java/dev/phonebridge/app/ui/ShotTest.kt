@@ -217,7 +217,7 @@ class ShotTest {
         }
     }
 
-    /** A still screen asks for no frames: the slow-frame check once asked for one after another, for ever. */
+    /** A still screen asks for no frames. */
     @Test
     fun the_relay_look_comes_to_rest() {
         ThemeChoice.look.intValue = 1

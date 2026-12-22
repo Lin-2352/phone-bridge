@@ -3811,8 +3811,6 @@ mod attention_tests {
         assert_eq!(stamp.get(), 0);
     }
 
-    /// A file notice left by a killed process said "Accept" for question 1, and so did the new process's first
-    /// question: whether the PC may control the phone.
     #[test]
     fn a_question_never_gets_the_id_of_one_an_earlier_process_asked() {
         let started = unix_ms() - 60_000;

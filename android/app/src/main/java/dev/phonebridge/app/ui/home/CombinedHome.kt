@@ -238,7 +238,7 @@ fun CombinedHome(
 
 /**
  * The PC drawn on its stand over this phone, one centred column. It is an outline in the text colour over the page, not
- * a slab (THEME-FINAL rule 2), so it never outweighs the conversation, and the wire between the two crosses nothing.
+ * a slab, so it never outweighs the conversation, and the wire between the two crosses nothing.
  */
 @Composable
 private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Boolean, passing: Float?, session: String?) {
@@ -288,7 +288,6 @@ private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Bool
                 drawLine(ink, Offset(x, wide / 2), Offset(x, size.height - wide / 2), wide, StrokeCap.Round)
                 if (passing != null) drawCircle(ink, 5.dp.toPx(), Offset(x, size.height * (1f - passing.coerceIn(0f, 1f))))
             } else {
-                // Cut in the middle.
                 for (y in listOf(wide / 2, size.height - 4.dp.toPx())) drawLine(ink, Offset(x, y), Offset(x, y + 2.dp.toPx()), wide, StrokeCap.Round)
             }
         }

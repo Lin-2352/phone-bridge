@@ -866,8 +866,6 @@ mod tests {
         (got - want).abs() <= 1.01
     }
 
-    /// Part 23, the owner's screenshot: the start bar began 8 px above the send box's top, and the columns were 417 and
-    /// 323 px wide.
     #[test]
     fn home_is_an_even_grid() {
         let m = &states()[0].1;

@@ -323,7 +323,8 @@ const CRASH_FILE_CAP: u64 = 256 * 1024;
 
 impl Logger {
     /// Open (creating `root` if needed) with the system clock; a background
-    /// thread flushes within about a second of a line, sleeps while nothing is held, and prunes at start and hourly.
+    /// thread writes a line out within about 6 s (it is held 5 s in case it repeats), sleeps while nothing is held,
+    /// and prunes at start and hourly.
     pub fn open(root: PathBuf, caps: Caps) -> std::io::Result<Logger> {
         let (wake, lines) = sync_channel(1);
         let lg = Self::build(root, caps, system_clock(), Some(wake))?;

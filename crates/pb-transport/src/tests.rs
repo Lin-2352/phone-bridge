@@ -544,7 +544,6 @@ async fn unpairing_ends_a_session_that_is_open() {
     );
 }
 
-/// "No" on the PC ends the phone's question at once; it used to stay until the phone answered or two minutes passed.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_no_on_the_pc_ends_the_phones_question_at_once() {
     let (pc, mut pc_ev, _) = node(1, "PC").await;
@@ -990,8 +989,6 @@ async fn names_a_peer_sends_at_pairing_are_cleaned_and_capped() {
     assert_eq!(j.name, "PC box");
 }
 
-/// The name saved at pairing went stale: a phone kept showing the 15 letters an older Relay sent for its PC, and a
-/// renamed device kept its old name for good.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_paired_device_is_shown_by_what_it_calls_itself_now() {
     let (pc, mut pc_ev, pc_store) = node(1, "Desk-Computer-G16").await;
@@ -4757,9 +4754,8 @@ mod identity_changed {
         /// than the audio must not leave a backlog behind it.
         #[tokio::test(flavor = "multi_thread")]
         async fn audio_is_current_again_right_after_a_blackout() {
-            // Now and then the two nodes find each other's real address at once and the stream never touches the
-            // impaired link. Such a run proves nothing about the blackout and is repeated, but its audio must live
-            // too: a direct stream that fell silent after 5 s is how the refused batches (vendor/noq-udp) were found.
+            // Under 200 KB relayed, the nodes found a direct path and the stream missed the impaired link: run it
+            // again. That run's audio must live too.
             for _ in 0..5 {
                 if audio_through_a_blackout().await > 200_000 {
                     return;
@@ -4853,9 +4849,6 @@ mod identity_changed {
             eprintln!(
                 "blackout: worst age before {worst_before} ms, after {worst_after} ms,                  {after} frames after, {forwarded} bytes relayed"
             );
-            // About 1.7 MB in a normal run. The link may move to a direct path after the blackout, and then less
-            // crosses it: two failed CI runs saw about 420 KB with 1201 frames flowing normally afterwards. 200 KB
-            // still proves it started on the impaired link.
             assert!(after > 50, "audio must flow again after the blackout");
             assert!(
                 worst_after < 400,

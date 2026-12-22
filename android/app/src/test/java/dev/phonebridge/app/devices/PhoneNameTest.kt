@@ -4,7 +4,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class PhoneNameTest {
-    /** The PC listed the phone as "RMX3561", a code its owner never sees on the phone. */
     @Test
     fun `the phone goes by the name in its settings`() {
         assertEquals("realme GT NEO 3", phoneName(" realme GT NEO 3 ", "RMX3561"))

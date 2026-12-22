@@ -214,7 +214,6 @@ fn pc_name() -> String {
 
 #[cfg(all(test, windows))]
 mod pc_name_tests {
-    /// The phone showed "DESK-COMPUTER-G" for a PC called "Desk-Computer-G16".
     #[test]
     fn the_pc_goes_by_its_whole_name() {
         let whole = super::pc_name().to_lowercase();

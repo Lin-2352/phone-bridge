@@ -64,7 +64,7 @@ pub struct Model {
     pub theme: u8,
     /// 0 native glass, 1 Relay glass.
     pub look: u8,
-    /// The Relay look is on (Native keeps its own insets and gaps).
+    /// The Relay look is on.
     pub relay: bool,
     pub share: bool,
     pub share_images: bool,

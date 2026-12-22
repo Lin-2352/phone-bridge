@@ -828,7 +828,6 @@ mod tests {
         assert_eq!(route_source(Ipv4Addr::LOCALHOST), Some(Ipv4Addr::LOCALHOST));
     }
 
-    /// Seen 2026-12-23: audio went silent 5 s in, because only the first code was known and batches get the second.
     #[test]
     fn a_batch_and_a_single_datagram_are_refused_with_different_codes() {
         for code in [WinSock::WSAEINVAL, WinSock::WSAEHOSTUNREACH] {

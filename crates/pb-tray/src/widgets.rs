@@ -235,8 +235,7 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
     text(c, Font::Caption, label, line(word), rgb, Align::Center);
 }
 
-/// Where a list page and its rows put things, in logical px. In the Relay look every list page shares one grid; Native
-/// keeps the sizes it always had.
+/// Where a list page and its rows put things, in logical px. In the Relay look every list page shares one grid.
 pub struct Grid {
     /// The title line's height; the page's buttons are centred in it.
     pub title_h: f32,

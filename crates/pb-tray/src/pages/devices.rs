@@ -18,7 +18,7 @@ pub struct DevicesModel {
     pub devices: Vec<(String, String, bool)>,
     /// Index of the default device (sends go there when none is chosen), if any.
     pub default: Option<usize>,
-    /// The Relay look is on (Native keeps its own insets and gaps).
+    /// The Relay look is on.
     pub relay: bool,
 }
 
@@ -305,7 +305,6 @@ mod tests {
         }
     }
 
-    /// Part 23, the owner's narrow window: "Other device answers. If reinstalled, rem…".
     #[test]
     fn a_long_note_gets_a_second_line_instead_of_being_cut() {
         for relay in [false, true] {

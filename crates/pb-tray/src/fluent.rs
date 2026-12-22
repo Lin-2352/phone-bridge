@@ -1249,7 +1249,7 @@ fn glass_pane(
             }
             return;
         }
-        // 2. Frost body: the window's own light repainted inside the pane, wider, with no colour added: this is the
+        // Frost body: the window's own light repainted inside the pane, wider, with no colour added: this is the
         // big content pane, and a page must not be louder than Home.
         let (sat, lift) = (1.0, 0.0);
         if let Some(b) = solid(frosted(light.base, sat, lift), 1.0) {
@@ -1301,7 +1301,7 @@ fn glass_pane(
                 &pane,
             );
         }
-        // 3. Tint: a 158 degree gradient that lets the backdrop through.
+        // The tint lets the backdrop through.
         let tk = 0.55;
         let (t0, t1) = css_line(r, 158.0);
         let tint: [(f32, u32, f32); 2] = if dark {
@@ -1312,7 +1312,6 @@ fn glass_pane(
         if let Some(b) = linear(dc, t0, t1, &tint) {
             fill(&b, 0.0);
         }
-        // 4. Grain, only inside the pane.
         if let Some(bmp) = d2d::grain_bitmap(dc) {
             let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
                 extendModeX: D2D1_EXTEND_MODE_WRAP,
@@ -1325,7 +1324,6 @@ fn glass_pane(
                 fill(&b, 0.0);
             }
         }
-        // 5. The same hairline as every other pane.
         let (hc, ha) = crate::frost::hairline(dark);
         if let Some(b) = solid(hc, ha) {
             dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);

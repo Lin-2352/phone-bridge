@@ -3020,7 +3020,6 @@ mod tests {
         frame_for(crate::look::Look::Relay, w * s, h * s, s, phones)
     }
 
-    /// Part 23: the side bar began 24 px above the page, and the margins were 4, 24 and 28 px.
     #[test]
     fn the_side_bar_and_the_page_share_their_edges_and_one_margin() {
         let f = relay(1000.0, 700.0, 1.0, 1);
@@ -3059,7 +3058,6 @@ mod tests {
         }
     }
 
-    /// The bar kept room for two phones, so one phone left a hole above Home.
     #[test]
     fn the_side_bar_rows_are_evenly_spaced_for_any_number_of_phones() {
         for s in [1.0, 1.25, 1.5, 1.75] {
@@ -3244,8 +3242,6 @@ mod tests {
         .expect("render")
     }
 
-    /// THEME-FINAL rule 1: every pane has the same quiet hairline. The list pages' big pane had a rim three times as
-    /// bright as the side bar's and Home's panes.
     #[test]
     fn the_big_pane_has_the_same_edge_as_a_small_one() {
         for dark in [false, true] {

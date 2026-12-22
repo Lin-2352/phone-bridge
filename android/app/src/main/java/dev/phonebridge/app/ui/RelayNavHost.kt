@@ -163,7 +163,7 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
                     Modifier
                         .windowInsetsPadding(NavigationBarDefaults.windowInsets)
                         .padding(horizontal = dev.phonebridge.app.ui.home.HOME_MARGIN, vertical = 8.dp)
-                        // 64 dp, and higher only when the words are set larger.
+                        // 64 dp at the default text size; it follows the words.
                         .height(48.dp + label)
                         .glass(corner, dev.phonebridge.app.ui.components.Tier.Floating)
                         .lens(lens, corner)

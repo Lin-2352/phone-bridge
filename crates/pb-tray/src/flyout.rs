@@ -1377,7 +1377,6 @@ mod tests {
         }
     }
 
-    /// Part 23: the header stood 8 px out of the column of tiles and the gaps ran from 4 to 14.
     #[test]
     fn the_relay_flyout_keeps_one_margin_and_even_gaps() {
         for s in [1.0f32, 1.25, 1.5] {

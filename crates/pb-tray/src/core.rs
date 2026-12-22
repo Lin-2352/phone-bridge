@@ -1229,9 +1229,7 @@ mod retry_target_tests {
         pb_identity::Identity::from_seed([n; 32]).peer_id()
     }
 
-    /// A retried file goes to the phone it was meant for or nowhere: the first paired phone stood in when the name
-    /// was not found (removed, renamed), and got a file meant for another (Part 12, T3). Two phones of one model
-    /// carry one name, so the id decides, and the phone may have a new name by now.
+    /// By id: two phones of one model carry one name, and a phone can be renamed.
     #[test]
     fn a_retry_never_goes_to_another_phone() {
         let peers = vec![

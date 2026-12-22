@@ -101,7 +101,7 @@ pub struct TransfersModel {
     pub paused: bool,
     /// The ticked rows.
     pub selected: Vec<SelKey>,
-    /// The Relay look is on (Native keeps its own insets and gaps).
+    /// The Relay look is on.
     pub relay: bool,
 }
 
