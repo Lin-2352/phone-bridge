@@ -312,42 +312,54 @@ fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
         .find(|e| super::timeline::entry_key(e) & KEY == id & KEY)
 }
 
-pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
-    let path = |id: u32| entry(m, id).and_then(|e| e.path.clone());
-    match hit.id {
-        PAIR => Some(Action::Flyout(flyout::Action::Pair)),
-        PAUSE => Some(Action::Pause),
-        RESUME if m.error.is_some() => Some(Action::Restart),
-        RESUME => Some(Action::Resume),
-        SEND if Quick::SendFile.enabled(m) => Some(Action::Flyout(flyout::Action::SendFiles)),
-        CLIP if Quick::Clipboard.enabled(m) => Some(Action::SendClipboard),
-        id if (DOCK..DOCK + 5).contains(&id) => start_action(STARTS[(id - DOCK) as usize].0, m),
-        id if id & !KEY == OPEN => path(id).map(Action::OpenFile),
-        id if id & !KEY == FOLDER => path(id).map(Action::ShowInFolder),
-        _ => None,
-    }
+/// What the control with this id is and what a click on it does.
+fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
+    let (name, action) = match id {
+        PAIR => (
+            crate::strings::PAIR_DEVICE.to_owned(),
+            Action::Flyout(flyout::Action::Pair),
+        ),
+        // Also its tooltip: the word alone doesn't say what stops.
+        PAUSE => (
+            "Pause Relay: nothing connects until you resume. Your phone stays paired".to_owned(),
+            Action::Pause,
+        ),
+        RESUME => (
+            format!("{} Relay", resume_label(m)),
+            if m.error.is_some() {
+                Action::Restart
+            } else {
+                Action::Resume
+            },
+        ),
+        SEND => (
+            "Send files".to_owned(),
+            Action::Flyout(flyout::Action::SendFiles),
+        ),
+        CLIP => ("Send clipboard".to_owned(), Action::SendClipboard),
+        id if (DOCK..DOCK + 5).contains(&id) => {
+            let (q, label) = STARTS[(id - DOCK) as usize];
+            (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
+        }
+        id => {
+            let e = entry(m, id)?;
+            let (file, path) = (timeline::summary(e), e.path.clone()?);
+            match id & !KEY {
+                OPEN => (format!("Open {file}"), Action::OpenFile(path)),
+                FOLDER => (format!("Show {file} in folder"), Action::ShowInFolder(path)),
+                _ => return None,
+            }
+        }
+    };
+    Some((Desc::new(name, Role::Button), action))
 }
 
 pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
-    let file = |id: u32| entry(m, id).map(timeline::summary);
-    let name = match hit.id {
-        PAIR => crate::strings::PAIR_DEVICE.to_owned(),
-        // Also its tooltip: the word alone doesn't say what stops.
-        PAUSE => {
-            "Pause Relay: nothing connects until you resume. Your phone stays paired".to_owned()
-        }
-        RESUME => format!("{} Relay", resume_label(m)),
-        SEND => "Send files".to_owned(),
-        CLIP => "Send clipboard".to_owned(),
-        id if (DOCK..DOCK + 5).contains(&id) => {
-            let (q, label) = STARTS[(id - DOCK) as usize];
-            format!("{} {label}", state_word(q, m))
-        }
-        id if id & !KEY == OPEN => format!("Open {}", file(id)?),
-        id if id & !KEY == FOLDER => format!("Show {} in folder", file(id)?),
-        _ => return None,
-    };
-    Some(Desc::new(name, Role::Button))
+    control(hit.id, m).map(|c| c.0)
+}
+
+pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
+    control(hit.id, m).map(|c| c.1)
 }
 
 /// The side bar's rows: a phone has two lines, Pair a phone and the pages have one (logical px).
@@ -399,22 +411,24 @@ pub fn is_side(hit: &Hit) -> bool {
     (SIDE..=PAIR_AT).contains(&hit.id)
 }
 
-pub fn side_click(hit: &Hit, m: &DevicesModel) -> Option<Action> {
-    if hit.id == PAIR_AT {
-        return Some(Action::Flyout(flyout::Action::Pair));
+/// What the side bar's control with this id is and what a click on it does.
+fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
+    if id == PAIR_AT {
+        let pair = Action::Flyout(flyout::Action::Pair);
+        return Some((Desc::new("Pair a phone", Role::Button), pair));
     }
-    let i = (hit.id - SIDE) as usize;
-    (i < m.devices.len()).then_some(Action::MakeDefault(i))
+    let i = (id - SIDE) as usize;
+    let mut d = Desc::new(format!("Send to {}", m.devices.get(i)?.0), Role::Radio);
+    d.selected = m.default == Some(i);
+    Some((d, Action::MakeDefault(i)))
+}
+
+pub fn side_click(hit: &Hit, m: &DevicesModel) -> Option<Action> {
+    side_control(hit.id, m).map(|c| c.1)
 }
 
 pub fn side_describe(hit: &Hit, m: &DevicesModel) -> Option<Desc> {
-    if hit.id == PAIR_AT {
-        return Some(Desc::new("Pair a phone", Role::Button));
-    }
-    let i = (hit.id - SIDE) as usize;
-    let mut d = Desc::new(format!("Send to {}", m.devices.get(i)?.0), Role::Radio);
-    d.selected = m.default == Some(i);
-    Some(d)
+    side_control(hit.id, m).map(|c| c.0)
 }
 
 pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {

@@ -1087,45 +1087,46 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
     }
 }
 
-pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
-    use super::{Desc, Role};
-    if super::combined::applies(m) {
-        return super::combined::describe(hit, m);
-    }
-    let id = hit.id;
-    Some(match id {
-        PAIR => Desc::new(crate::strings::PAIR_DEVICE, Role::Button),
-        RESUME => Desc::new(resume_label(m).to_owned() + " Relay", Role::Button),
-        SEE_ALL => Desc::new("See all activity", Role::Button),
-        _ if (QUICK..QUICK + Quick::ALL.len() as u32).contains(&id) => {
-            Desc::new(Quick::ALL[(id - QUICK) as usize].label_for(m), Role::Button)
+/// What the control with this id is and what a click on it does.
+fn control(id: u32, m: &HomeModel) -> Option<(super::Desc, Action)> {
+    let (name, action) = match id {
+        PAIR => (
+            crate::strings::PAIR_DEVICE.to_owned(),
+            Action::Flyout(flyout::Action::Pair),
+        ),
+        RESUME => (
+            format!("{} Relay", resume_label(m)),
+            if m.error.is_some() {
+                Action::Restart
+            } else {
+                Action::Resume
+            },
+        ),
+        SEE_ALL => ("See all activity".to_owned(), Action::Go(Page::Timeline)),
+        QUICK..STOP => {
+            let q = Quick::ALL.get((id - QUICK) as usize)?;
+            (q.label_for(m).into(), q.action())
         }
         _ => {
             let s = m.sessions.get(id.checked_sub(STOP)? as usize)?;
-            Desc::new(format!("Stop {}", s.text().1), Role::Button)
+            (format!("Stop {}", s.text().1), s.stop.clone())
         }
-    })
+    };
+    Some((super::Desc::new(name, super::Role::Button), action))
+}
+
+pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
+    if super::combined::applies(m) {
+        return super::combined::describe(hit, m);
+    }
+    control(hit.id, m).map(|c| c.0)
 }
 
 pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
     if super::combined::applies(m) {
         return super::combined::click(hit, m);
     }
-    match hit.id {
-        RESUME if m.error.is_some() => Some(Action::Restart),
-        RESUME if m.paused => Some(Action::Resume),
-        PAIR if m.phone.is_none() && !m.paused => Some(Action::Flyout(flyout::Action::Pair)),
-        SEE_ALL => Some(Action::Go(Page::Timeline)),
-        id if (QUICK..QUICK + Quick::ALL.len() as u32).contains(&id)
-            && Quick::ALL[(id - QUICK) as usize].enabled(m) =>
-        {
-            Some(Quick::ALL[(id - QUICK) as usize].action())
-        }
-        id => m
-            .sessions
-            .get(id.checked_sub(STOP)? as usize)
-            .map(|x| x.stop.clone()),
-    }
+    control(hit.id, m).map(|c| c.1)
 }
 
 #[cfg(test)]

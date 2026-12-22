@@ -247,36 +247,34 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
     fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
 }
 
+/// What the control with this id is and what a click on it does.
+fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
+    let at = |base: u32| (id - base) as usize;
+    let name = |i: usize| Some(&m.devices.get(i)?.0);
+    let (name, action) = match id {
+        PAIR => (
+            crate::strings::PAIR_DEVICE.to_owned(),
+            Action::Flyout(flyout::Action::Pair),
+        ),
+        REMOVE..MAKE_DEFAULT => (
+            format!("Remove {}", name(at(REMOVE))?),
+            Action::Unpair(at(REMOVE)),
+        ),
+        MAKE_DEFAULT.. => (
+            format!("Make {} the default device", name(at(MAKE_DEFAULT))?),
+            Action::MakeDefault(at(MAKE_DEFAULT)),
+        ),
+        _ => return None,
+    };
+    Some((super::Desc::new(name, super::Role::Button), action))
+}
+
 pub fn describe(hit: &Hit, m: &DevicesModel) -> Option<super::Desc> {
-    use super::{Desc, Role};
-    match hit.id {
-        PAIR => Some(Desc::new(crate::strings::PAIR_DEVICE, Role::Button)),
-        id if id >= MAKE_DEFAULT => {
-            let d = m.devices.get((id - MAKE_DEFAULT) as usize)?;
-            Some(Desc::new(
-                format!("Make {} the default device", d.0),
-                Role::Button,
-            ))
-        }
-        id if id >= REMOVE => {
-            let d = m.devices.get((id - REMOVE) as usize)?;
-            Some(Desc::new(format!("Remove {}", d.0), Role::Button))
-        }
-        _ => None,
-    }
+    control(hit.id, m).map(|c| c.0)
 }
 
 pub fn click(hit: &Hit, m: &DevicesModel) -> Option<Action> {
-    match hit.id {
-        PAIR => Some(Action::Flyout(flyout::Action::Pair)),
-        id if id >= MAKE_DEFAULT && ((id - MAKE_DEFAULT) as usize) < m.devices.len() => {
-            Some(Action::MakeDefault((id - MAKE_DEFAULT) as usize))
-        }
-        id if id >= REMOVE && ((id - REMOVE) as usize) < m.devices.len() => {
-            Some(Action::Unpair((id - REMOVE) as usize))
-        }
-        _ => None,
-    }
+    control(hit.id, m).map(|c| c.1)
 }
 
 #[cfg(test)]
