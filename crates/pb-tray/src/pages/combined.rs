@@ -784,8 +784,13 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
     let below = rectf(left, title.bottom, right, title.bottom + 16.0 * s);
     text(c, Font::Caption, &meta, below, pal.text2, Align::Left);
     if let Some([open, folder]) = acts {
+        // On a sent bubble's tint the usual fill vanishes in the dark: a button is lighter than what it sits on.
+        if mine {
+            c.p.control = fluent::mix(pal.control, 0xFFFFFF, 0.10);
+        }
         fluent::button(c, open, "Open", false);
         fluent::button(c, folder, "Show in folder", false);
+        c.p = pal;
     }
 }
 
