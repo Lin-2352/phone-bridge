@@ -34,6 +34,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
 import android.graphics.RenderEffect as PlatformEffect
+import dev.phonebridge.app.ui.BlurMode
+import dev.phonebridge.app.ui.blurMode
 
 /*
  * The lens of the floating bars: a blurred copy of what scrolls under a bar, bent along the bar's edge on
@@ -63,7 +65,7 @@ val LocalLens = compositionLocalOf<LensSource?> { null }
 /** Records the content for the bars to look at, and leaves it out where a bar lies: no sharp words under glass. */
 @Composable
 fun Modifier.lensSource(source: LensSource?): Modifier {
-    if (source == null || !glassOn()) return this
+    if (source == null || !glassOn() || !lensOn()) return this
     val layer = rememberGraphicsLayer()
     DisposableEffect(source, layer) {
         source.layer = layer
@@ -97,13 +99,14 @@ half4 main(float2 p) {
 }
 """
 
-/** Whether this phone draws the lens at all: the blur needs Android 12. */
-fun lensAvailable(): Boolean = Build.VERSION.SDK_INT >= 31
+/** Whether the lens is drawn: the blur needs Android 12, and Lite mode has no blur. Without it the painted frost stays. */
+@Composable
+fun lensOn(): Boolean = blurMode(Build.VERSION.SDK_INT, LocalModes.current) == BlurMode.Haze
 
 /** Draws the lens inside a bar with corners of [corner], and the bar's edge over it. Put it after the bar's own frost. */
 @Composable
 fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Modifier {
-    if (source == null || !glassOn() || LocalModes.current.highContrast || !lensAvailable()) return this
+    if (source == null || !glassOn() || !lensOn() || Build.VERSION.SDK_INT < 31) return this
     val copy = rememberGraphicsLayer()
     val dark = dev.phonebridge.app.ui.isDark()
     val tint = lensTint(dark, tintAlpha ?: tintBare(dark))

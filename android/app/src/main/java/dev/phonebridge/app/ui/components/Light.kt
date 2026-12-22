@@ -209,6 +209,7 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
     }
     val light = calmed(lightColors(LocalMood.current, dark))
     val mood = LocalMood.current
+    val lens = lensOn()
     var origin by remember { mutableStateOf(Offset.Zero) }
     return onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
         val w = size.width
@@ -301,7 +302,7 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
             ),
         )
         // 6. The edge. Where the lens is drawn it draws the edge over its own tint: drawn twice, the highlight doubles.
-        if (!lensAvailable()) floatingEdge(cr.x, dark)
+        if (!lens) floatingEdge(cr.x, dark)
     }
 }
 

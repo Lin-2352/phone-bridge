@@ -392,7 +392,7 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         val connected = live && running
-        LinkIndicator(remember(ctx) { dev.phonebridge.app.devices.phoneName(ctx) }, pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion), pcDim)
+        LinkIndicator(remember(ctx) { dev.phonebridge.app.devices.phoneName(ctx) }, pc, connected, linkFlows(connected, sharing, LocalModes.current.reducedMotion || LocalModes.current.lite), pcDim)
         when {
             // Turning on could only fail: the reset on this screen is the way out.
             !running && keysLost -> HeroText("$APP_NAME can't open its keys", "Choose Reset and pair again on this screen.")

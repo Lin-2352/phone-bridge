@@ -207,6 +207,14 @@ class ShotTest {
         }
     }
 
+    /** A still screen asks for no frames: the slow-frame check once asked for one after another, for ever. */
+    @Test
+    fun the_relay_look_comes_to_rest() {
+        ThemeChoice.look.intValue = 1
+        compose.setContent { RelayTheme { Text("Still") } }
+        compose.waitForIdle()
+    }
+
     /** Transfers with files in every state, beside the empty one above. */
     @Test
     fun transfers_with_rows() {
