@@ -27,7 +27,8 @@ pub fn f32_to_i16(x: f32) -> i16 {
 
 /// Remix interleaved `samples` from `from_ch` to `to_ch` channels.
 /// To mono: average. From mono to n>=2: copy into channels 0 and 1, rest silent.
-/// From stereo to n>2: L, R, then silence. Trailing partial frames are dropped.
+/// From stereo to n>2: L, R, then silence. From 5.1 or 7.1 to stereo: the centre and the surrounds are added at
+/// -3 dB, or a film loses its dialogue. Trailing partial frames are dropped.
 pub fn remix(samples: &[i16], from_ch: usize, to_ch: usize) -> Vec<i16> {
     if from_ch == 0 || to_ch == 0 {
         return Vec::new();
@@ -43,8 +44,21 @@ pub fn remix(samples: &[i16], from_ch: usize, to_ch: usize) -> Vec<i16> {
             let sum: i32 = f.iter().map(|&s| i32::from(s)).sum();
             out.push((sum / from_ch as i32) as i16);
         } else {
-            let l = f[0];
-            let r = if from_ch >= 2 { f[1] } else { f[0] };
+            let (l, r) = match f {
+                // Front L, R, centre, bass, then L/R pairs (Windows' own order).
+                [l, r, c, _, surround @ ..] if to_ch == 2 && matches!(from_ch, 6 | 8) => {
+                    let side = |front: i16, first: usize| {
+                        let extra: i32 = (surround.iter().skip(first).step_by(2))
+                            .map(|&s| i32::from(s))
+                            .sum();
+                        let sum = i32::from(front) + (i32::from(*c) + extra) * 181 / 256;
+                        sum.clamp(i16::MIN.into(), i16::MAX.into()) as i16
+                    };
+                    (side(*l, 0), side(*r, 1))
+                }
+                [l, r, ..] => (*l, *r),
+                _ => (f[0], f[0]),
+            };
             out.push(l);
             out.push(r);
             out.extend(std::iter::repeat_n(0, to_ch - 2));
@@ -141,6 +155,17 @@ impl FrameBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surround_keeps_the_centre_and_the_sides() {
+        // Only the centre speaks: both ears hear it.
+        assert_eq!(remix(&[0, 0, 1000, 0, 0, 0], 6, 2), [707, 707]);
+        // Each side's surrounds stay on that side; the bass channel is left out.
+        assert_eq!(remix(&[1, 2, 0, 9000, 1000, 0], 6, 2), [708, 2]);
+        assert_eq!(remix(&[0, 0, 0, 0, 0, 1000, 0, 1000], 8, 2), [0, 1414]);
+        // Loud everywhere: held at full scale, never wrapped round.
+        assert_eq!(remix(&[30000; 6], 6, 2), [i16::MAX, i16::MAX]);
+    }
 
     #[test]
     fn sample_format_conversions_are_exact() {

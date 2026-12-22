@@ -3857,6 +3857,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     kill_timer(hwnd, TIMER_CLIP_RETRY);
                     // Locking the session ends the 60 s after an unlock: the next guarded action asks again.
                     crate::unlock::reset_grace();
+                    // The lock screen takes the keys and the mouse, so releases there never reach the phone.
+                    if crate::control::is_active() {
+                        end_control(hwnd, "Back to this PC", "the lock screen");
+                    }
                 }
                 WTS_SESSION_UNLOCK => {
                     notify_ui().locked = false;

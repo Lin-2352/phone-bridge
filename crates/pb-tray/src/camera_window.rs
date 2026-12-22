@@ -541,9 +541,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let st = CURRENT.lock().ok().and_then(|mut g| g.take());
                 if let Some(mut st) = st {
                     st.collector_stop.store(true, Ordering::Release);
-                    if let Some(mut p) = st.preview.take() {
-                        p.stop();
-                    }
+                    // Closing the camera can take seconds: not on the window's thread.
+                    let preview = st.preview.take();
+                    std::thread::spawn(move || drop(preview));
                 }
                 LRESULT(0)
             }
@@ -661,20 +661,21 @@ fn collect(
         });
         // The preview reads the camera only while it streams and is listed.
         let want_preview = streaming && listed == Some(true);
-        let preview_fps = {
+        let (preview_fps, old) = {
             let Ok(mut g) = CURRENT.lock() else { break };
             let Some(st) = g.as_mut() else { break };
             st.streaming = streaming;
             st.pending = pending;
+            // One that gave up is replaced: the camera may answer now.
+            let old = (st.preview).take_if(|p| !want_preview || p.ended());
             if want_preview && st.preview.is_none() {
-                st.preview = Some(Preview::start(Box::new(move || post_repaint(hwnd))));
-            } else if !want_preview {
-                if let Some(mut p) = st.preview.take() {
-                    p.stop();
-                }
+                let fps = old.as_ref().and_then(|p| p.snapshot().fps);
+                st.preview = Some(Preview::start(fps, Box::new(move || post_repaint(hwnd))));
             }
-            st.preview.as_ref().and_then(|p| p.snapshot().fps)
+            (st.preview.as_ref().and_then(|p| p.snapshot().fps), old)
         };
+        // Outside the lock: closing the camera can take seconds, and the window needs the lock to paint.
+        drop(old);
         let installed = crate::camera_register::is_registered();
         let update_ready = installed && crate::camera_register::needs_install();
         let start_error = crate::camera::last_error();

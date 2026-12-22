@@ -379,7 +379,7 @@ impl RetryCancel {
 /// The audio device failed to start or kept running.
 pub fn device_text(d: Dir, e: &str) -> String {
     match d {
-        Dir::PhoneToPc => format!("This PC has no usable speakers for audio ({e})"),
+        Dir::PhoneToPc => format!("Couldn't play on this PC's speakers or headphones ({e})"),
         Dir::PcToPhone => format!("This PC's audio can't be captured ({e})"),
     }
 }

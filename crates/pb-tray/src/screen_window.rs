@@ -592,11 +592,13 @@ fn decode_thread(
                         if let Some(black) = renderer.mean_brightness(&f) {
                             if black != secure {
                                 secure = black;
-                                set_status(if black {
-                                    "Hidden by the app (secure screen)"
+                                if black {
+                                    set_status("Hidden by the app (secure screen)");
                                 } else {
-                                    ""
-                                });
+                                    // What the phone said before still holds until it says otherwise.
+                                    let notice = LAST_NOTICE.lock().map(|n| n.clone());
+                                    set_status(&notice.unwrap_or_default());
+                                }
                             }
                         }
                         last = Some(f);

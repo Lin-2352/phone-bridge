@@ -227,9 +227,18 @@ async fn follow_lens(mut updates: tokio::sync::watch::Receiver<Option<u8>>) {
     }
 }
 
+/// How often the camera was stopped. Starting it takes Windows a moment, and a stop in that moment finds nothing to
+/// end: [`start`] compares this and gives up instead of leaving the phone's camera on.
+static STOPS: AtomicU32 = AtomicU32::new(0);
+
+pub fn stops() -> u32 {
+    STOPS.load(Ordering::SeqCst)
+}
+
 /// End everything now: the session, then the virtual camera (Stop, Remove,
 /// Shutdown). Safe to call twice.
 pub fn stop() {
+    STOPS.fetch_add(1, Ordering::SeqCst);
     let active = {
         let mut a = lock(&ACTIVE);
         PRESENT.session.store(false, Ordering::Release);
@@ -249,14 +258,16 @@ pub fn stop() {
 }
 
 /// Begin a session whose records arrive in `view`. The virtual camera is
-/// created on the first session and kept across reconnects.
+/// created on the first session and kept across reconnects. `asked_at`: [`stops`] when the phone was asked; false
+/// when the camera was stopped since then, and nothing runs.
 pub fn start(
     view: CameraView,
     codec: Codec,
     opts: CameraOpts,
     rt: &tokio::runtime::Handle,
-) -> Result<(), String> {
-    let r = start_session(view, codec, opts, rt);
+    asked_at: u32,
+) -> Result<bool, String> {
+    let r = start_session(view, codec, opts, rt, asked_at);
     set_last_error(r.clone().err());
     r
 }
@@ -266,7 +277,8 @@ fn start_session(
     codec: Codec,
     opts: CameraOpts,
     rt: &tokio::runtime::Handle,
-) -> Result<(), String> {
+    asked_at: u32,
+) -> Result<bool, String> {
     {
         let mut dev = lock(&DEVICE);
         if dev.is_none() {
@@ -282,13 +294,25 @@ fn start_session(
     };
     rt.spawn(follow_lens(remote.lens_updates()));
     let stop = Arc::new(AtomicBool::new(false));
-    {
+    // Compared under the lock `stop` takes after counting: one of the two always sees the other.
+    let stopped = {
         let mut a = lock(&ACTIVE);
-        *a = Some(Active {
-            remote: remote.clone(),
-            stop: stop.clone(),
-        });
-        PRESENT.session.store(true, Ordering::Release);
+        let stopped = stops() != asked_at;
+        if !stopped {
+            *a = Some(Active {
+                remote: remote.clone(),
+                stop: stop.clone(),
+            });
+            PRESENT.session.store(true, Ordering::Release);
+        }
+        stopped
+    };
+    if stopped {
+        remote.close();
+        if !PRESENT.streaming() {
+            self::stop();
+        }
+        return Ok(false);
     }
     let (tx, rx) = mpsc::channel::<Record>();
     rt.spawn(async move {
@@ -322,7 +346,7 @@ fn start_session(
             });
         }
     });
-    Ok(())
+    Ok(true)
 }
 
 /// Decode, fit, write: until the session ends.
@@ -339,6 +363,23 @@ fn pipe(
     let mut mapped = Mapped::open(&frames_path(), true)
         .map_err(|e| format!("the camera is not installed ({e})"))?;
     let mut ring = Ring::open(mapped.words()).ok_or("the frames file is not formatted")?;
+    let ended = write_frames(remote, rx, stop, opts, &mut decoder, &mut fitter, &mut ring);
+    // However it ended, nothing of the picture stays in the file.
+    ring.zero();
+    FPS.store(0, Ordering::Relaxed);
+    DARK.store(false, Ordering::Relaxed);
+    ended
+}
+
+fn write_frames(
+    remote: &CameraRemote,
+    rx: &mpsc::Receiver<Record>,
+    stop: &AtomicBool,
+    opts: &CameraOpts,
+    decoder: &mut Decoder,
+    fitter: &mut Fitter,
+    ring: &mut Ring,
+) -> Result<(), String> {
     ring.zero();
     ring.beat(pb_camera_frames::wall_ms());
     let (mut video, mut rotation) = (
@@ -404,10 +445,6 @@ fn pipe(
             since = std::time::Instant::now();
         }
     }
-    // Nothing of the picture stays in the file.
-    ring.zero();
-    FPS.store(0, Ordering::Relaxed);
-    DARK.store(false, Ordering::Relaxed);
     Ok(())
 }
 

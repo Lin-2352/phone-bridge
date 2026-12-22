@@ -251,21 +251,22 @@ pub fn poke() {
         return;
     }
     std::thread::spawn(|| {
-        run();
+        let opened = run();
         HWND_RAW.store(0, Ordering::SeqCst);
         OPENING.store(false, Ordering::SeqCst);
-        // Something may have started while we were closing.
-        if !transfers::rows().is_empty() {
+        // Something may have started while we were closing. A window that could not be made would fail again at once.
+        if opened && !transfers::rows().is_empty() {
             poke();
         }
     });
 }
 
-fn run() {
+/// Runs the window until it closes; false when it could not be made.
+fn run() -> bool {
     // SAFETY: window creation and a message loop on this dedicated thread.
     unsafe {
         let Ok(hinstance) = GetModuleHandleW(None) else {
-            return;
+            return false;
         };
         let wc = WNDCLASSW {
             lpfnWndProc: Some(wndproc),
@@ -289,13 +290,13 @@ fn run() {
             Some(hinstance.into()),
             None,
         ) else {
-            return;
+            return false;
         };
         match Surface::new(hwnd, Backdrop::Opaque) {
             Ok(s) => SURFACE.with(|c| *c.borrow_mut() = Some(s)),
             Err(_) => {
                 let _ = DestroyWindow(hwnd);
-                return;
+                return false;
             }
         }
         fluent::frame(hwnd, false);
@@ -312,6 +313,7 @@ fn run() {
         }
     }
     drop(SURFACE.with(|c| c.borrow_mut().take()));
+    true
 }
 
 /// Which monitor the card sits on.

@@ -3835,8 +3835,8 @@ fn show_camera(
                 )));
                 return;
             }
+            let stops = crate::camera::stops();
             let opened = dial(&node, &id, node.open_camera(&id, start.clone(), asked)).await;
-            drop(pending);
             match opened {
                 Ok(view) => {
                     seen(&node, &id);
@@ -3890,8 +3890,13 @@ fn show_camera(
                         codec,
                         opts,
                         &tokio::runtime::Handle::current(),
+                        stops,
                     ) {
-                        Ok(()) => ui(UiEvent::Info("Phone camera on".into())),
+                        Ok(true) => {
+                            drop(pending);
+                            ui(UiEvent::Info("Phone camera on".into()));
+                        }
+                        Ok(false) => log.line("CAMERA stopped while it was starting"),
                         Err(e) => {
                             log.line(&format!("CAMERA start failed: {e}"));
                             crate::camera::stop();

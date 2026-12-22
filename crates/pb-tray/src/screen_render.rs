@@ -133,6 +133,13 @@ pub struct Renderer {
     last_sample: std::time::Instant,
 }
 
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        // SAFETY: the handle came from GetFrameLatencyWaitableObject and is closed once, here.
+        let _ = unsafe { windows::Win32::Foundation::CloseHandle(self.waitable) };
+    }
+}
+
 impl Renderer {
     pub fn new(hwnd: HWND, device: ID3D11Device) -> Result<Self, String> {
         // SAFETY: standard swap chain creation for our own window.
@@ -191,16 +198,19 @@ impl Renderer {
         }
         self.vp = None;
         // SAFETY: no back-buffer views are held outside `present`.
-        unsafe {
-            let _ = self.swap.ResizeBuffers(
+        let done = unsafe {
+            self.swap.ResizeBuffers(
                 0,
                 w,
                 h,
                 DXGI_FORMAT_UNKNOWN,
                 DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT,
-            );
+            )
+        };
+        // Refused: the old size stays noted, so the same size is tried again.
+        if done.is_ok() {
+            self.size = (w, h);
         }
-        self.size = (w, h);
     }
 
     fn processor(&mut self, video: (u32, u32), out: (u32, u32)) -> Result<&Processor, String> {

@@ -46,10 +46,14 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// Start reading. `on_update` runs after every new picture (to repaint).
-    pub fn start(on_update: Box<dyn Fn() + Send>) -> Self {
+    /// Start reading. `on_update` runs after every new picture (to repaint). `fps`: what the preview before this one
+    /// measured, shown until this one has its own number.
+    pub fn start(fps: Option<u32>, on_update: Box<dyn Fn() + Send>) -> Self {
         let stop = Arc::new(AtomicBool::new(false));
-        let shared = Arc::new(Mutex::new(Snapshot::default()));
+        let shared = Arc::new(Mutex::new(Snapshot {
+            fps,
+            ..Default::default()
+        }));
         let (s, sh) = (stop.clone(), shared.clone());
         let thread = std::thread::spawn(move || {
             // SAFETY: COM and Media Foundation on this worker thread, undone below.
@@ -75,6 +79,11 @@ impl Preview {
 
     pub fn snapshot(&self) -> Snapshot {
         self.shared.lock().map(|g| g.clone()).unwrap_or_default()
+    }
+
+    /// It gave up by itself (the camera could not be opened or read).
+    pub fn ended(&self) -> bool {
+        self.thread.as_ref().is_none_or(|t| t.is_finished())
     }
 
     /// Stop reading: the camera is closed again (Frame Server stops the source).
@@ -111,6 +120,17 @@ unsafe fn read_loop(
         .map(|(_, a)| a)
         .ok_or("not listed")?;
     let source: IMFMediaSource = act.ActivateObject().map_err(|e| format!("open: {e}"))?;
+    let read = read_source(&source, stop, shared, on_update);
+    let _ = source.Shutdown();
+    read
+}
+
+unsafe fn read_source(
+    source: &IMFMediaSource,
+    stop: &AtomicBool,
+    shared: &Mutex<Snapshot>,
+    on_update: &dyn Fn(),
+) -> Result<(), String> {
     let mut attrs = None;
     MFCreateAttributes(&mut attrs, 1).map_err(|e| e.to_string())?;
     let attrs = attrs.ok_or("no attributes")?;
@@ -118,7 +138,7 @@ unsafe fn read_loop(
         .SetUINT32(&MF_SOURCE_READER_ENABLE_VIDEO_PROCESSING, 1)
         .map_err(|e| e.to_string())?;
     let reader =
-        MFCreateSourceReaderFromMediaSource(&source, &attrs).map_err(|e| format!("reader: {e}"))?;
+        MFCreateSourceReaderFromMediaSource(source, &attrs).map_err(|e| format!("reader: {e}"))?;
     let stream = MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32;
     let rgb = MFCreateMediaType().map_err(|e| e.to_string())?;
     rgb.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)
@@ -191,7 +211,6 @@ unsafe fn read_loop(
         }
         on_update();
     }
-    let _ = source.Shutdown();
     Ok(())
 }
 
@@ -204,7 +223,7 @@ mod tests {
     #[test]
     #[ignore]
     fn the_virtual_camera_gives_pictures_like_an_app_would() {
-        let mut p = Preview::start(Box::new(|| {}));
+        let mut p = Preview::start(None, Box::new(|| {}));
         std::thread::sleep(Duration::from_secs(4));
         let s = p.snapshot();
         p.stop();

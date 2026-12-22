@@ -126,6 +126,14 @@ fn default_name(host: &cpal::Host) -> Option<String> {
     host.default_output_device().and_then(|d| d.name().ok())
 }
 
+/// Called from the capture callback: that thread is raised the first time, as the playback one is.
+fn raise_once() {
+    thread_local!(static RAISED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !RAISED.replace(true) {
+        crate::thread_priority::raise_this_thread_for_audio();
+    }
+}
+
 fn run(
     mut on_frame: impl FnMut(Vec<u8>) + Send + 'static,
     on_error: impl FnOnce(AudioCaptureError),
@@ -154,13 +162,19 @@ fn run(
         let stream = match format {
             SampleFormat::F32 => device.build_input_stream(
                 &config,
-                move |d: &[f32], _| fb.push_f32(d, &mut on_frame),
+                move |d: &[f32], _| {
+                    raise_once();
+                    fb.push_f32(d, &mut on_frame);
+                },
                 err_cb,
                 None,
             ),
             SampleFormat::I16 => device.build_input_stream(
                 &config,
-                move |d: &[i16], _| fb.push_i16(d, &mut on_frame),
+                move |d: &[i16], _| {
+                    raise_once();
+                    fb.push_i16(d, &mut on_frame);
+                },
                 err_cb,
                 None,
             ),
