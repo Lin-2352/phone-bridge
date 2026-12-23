@@ -7,19 +7,9 @@ data class Modes(
     /** Relay's own lite mode: no effects at all. */
     val lite: Boolean = false,
     val highContrast: Boolean = false,
+    /** This phone missed too many frames with the blur on: the bars go without it, and movement stays. */
+    val blurSlow: Boolean = false,
 )
-
-/**
- * The material to draw. Reduced transparency, lite and high contrast make it fully opaque with no blur,
- * grain or highlight, so text keeps its contrast whatever is behind the window. Written here, next to its
- * callers, and tested here; the PC has its own copy in `tokens_rules.rs`.
- */
-fun resolve(m: GlassMaterial, modes: Modes): GlassMaterial =
-    if (modes.reducedTransparency || modes.lite || modes.highContrast) {
-        GlassMaterial(m.tint, opacity = 1f, blur = 0f, highlight = 0f, borderAlpha = m.borderAlpha, grain = 0f)
-    } else {
-        m
-    }
 
 /** Reduced motion from Android's animation duration scale (`Settings.Global.ANIMATOR_DURATION_SCALE`): 0 is animations off. */
 fun reducedMotionFrom(animatorScale: Float): Boolean = animatorScale == 0f

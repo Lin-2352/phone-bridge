@@ -543,6 +543,8 @@ Fix: `-keep class * extends androidx.room.RoomDatabase { <init>(); }` in `androi
 - **Standard library pin:** Haze's dependencies pull `kotlin-stdlib` 2.3.x, which the Kotlin 2.2.10 compiler cannot optimise (a compile crash in the IR interpreter). The app pins `kotlin-stdlib` to 2.2.10 in its configurations. Remove the pin when the compiler moves to 2.3.x.
 - **Verification:** the Gradle verification trust regex covers `dev.chrisbanes.haze`; the sha256 entries are not pinned yet (open item for M6.R).
 - **Frame budget:** `FrameBudget` (more than a quarter of the last 120 frames over 1.5 intervals) trips to lite on its own. Wiring it to the frames on screen is open in M6.2.
+- **Removed on 2026-12-23 (Part 25).** Nothing drew with Haze any more: the floating bars have Relay's own lens (`Lens.kt`). The theme still recorded the whole app for it on every frame. The library, its unused glass panels and the standard library pin are gone.
+- **Frame budget since then:** only frames in motion count (at most 100 ms apart), each against the deadline Android gave it. More than a quarter late out of 120 turns the blur off and keeps the movement. Before, Home's own redraw every 5 seconds counted as slow and turned Lite mode on after a few minutes at rest.
 
 ## Security shield (v2 M7, 2026-11-07)
 
@@ -885,7 +887,7 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 ### The combined design as built (2026-12-09, owner away)
 - **Frost on the PC is painted, not blurred.** Each window paints the light itself (a base and four soft radial patches) and its cards are translucent over it. Windows can blur only a whole window, and the blurred desktop would not carry the state's colour. Cost: nothing behind the window shows through.
 - **The 0.70 glass floor is replaced, for the Relay look only, by measured contrast:** words 4.5:1 on every patch of every state's light and on the cards over it, tested on both apps (`frost::` tests, `FrostTest`). The light theme's accent is #1A33A6 for that reason, a shade deeper than the mockup's.
-- **The phone paints its cards without a blur** for the same reason: there is nothing behind them but the light. Haze stays for floating bars.
+- **The phone paints its cards without a blur** for the same reason: there is nothing behind them but the light. Haze stayed for the floating bars until the lens replaced it (removed 2026-12-23).
 - **PC Home keeps its parts and moves them** (two columns when wide) instead of a new page, so every button, keyboard stop and Narrator node is the one already tested. Not built: one merged conversation with day headings, a composer, and the phone drawn large.
 - **Banking apps: only Relay's own footprint is reduced.** Nothing hides or disguises the accessibility service, the overlay or the debug build from another app.
 

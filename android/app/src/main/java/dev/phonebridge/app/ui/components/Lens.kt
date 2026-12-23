@@ -13,8 +13,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -25,11 +24,13 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asComposeRenderEffect
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.toSize
@@ -71,13 +72,15 @@ fun Modifier.lensSource(source: LensSource?): Modifier {
         source.layer = layer
         onDispose { source.layer = null }
     }
-    return onGloballyPositioned { source.origin = it.positionInRoot() }.drawWithContent {
-        layer.record { this@drawWithContent.drawContent() }
-        val under = Path()
-        for ((rect, corner) in source.bars.values) {
-            under.addRoundRect(RoundRect(rect.translate(-source.origin), CornerRadius(corner)))
+    return onGloballyPositioned { source.origin = it.positionInRoot() }.drawWithCache {
+        // One clip for each bar: a single rounded rectangle is cut on the graphics chip without a mask.
+        val under = source.bars.values.map { (rect, corner) ->
+            Path().apply { addRoundRect(RoundRect(rect.translate(-source.origin), CornerRadius(corner))) }
         }
-        clipPath(under, ClipOp.Difference) { drawLayer(layer) }
+        onDrawWithContent {
+            layer.record { this@onDrawWithContent.drawContent() }
+            withTransform({ under.forEach { clipPath(it, ClipOp.Difference) } }) { drawLayer(layer) }
+        }
     }
 }
 
@@ -101,7 +104,7 @@ half4 main(float2 p) {
 
 /** Whether the lens is drawn: the blur needs Android 12, and Lite mode has no blur. Without it the painted frost stays. */
 @Composable
-fun lensOn(): Boolean = blurMode(Build.VERSION.SDK_INT, LocalModes.current) == BlurMode.Haze
+fun lensOn(): Boolean = blurMode(Build.VERSION.SDK_INT, LocalModes.current) == BlurMode.Blur
 
 /** Draws the lens inside a bar with corners of [corner], and the bar's edge over it. Put it after the bar's own frost. */
 @Composable
@@ -122,16 +125,13 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
         }
     }
     DisposableEffect(source) { onDispose { source.bars.remove(key) } }
+    val round = with(LocalDensity.current) { corner.toPx() }
     return onGloballyPositioned {
         at = it.positionInRoot()
-        source.bars[key] = Rect(at, it.size.toSize()) to (source.bars[key]?.second ?: 0f)
-    }.drawBehind {
+        source.bars[key] = Rect(at, it.size.toSize()) to round
+    }.drawWithCache {
         val radius = corner.toPx()
         val shape = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(radius))) }
-        // On a screen where nothing scrolls under the bar, only the tint and the edge: one bar on every tab.
-        val under = source.layer
-        if (under != null) {
-        source.bars[key]?.let { if (it.second != radius) source.bars[key] = it.first to radius }
         val blur = PlatformEffect.createBlurEffect(14.dp.toPx(), 14.dp.toPx(), Shader.TileMode.CLAMP)
         val effect = if (shader != null && Build.VERSION.SDK_INT >= 33) {
             shader.setFloatUniform("size", size.width, size.height)
@@ -143,10 +143,17 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
             blur
         }
         copy.renderEffect = effect.asComposeRenderEffect()
-        copy.record { translate(source.origin.x - at.x, source.origin.y - at.y) { drawLayer(under) } }
-            clipPath(shape) { drawLayer(copy) }
+        onDrawBehind {
+            // On a screen where nothing scrolls under the bar, only the tint and the edge: one bar on every tab.
+            val under = source.layer
+            clipPath(shape) {
+                if (under != null) {
+                    copy.record { translate(source.origin.x - at.x, source.origin.y - at.y) { drawLayer(under) } }
+                    drawLayer(copy)
+                }
+                drawRect(tint)
+            }
+            floatingEdge(radius, dark)
         }
-        clipPath(shape) { drawRect(tint) }
-        floatingEdge(radius, dark)
     }
 }

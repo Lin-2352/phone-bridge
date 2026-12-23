@@ -15,14 +15,6 @@ class AppearanceTest {
         a.primary == b.primary && a.surface == b.surface && a.onSurface == b.onSurface && a.background == b.background
 
     @Test
-    fun material_index_matches_look_and_mode() {
-        assertEquals(Tokens.Materials[0], materialFor(Look.Native, dark = false))
-        assertEquals(Tokens.Materials[1], materialFor(Look.Native, dark = true))
-        assertEquals(Tokens.Materials[2], materialFor(Look.Relay, dark = false))
-        assertEquals(Tokens.Materials[3], materialFor(Look.Relay, dark = true))
-    }
-
-    @Test
     fun native_without_dynamic_colour_uses_the_native_scheme() {
         val noDynamic: (Boolean) -> ColorScheme? = { null }
         for (sdk in listOf(30, 31)) {

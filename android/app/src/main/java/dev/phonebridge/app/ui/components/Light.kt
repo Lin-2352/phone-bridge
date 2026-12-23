@@ -18,16 +18,24 @@ import androidx.compose.ui.unit.toSize
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.inset
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.CompositingStrategy
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.unit.IntSize
+import dev.phonebridge.app.ui.Modes
 import dev.phonebridge.app.ui.Tokens
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -211,7 +219,7 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
     val mood = LocalMood.current
     val lens = lensOn()
     var origin by remember { mutableStateOf(Offset.Zero) }
-    return onGloballyPositioned { origin = it.positionInRoot() }.drawBehind {
+    return onGloballyPositioned { origin = it.positionInRoot() }.keptBehind((FloatingShadowBlur + Tokens.Surface.ShadowDy).dp) {
         val w = size.width
         val h = size.height
         val cr = CornerRadius(corner.toPx())
@@ -219,13 +227,17 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
         // 1. The one shadow token, only outside the pane: under glass it would show through as a grey smear.
         val shadow = shadowColor(dark)
         clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), cr)) }, ClipOp.Difference) {
+            var clear = 1f
             for ((grow, a) in shadowRings(FloatingShadowBlur, tierShadowAlpha(Tier.Floating, dark) ?: 0f)) {
                 val g = grow * px
+                clear *= 1f - a
+                // Each ring replaces the wider one at the strength they add up to: stacked, every faint ring rounds away.
                 drawRoundRect(
-                    shadow.copy(alpha = a),
+                    shadow.copy(alpha = 1f - clear),
                     Offset(-g, -g + Tokens.Surface.ShadowDy * px),
                     Size(w + 2 * g, h + 2 * g),
                     CornerRadius(cr.x + g),
+                    blendMode = BlendMode.Src,
                 )
             }
         }
@@ -306,9 +318,25 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
     }
 }
 
+/**
+ * As `drawBehind`, but painted once and kept as a picture, [reach] beyond the edges: it is painted again when the size
+ * or a state read in [paint] changes, not for every frame of what moves over it.
+ */
+private fun Modifier.keptBehind(reach: Dp = 0.dp, paint: DrawScope.() -> Unit): Modifier = drawWithCache {
+    val pad = kotlin.math.ceil(reach.toPx())
+    val picture = obtainGraphicsLayer().apply { compositingStrategy = CompositingStrategy.Offscreen }
+    val whole = IntSize(kotlin.math.ceil(size.width + 2 * pad).toInt(), kotlin.math.ceil(size.height + 2 * pad).toInt())
+    val pane = size
+    picture.record(size = whole) { inset(pad, pad, whole.width - pad - pane.width, whole.height - pad - pane.height) { paint() } }
+    onDrawBehind { translate(-pad, -pad) { drawLayer(picture) } }
+}
+
 /** Whether panes paint the glass layers now. */
 @Composable
 fun glassOn(): Boolean = LocalLit.current && !LocalModes.current.reducedTransparency && !LocalModes.current.highContrast
+
+/** The modes in effect for this part of the screen (set by `RelayTheme`). */
+val LocalModes = staticCompositionLocalOf { Modes() }
 
 /** True on the screens that paint the light: their pages are clear and their cards frosted. */
 val LocalLit = staticCompositionLocalOf { false }
@@ -326,7 +354,7 @@ fun Modifier.relayLight(mood: Mood, dark: Boolean): Modifier {
     val c1 by animateColorAsState(to.c1, spec, label = "light1")
     val c2 by animateColorAsState(to.c2, spec, label = "light2")
     val c3 by animateColorAsState(to.c3, spec, label = "light3")
-    return drawBehind {
+    return keptBehind {
         drawRect(base)
         val reach = maxOf(size.width, size.height)
         fun drop(c: Color, x: Float, y: Float, r: Float) {

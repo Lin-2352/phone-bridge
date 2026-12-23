@@ -21,9 +21,6 @@ data class Appearance(
     }
 }
 
-/** The glass material for a look and a mode: `Tokens.Materials` is ordered native light, native dark, relay light, relay dark. */
-fun materialFor(look: Look, dark: Boolean): GlassMaterial =
-    Tokens.Materials[look.ordinal * 2 + if (dark) 1 else 0]
 
 /**
  * The colour scheme for a look: Native glass uses the system's dynamic colour from Android 12 (API 31) when

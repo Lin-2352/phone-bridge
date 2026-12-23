@@ -52,9 +52,13 @@ class LiteTest {
         assertEquals(LiteReason.AnimationsOff, liteReason(full.copy(animatorScale = 0f)))
     }
 
+    /** Slow frames take the blur, never the movement: that would make a slow phone feel stiff as well. */
     @Test
-    fun slow_frames_turn_lite_on() {
-        assertEquals(LiteReason.SlowFrames, liteReason(full.copy(slowFrames = true)))
+    fun slow_frames_drop_the_blur_and_nothing_else() {
+        val slow = full.copy(slowFrames = true)
+        assertNull(liteReason(slow))
+        assertEquals(LiteSwitch(checked = false, enabled = true, supporting = "Blur is off because it was slow on this phone"), liteSwitch(manual = false, signals = slow))
+        assertEquals(LiteSwitch(checked = true, enabled = true, supporting = "No blur and no idle animation"), liteSwitch(manual = true, signals = slow.copy(forced = true)))
     }
 
     /** C10.2: the switch shows the state in effect; when something else forces Lite it reads on, is disabled, and says why. */
@@ -67,7 +71,7 @@ class LiteTest {
         // Turned on by hand as well: still forced, so still disabled and still says why.
         assertEquals(LiteSwitch(checked = true, enabled = false, supporting = "On while battery saver is on"), liteSwitch(manual = true, signals = saver.copy(forced = true)))
         // Every other reason Lite turns on by itself is shown the same way.
-        for (s in listOf(full.copy(lowRam = true), full.copy(totalMemBytes = 2L shl 30), full.copy(sdk = 30), full.copy(animatorScale = 0f), full.copy(slowFrames = true))) {
+        for (s in listOf(full.copy(lowRam = true), full.copy(totalMemBytes = 2L shl 30), full.copy(sdk = 30), full.copy(animatorScale = 0f))) {
             val sw = liteSwitch(manual = false, signals = s)
             assertEquals("$s", true, sw.checked)
             assertEquals("$s", false, sw.enabled)

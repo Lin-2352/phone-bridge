@@ -18,13 +18,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
+
 import androidx.compose.ui.platform.LocalContext
 import android.os.Build
 import dev.phonebridge.app.Prefs
-import dev.phonebridge.app.ui.components.LocalGlass
-import dev.phonebridge.app.ui.components.LocalHazeState
+
 import dev.phonebridge.app.ui.components.LocalModes
 import dev.phonebridge.app.ui.rememberSlowFrames
 import androidx.compose.ui.graphics.Color
@@ -134,7 +132,7 @@ object ThemeChoice {
     val liteForced = mutableStateOf(false)
 }
 
-/** Whether slow frames turned Lite on for this run of the app (read by the Lite mode switch, C10.2). */
+/** Whether slow frames turned the blur off for this run of the app (read by the Lite mode switch, C10.2). */
 val LocalSlowFrames = androidx.compose.runtime.compositionLocalOf { false }
 
 /** Copies the saved appearance into the observable choice (call where the app starts or resumes). */
@@ -157,7 +155,7 @@ val LocalLook = androidx.compose.runtime.staticCompositionLocalOf { Look.Native 
 
 /**
  * The app's theme: the colour scheme for the chosen look (Native glass takes the system's dynamic colour from
- * Android 12), and the glass material and modes the components read through `LocalGlass` and `LocalModes`.
+ * Android 12), and the modes the components read through `LocalModes`.
  */
 @Composable
 fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Unit) {
@@ -168,8 +166,8 @@ fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Uni
         if (Build.VERSION.SDK_INT < 31) null
         else if (d) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     }
-    // Blur is in use while glass is Relay glass and the phone is not already lite; slow frames then turn lite on.
-    val blurActive = look == Look.Relay && !choice.liteForced.value && blurMode(Build.VERSION.SDK_INT, Modes()) == BlurMode.Haze
+    // Blur is in use while glass is Relay glass and the phone is not already lite; slow frames then turn it off.
+    val blurActive = look == Look.Relay && !choice.liteForced.value && blurMode(Build.VERSION.SDK_INT, Modes()) == BlurMode.Blur
     val slowFrames = rememberSlowFrames(blurActive)
     val signals = rememberLiteSignals(forced = choice.liteForced.value, slowFrames = slowFrames)
     val modes = Modes(
@@ -177,17 +175,15 @@ fun RelayTheme(choice: ThemeChoice = ThemeChoice, content: @Composable () -> Uni
         // Read on every composition, not remembered: the system setting can change while the app runs.
         reducedMotion = reducedMotionFrom(dev.phonebridge.app.ui.components.animatorScale(context)),
         lite = liteReason(signals) != null,
+        blurSlow = slowFrames,
     )
-    val glass = resolve(materialFor(look, dark), modes)
-    val haze = remember { HazeState() }
-    CompositionLocalProvider(LocalGlass provides glass, LocalModes provides modes, LocalHazeState provides haze, LocalSlowFrames provides slowFrames, LocalLook provides look) {
+    CompositionLocalProvider(LocalModes provides modes, LocalSlowFrames provides slowFrames, LocalLook provides look) {
         MaterialTheme(
             colorScheme = scheme,
             typography = RelayTypography,
             shapes = RelayShapes,
         ) {
-            // The whole app is the backdrop that glass blurs.
-            Box(Modifier.fillMaxSize().hazeSource(haze)) { content() }
+            Box(Modifier.fillMaxSize()) { content() }
         }
     }
 }
