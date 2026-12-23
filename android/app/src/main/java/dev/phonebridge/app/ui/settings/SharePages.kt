@@ -197,15 +197,14 @@ private fun ControlFromPc() {
 }
 
 /**
- * "Audio": who hears this phone now (with Stop), and whether a PC's request needs Relay's own yes first.
- * Android's capture prompt always shows. PC audio playing here is asked on the PC, so it has no switch here;
+ * "Audio": who hears this phone now, and whether a PC's request needs Relay's own yes first. PC audio playing here is asked on the PC, so it has no switch here;
  * the microphone is never offered by the PC and has no switch either.
  */
 @Composable
 private fun AudioToPc() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    // Re-read when a PC's own answer changes (its permissions dialog, a question's "Always allow"): minor 9.
+    // Re-read when a PC's own answer changes (its page, a question's "Always allow").
     val answers = Bridge.answersChanged.intValue
     var skip by remember(answers) { mutableStateOf(prefs.audioSkipConfirmPhoneToPc) }
     val someAudio = remember(answers, skip) { prefs.allPcs(dev.phonebridge.app.devices.ConsentKind.Audio) == dev.phonebridge.app.devices.AllPcsState.Some }
@@ -222,7 +221,6 @@ private fun AudioToPc() {
         onChecked = { v ->
             // Read back: the switch shows what every paired PC now has, not only what was tapped.
             val apply = { prefs.audioSkipConfirmPhoneToPc = v; skip = prefs.audioSkipConfirmPhoneToPc }
-            // Skipping the question lets a PC start listening without asking: turning it on is guarded (gateFor); off only removes access.
             ctx.flipSwitch(SwitchKey.ShareAudioWithoutAsking, v) { apply() }
         },
     )
@@ -314,14 +312,14 @@ private fun AudioToPc() {
 }
 
 /**
- * "Screen to PC": who sees this screen right now (with Stop), and whether
- * a PC's request needs a yes first (Android's own prompt always shows).
+ * "Screen to PC": whether a PC's request needs a yes first. Android's own prompt still shows unless Instant screen
+ * is ready.
  */
 @Composable
 private fun ScreenToPc() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    // Re-read when a PC's own answer changes (its permissions dialog, a question's "Always allow"): minor 9.
+    // Re-read when a PC's own answer changes (its page, a question's "Always allow").
     val answers = Bridge.answersChanged.intValue
     var always by remember(answers) { mutableStateOf(prefs.allowScreen) }
     val someScreen = remember(answers, always) { prefs.allPcs(dev.phonebridge.app.devices.ConsentKind.Screen) == dev.phonebridge.app.devices.AllPcsState.Some }
@@ -360,10 +358,6 @@ private fun ScreenToPc() {
     )
 }
 
-/**
- * "Notifications on PC": phone notifications appear in the PC's
- * notification centre. Needs Notification access, granted in Settings.
- */
 fun openNotifyAccess(ctx: Context) {
     val i = if (Build.VERSION.SDK_INT >= 30) {
         Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
@@ -377,6 +371,10 @@ fun openNotifyAccess(ctx: Context) {
         .onFailure { openSettings(ctx, Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")) }
 }
 
+/**
+ * "Notifications on PC": phone notifications appear in the PC's
+ * notification centre. Needs Notification access, granted in Settings.
+ */
 @Composable
 private fun NotificationsOnPc() {
     val ctx = LocalContext.current

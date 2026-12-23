@@ -29,7 +29,7 @@ import dev.phonebridge.app.audio.AudioSource
 import dev.phonebridge.app.audio.quietText
 import dev.phonebridge.app.ui.components.Mark
 
-/** What a PC can be doing with this phone; [what] ends "Your PC's window …" sentences while the link is lost. */
+/** What a PC can be doing with this phone; [what] names it in the text shown while the link is lost. */
 enum class SessionKind(val icon: ImageVector, val what: String) {
     Control(Icons.Filled.Mouse, "control"),
     Screen(Icons.AutoMirrored.Filled.ScreenShare, "screen"),

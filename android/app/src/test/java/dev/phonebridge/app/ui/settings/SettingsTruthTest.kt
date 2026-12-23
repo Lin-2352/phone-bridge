@@ -20,6 +20,7 @@ import dev.phonebridge.app.devices.Allow
 import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.groupTitle
 import dev.phonebridge.app.ui.TAB_EXTRA
+import dev.phonebridge.app.ui.loadFrom
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -65,7 +66,6 @@ class SettingsTruthTest {
         Bridge.pcsChanged(app)
     }
 
-    /** Bug 2. */
     @Test
     fun never_ends_the_control_that_pc_has_now_and_no_other() {
         node(studio, laptop)
@@ -108,5 +108,13 @@ class SettingsTruthTest {
         compose.onNodeWithText("Passwords and codes").assertIsDisplayed()
         compose.onNodeWithText("Privacy").assertExists()
         a.pause().stop().destroy()
+    }
+
+    /** Its row is gone, so a stored "on" must not keep the glass off. */
+    @Test
+    fun a_stored_reduce_transparency_no_longer_turns_the_glass_off() {
+        val p = dev.phonebridge.app.Prefs(app).apply { reduceTransparency = true }
+        dev.phonebridge.app.ui.ThemeChoice.loadFrom(p)
+        org.junit.Assert.assertFalse(dev.phonebridge.app.ui.ThemeChoice.reduceTransparency.value)
     }
 }

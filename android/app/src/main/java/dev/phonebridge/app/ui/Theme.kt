@@ -139,7 +139,6 @@ val LocalSlowFrames = androidx.compose.runtime.compositionLocalOf { false }
 fun ThemeChoice.loadFrom(p: Prefs) {
     mode.intValue = p.theme
     look.intValue = p.themeLook
-    reduceTransparency.value = p.reduceTransparency
     liteForced.value = p.liteForced
 }
 

@@ -211,7 +211,7 @@ object Bridge {
         ScreenShare.controlChanged()
     }
 
-    /** One PC's answer to one question. Never also ends what that PC is doing with it now. */
+    /** One PC's answer to one question. [Allow.Never] also ends what that PC is doing with it now. */
     fun answer(ctx: Context, p: PbPeer, kind: dev.phonebridge.app.devices.ConsentKind, allow: dev.phonebridge.app.devices.Allow) {
         Prefs(ctx).setPcAllow(p.id, kind, allow)
         // A share already running learns a new Control answer at once (Never = view only).

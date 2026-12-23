@@ -113,7 +113,6 @@ internal fun ClipboardPage(say: Say) {
             switchEnabled = paired,
             onChecked = { on ->
                 val apply = { clipOn = on; prefs.clipboardSync = on; Bridge.node?.setClipboardSync(on); dev.phonebridge.app.requestClipboardOverlay(ctx, on); dev.phonebridge.app.syncTouchWatch(ctx) }
-                // Turning it on sends what you copy to a PC without asking: guarded (gateFor); off only removes access.
                 ctx.flipSwitch(SwitchKey.ShareClipboard, on) { apply() }
             },
         )
@@ -207,7 +206,6 @@ internal fun FilesPage() {
             switchEnabled = paired,
             onChecked = { on ->
                 val apply = { auto = on; prefs.autoAccept = on; Bridge.node?.setAutoAccept(on) }
-                // Turning it on lets devices send without asking, so it is guarded (gateFor); off only removes access.
                 ctx.flipSwitch(SwitchKey.AcceptAutomatically, on) { apply() }
             },
         )
@@ -235,7 +233,6 @@ internal fun FilesPage() {
             supporting = "Files and text you share to a PC go straight there",
             checked = sendNow,
             onChecked = { on ->
-                // On skips the "Send to PC?" question, so it is guarded (gateFor); off only removes access.
                 ctx.flipSwitch(SwitchKey.SendWithoutConfirm, on) { sendNow = on; prefs.sendWithoutConfirm = on }
             },
         )
@@ -246,7 +243,7 @@ internal fun FilesPage() {
 internal fun AppearancePage() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
-    // What turns lite on besides its switch (battery saver, slow frames ...): the switch shows the state in effect (C10.2).
+    // What turns lite on besides its switch (battery saver, animations off ...): the switch shows the state in effect (C10.2).
     val liteSignals = rememberLiteSignals(forced = ThemeChoice.liteForced.value, slowFrames = dev.phonebridge.app.ui.LocalSlowFrames.current)
     SectionHeader("Theme")
     RelayCard {
@@ -276,13 +273,11 @@ internal fun AppearancePage() {
     }
     SectionHeader("Movement and effects")
     RelayCard {
-        // No "Reduce transparency" row: no surface on the phone draws glass (C7.5, C10.1); its stored value is kept.
         val lite = liteSwitch(ThemeChoice.liteForced.value, liteSignals)
         RelayRow(
             title = "Lite mode",
             supporting = lite.supporting,
             checked = lite.checked,
-            // While something else forces it the switch is disabled and the manual choice is left as it was.
             onChecked = { if (lite.enabled) { ThemeChoice.liteForced.value = it; prefs.liteForced = it } },
             switchEnabled = lite.enabled,
         )

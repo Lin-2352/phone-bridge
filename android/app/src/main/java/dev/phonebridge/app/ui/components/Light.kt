@@ -202,7 +202,7 @@ private fun cssLine(w: Float, h: Float, deg: Float): Pair<Offset, Offset> {
 
 /**
  * Frosted, glossy glass for a pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, and the
- * floating edge where no lens draws it. Of two panes one above the other only the lower casts a [shadow]. Nothing in the Native look or with transparency turned down.
+ * floating edge where no lens draws it. Of two panes one above the other only the lower casts a [shadow]. Nothing in the Native look, with transparency turned down, or in high contrast.
  */
 @Composable
 fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content, shadow: Boolean = true): Modifier {

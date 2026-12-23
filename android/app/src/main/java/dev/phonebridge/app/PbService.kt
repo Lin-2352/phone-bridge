@@ -681,7 +681,7 @@ class PbService : Service() {
 
         /** Pairing changed: refresh the status line and the tile. */
         fun refresh() {
-            // Asked of the service that runs, never by starting it: right after a Stop that turned Relay on again.
+            // Only a service already running: starting one here, right after a Stop, turned Relay on again.
             Bridge.scope.launch { instance?.updateStatus() }
         }
     }

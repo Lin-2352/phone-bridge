@@ -114,7 +114,7 @@ internal class EventNotes(private val ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
-    /** Ids 100..139, reused: at most 40 event notes at once. One still shown (this count starts over with each process) is not written over. */
+    /** Ids 100..139, reused: at most 40 event notes at once. One still shown (this count starts over with each process) is skipped unless all 40 are. */
     private fun nextId(): Int {
         val shown = runCatching { ctx.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id } }.getOrDefault(emptyList())
         val next = count.getAndIncrement()

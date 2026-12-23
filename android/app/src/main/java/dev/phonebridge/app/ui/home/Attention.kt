@@ -66,8 +66,8 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
     } else null
 
 /**
- * What Home asks the person to fix, read again every few seconds while Home shows. The node and Android are asked off
- * the drawing thread, and an unchanged answer redraws nothing.
+ * What Home asks the person to fix, read again every few seconds while Home shows: the first time as Home is built,
+ * then off the drawing thread. An unchanged answer redraws nothing.
  */
 @Composable
 internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): List<Need> {
