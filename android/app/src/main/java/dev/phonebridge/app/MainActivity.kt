@@ -1,34 +1,17 @@
 package dev.phonebridge.app
 
-import dev.phonebridge.app.ui.LocalResumeCount
-import dev.phonebridge.app.ui.RelayNavHost
-import dev.phonebridge.app.ui.RelayTheme
-import dev.phonebridge.app.ui.TAB_EXTRA
-import dev.phonebridge.app.ui.Tab
-import dev.phonebridge.app.ui.ThemeChoice
-import dev.phonebridge.app.ui.loadFrom
-import dev.phonebridge.app.ui.isDark
-import dev.phonebridge.app.ui.components.RelayTint
-import dev.phonebridge.app.ui.components.tintColor
-import dev.phonebridge.app.ui.startTab
-import dev.phonebridge.app.ui.pairing.PairPhase
-import dev.phonebridge.app.ui.pairing.PairingFlow
-import dev.phonebridge.app.ui.pairing.CONFIRM_ON_PC
-import dev.phonebridge.app.ui.pairing.pairingProgressText
-import dev.phonebridge.app.security.Guarded
-import dev.phonebridge.app.security.gated
-import dev.phonebridge.app.widget.RelayWidget
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color as AColor
 import android.os.Build
 import android.os.Bundle
-import androidx.fragment.app.FragmentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.draganddrop.dragAndDropTarget
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -39,26 +22,40 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.semantics.liveRegion
-import dev.phonebridge.app.ui.components.animationsEnabled
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.sp
+import androidx.fragment.app.FragmentActivity
 import dev.phonebridge.app.devices.isLargeScreen
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.draganddrop.dragAndDropTarget
-import androidx.compose.ui.draganddrop.toAndroidDragEvent
+import dev.phonebridge.app.security.Guarded
+import dev.phonebridge.app.security.gated
+import dev.phonebridge.app.ui.LocalResumeCount
+import dev.phonebridge.app.ui.RelayNavHost
+import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.TAB_EXTRA
+import dev.phonebridge.app.ui.Tab
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.components.animationsEnabled
+import dev.phonebridge.app.ui.isDark
+import dev.phonebridge.app.ui.loadFrom
+import dev.phonebridge.app.ui.pairing.CONFIRM_ON_PC
+import dev.phonebridge.app.ui.pairing.PairPhase
+import dev.phonebridge.app.ui.pairing.PairingFlow
+import dev.phonebridge.app.ui.pairing.pairingProgressText
+import dev.phonebridge.app.ui.startTab
+import dev.phonebridge.app.widget.RelayWidget
 import kotlinx.coroutines.launch
 
 /**
@@ -184,7 +181,6 @@ class MainActivity : FragmentActivity() {
     @OptIn(ExperimentalFoundationApi::class)
     @Composable
     private fun App() {
-        val scope = rememberCoroutineScope()
         // On a large window (tablet, foldable, desktop mode) files can be dragged in from another window and are
         // sent to the default PC; a phone-sized window takes no drops.
         val large = isLargeScreen(androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp)
@@ -219,7 +215,6 @@ class MainActivity : FragmentActivity() {
                     ConsentGuard.begin("sas", android.os.SystemClock.elapsedRealtime())
                 }
             }
-            val amber = tintColor(RelayTint.Attention)
             RelayDialog(
                 // The PC's name is not known until pairing completes, so the heading stays generic.
                 title = "Pair with this PC?",
@@ -228,9 +223,9 @@ class MainActivity : FragmentActivity() {
                 // Pairing adds a trusted PC: it asks for the unlock (THREAT_MODEL). A failed or cancelled unlock leaves
                 // the code on screen, still waiting for "Yes, it matches" or "No", as for every other gated answer. An
                 // unlock answered after this pairing ended (or another began) confirms nothing.
-                onConfirm = { gated(Guarded.ConfirmPairing, "Pair with this PC") { if (sas.value == code) scope.launch { PairingFlow.confirm(applicationContext, true) } } },
+                onConfirm = { gated(Guarded.ConfirmPairing, "Pair with this PC") { if (sas.value == code) PairingFlow.answer(this@MainActivity, true) } },
                 dismissText = "No",
-                onDismiss = { scope.launch { PairingFlow.confirm(applicationContext, false) } },
+                onDismiss = { PairingFlow.answer(this@MainActivity, false) },
             ) {
                 // The dialog is its own window: a tap through another app's overlay never confirms.
                 IgnoreObscuredTouches()
@@ -240,17 +235,17 @@ class MainActivity : FragmentActivity() {
                     fontSize = 40.sp,
                     fontWeight = FontWeight.Medium,
                     letterSpacing = 2.sp,
-                    // The digits carry the contrast (onSurface on the tint, tested in ContrastTest); the amber is decoration.
+                    // The digits carry the contrast (onSurface on the tint, tested in ContrastTest); the tint is decoration.
                     color = MaterialTheme.colorScheme.onSurface,
                     textAlign = TextAlign.Center,
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(Radius.card))
-                        .background(amber.copy(alpha = 0.16f))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))
                         .padding(vertical = Spacing.lg)
                         .semantics { contentDescription = "Pairing code ${code.toList().joinToString(" ")}" },
                 )
-                Text("If the codes are different, choose No. Someone may be trying to intercept the connection.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("If it shows another one, choose No: someone may be in between.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         when (val ph = PairingFlow.phase.value) {

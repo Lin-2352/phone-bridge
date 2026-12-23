@@ -192,7 +192,7 @@ fn lines(new_code_in: Duration, closes_in: Duration) -> [String; 3] {
     // Whole seconds left, rounded up, and never "0 s" while the refresh is a moment late.
     let next = (new_code_in.as_secs() + u64::from(new_code_in.subsec_nanos() > 0)).max(1);
     [
-        "Scan with Relay on your phone (\u{201c}Scan QR\u{201d}).".to_owned(),
+        "On your phone, open Relay and tap Pair a PC.".to_owned(),
         format!(
             "New code in {} s \u{2022} pairing closes in {}:{:02}",
             next,

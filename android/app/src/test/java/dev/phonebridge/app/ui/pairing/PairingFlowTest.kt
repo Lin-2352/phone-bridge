@@ -1,0 +1,73 @@
+package dev.phonebridge.app.ui.pairing
+
+import android.content.Intent
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ActivityScenario
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.MainActivity
+import dev.phonebridge.app.Prefs
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbNode
+import uniffi.pb_ffi.PbPeer
+
+/** Pairing carries on when the window it began in is made anew, and turns Relay on when it has to. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = [34])
+class PairingFlowTest {
+    @get:Rule val compose = createEmptyComposeRule()
+    private val app = RuntimeEnvironment.getApplication()
+
+    @org.junit.Before fun overlays() = org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
+
+    @After fun clean() {
+        PairingFlow.cancel()
+        PairingFlow.phase.value = PairPhase.Idle
+        Bridge.sas.value = null
+        Bridge.node = null
+        Bridge.running.value = false
+        Bridge.startingSince = 0
+    }
+
+    @Test fun turning_the_phone_does_not_drop_the_answer() {
+        val onPc = CompletableDeferred<String>()
+        var paired = emptyList<PbPeer>()
+        Bridge.node = object : PbNode(NoHandle) {
+            override fun peers() = paired
+            override fun setClipboardPeers(peers: List<String>) {}
+            override fun setClipboardSync(on: Boolean) {}
+            override fun setNotifyPeers(peers: List<String>) {}
+            override fun setAutoAcceptPeers(peers: List<String>) {}
+            override suspend fun confirmPairing(accept: Boolean): String = onPc.await()
+        }
+        Bridge.sas.value = "482913"
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use { s ->
+            compose.onNodeWithText("Yes, it matches").performClick()
+            compose.waitUntil { PairingFlow.phase.value == PairPhase.Confirming }
+            s.recreate()
+            paired = listOf(PbPeer("pc", "Studio", "f1"))
+            onPc.complete("Studio")
+            compose.waitUntil(5_000) { PairingFlow.phase.value == PairPhase.Idle }
+            compose.waitUntil(5_000) { Bridge.pcs.value.peers.map { it.id } == listOf("pc") }
+        }
+    }
+
+    @Test fun a_scan_with_relay_off_turns_it_on() {
+        Prefs(app).enabled = false
+        PairingFlow.start(app, "pb1:x")
+        assertTrue(Prefs(app).enabled)
+        assertTrue(PairingFlow.phase.value is PairPhase.Joining)
+    }
+}

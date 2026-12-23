@@ -1,13 +1,12 @@
 package dev.phonebridge.app.ui.remote
 
-import dev.phonebridge.app.Spacing
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.background
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -17,6 +16,7 @@ import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -30,7 +30,15 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Keyboard
+import androidx.compose.material.icons.filled.KeyboardHide
+import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -38,26 +46,25 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.text.TextRange
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.TextFieldValue
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
@@ -68,29 +75,34 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.cardColor
+import kotlin.math.hypot
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import uniffi.pb_ffi.PbInput
-import kotlin.math.abs
-import kotlin.math.hypot
 
 private const val TAG = "PhoneBridge"
 
 /** PC pixels per accessibility move action. */
 private const val PAD_STEP = 60
 
-/** Pointer travel per dp of finger travel, before the speed gain. */
-internal const val POINTER_SCALE = 1.6f
-
-/** Faster swipes travel further (light acceleration on top of Windows'). [speed] is dp per event. */
-internal fun pointerGain(speed: Float): Float = 1.1f + (speed / 12f).coerceAtMost(1.4f)
+/** The pointer speeds to choose from, slowest first ([dev.phonebridge.app.Prefs.pointerSpeed] is the place in this list). */
+private val SPEEDS = listOf("Slower" to 0.65f, "Normal" to 1f, "Faster" to 1.5f)
 
 /** PC set-1 scan codes for the keys the phone keyboard cannot type. */
 private object Scan {
@@ -152,6 +164,7 @@ private class TouchpadSession(private val appContext: android.content.Context) {
                 if (generation.get() == gen) fail(if (node == null) "$APP_NAME did not start. Try again" else "No PC paired")
                 return@launch
             }
+            val name = Bridge.pcs.value.name(peer.id) ?: peer.name // the name given to it on this phone
             try {
                 val session = node.startInput(peer.id)
                 synchronized(generation) {
@@ -162,13 +175,13 @@ private class TouchpadSession(private val appContext: android.content.Context) {
                     }
                     input = session
                 }
-                peerName = peer.name
+                peerName = name
                 phase = LinkPhase.Connected
-                status = linkText(LinkPhase.Connected, peer.name)
+                status = linkText(LinkPhase.Connected, name)
                 Log.i(TAG, "INPUT started to ${peer.name}")
             } catch (t: Throwable) {
                 // A start the person already left must not write over what runs now.
-                if (generation.get() == gen) fail(startFailureText(peer.name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message, dev.phonebridge.app.LanRoute.fact))
+                if (generation.get() == gen) fail(startFailureText(name, (t as? uniffi.pb_ffi.PbException.Failed)?.reason ?: t.message, dev.phonebridge.app.LanRoute.fact))
                 Log.i(TAG, "INPUT refused: $t")
             }
         }
@@ -225,8 +238,11 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
         }
     }
     var keyboard by rememberSaveable { mutableStateOf(false) }
+    val prefs = remember { dev.phonebridge.app.Prefs(appCtx) }
+    var speed by remember { mutableIntStateOf(prefs.pointerSpeed.coerceIn(SPEEDS.indices)) }
+    var menu by remember { mutableStateOf(false) }
     Column(modifier.imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
             Text(
                 session.status,
                 style = MaterialTheme.typography.bodySmall,
@@ -235,11 +251,25 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
                 modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
             )
             if (showRetry(session.phase)) TextButton(onClick = { session.start() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Retry") }
-            TextButton(onClick = { keyboard = !keyboard }) { Text(if (keyboard) "Hide keyboard" else "Keyboard") }
+            IconButton(onClick = { keyboard = !keyboard }) {
+                Icon(if (keyboard) Icons.Filled.KeyboardHide else Icons.Filled.Keyboard, if (keyboard) "Hide keyboard" else "Keyboard")
+            }
+            Box {
+                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Speed, "Pointer speed, ${SPEEDS[speed].first.lowercase()}") }
+                RelayMenu(menu, { menu = false }) {
+                    SPEEDS.forEachIndexed { i, (name, _) ->
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            onClick = { speed = i; prefs.pointerSpeed = i; menu = false },
+                            trailingIcon = if (i == speed) ({ Icon(Icons.Filled.Check, "Chosen") }) else null,
+                        )
+                    }
+                }
+            }
         }
         // The gesture area is full width (inside the horizontal safe insets) so a swipe that starts at the screen
         // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
-        Pad(session, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
+        Pad(session, SPEEDS[speed].second, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
         Column(Modifier.padding(horizontal = Spacing.lg)) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                 MouseButton(session, "Left", 0, Modifier.weight(1f))
@@ -250,6 +280,9 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
         }
     }
 }
+
+/** A distance as the PC takes it: a wild one is cut, never turned round. */
+private fun Int.toWire(): Short = coerceIn(-Short.MAX_VALUE, Short.MAX_VALUE.toInt()).toShort()
 
 /** A Material tonal button (the app's button shape, ripple and pressed state) that holds the mouse button while it is pressed. */
 @Composable
@@ -276,6 +309,7 @@ private fun MouseButton(session: TouchpadSession, label: String, button: Int, mo
     FilledTonalButton(
         onClick = {},
         interactionSource = source,
+        shape = RoundedCornerShape(Radius.card),
         modifier = modifier.fillMaxSize().clearAndSetSemantics {
             role = Role.Button
             contentDescription = a11y
@@ -285,7 +319,8 @@ private fun MouseButton(session: TouchpadSession, label: String, button: Int, mo
 }
 
 @Composable
-private fun Pad(session: TouchpadSession, modifier: Modifier) {
+private fun Pad(session: TouchpadSession, speed: Float, modifier: Modifier) {
+    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current.density
     Box(
         modifier
@@ -298,63 +333,70 @@ private fun Pad(session: TouchpadSession, modifier: Modifier) {
                 val top = (c.size.height - h) / 2f
                 Rect(0f, top, c.size.width.toFloat(), top + h)
             }
-            .pointerInput(Unit) {
+            .pointerInput(speed) {
                 var lastTapUp = 0L
                 var lastTapPos = Offset.Zero
-                var remX = 0f
-                var remY = 0f
-                var remScroll = 0f
                 val slop = 8 * density
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val t0 = SystemClock.uptimeMillis()
-                    // Tap, then touch again quickly: drag with the button held.
-                    val dragging = t0 - lastTapUp < 280 && (down.position - lastTapPos).getDistance() < 60 * density
-                    if (dragging) session.send { it.button(0u, true) }
-                    var moved = 0f
-                    var maxFingers = 1
-                    do {
-                        val ev = awaitPointerEvent()
-                        val pressed = ev.changes.filter { it.pressed }
-                        maxFingers = maxOf(maxFingers, pressed.size)
-                        if (pressed.size == 1) {
-                            val c = pressed[0]
-                            val d = c.position - c.previousPosition
-                            moved += d.getDistance()
-                            val speed = hypot(d.x, d.y) / density
-                            val gain = pointerGain(speed)
-                            remX += d.x / density * gain * POINTER_SCALE
-                            remY += d.y / density * gain * POINTER_SCALE
-                            val dx = remX.toInt()
-                            val dy = remY.toInt()
-                            if (dx != 0 || dy != 0) {
-                                session.send { it.moveBy(dx.toShort(), dy.toShort()) }
-                                remX -= dx
-                                remY -= dy
-                            }
-                        } else if (pressed.size >= 2) {
-                            val dy = pressed.map { (it.position - it.previousPosition).y }.average().toFloat()
-                            moved += abs(dy)
-                            // Natural scrolling: content follows the fingers.
-                            remScroll += dy / density * 4f
-                            val w = remScroll.toInt()
-                            if (w != 0) {
-                                session.send { it.scroll(0, w.toShort()) }
-                                remScroll -= w
-                            }
+                val pad = PadGesture(speed)
+                val send: (PadOut?) -> Unit = { o ->
+                    when {
+                        o == null || (o.x == 0 && o.y == 0) -> {}
+                        o.kind == PadOut.Kind.Move -> session.send { it.moveBy(o.x.toWire(), o.y.toWire()) }
+                        else -> session.send { it.scroll(o.x.toWire(), o.y.toWire()) }
+                    }
+                }
+                coroutineScope {
+                    var coasting: Job? = null
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        // A touch on a page that still runs only stops it, as on the phone.
+                        val stopped = coasting?.isActive == true
+                        coasting?.cancel()
+                        pad.down()
+                        val t0 = SystemClock.uptimeMillis()
+                        // Tap, then touch again quickly: drag with the button held.
+                        val dragging = t0 - lastTapUp < 280 && (down.position - lastTapPos).getDistance() < 60 * density
+                        if (dragging) {
+                            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            session.send { it.button(0u, true) }
                         }
-                        ev.changes.forEach { it.consume() }
-                    } while (ev.changes.any { it.pressed })
-                    val now = SystemClock.uptimeMillis()
-                    if (dragging) {
-                        session.send { it.button(0u, false) }
-                    } else if (moved < slop && now - t0 < 250) {
-                        val b: UByte = if (maxFingers >= 2) 1u else 0u
-                        session.send { it.button(b, true) }
-                        session.send { it.button(b, false) }
-                        if (maxFingers == 1) {
-                            lastTapUp = now
-                            lastTapPos = down.position
+                        var moved = 0f
+                        var maxFingers = 1
+                        var lastMove = t0
+                        do {
+                            val ev = awaitPointerEvent()
+                            val pressed = ev.changes.filter { it.pressed }
+                            maxFingers = maxOf(maxFingers, pressed.size)
+                            if (pressed.isNotEmpty()) {
+                                val dx = pressed.map { it.position.x - it.previousPosition.x }.average().toFloat()
+                                val dy = pressed.map { it.position.y - it.previousPosition.y }.average().toFloat()
+                                if (dx != 0f || dy != 0f) lastMove = SystemClock.uptimeMillis()
+                                moved += hypot(dx, dy)
+                                send(pad.move(pressed.size, dx / density, dy / density, pressed[0].uptimeMillis - pressed[0].previousUptimeMillis))
+                            }
+                            ev.changes.forEach { it.consume() }
+                        } while (ev.changes.any { it.pressed })
+                        val now = SystemClock.uptimeMillis()
+                        if (dragging) {
+                            session.send { it.button(0u, false) }
+                        } else if (moved < slop && now - t0 < 250 && !stopped) {
+                            val b: UByte = if (maxFingers >= 2) 1u else 0u
+                            haptics.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            session.send { it.button(b, true) }
+                            session.send { it.button(b, false) }
+                            if (maxFingers == 1) {
+                                lastTapUp = now
+                                lastTapPos = down.position
+                            }
+                        } else if (pad.coasts(now - lastMove)) {
+                            coasting = launch {
+                                var last = withFrameMillis { it }
+                                while (true) {
+                                    val frame = withFrameMillis { it }
+                                    send(pad.coast(frame - last) ?: break)
+                                    last = frame
+                                }
+                            }
                         }
                     }
                 }
@@ -381,9 +423,10 @@ private fun Pad(session: TouchpadSession, modifier: Modifier) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                "Move with one finger · tap to click\nTwo fingers to scroll · two-finger tap to right-click",
-                style = MaterialTheme.typography.bodySmall,
+                "One finger moves, a tap clicks\nTwo fingers scroll, a two-finger tap right-clicks",
+                style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
                 modifier = Modifier.padding(Spacing.xl),
             )
         }
@@ -395,6 +438,9 @@ private fun Pad(session: TouchpadSession, modifier: Modifier) {
 private fun KeyboardRow(session: TouchpadSession) {
     val sentinel = " "
     var value by remember { mutableStateOf(TextFieldValue(sentinel, TextRange(1))) }
+    // The text as last heard, not as last drawn: two letters inside one frame arrive as "a", then "ab".
+    val heard = remember { arrayOf(sentinel) }
+    val fresh = { heard[0] = sentinel; value = TextFieldValue(sentinel, TextRange(1)) }
     val focus = remember { FocusRequester() }
     val kb = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) {
@@ -404,15 +450,14 @@ private fun KeyboardRow(session: TouchpadSession) {
     BasicTextField(
         value = value,
         onValueChange = { v ->
-            val t = v.text
-            when {
-                t.length < sentinel.length -> session.key(Scan.BACKSPACE)
-                t.startsWith(sentinel) && t.length > sentinel.length -> session.send { it.typeText(t.substring(sentinel.length)) }
-            }
-            value = TextFieldValue(sentinel, TextRange(1))
+            val typed = typedChange(heard[0], v.text)
+            repeat(typed.back) { session.key(Scan.BACKSPACE) }
+            if (typed.text.isNotEmpty()) session.send { it.typeText(typed.text) }
+            // One space always stays, so that a Backspace in an empty field is heard.
+            if (v.text.startsWith(sentinel)) { heard[0] = v.text; value = v } else fresh()
         },
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Send, autoCorrectEnabled = false),
-        keyboardActions = KeyboardActions(onSend = { session.key(Scan.ENTER) }),
+        keyboardActions = KeyboardActions(onSend = { session.key(Scan.ENTER); fresh() }),
         modifier = Modifier.size(1.dp).focusRequester(focus),
     )
     // Arrows and media keys are symbols, so each one is also given a spoken name.
@@ -423,7 +468,7 @@ private fun KeyboardRow(session: TouchpadSession) {
     )
     LazyRow(Modifier.fillMaxWidth().padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(keys) { (label, spoken, code) ->
-            FilledTonalButton(onClick = { session.key(code) }, modifier = Modifier.semantics { contentDescription = spoken }) { Text(label) }
+            FilledTonalButton(onClick = { session.key(code); fresh() }, modifier = Modifier.semantics { contentDescription = spoken }) { Text(label) }
         }
     }
 }

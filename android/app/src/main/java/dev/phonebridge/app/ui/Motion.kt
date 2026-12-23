@@ -1,9 +1,15 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -51,3 +57,18 @@ fun Modifier.settles(source: InteractionSource): Modifier {
 fun LazyItemScope.glides(): Modifier =
     if (!moves()) Modifier
     else Modifier.animateItem(motion(Tokens.Springs.Effects), motion(Tokens.Springs.Emphasised), motion(Tokens.Springs.Effects))
+
+/** How far a page slides, as a part of its width: enough to say where it came from. */
+private const val SLIDE = 6
+
+/** A page that comes in from the right ([side] 1) or the left (-1); with less motion it only fades. */
+fun comesIn(side: Int, modes: Modes): EnterTransition {
+    val fade = fadeIn(tween(Tokens.Motion.NORMAL_MS))
+    return if (modes.reducedMotion || modes.lite) fade else fade + slideInHorizontally(tokenSpec(Tokens.Springs.Emphasised, modes)) { side * it / SLIDE }
+}
+
+/** The page it takes the place of, gone sooner than the new one settles. */
+fun leaves(side: Int, modes: Modes): ExitTransition {
+    val fade = fadeOut(tween(Tokens.Motion.FAST_MS))
+    return if (modes.reducedMotion || modes.lite) fade else fade + slideOutHorizontally(tokenSpec(Tokens.Springs.Standard, modes)) { side * it / SLIDE }
+}

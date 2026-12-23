@@ -398,6 +398,11 @@ class Prefs(context: Context) {
         get() = sp.getInt("theme_look", 0)
         set(v) = sp.edit().putInt("theme_look", v).apply()
 
+    /** How far the touchpad's pointer goes for the same swipe: 0 slower, 1 normal, 2 faster. */
+    var pointerSpeed: Int
+        get() = sp.getInt("pointer_speed", 1)
+        set(v) = sp.edit().putInt("pointer_speed", v).apply()
+
     /** Ask for unlock before sensitive actions (M7.1). Default: on in release and qa, off in debug. */
     var unlockGate: Boolean
         get() = sp.getBoolean("unlock_gate", dev.phonebridge.app.security.gateDefault(debugBuild))

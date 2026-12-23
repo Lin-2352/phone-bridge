@@ -10,6 +10,8 @@ import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.PbService
 import dev.phonebridge.app.Prefs
+import dev.phonebridge.app.setBridgeEnabled
+import dev.phonebridge.app.startsOnOpen
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -54,6 +56,8 @@ object PairingFlow {
             appCtx = ctx.applicationContext
             phase.value = PairPhase.Joining(SystemClock.elapsedRealtime())
             val g = ++gen
+            // Pairing needs Relay on, and whoever scans a code wants to pair: it is turned on here, not refused after the scan.
+            if (!Bridge.shownOn() && startsOnOpen(true, Prefs(ctx).identityLost)) setBridgeEnabled(ctx, true)
             job = Bridge.scope.launch { join(code, g) }
         }
     }
@@ -128,6 +132,12 @@ object PairingFlow {
 
     private fun fail(text: String) {
         phase.value = PairPhase.Failed(text)
+    }
+
+    /** The person's answer to the code check. It outlives the window: turning the phone meanwhile must not leave the PC waiting. */
+    fun answer(ctx: Context, accept: Boolean) {
+        val app = ctx.applicationContext
+        Bridge.scope.launch { confirm(app, accept) }
     }
 
     /** Step 2: the user compared the codes. */

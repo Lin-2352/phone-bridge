@@ -25,14 +25,20 @@ new renders; what only a phone can show is in `docs/v2/DEVICE-CHECKS.md`.
 | Two files at once shared one progress line that named either | "Sending 3 of 10 · name", "Receiving 2 files" | Done |
 | Android's share sheet froze while files were opened | The question shows at once; files open behind it | Done |
 
+## Questions, scanner, touchpad and History
+
+| What was wrong | Fix | State |
+|---|---|---|
+| *Always allow* was a loose word beside two buttons; three-line bodies | Icon, title, one sentence, three equal buttons | Done |
+| The PC picker and the quick panel had their own bare rows | The app's row with the PC's state | Done |
+| The scanner had no way back but a stray *Cancel*; the code stood on a beige box | A frame, back, light, *Paste the code instead*; the code in the accent tint | Done |
+| The PC's code window named a button the phone does not have | "Open Relay and tap Pair a PC" | Done |
+| Remote: title higher than on other tabs, hint off-centre, another look in full screen | The shared bar and surface; momentum, sideways scroll, pointer speed | Done |
+| Tabs changed with a jump | The new page slides in from its side and the marker glides; tapping the open tab goes to the top | Done |
+| History: bands behind the days, *Keep history* in the best spot, four badge colours in circles, an ISO date | Plain day headings, the switch in the menu (off still asks), the entry mark from Home, the phone's own date format | Done |
+
 ## Still to do
 
 | Where | What is wrong | Fix |
 |---|---|---|
-| Questions | *Always allow* is a loose word beside two buttons; three-line bodies | Icon, title, one sentence, stacked buttons |
-| Share and PC picker | Bare text rows, no state; choosing the default PC is titled "Send to" | The shared row with the PC's state |
-| Scanner and pairing | No bar or way back, stray *Cancel*, the code on a beige box | The shared bar, frame, light, *Paste code* |
-| Quick panel | A lighter band, "MORE" in capitals, switches out of line | The app's rows |
-| Remote | Title higher than on other tabs, hint off-centre, another look in full screen | The shared bar and surface |
-| History | Bands behind the days, *Keep history* in the best spot, four badge colours in circles | Plain day headings, the switch in the menu, the entry mark from Home |
 | Settings | *General* holds everything left over, with Clipboard hidden in it; circles here, squares elsewhere; amber marks what is no warning | Pages for Clipboard, Appearance, Security, Background and About; one mark; amber only warns |

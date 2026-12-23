@@ -1,59 +1,71 @@
 package dev.phonebridge.app.ui
 
-import dev.phonebridge.app.Spacing
 import android.content.Intent
-import androidx.compose.animation.fadeIn
-import dev.phonebridge.app.ui.components.LocalModes
-import dev.phonebridge.app.ui.components.LocalLit
-import dev.phonebridge.app.ui.components.cardColor
-import dev.phonebridge.app.ui.components.moodFor
-import dev.phonebridge.app.ui.components.relayLight
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBarDefaults
-import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.unit.dp
-import dev.phonebridge.app.ui.components.glass
-import dev.phonebridge.app.ui.components.lens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarDefaults
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.Mood
+import dev.phonebridge.app.ui.components.cardColor
+import dev.phonebridge.app.ui.components.glass
+import dev.phonebridge.app.ui.components.lens
+import dev.phonebridge.app.ui.components.moodFor
+import dev.phonebridge.app.ui.components.relayLight
 import dev.phonebridge.app.ui.home.HomeTab
 import dev.phonebridge.app.ui.remote.RemoteTab
 import dev.phonebridge.app.ui.settings.SettingsTab
@@ -114,8 +126,11 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val current = Tab.entries.firstOrNull { t -> entry?.destination?.hierarchy?.any { it.route == t.route } == true } ?: Tab.Home
+    var again by remember { mutableIntStateOf(0) }
     val go: (Tab) -> Unit = { t ->
-        nav.navigate(t.route) {
+        // The open tab tapped again: its list glides back to where it begins.
+        if (entry?.destination?.route == t.route) again++
+        else nav.navigate(t.route) {
             popUpTo(nav.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
             restoreState = true
@@ -124,16 +139,10 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
     // The Relay look sits on its light; the Native look is as before.
     val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
     val dark = isDark()
-    // Derived: every progress step rewrites the list, and only "is anything moving" matters here.
-    val passing by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Running } } }
-    val mood = moodFor(
-        running = dev.phonebridge.app.Bridge.running.value,
-        link = dev.phonebridge.app.Bridge.defaultLink(),
-        passing = passing,
-    )
+    val mood = shellMood()
     val light = if (lit) Modifier.relayLight(mood, dark) else Modifier
     val lens = androidx.compose.runtime.remember { dev.phonebridge.app.ui.components.LensSource() }
-    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood) {
+    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood, LocalTabAgain provides again) {
     Scaffold(
         modifier = light,
         containerColor = if (lit) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
@@ -142,15 +151,16 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
         // The tabs' own Scaffolds handle the status bar and their top app bars.
         contentWindowInsets = WindowInsets(0),
         bottomBar = {
+            val pill = remember { Pill() }
             val tabs: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit = {
                 Tab.entries.forEach { t ->
                     val colors = MaterialTheme.colorScheme
                     val ink = tabInk(colors)
                     NavigationBarItem(
-                        colors = if (lit) NavigationBarItemDefaults.colors(indicatorColor = ink.indicator, selectedIconColor = ink.icon, selectedTextColor = ink.word, unselectedIconColor = ink.word, unselectedTextColor = ink.word) else NavigationBarItemDefaults.colors(),
+                        colors = if (lit) NavigationBarItemDefaults.colors(indicatorColor = Color.Transparent, selectedIconColor = ink.icon, selectedTextColor = ink.word, unselectedIconColor = ink.word, unselectedTextColor = ink.word) else NavigationBarItemDefaults.colors(),
                         selected = current == t,
                         onClick = { go(t) },
-                        icon = { Icon(t.icon(), null) },
+                        icon = { Icon(t.icon(), null, Modifier.onGloballyPositioned { pill.at[t] = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) }) },
                         label = { Text(t.label) },
                     )
                 }
@@ -168,8 +178,10 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
                         .height(48.dp + label)
                         .glass(corner, dev.phonebridge.app.ui.components.Tier.Floating)
                         .lens(lens, corner)
-                        .clip(RoundedCornerShape(corner)),
-                    containerColor = if (dev.phonebridge.app.ui.components.glassOn()) androidx.compose.ui.graphics.Color.Transparent else cardColor(),
+                        .clip(RoundedCornerShape(corner))
+                        .background(if (dev.phonebridge.app.ui.components.glassOn()) Color.Transparent else cardColor())
+                        .markedTab(pill, current, tabInk(MaterialTheme.colorScheme).indicator),
+                    containerColor = Color.Transparent,
                     windowInsets = WindowInsets(0),
                     content = tabs,
                 )
@@ -185,8 +197,9 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
             // The bar's height (with the gesture inset) is consumed, so the tabs do not pad for it twice.
             // The Relay look lays its floating bar over the screens: they take the room themselves, below.
             modifier = if (lit) Modifier else Modifier.padding(pad).consumeWindowInsets(pad),
-            enterTransition = { fadeIn(tokenSpec(Tokens.Springs.Standard, modes)) },
-            exitTransition = { fadeOut(tokenSpec(Tokens.Springs.Standard, modes)) },
+            // A tab comes in from its own side of the bar, a page above the tabs from the right; both go back that way.
+            enterTransition = { comesIn(if (goesRight(initialState, targetState)) 1 else -1, modes) },
+            exitTransition = { leaves(if (goesRight(initialState, targetState)) -1 else 1, modes) },
         ) {
             composable(Tab.Home.route) {
                 CompositionLocalProvider(LocalBarInset provides if (lit) pad.calculateBottomPadding() else 0.dp, dev.phonebridge.app.ui.components.LocalLens provides lens.takeIf { lit }) {
@@ -214,6 +227,77 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
             }
         }
     }
+    }
+}
+
+/** Where each tab's icon is, and how far the marker has come, both in the window's coordinates. */
+private class Pill {
+    val at = mutableStateMapOf<Tab, Offset>()
+    val x = Animatable(Float.NaN)
+    var bar by mutableStateOf(Offset.Zero)
+    /** Which tab it stands at. When the bar itself changes (rotation, text size) it is simply there. */
+    var tab: Tab? = null
+}
+
+/** The one marker of the bar: a tonal pill behind the open tab's icon, that glides to the next one. */
+@Composable
+private fun Modifier.markedTab(pill: Pill, current: Tab, colour: Color): Modifier {
+    val to = pill.at[current]
+    val travels = moves()
+    val spec = motion<Float>(Tokens.Springs.Emphasised)
+    LaunchedEffect(current, to?.x) {
+        val x = to?.x ?: return@LaunchedEffect
+        val from = pill.tab
+        pill.tab = current
+        if (travels && from != null && from != current) pill.x.animateTo(x, spec) else pill.x.snapTo(x)
+    }
+    return onGloballyPositioned { pill.bar = it.positionInRoot() }.drawBehind {
+        val y = to?.y ?: return@drawBehind
+        val x = pill.x.value.takeUnless { it.isNaN() } ?: to.x
+        val s = Size(64.dp.toPx(), 32.dp.toPx())
+        drawRoundRect(colour, Offset(x - pill.bar.x - s.width / 2, y - pill.bar.y - s.height / 2), s, CornerRadius(s.height / 2))
+    }
+}
+
+/** Whether [to] stands to the right of [from]: by the order of the bar; a page above the tabs is right of them all. */
+private fun goesRight(from: NavBackStackEntry, to: NavBackStackEntry): Boolean {
+    fun place(e: NavBackStackEntry) = Tab.entries.indexOfFirst { it.route == e.destination.route }.let { if (it < 0) Tab.entries.size else it }
+    return place(to) > place(from)
+}
+
+/** Grows each time the open tab is tapped again. */
+val LocalTabAgain = compositionLocalOf { 0 }
+
+/** Runs [then] when the open tab is tapped again, never when the screen merely comes back. */
+@Composable
+fun OnTabAgain(then: suspend () -> Unit) {
+    val now = LocalTabAgain.current
+    val seen = remember { intArrayOf(now) }
+    LaunchedEffect(now) {
+        if (seen[0] != now) { seen[0] = now; then() }
+    }
+}
+
+/** What the light shows now: Relay's state, the default PC's link, and whether a file is on its way. */
+@Composable
+private fun shellMood(): Mood {
+    // Derived: every progress step rewrites the list, and only "is anything moving" matters here.
+    val passing by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Running } } }
+    return moodFor(running = dev.phonebridge.app.Bridge.running.value, link = dev.phonebridge.app.Bridge.defaultLink(), passing = passing)
+}
+
+/** The ground of a screen outside the tabs (scanner, touchpad): the same light as in them, or the Native look's plain page. */
+@Composable
+fun RelayPage(content: @Composable () -> Unit) {
+    val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
+    val mood = shellMood()
+    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood) {
+        Surface(
+            if (lit) Modifier.fillMaxSize().relayLight(mood, isDark()) else Modifier.fillMaxSize(),
+            color = if (lit) Color.Transparent else MaterialTheme.colorScheme.surface,
+            contentColor = MaterialTheme.colorScheme.onSurface,
+            content = content,
+        )
     }
 }
 

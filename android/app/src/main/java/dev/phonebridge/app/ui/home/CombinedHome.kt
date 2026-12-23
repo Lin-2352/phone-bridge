@@ -88,6 +88,7 @@ import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.headline
 import dev.phonebridge.app.ui.LocalBarInset
+import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.Tokens
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLens
@@ -179,6 +180,7 @@ fun CombinedHome(
             needs?.invoke()
             val zone = ZoneId.systemDefault()
             val list = rememberLazyListState()
+            OnTabAgain { list.animateScrollToItem(0) }
             FollowNewest(list, listOf(keyed.firstOrNull()?.first) + sessions.map { it.kind })
             // The list ends above the dock's rounded lower corners: below them a message would show in the gap beside it.
             val foot = HOME_CORNER

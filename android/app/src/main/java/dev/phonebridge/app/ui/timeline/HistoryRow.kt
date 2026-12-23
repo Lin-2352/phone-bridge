@@ -3,6 +3,7 @@ package dev.phonebridge.app.ui.timeline
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -59,11 +60,11 @@ import dev.phonebridge.app.TlKind
 import dev.phonebridge.app.fileState
 import dev.phonebridge.app.summary
 import dev.phonebridge.app.ui.components.IconBadge
+import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.RelayTint
 import dev.phonebridge.app.ui.components.cardColor
 import dev.phonebridge.app.ui.components.tintColor
-import android.text.format.DateFormat
 import java.time.Instant
 import java.time.ZoneId
 import java.util.Locale
@@ -276,7 +277,9 @@ fun EntryRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        IconBadge(kindIcon(e.kind), tintColor(kindTint(e.kind)))
+        // The Relay look: one square and one ink for every kind, and a picture shows itself, as on Home.
+        if (LocalLit.current) MaterialTheme.colorScheme.primary.let { EntryMark(e, it, it.copy(alpha = 0.10f)) }
+        else IconBadge(kindIcon(e.kind), tintColor(kindTint(e.kind)))
         Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
             Text(summary(e), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {

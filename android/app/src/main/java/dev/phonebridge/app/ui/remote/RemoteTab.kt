@@ -46,7 +46,7 @@ fun RemoteTab() {
     // null until the node is up: the tab says Starting, never a flash of "No PC paired".
     val peers = if (ready) Bridge.pcs.value.peers.size else null
     val state = remoteState(running, ready, peers)
-    Scaffold(containerColor = dev.phonebridge.app.ui.components.pageColor(), topBar = { RelayTopBar("Remote", "Use this phone as your PC's touchpad and keyboard.") }) { pad ->
+    Scaffold(containerColor = dev.phonebridge.app.ui.components.pageColor(), topBar = { RelayTopBar("Remote") }) { pad ->
     Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         when (state) {
             RemoteState.Ready -> TouchpadPad(Modifier.weight(1f).fillMaxSize())

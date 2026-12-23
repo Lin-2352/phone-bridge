@@ -487,6 +487,6 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - Two tests change with rulings above, on purpose: the Native fallback in `AppearanceTest` (3.1), and any PC test that pins a 0 ms entrance under reduced motion (8). `primary_is_cobalt` becomes one test per look.
 - `relay_solid_is_the_tint_not_neutral_grey` (`fluent.rs`) becomes `relay_solid_is_the_relay_page_not_native_grey`, written first, on the palette: in both modes `palette_for(Look::Relay, dark).bg` is the Relay `surface` and differs from Native's, and `hc_palette().bg` is still the system background. The dialog review render (`dialog_window.rs`) drops its `solid_fill` call and clears with `p.bg`.
 - Whether the PC loading skeleton moves; if it does, it becomes still.
-- Existing mismatch to settle when the QR window is redrawn: it says “Scan QR”, and the phone's buttons say "Pair a PC" and "Scan code".
+- Settled 2026-12-23: the QR window names the phone's own button, "Pair a PC" (it said “Scan QR”, which the phone never had).
 
 **Not verified:** nothing here has been rendered or built. Sizes and fit are by arithmetic until the 5.5 renders and captures.

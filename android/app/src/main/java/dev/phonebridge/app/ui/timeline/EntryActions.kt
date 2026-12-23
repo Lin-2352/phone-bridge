@@ -110,7 +110,8 @@ fun detailLines(e: TlEntry, zone: ZoneId, is24: Boolean, locale: java.util.Local
     add("Direction" to if (e.dir == TlDir.ToPc) "Sent to ${e.peer}" else "From ${e.peer}")
     val t = Instant.ofEpochMilli(e.at).atZone(zone)
     // The time part is the row's own, so it follows the 12/24-hour setting the same way (C8.2).
-    add("When" to "%04d-%02d-%02d %s".format(t.year, t.monthValue, t.dayOfMonth, clockText(e.at, zone, is24, locale)))
+    val day = java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(locale).format(t)
+    add("When" to "$day, ${clockText(e.at, zone, is24, locale)}")
     e.name?.let { add("Name" to it) }
     e.app?.let { add("App" to it) }
     e.size?.let { add("Size" to sizeText(it)) }

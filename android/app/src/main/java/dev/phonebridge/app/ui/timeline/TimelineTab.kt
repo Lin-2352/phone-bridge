@@ -4,35 +4,29 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.wrapContentHeight
-import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.saveable.listSaver
-import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import dev.phonebridge.app.ui.components.LocalLit
-import dev.phonebridge.app.ui.components.animationsEnabled
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -40,34 +34,44 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.phonebridge.app.RelayDialog
+import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.Timeline
+import dev.phonebridge.app.TlEntry
+import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.components.EmptyState
+import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.RelayRow
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTopBar
-import dev.phonebridge.app.ui.components.SectionHeader
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
-import dev.phonebridge.app.RelayDialog
-import dev.phonebridge.app.Spacing
-import dev.phonebridge.app.TlEntry
-import dev.phonebridge.app.Timeline
+import dev.phonebridge.app.ui.components.animationsEnabled
+import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.glides
 import dev.phonebridge.app.ui.rememberNow
 import dev.phonebridge.app.ui.rememberToday
 import java.time.ZoneId
@@ -135,6 +139,9 @@ fun TimelineTab() {
         ),
     ) { mutableStateOf(emptyMap<String, Boolean>()) }
     val animate = remember { animationsEnabled(ctx) }
+    val lit = LocalLit.current
+    val list = rememberLazyListState()
+    OnTabAgain { list.animateScrollToItem(0) }
     // "Today" follows the clock Home uses: at midnight the rows move to "Yesterday" without a restart. Only a new
     // local day regroups the list, not every tick.
     val today by rememberToday(rememberNow(), zone)
@@ -151,6 +158,15 @@ fun TimelineTab() {
                 actions = {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
                     RelayMenu(expanded = menu, onDismiss = { menu = false }) {
+                        if (lit) {
+                            DropdownMenuItem(
+                                text = { Text("Keep history") },
+                                // On and off are told by the tick, and said as such. Off asks first: it deletes.
+                                modifier = Modifier.semantics { stateDescription = if (historyOn) "On" else "Off" },
+                                trailingIcon = if (historyOn) ({ Icon(Icons.Filled.Check, null) }) else null,
+                                onClick = { menu = false; if (historyOn) confirmOff = true else Timeline.setEnabled(true) },
+                            )
+                        }
                         DropdownMenuItem(
                             text = { Text("Clear history") },
                             enabled = entries.isNotEmpty(),
@@ -168,8 +184,9 @@ fun TimelineTab() {
         },
         snackbarHost = { RelaySnackbarHost(snack) },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize()) {
-            item(key = "keep") {
+        LazyColumn(Modifier.padding(pad).fillMaxSize(), list, PaddingValues(bottom = if (lit) Spacing.lg else 0.dp)) {
+            // The Relay look keeps this switch in the menu: it is set once, and the page is for the list.
+            if (!lit) item(key = "keep") {
                 RelayCard {
                     RelayRow(
                         title = "Keep history",
@@ -187,10 +204,12 @@ fun TimelineTab() {
             }
             if (grouped.isEmpty()) {
                 item(key = "empty") {
-                    if (LocalLit.current) {
-                        // Centred in the space under the switch, not tucked beneath it.
+                    if (lit) {
                         val (title, hint) = titleAndHint(emptyText(historyOn))
-                        EmptyState(title, hint, Modifier.heightIn(min = 320.dp).wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History)
+                        EmptyState(
+                            title, hint, Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History,
+                            action = if (historyOn) null else ({ Button(onClick = { Timeline.setEnabled(true) }) { Text("Turn on") } }),
+                        )
                     } else {
                         EmptyState(emptyText(historyOn))
                     }
@@ -198,12 +217,15 @@ fun TimelineTab() {
             }
             for (day in grouped) {
                 val isOpen = expandedOf(day, grouped.size)
-                stickyHeader(key = day.key, contentType = "header") {
+                val header: @Composable () -> Unit = {
                     DayHeader(day.label, day.rows.size, isOpen, animate) { overrides = toggleDay(overrides, day.dayKey, isOpen) }
                 }
+                // A heading that sticks needs a band of its own colour to hide the rows below it; on the light it scrolls along.
+                if (lit) item(key = day.key, contentType = "header") { Box(glides()) { header() } }
+                else stickyHeader(key = day.key, contentType = "header") { header() }
                 if (isOpen) {
                     items(day.rows, key = { it.first }, contentType = { "row" }) { (key, e) ->
-                        Box(if (animate) Modifier.animateItem() else Modifier) {
+                        Box(if (lit) glides() else if (animate) Modifier.animateItem() else Modifier) {
                             EntryRow(
                                 e,
                                 zone,
@@ -250,8 +272,8 @@ fun TimelineTab() {
 @Composable
 private fun DayHeader(label: String, count: Int, expanded: Boolean, animate: Boolean, onToggle: () -> Unit) {
     val turn by animateFloatAsState(if (expanded) 0f else -90f, tween(if (animate) 150 else 0), label = "day chevron")
-    // Opaque, so rows scroll under it while it sticks. The whole row is the 48 dp target.
-    Surface(Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.surface) {
+    // Opaque where it sticks, so rows scroll under it. The whole row is the 48 dp target.
+    Surface(Modifier.fillMaxWidth(), color = pageColor(MaterialTheme.colorScheme.surface)) {
         Row(
             Modifier
                 .fillMaxWidth()

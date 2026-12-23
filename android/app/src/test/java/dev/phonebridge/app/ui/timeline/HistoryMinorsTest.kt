@@ -86,9 +86,9 @@ class HistoryMinorsTest {
     @Test fun details_when_follows_the_12_24_hour_setting() {
         val zone = ZoneId.of("Asia/Kolkata")
         val e = clipTextEntry("PC", "hello", at = Instant.parse("2026-11-02T10:00:00Z").toEpochMilli()) // 15:30 local
-        assertEquals("2026-11-02 15:30", detailLines(e, zone, is24 = true, locale = Locale.US).toMap()["When"])
-        assertEquals("2026-11-02 3:30 PM", detailLines(e, zone, is24 = false, locale = Locale.US).toMap()["When"])
-        assertTrue("When: 2026-11-02 3:30 PM" in detailsLines(e, zone, is24 = false, locale = Locale.US))
+        assertEquals("Nov 2, 2026, 15:30", detailLines(e, zone, is24 = true, locale = Locale.US).toMap()["When"])
+        assertEquals("Nov 2, 2026, 3:30 PM", detailLines(e, zone, is24 = false, locale = Locale.US).toMap()["When"])
+        assertTrue("When: Nov 2, 2026, 3:30 PM" in detailsLines(e, zone, is24 = false, locale = Locale.US))
         // The row's time and the Details time are one format.
         assertTrue(detailLines(e, zone, false, Locale.US).toMap()["When"]!!.endsWith(clockText(e.at, zone, false, Locale.US)))
         // EntryDetails passes the phone's setting.
