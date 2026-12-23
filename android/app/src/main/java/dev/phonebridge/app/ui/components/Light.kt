@@ -5,16 +5,11 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.layout.positionInRoot
-import androidx.compose.ui.geometry.toRect
-import androidx.compose.ui.graphics.drawscope.clipRect
-import androidx.compose.ui.unit.toSize
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -25,7 +20,9 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -34,16 +31,20 @@ import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.CompositingStrategy
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toSize
+import dev.phonebridge.app.LinkState
 import dev.phonebridge.app.ui.Modes
 import dev.phonebridge.app.ui.Tokens
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.ui.isDark
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.lerp
-import dev.phonebridge.app.LinkState
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.withTimeoutOrNull
 
 /*
  * The Relay look's light and frost (docs/v2/design/REDESIGN-COMBINED.md), the PC's `frost.rs` on the phone: the
@@ -132,6 +133,9 @@ fun DrawScope.floatingEdge(corner: Float, dark: Boolean) {
     drawRoundRect(lit, at, box, cr, style = Stroke(px))
 }
 
+/** A pane that has not moved for this long is at rest. */
+private const val SETTLED_MS = 60L
+
 /** The size of the screen's light, so a pane can find where the sharp shapes sit behind it. */
 object LightRoot { var size by mutableStateOf(Size.Zero) }
 
@@ -198,10 +202,10 @@ private fun cssLine(w: Float, h: Float, deg: Float): Pair<Offset, Offset> {
 
 /**
  * Frosted, glossy glass for a pane (the Relay look): depth shadow, frost body, tint, sheen, inner glow, and the
- * floating edge where no lens draws it. Nothing in the Native look or with transparency turned down.
+ * floating edge where no lens draws it. Of two panes one above the other only the lower casts a [shadow]. Nothing in the Native look or with transparency turned down.
  */
 @Composable
-fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
+fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content, shadow: Boolean = true): Modifier {
     if (!LocalLit.current || LocalModes.current.reducedTransparency || LocalModes.current.highContrast) return this
     val dark = isDark()
     // A content surface is a near-opaque tonal fill and a hairline: no shadow, sheen or glow. Glass is for the chrome.
@@ -218,22 +222,33 @@ fun Modifier.glass(corner: Dp, tier: Tier = Tier.Content): Modifier {
     val light = calmed(lightColors(LocalMood.current, dark))
     val mood = LocalMood.current
     val lens = lensOn()
+    // Where the pane rests. While it slides with its page it keeps the picture it has: painted again for every step, a tab
+    // change dropped frames.
     var origin by remember { mutableStateOf(Offset.Zero) }
-    return onGloballyPositioned { origin = it.positionInRoot() }.keptBehind((FloatingShadowBlur + Tokens.Surface.ShadowDy).dp) {
+    val moved = remember { Channel<Offset>(Channel.CONFLATED) }
+    LaunchedEffect(moved) {
+        origin = moved.receive()
+        while (true) {
+            var last = moved.receive()
+            while (true) last = withTimeoutOrNull(SETTLED_MS) { moved.receive() } ?: break
+            origin = last
+        }
+    }
+    return onGloballyPositioned { moved.trySend(it.positionInRoot()) }.keptBehind((FloatingShadowBlur + Tokens.Surface.ShadowDy).dp) {
         val w = size.width
         val h = size.height
         val cr = CornerRadius(corner.toPx())
         val px = 1.dp.toPx()
         // 1. The one shadow token, only outside the pane: under glass it would show through as a grey smear.
-        val shadow = shadowColor(dark)
-        clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), cr)) }, ClipOp.Difference) {
+        val ink = shadowColor(dark)
+        if (shadow) clipPath(Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), cr)) }, ClipOp.Difference) {
             var clear = 1f
             for ((grow, a) in shadowRings(FloatingShadowBlur, tierShadowAlpha(Tier.Floating, dark) ?: 0f)) {
                 val g = grow * px
                 clear *= 1f - a
                 // Each ring replaces the wider one at the strength they add up to: stacked, every faint ring rounds away.
                 drawRoundRect(
-                    shadow.copy(alpha = 1f - clear),
+                    ink.copy(alpha = 1f - clear),
                     Offset(-g, -g + Tokens.Surface.ShadowDy * px),
                     Size(w + 2 * g, h + 2 * g),
                     CornerRadius(cr.x + g),

@@ -139,8 +139,8 @@ private const val RUN_MS = 5 * 60_000L
 internal fun endsRun(e: TlEntry, newer: TlEntry?): Boolean = newer == null || newer.dir != e.dir || newer.at - e.at > RUN_MS
 
 @Composable
-internal fun Modifier.pane(corner: Dp, tier: Tier = Tier.Content): Modifier =
-    glass(corner, tier).clip(RoundedCornerShape(corner)).background(if (glassOn()) Color.Transparent else cardColor())
+internal fun Modifier.pane(corner: Dp, tier: Tier = Tier.Content, shadow: Boolean = true): Modifier =
+    glass(corner, tier, shadow = shadow).clip(RoundedCornerShape(corner)).background(if (glassOn()) Color.Transparent else cardColor())
 
 /**
  * The Relay look's Home: the PC and its state in one pane, what passed as a conversation, and the one row of things to
@@ -236,8 +236,8 @@ fun CombinedHome(
                     .padding(bottom = barInset)
                     .onSizeChanged { dockHeight = with(density) { it.height.toDp() } }
                     .fillMaxWidth()
-                    // The dock floats as the tab bar does: it casts the one shadow (THEME-FINAL rule 1).
-                    .pane(HOME_CORNER, Tier.Floating)
+                    // The tab bar right below casts the one shadow (THEME-FINAL rule 1): two of them ran together into a smear.
+                    .pane(HOME_CORNER, Tier.Floating, shadow = false)
                     .lens(lens, HOME_CORNER, TINT_BUTTONS)
                     .padding(Spacing.sm),
             ) { dock() }
