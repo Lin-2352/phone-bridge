@@ -292,8 +292,7 @@ class PbService : Service() {
         Bridge.resetLinks(this, begin = false)
         Bridge.liveSessions.intValue = 0
         Bridge.refreshActivity()
-        notes.cancelProgress(true)
-        notes.cancelProgress(false)
+        getSystemService(NotificationManager::class.java).run { cancel(PROGRESS_IN_ID); cancel(PROGRESS_OUT_ID) }
         netCallback?.let { cb -> runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
         netCallback = null
         lanCallback?.let { cb -> runCatching { getSystemService(android.net.ConnectivityManager::class.java).unregisterNetworkCallback(cb) } }
@@ -378,8 +377,6 @@ class PbService : Service() {
                 // Called on a Rust runtime thread: hand off and return at once.
                 override fun onEvent(event: PbEvent) {
                     try {
-                        // Progress clears in order with later transfers; the copy runs on its own thread.
-                        if (event is PbEvent.FileReceived) events.execute { notes.cancelProgress(true) }
                         router.route(event) { e ->
                             try {
                                 handle(e, gen)
@@ -389,7 +386,7 @@ class PbService : Service() {
                         }
                     } catch (_: Throwable) {
                         // Executor shut down: the service is going away. The list outlives it, so its row still ends.
-                        if (event is PbEvent.TransferEnded) transferEnded(event.peerId, event.name, event.incoming, event.failed)
+                        if (event is PbEvent.TransferEnded) TransferNotes.received(this@PbService, event)
                     }
                 }
             },
@@ -514,18 +511,12 @@ class PbService : Service() {
             is PbEvent.IncomingOffer -> asks.offer(e)
             is PbEvent.ControlRequest -> asks.control(e)
             is PbEvent.ControlServiceNeeded -> asks.controlIsOff(e.peerName)
-            is PbEvent.TransferEnded -> transferEnded(e.peerId, e.name, e.incoming, e.failed)
+            is PbEvent.TransferEnded -> TransferNotes.received(this, e)
             is PbEvent.TransferFailed -> {
-                notes.cancelProgress(true)
-                if (isCancelled(e.reason)) notes.simple("Transfer cancelled", e.reason.replaceFirstChar { it.uppercase() })
-                else notes.simple("Transfer from ${e.peerName} failed", e.reason)
+                // Cancelled on this phone: whoever tapped it knows.
+                if (e.reason != CANCELLED_HERE) notes.simple(if (isCancelled(e.reason)) "Transfer cancelled" else "A file from ${e.peerName} did not arrive", receiveProblem(e.reason))
             }
-            is PbEvent.TransferProgress -> {
-                dev.phonebridge.app.ui.Transfers.feed(
-                    dev.phonebridge.app.ui.TransferSignal.Progress(e.peerId, e.peerName, e.name, e.done.toLong(), e.total.toLong(), e.incoming),
-                )
-                notes.progress(e)
-            }
+            is PbEvent.TransferProgress -> TransferNotes.progress(this, e)
             is PbEvent.Connected -> {
                 Log.i(TAG, "Connected: ${e.peerName}")
                 Bridge.pcContact(this, opened = true)
@@ -685,11 +676,6 @@ class PbService : Service() {
 
         const val ACTION_STOP = "dev.phonebridge.app.STOP"
         private const val ACTION_REFRESH = "dev.phonebridge.app.REFRESH"
-
-        /** A send from this phone ended without finishing: drop its progress bar. */
-        fun cancelOutgoingProgress(ctx: Context) {
-            ctx.getSystemService(NotificationManager::class.java).cancel(PROGRESS_OUT_ID)
-        }
 
         /** Pairing changed: refresh the status line and the tile. */
         fun refresh(ctx: Context) {

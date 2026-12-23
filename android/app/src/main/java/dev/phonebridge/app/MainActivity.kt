@@ -75,6 +75,8 @@ class MainActivity : FragmentActivity() {
     /** The tab a launch or a new intent asked for; [tabRequest] changes with each ask. */
     private val requestedTab = mutableStateOf(Tab.Home)
     private val tabRequest = mutableIntStateOf(0)
+    /** Counts the taps on a transfer's notification; each opens the Transfers screen once. */
+    private val transfersRequest = mutableIntStateOf(0)
     private val debuggable get() = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
 
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
@@ -87,6 +89,7 @@ class MainActivity : FragmentActivity() {
         // Kept across rotation and process death so a handled request is not replayed.
         tabRequest.intValue = savedInstanceState?.getInt(TAB_REQUEST) ?: 0
         if (savedInstanceState == null) requestedTab.value = startTab(intent, debuggable)
+        transfersRequest.intValue = savedInstanceState?.getInt(SHOW_TRANSFERS) ?: if (intent.hasExtra(SHOW_TRANSFERS)) 1 else 0
         Timeline.init(this)
         ThemeChoice.loadFrom(prefs)
         Bridge.allowControl.value = prefs.allowControl
@@ -158,6 +161,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        if (intent.hasExtra(SHOW_TRANSFERS)) transfersRequest.intValue++
         // Only an explicit `tab` moves the bar: other re-launches (notification, pairing) keep the tab.
         if (debuggable && intent.hasExtra(TAB_EXTRA)) {
             requestedTab.value = startTab(intent, debuggable)
@@ -168,6 +172,7 @@ class MainActivity : FragmentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt(TAB_REQUEST, tabRequest.intValue)
+        outState.putInt(SHOW_TRANSFERS, transfersRequest.intValue)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -194,7 +199,7 @@ class MainActivity : FragmentActivity() {
                 androidx.compose.ui.Modifier
             },
         ) {
-            RelayNavHost(requestedTab.value, tabRequest.intValue)
+            RelayNavHost(requestedTab.value, tabRequest.intValue, transfersRequest.intValue)
         }
         sas.value?.let { code ->
             // The comparison is a consent prompt: no overlays, no remote taps while it shows.

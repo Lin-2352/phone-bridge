@@ -216,14 +216,19 @@ class PcAsksTest {
 
     @Test
     fun progress_is_one_quiet_line_for_each_direction_and_ends_with_the_file() {
-        fun at(done: ULong, incoming: Boolean) = PbEvent.TransferProgress("Studio", PC, "a.zip", done, 100u, incoming)
+        fun at(done: ULong, incoming: Boolean) = PbEvent.TransferProgress(if (incoming) 1u else 2u, "Studio", PC, "a.zip", done, 100u, incoming)
+        dev.phonebridge.app.ui.Transfers.items.clear()
+        dev.phonebridge.app.ui.Transfers.feed(dev.phonebridge.app.ui.TransferSignal.Queued(PC, "Studio", listOf(dev.phonebridge.app.ui.QueuedFile(2, "a.zip", 100))))
         service.handle(at(10u, true), 0)
         service.handle(at(50u, true), 0)
         service.handle(at(20u, false), 0)
         assertEquals(setOf("Receiving a.zip", "Sending a.zip"), titles().toSet())
         assertEquals(50, notes.allNotifications.first { it.title() == "Receiving a.zip" }.extras.getInt(Notification.EXTRA_PROGRESS))
         service.handle(at(100u, true), 0)
+        assertEquals("the last byte is not the end yet", 2, titles().size)
+        service.handle(PbEvent.TransferEnded(1u, null), 0)
         assertEquals(listOf("Sending a.zip"), titles())
+        dev.phonebridge.app.ui.Transfers.items.clear()
     }
 
     @Test

@@ -5,59 +5,118 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class TransferFeedTest {
-    private fun progress(done: Long, total: Long = 10, incoming: Boolean = true, name: String = "a.bin", peer: String = "p") =
-        TransferSignal.Progress(peer, "Pixel", name, done, total, incoming)
+    private fun progress(done: Long, total: Long = 10, n: Long = 1, incoming: Boolean = true, name: String = "a.bin", at: Long = 0) =
+        TransferSignal.Progress(n, "p", "Pixel", name, done, total, incoming, at)
 
-    private fun ended(state: TransferState = TransferState.Done, name: String = "a.bin", peer: String = "p", incoming: Boolean = true) =
-        TransferSignal.Ended(peer, name, incoming, state)
+    private fun ended(state: TransferState = TransferState.Done, n: Long = 1, incoming: Boolean = true) =
+        TransferSignal.Ended(n, incoming, state)
+
+    private fun queued(vararg n: Long) = TransferSignal.Queued("p", "Studio", n.map { QueuedFile(it, "f$it", 10) })
+
+    private fun after(vararg s: TransferSignal) = s.fold(emptyList(), ::applyTransferSignal)
 
     @Test
     fun progress_creates_a_running_row_then_updates_it() {
-        var list = applyTransferSignal(emptyList(), progress(2))
-        list = applyTransferSignal(list, progress(5))
-        assertEquals(1, list.size)
-        assertEquals(TransferState.Running, list.single().state)
-        assertEquals(5L, list.single().done)
+        val row = after(progress(2), progress(5)).single()
+        assertEquals(TransferState.Running, row.state)
+        assertEquals(5L, row.done)
         // The screen shows what the phone does: an incoming file is "from" the PC, so not outgoing.
-        assertEquals(false, list.single().outgoing)
+        assertEquals(false, row.outgoing)
     }
 
     @Test
     fun the_last_byte_is_not_the_end_of_a_transfer() {
         // The check after it can still fail: the row must not say Done and then be out of reach.
-        val full = applyTransferSignal(applyTransferSignal(emptyList(), progress(5)), progress(10))
+        val full = after(progress(5), progress(10))
         assertEquals(TransferState.Running, full.single().state)
         assertEquals(TransferState.Failed, applyTransferSignal(full, ended(TransferState.Failed)).single().state)
         assertEquals(TransferState.Done, applyTransferSignal(full, ended()).single().state)
     }
 
     @Test
-    fun a_finished_name_sent_again_gets_a_new_row() {
-        var list = applyTransferSignal(applyTransferSignal(emptyList(), progress(10)), ended())
-        list = applyTransferSignal(list, progress(1))
-        assertEquals(2, list.size)
+    fun a_file_is_seen_before_its_first_byte_and_can_be_cancelled_there() {
+        val list = after(queued(7, 8), TransferSignal.Asked(7))
+        assertEquals(listOf("Waiting for Studio to accept", "Waiting its turn"), list.map { transferRow(it, 0).status })
+        assertEquals(listOf(1 to 2, 2 to 2), list.map { it.part to it.of })
+        val cancelled = applyTransferSignal(list, ended(TransferState.Cancelled, n = 8, incoming = false))
+        assertEquals(listOf(TransferState.Waiting, TransferState.Cancelled), cancelled.map { it.state })
     }
 
     @Test
-    fun an_end_touches_only_its_own_file_and_direction() {
-        var list = applyTransferSignal(emptyList(), progress(2, peer = "p"))
-        list = applyTransferSignal(list, progress(2, peer = "q", name = "b.bin"))
-        list = applyTransferSignal(list, progress(2, peer = "p", incoming = false))
-        list = applyTransferSignal(list, ended(TransferState.Failed))
-        assertEquals(listOf(TransferState.Failed, TransferState.Running, TransferState.Running), list.map { it.state })
-        list = applyTransferSignal(list, ended(TransferState.Cancelled, peer = "q", name = "b.bin"))
-        assertEquals(listOf(TransferState.Failed, TransferState.Cancelled, TransferState.Running), list.map { it.state })
-        assertEquals("an end nobody saw start adds no row", list, applyTransferSignal(list, ended(name = "other.bin")))
+    fun two_files_of_one_name_keep_their_own_rows() {
+        val list = after(progress(1, n = 1), progress(2, n = 2), progress(3, n = 1), ended(n = 1))
+        assertEquals(listOf(TransferState.Done to 3L, TransferState.Running to 2L), list.map { it.state to it.done })
+    }
+
+    @Test
+    fun the_same_number_in_the_other_direction_is_another_file() {
+        val list = after(queued(1), progress(4, n = 1, incoming = true), ended(TransferState.Failed, n = 1, incoming = true))
+        assertEquals(listOf(TransferState.Waiting, TransferState.Failed), list.map { it.state })
+        assertEquals("rows never share a key", 2, list.map { it.id }.toSet().size)
+    }
+
+    @Test
+    fun a_late_step_does_not_wake_a_finished_file() {
+        val list = after(queued(1), progress(9, incoming = false), ended(TransferState.Cancelled, incoming = false))
+        assertEquals(list, applyTransferSignal(list, progress(10, incoming = false)))
+        val got = after(progress(9), ended())
+        assertEquals(got, applyTransferSignal(got, progress(10)))
+        assertEquals("a file this phone never queued", emptyList<TransferItem>(), after(progress(1, incoming = false)))
+        assertEquals("an end nobody saw start adds no row", got, applyTransferSignal(got, ended(n = 99)))
+    }
+
+    @Test
+    fun a_retry_goes_on_in_the_files_own_row() {
+        val failed = after(queued(1, 2), TransferSignal.Ended(1, false, TransferState.Failed, "Studio declined it", retry = true))
+        assertEquals("Studio declined it", transferRow(failed[0], 0).status)
+        assertEquals(true, failed[0].retry)
+        val again = applyTransferSignal(failed, queued(1))
+        assertEquals(2, again.size)
+        val row = again.first { it.transfer == 1L }
+        assertEquals(TransferState.Waiting, row.state)
+        assertEquals(false, row.retry)
+        assertEquals(null, row.why)
+        assertEquals(0, row.of)
     }
 
     @Test
     fun the_list_keeps_the_newest_fifty_and_never_drops_a_running_row() {
-        var list = emptyList<TransferItem>()
-        for (i in 1..60) list = applyTransferSignal(applyTransferSignal(list, progress(10, name = "f$i")), ended(name = "f$i"))
-        list = applyTransferSignal(list, progress(1, name = "live"))
+        var list = after(progress(1, n = 1, name = "live"))
+        for (i in 2L..60) list = applyTransferSignal(applyTransferSignal(list, progress(10, n = i, name = "f$i")), ended(n = i))
         assertEquals(MAX_TRANSFERS, list.size)
         assertEquals(true, list.any { it.name == "live" && it.state == TransferState.Running })
-        assertEquals(false, list.any { it.name == "f1" })
+        assertEquals(false, list.any { it.name == "f2" })
+    }
+
+    @Test
+    fun the_speed_counts_from_where_the_file_went_on() {
+        // A resumed file starts at 40 MB: two seconds later 60 MB are there, so 10 MB/s.
+        val row = after(progress(40_000_000, 100_000_000, at = 1_000), progress(60_000_000, 100_000_000, at = 3_000)).single()
+        assertEquals("60% · 10 MB/s · 4 s left", transferRow(row, 3_000).status)
+    }
+
+    @Test
+    fun the_notification_speaks_of_everything_on_its_way() {
+        assertEquals(null, progressNote(after(progress(1), ended()), incoming = true, now = 0))
+        val one = progressNote(after(progress(41, 100)), incoming = true, now = 0)!!
+        assertEquals("Receiving a.bin" to "From Pixel · 41%", one.title to one.text)
+        assertEquals(41, one.percent)
+        // Two at once: both counted, neither named as if it were the only one.
+        val two = progressNote(after(progress(10, 100, n = 1), progress(50, 100, n = 2, name = "b.bin")), incoming = true, now = 0)!!
+        assertEquals("Receiving 2 files" to "From Pixel · 30%", two.title to two.text)
+        // The other direction has its own.
+        assertEquals(null, progressNote(after(progress(1)), incoming = false, now = 0))
+    }
+
+    @Test
+    fun the_notification_counts_a_batch_and_waits_visibly() {
+        val asked = after(queued(1, 2, 3), TransferSignal.Asked(1))
+        val waiting = progressNote(asked, incoming = false, now = 0)!!
+        assertEquals("Sending 1 of 3 · f1" to "Waiting for Studio to accept", waiting.title to waiting.text)
+        assertEquals("nothing is known to be done yet", null, waiting.percent)
+        val second = asked + emptyList()
+        val moving = listOf(ended(n = 1, incoming = false), TransferSignal.Asked(2), progress(5, n = 2, incoming = false)).fold(second, ::applyTransferSignal)
+        assertEquals("Sending 2 of 3 · f2", progressNote(moving, incoming = false, now = 0)!!.title)
     }
 
     /** The screen may draw between any two writes: a step of the progress must never show it an empty list. */

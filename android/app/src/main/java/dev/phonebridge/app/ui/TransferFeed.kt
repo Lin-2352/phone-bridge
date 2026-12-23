@@ -3,57 +3,74 @@ package dev.phonebridge.app.ui
 /** The most transfers kept for the Transfers screen; the oldest finished ones go first. */
 const val MAX_TRANSFERS = 50
 
-/** What the service learns about a transfer, in the shape the screen needs. */
+/** A file about to be sent: [transfer] is the number the sender gave it. */
+data class QueuedFile(val transfer: Long, val name: String, val size: Long)
+
+/** What this phone learns about a transfer. [Queued] and [Asked] are for files it sends itself. */
 sealed interface TransferSignal {
+    /** These files go to a PC one after another. A file that is already listed (a retry) goes on in its own row. */
+    data class Queued(val peerId: String, val peerName: String, val files: List<QueuedFile>) : TransferSignal
+
+    /** The PC is being asked for this file now. */
+    data class Asked(val transfer: Long) : TransferSignal
+
+    /** [at]: when (elapsed ms), for the speed. */
     data class Progress(
+        val transfer: Long,
         val peerId: String,
         val peerName: String,
         val name: String,
         val done: Long,
         val total: Long,
         val incoming: Boolean,
+        val at: Long,
     ) : TransferSignal
 
-    /** That file's transfer is over, with [state] as its outcome. */
-    data class Ended(val peerId: String, val name: String, val incoming: Boolean, val state: TransferState) : TransferSignal
+    /** That file's transfer is over: [state] is its outcome, [why] the reason to show, [retry] whether Retry is offered. */
+    data class Ended(val transfer: Long, val incoming: Boolean, val state: TransferState, val why: String? = null, val retry: Boolean = false) : TransferSignal
 }
 
+private fun TransferItem.active() = state == TransferState.Running || state == TransferState.Waiting
+
 /**
- * The list after a signal. Progress finds the row for (peer, file, direction) or adds one, and never ends it: the check
- * after the last byte can still fail. Only [TransferSignal.Ended] ends a row, and only that file's. Ids grow, so newer rows sort first once done.
+ * The list after a signal. A file is its number and direction. Progress never ends a row: the check after the last byte
+ * can still fail, so only [TransferSignal.Ended] does; and a late step never wakes a finished one.
  */
 fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List<TransferItem> {
+    fun change(transfer: Long, outgoing: Boolean, to: (TransferItem) -> TransferItem) =
+        items.map { if (it.transfer == transfer && it.outgoing == outgoing && it.active()) to(it) else it }
+    val newest = items.maxOfOrNull { it.id } ?: 0L
     val next = when (signal) {
-        is TransferSignal.Progress -> {
-            val at = items.indexOfFirst {
-                it.peerId == signal.peerId && it.name == signal.name && it.outgoing == !signal.incoming &&
-                    (it.state == TransferState.Running || it.state == TransferState.Waiting)
-            }
-            if (at >= 0) {
-                items.toMutableList().also { it[at] = it[at].copy(done = signal.done, size = signal.total, state = TransferState.Running) }
-            } else {
-                items + TransferItem(
-                    id = (items.maxOfOrNull { it.id } ?: 0L) + 1,
-                    peerId = signal.peerId,
-                    peerName = signal.peerName,
-                    name = signal.name,
-                    size = signal.total,
-                    done = signal.done,
-                    outgoing = !signal.incoming,
-                    state = TransferState.Running,
+        is TransferSignal.Queued -> {
+            val fresh = signal.files.mapIndexed { i, f ->
+                TransferItem(
+                    id = items.firstOrNull { it.outgoing && it.transfer == f.transfer }?.id ?: (newest + 1 + i),
+                    transfer = f.transfer, peerId = signal.peerId, peerName = signal.peerName, name = f.name, size = f.size,
+                    done = 0, outgoing = true, state = TransferState.Waiting,
+                    part = if (signal.files.size > 1) i + 1 else 0, of = if (signal.files.size > 1) signal.files.size else 0,
                 )
             }
+            val byId = fresh.associateBy { it.id }
+            items.map { byId[it.id] ?: it } + fresh.filter { it.id > newest }
         }
-        is TransferSignal.Ended -> {
-            val at = items.indexOfFirst {
-                it.peerId == signal.peerId && it.name == signal.name && it.outgoing == !signal.incoming && it.state == TransferState.Running
+        is TransferSignal.Asked -> change(signal.transfer, outgoing = true) { it.copy(asked = true) }
+        is TransferSignal.Progress ->
+            if (signal.incoming && items.none { !it.outgoing && it.transfer == signal.transfer }) {
+                items + TransferItem(
+                    id = newest + 1, transfer = signal.transfer, peerId = signal.peerId, peerName = signal.peerName, name = signal.name,
+                    size = signal.total, done = signal.done, outgoing = false, state = TransferState.Running,
+                    startedAt = signal.at, startedDone = signal.done,
+                )
+            } else {
+                change(signal.transfer, !signal.incoming) {
+                    val going = if (it.state == TransferState.Running) it else it.copy(startedAt = signal.at, startedDone = signal.done)
+                    going.copy(done = signal.done, size = signal.total, state = TransferState.Running)
+                }
             }
-            items.toMutableList().also { if (at >= 0) it[at] = it[at].copy(state = signal.state) }
-        }
+        is TransferSignal.Ended -> change(signal.transfer, !signal.incoming) { it.copy(state = signal.state, why = signal.why, retry = signal.retry) }
     }
     if (next.size <= MAX_TRANSFERS) return next
-    // Drop the oldest finished rows first; never a running one.
-    val finished = next.filter { it.state != TransferState.Running && it.state != TransferState.Waiting }.sortedBy { it.id }
-    val drop = finished.take(next.size - MAX_TRANSFERS).map { it.id }.toSet()
+    // Drop the oldest finished rows first; never one still on its way.
+    val drop = next.filterNot { it.active() }.sortedBy { it.id }.take(next.size - MAX_TRANSFERS).map { it.id }.toSet()
     return next.filter { it.id !in drop }
 }

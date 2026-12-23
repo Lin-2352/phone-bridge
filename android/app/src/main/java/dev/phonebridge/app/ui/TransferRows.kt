@@ -2,13 +2,18 @@ package dev.phonebridge.app.ui
 
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.snapshots.Snapshot
+import dev.phonebridge.app.sizeText
+import dev.phonebridge.app.transferLine
 
 /** Where a transfer is. */
 enum class TransferState { Waiting, Running, Done, Failed, Cancelled }
 
 /** One file moving between this phone and a PC (what the Transfers screen shows). */
 data class TransferItem(
+    /** The row's own key; it grows, so newer rows sort first once done. */
     val id: Long,
+    /** The number the transfer has in its direction: what Cancel and Retry name. */
+    val transfer: Long,
     val peerId: String,
     val peerName: String,
     val name: String,
@@ -16,22 +21,27 @@ data class TransferItem(
     val done: Long,
     val outgoing: Boolean,
     val state: TransferState,
+    /** Its place in a batch; 0 of 0 when it goes alone. */
+    val part: Int = 0,
+    val of: Int = 0,
+    /** While waiting: the PC has been asked for it. */
+    val asked: Boolean = false,
+    /** When its first progress came (elapsed ms), and how much was there by then. */
+    val startedAt: Long = 0,
+    val startedDone: Long = 0,
+    /** Why it did not arrive. */
+    val why: String? = null,
+    val retry: Boolean = false,
 )
 
-/** A transfer as its row shows it: the title, a status line, and the progress percentage text. */
-data class TransferListRow(
-    val id: Long,
-    val title: String,
-    val status: String,
-    val state: TransferState,
-    val percentText: String,
-)
+/** A transfer as its row shows it. */
+data class TransferListRow(val id: Long, val title: String, val status: String, val state: TransferState)
 
-/** The transfers this process knows about, fed where the service posts transfer notifications. */
+/** The transfers this process knows about: the Transfers screen, Home and the progress notification all read this. */
 object Transfers {
     val items = mutableStateListOf<TransferItem>()
 
-    /** Applies a signal from the service; safe from any thread (the list is replaced as a whole). */
+    /** Applies a signal; safe from any thread (the list is replaced as a whole). */
     @Synchronized
     fun feed(signal: TransferSignal) {
         val next = applyTransferSignal(items.toList(), signal)
@@ -44,7 +54,7 @@ object Transfers {
 }
 
 /** Running first, then waiting, then everything finished with the newest first. */
-fun transferRows(items: List<TransferItem>): List<TransferListRow> {
+fun transferRows(items: List<TransferItem>): List<TransferItem> {
     val rank = { s: TransferState ->
         when (s) {
             TransferState.Running -> 0
@@ -52,25 +62,42 @@ fun transferRows(items: List<TransferItem>): List<TransferListRow> {
             else -> 2
         }
     }
-    return items
-        .sortedWith(compareBy<TransferItem>({ rank(it.state) }, { if (rank(it.state) == 2) -it.id else it.id }))
-        .map(::transferRow)
+    return items.sortedWith(compareBy<TransferItem>({ rank(it.state) }, { if (rank(it.state) == 2) -it.id else it.id }))
 }
 
-fun transferRow(t: TransferItem): TransferListRow {
-    val pct = if (t.size <= 0L) 0 else Math.round(t.done * 100.0 / t.size).toInt()
-    return TransferListRow(id = t.id, title = t.name, status = statusText(t), state = t.state, percentText = "$pct%")
+private fun percent(done: Long, size: Long) = if (size <= 0L) 0 else Math.round(done * 100.0 / size).toInt()
+
+private fun speed(t: TransferItem, now: Long): String? =
+    transferLine(t.done - t.startedDone, t.size - t.startedDone, now - t.startedAt)
+
+fun transferRow(t: TransferItem, now: Long): TransferListRow = TransferListRow(id = t.id, title = t.name, status = statusText(t, now), state = t.state)
+
+private fun statusText(t: TransferItem, now: Long): String = when (t.state) {
+    TransferState.Waiting -> if (t.asked) "Waiting for ${t.peerName} to accept" else "Waiting its turn"
+    TransferState.Running -> listOfNotNull("${percent(t.done, t.size)}%", speed(t, now)).joinToString(" \u00b7 ")
+    TransferState.Done -> "${if (t.outgoing) "Sent to" else "Received from"} ${t.peerName} \u00b7 ${sizeText(t.size)}"
+    TransferState.Failed -> t.why ?: "Did not arrive on ${if (t.outgoing) t.peerName else "this phone"}"
+    TransferState.Cancelled -> "Cancelled"
 }
 
-private fun statusText(t: TransferItem): String {
-    val who = if (t.outgoing) "to ${t.peerName}" else "from ${t.peerName}"
-    return when (t.state) {
-        TransferState.Waiting -> "Waiting $who"
-        TransferState.Running -> if (t.outgoing) "Sending $who" else "Receiving $who"
-        TransferState.Done -> "Done $who"
-        TransferState.Failed -> "Failed $who"
-        TransferState.Cancelled -> "Cancelled $who"
+/** The progress notification of one direction; [percent] null: nothing has moved yet. */
+data class ProgressNote(val title: String, val text: String, val percent: Int?)
+
+/** What that notification says about everything on its way in this direction; null when nothing is. */
+fun progressNote(items: List<TransferItem>, incoming: Boolean, now: Long): ProgressNote? {
+    val live = items.filter { it.outgoing != incoming && (it.state == TransferState.Running || it.state == TransferState.Waiting && it.asked) }
+    val first = live.firstOrNull() ?: return null
+    val verb = if (incoming) "Receiving" else "Sending"
+    val title = when {
+        live.size > 1 -> "$verb ${live.size} files"
+        first.of > 1 -> "$verb ${first.part} of ${first.of} \u00b7 ${first.name}"
+        else -> "$verb ${first.name}"
     }
+    val running = live.filter { it.state == TransferState.Running }
+    if (running.isEmpty()) return ProgressNote(title, statusText(first, now), null)
+    val pct = percent(running.sumOf { it.done }, running.sumOf { it.size })
+    val who = running.map { it.peerName }.distinct().singleOrNull()?.let { "${if (incoming) "From" else "To"} $it" }
+    return ProgressNote(title, listOfNotNull(who, "$pct%", running.singleOrNull()?.let { speed(it, now) }).joinToString(" \u00b7 "), pct)
 }
 
 /** What an empty Transfers screen says. */

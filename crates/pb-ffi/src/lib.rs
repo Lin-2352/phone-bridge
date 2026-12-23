@@ -241,9 +241,8 @@ pub enum PbEvent {
     /// A file that showed progress is over, either way: arrived (`failed` empty) or stopped, and why.
     /// Reaching the last byte is not the end: the check after it can still fail.
     TransferEnded {
-        peer_id: String,
-        name: String,
-        incoming: bool,
+        /// The same number as its `TransferProgress`; numbers of the two directions are apart.
+        transfer: u64,
         failed: Option<String>,
     },
     TransferFailed {
@@ -342,6 +341,8 @@ pub enum PbEvent {
     },
     /// A file transfer is under way (at most every 0.7 s, and once at the end).
     TransferProgress {
+        /// One number for one transfer: the app's own for a file it sends, this library's for one it receives.
+        transfer: u64,
         peer_name: String,
         peer_id: String,
         name: String,
@@ -358,26 +359,68 @@ pub enum PbEvent {
     },
 }
 
-/// Cancel handles of the transfers running now, by direction (true = incoming): the phone shows
-/// one progress slot per direction, so its Cancel stops everything running that way.
+/// Which PCs a copied text reached while it still misses another: the retry goes only to those that missed it, so no
+/// PC gets the same text twice.
+#[derive(Default)]
+struct ClipReached {
+    hash: Option<[u8; 32]>,
+    peers: Vec<pb_identity::PeerId>,
+}
+
+impl ClipReached {
+    /// The ones of `all` that text `h` has not reached yet.
+    fn missing(
+        &self,
+        h: [u8; 32],
+        all: impl Iterator<Item = pb_identity::PeerId>,
+    ) -> Vec<pb_identity::PeerId> {
+        all.filter(|p| self.hash != Some(h) || !self.peers.contains(p))
+            .collect()
+    }
+
+    /// Text `h` was sent to `reached`. Once `all` have it nothing is remembered: copied again, it goes to everyone.
+    fn note(&mut self, h: [u8; 32], reached: Vec<pb_identity::PeerId>, all: bool) {
+        if self.hash != Some(h) {
+            self.peers.clear();
+        }
+        self.hash = (!all).then_some(h);
+        self.peers.extend(reached);
+    }
+}
+
+/// Cancel handles of the transfers running now: number, direction (true = incoming), handle.
 static CANCELS: Mutex<Vec<(u64, bool, pb_transport::files::Cancel)>> = Mutex::new(Vec::new());
-static CANCEL_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Numbers for the files this phone receives; for those it sends the app brings its own.
+static INCOMING_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+/// Cancels the running transfers `which` picks, by number and direction.
+fn cancel_where(which: impl Fn(u64, bool) -> bool) {
+    for (id, incoming, c) in CANCELS.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+        if which(*id, *incoming) {
+            c.cancel();
+        }
+    }
+}
 
 /// A cancel handle for one transfer, registered until dropped.
 struct CancelGuard {
     id: u64,
+    incoming: bool,
     cancel: pb_transport::files::Cancel,
 }
 
 impl CancelGuard {
-    fn new(incoming: bool) -> Self {
+    fn new(id: u64, incoming: bool) -> Self {
         let cancel = pb_transport::files::Cancel::new();
-        let id = CANCEL_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         CANCELS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .push((id, incoming, cancel.clone()));
-        Self { id, cancel }
+        Self {
+            id,
+            incoming,
+            cancel,
+        }
     }
 }
 
@@ -386,7 +429,7 @@ impl Drop for CancelGuard {
         CANCELS
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .retain(|(id, _, _)| *id != self.id);
+            .retain(|(id, incoming, _)| (*id, *incoming) != (self.id, self.incoming));
     }
 }
 
@@ -409,6 +452,7 @@ fn receive_failure(
 /// Progress callback for a transfer, rate-limited so the UI is not flooded.
 fn progress_events(
     events: Events,
+    transfer: u64,
     peer_name: String,
     peer_id: String,
     name: String,
@@ -430,6 +474,7 @@ fn progress_events(
             push(
                 &events,
                 PbEvent::TransferProgress {
+                    transfer,
                     peer_name: peer_name.clone(),
                     peer_id: peer_id.clone(),
                     name: name.clone(),
@@ -1082,6 +1127,7 @@ struct Shared {
     clipboard_images: std::sync::atomic::AtomicBool,
     pending: Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<bool>>>,
     last_remote_clip: Mutex<clip_echo::RemoteEcho>,
+    clip_reached: Mutex<ClipReached>,
     input: Mutex<Option<Arc<dyn InputListener>>>,
     /// Accept PC control without asking (otherwise each request asks).
     allow_control: std::sync::atomic::AtomicBool,
@@ -1388,6 +1434,7 @@ pub async fn start_node(
         clipboard_images: std::sync::atomic::AtomicBool::new(false),
         pending: Mutex::default(),
         last_remote_clip: Mutex::new(clip_echo::RemoteEcho::default()),
+        clip_reached: Mutex::default(),
         input: Mutex::new(None),
         allow_control: std::sync::atomic::AtomicBool::new(false),
         control: Mutex::new(None),
@@ -1779,7 +1826,10 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 };
                 let file_name = shown_name(&offer.name);
                 let started = std::time::Instant::now();
-                let guard = CancelGuard::new(true);
+                let transfer = INCOMING_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                let guard = CancelGuard::new(transfer, true);
+                // Text, links and pictures for the clipboard are no transfers: the app lists none for them.
+                let is_file = offer.kind == pb_protocol::control::OfferKind::File as i32;
                 let received = receive_offer_with(
                     &mut s,
                     offer,
@@ -1788,13 +1838,16 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     DEFAULT_MAX_FILE,
                     {
                         let o = pb_transport::files::TransferOpts::new(
-                            Some(progress_events(
-                                sh.events.clone(),
-                                name.clone(),
-                                pid.clone(),
-                                file_name.clone(),
-                                true,
-                            )),
+                            is_file.then(|| {
+                                progress_events(
+                                    sh.events.clone(),
+                                    transfer,
+                                    name.clone(),
+                                    pid.clone(),
+                                    file_name.clone(),
+                                    true,
+                                )
+                            }),
                             Some(guard.cancel.clone()),
                         );
                         match &sh.resume {
@@ -1805,15 +1858,18 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 )
                 .await;
                 drop(guard);
-                push(
-                    &sh.events,
-                    PbEvent::TransferEnded {
-                        peer_id: pid.clone(),
-                        name: file_name.clone(),
-                        incoming: true,
-                        failed: received.as_ref().err().map(ToString::to_string),
-                    },
-                );
+                if is_file {
+                    push(
+                        &sh.events,
+                        PbEvent::TransferEnded {
+                            transfer,
+                            failed: received
+                                .as_ref()
+                                .err()
+                                .map(|e| receive_failure(&file_name, refusal, e)),
+                        },
+                    );
+                }
                 match received {
                     Ok(Received::File { path, size }) => {
                         applog::file_done(
@@ -2545,60 +2601,14 @@ impl PbNode {
         Ok(())
     }
 
-    /// Share a file with a paired device. `fd` is a detached file descriptor
-    /// (ParcelFileDescriptor.detachFd()); this call takes ownership of it.
-    pub async fn send_file_fd(
-        &self,
-        peer_id: String,
-        fd: i32,
-        name: String,
-        size: u64,
-        mime: String,
-    ) -> Result<(), PbError> {
-        // Take ownership before anything can fail: Kotlin detached the fd.
-        let file = fd_to_file(fd)?;
-        let peer = self.find(&peer_id)?;
-        let reader = tokio::fs::File::from_std(file);
-        let started = std::time::Instant::now();
-        let guard = CancelGuard::new(false);
-        let sent = self
-            .node
-            .send_file_with(
-                &peer,
-                &name,
-                size,
-                &mime,
-                reader,
-                pb_transport::files::TransferOpts::new(
-                    Some(progress_events(
-                        self.shared.events.clone(),
-                        self.node
-                            .paired_peers()
-                            .into_iter()
-                            .find(|p| p.id == peer)
-                            .map(|p| p.name)
-                            .unwrap_or_default(),
-                        peer.to_string(),
-                        name.clone(),
-                        false,
-                    )),
-                    Some(guard.cancel.clone()),
-                ),
-            )
-            .await;
-        drop(guard);
-        match &sent {
-            Ok(_) => applog::file_done("sent", &name, size, started.elapsed().as_secs_f64()),
-            Err(e) => applog::file_failed("sent", &name, &e.to_string()),
-        }
-        sent.map(|_| ()).map_err(fail)
-    }
-
     /// Share a file that can be sent again from where a broken link stopped: `token` (16 bytes,
     /// chosen once per file and kept for the retries) lets the PC match what it kept. `opener`
-    /// supplies a fresh descriptor whenever the file must be read again.
+    /// supplies a fresh descriptor whenever the file must be read again. `transfer` is the app's own number for it, in
+    /// its events and for `cancel_transfer`; it holds from the call on, so a send can be cancelled before its first byte.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send_file_resumable(
         &self,
+        transfer: u64,
         peer_id: String,
         opener: Arc<dyn FileOpener>,
         name: String,
@@ -2618,7 +2628,7 @@ impl PbNode {
         let peer = self.find(&peer_id)?;
         let mut first = first;
         let started = std::time::Instant::now();
-        let guard = CancelGuard::new(false);
+        let guard = CancelGuard::new(transfer, false);
         let peer_name = self
             .node
             .paired_peers()
@@ -2649,6 +2659,7 @@ impl PbNode {
                 pb_transport::files::TransferOpts::new(
                     Some(progress_events(
                         self.shared.events.clone(),
+                        transfer,
                         peer_name,
                         peer.to_string(),
                         name.clone(),
@@ -2663,16 +2674,6 @@ impl PbNode {
             Ok(_) => applog::file_done("sent", &name, size, started.elapsed().as_secs_f64()),
             Err(e) => applog::file_failed("sent", &name, &e.to_string()),
         }
-        // By the way its progress went, so it cannot overtake the last of it.
-        push(
-            &self.shared.events,
-            PbEvent::TransferEnded {
-                peer_id: peer.to_string(),
-                name,
-                incoming: false,
-                failed: sent.as_ref().err().map(ToString::to_string),
-            },
-        );
         sent.map(|_| ()).map_err(fail)
     }
 
@@ -2738,7 +2739,7 @@ impl PbNode {
             return Err(fail("The copied text came from the PC"));
         }
         // All peers at once: one that is away must not delay or block the rest.
-        let tasks: Vec<_> = self
+        let peers: Vec<_> = self
             .node
             .paired_peers()
             .into_iter()
@@ -2747,28 +2748,38 @@ impl PbNode {
                     .clipboard_peers
                     .allows(&self.shared.clipboard_sync, &p.id.to_string())
             })
-            .map(|p| {
+            .collect();
+        if peers.is_empty() {
+            return Err(fail("No paired PC has clipboard sharing enabled"));
+        }
+        let tasks: Vec<_> = self
+            .shared
+            .clip_reached
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .missing(h, peers.iter().map(|p| p.id))
+            .into_iter()
+            .map(|id| {
                 let node = self.node.clone();
                 let update = pb_protocol::control::ClipboardUpdate {
                     text: text.clone(),
                     hash: h.to_vec(),
                     sensitive,
                 };
-                tokio::spawn(async move {
-                    let s = node.connect(&p.id).await?;
+                let sent = tokio::spawn(async move {
+                    let s = node.connect(&id).await?;
                     s.send(ControlMsg::ClipboardUpdate(update)).await?;
                     s.finish().await;
                     Ok::<_, pb_transport::Error>(())
-                })
+                });
+                (id, sent)
             })
             .collect();
-        if tasks.is_empty() {
-            return Err(fail("No paired PC has clipboard sharing enabled"));
-        }
         let mut first_err = None;
-        for t in tasks {
+        let mut reached = Vec::new();
+        for (id, t) in tasks {
             match t.await {
-                Ok(Ok(())) => {}
+                Ok(Ok(())) => reached.push(id),
                 Ok(Err(e)) => {
                     first_err.get_or_insert(fail(e));
                 }
@@ -2777,6 +2788,11 @@ impl PbNode {
                 }
             }
         }
+        self.shared
+            .clip_reached
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .note(h, reached, first_err.is_none());
         first_err.map_or(Ok(()), Err)
     }
 
@@ -3056,11 +3072,12 @@ impl PbNode {
     /// Stop the file transfers running in one direction (`incoming` true: files from the PC,
     /// false: files this phone sends). Partial files are deleted; the PC is told.
     pub fn cancel_transfers(&self, incoming: bool) {
-        for (_, inc, c) in CANCELS.lock().unwrap_or_else(|p| p.into_inner()).iter() {
-            if *inc == incoming {
-                c.cancel();
-            }
-        }
+        cancel_where(|_, inc| inc == incoming);
+    }
+
+    /// Stop one file transfer, by the number in its events.
+    pub fn cancel_transfer(&self, transfer: u64, incoming: bool) {
+        cancel_where(|id, inc| (id, inc) == (transfer, incoming));
     }
 
     /// Reply to an `IncomingOffer` event.
@@ -3247,6 +3264,42 @@ mod android_init {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_that_missed_one_pc_is_sent_again_only_there() {
+        let [a, b] = [1u8, 2].map(|n| pb_identity::Identity::from_seed([n; 32]).peer_id());
+        let mut clips = super::ClipReached::default();
+        let all = || [a, b].into_iter();
+        assert_eq!(clips.missing([7; 32], all()), [a, b]);
+        clips.note([7; 32], vec![a], false);
+        assert_eq!(clips.missing([7; 32], all()), [b], "the retry");
+        assert_eq!(clips.missing([8; 32], all()), [a, b], "another text");
+        clips.note([7; 32], vec![], false);
+        assert_eq!(
+            clips.missing([7; 32], all()),
+            [b],
+            "a retry that failed too"
+        );
+        clips.note([7; 32], vec![b], true);
+        assert_eq!(clips.missing([7; 32], all()), [a, b], "copied again");
+    }
+
+    #[test]
+    fn one_transfer_is_cancelled_alone() {
+        // Numbers no other test uses: the list of running transfers is one for the process.
+        let one = super::CancelGuard::new(9_001, false);
+        let other = super::CancelGuard::new(9_002, false);
+        let same_number_in = super::CancelGuard::new(9_001, true);
+        super::cancel_where(|id, inc| (id, inc) == (9_001, false));
+        assert!(one.cancel.is_cancelled());
+        assert!(!other.cancel.is_cancelled() && !same_number_in.cancel.is_cancelled());
+        drop(one);
+        super::cancel_where(|id, inc| id == 9_001 && inc);
+        assert!(
+            same_number_in.cancel.is_cancelled(),
+            "ending one leaves its namesake cancellable"
+        );
+    }
+
     #[test]
     fn the_phone_gives_up_on_a_share_before_the_pc_does() {
         assert!(
@@ -3451,6 +3504,26 @@ mod tests {
             said(None, Error::PeerCancelled),
             "the other device cancelled the transfer"
         );
+    }
+
+    #[test]
+    fn the_words_the_app_reads_a_failed_send_by() {
+        // `sendProblem` in TransferText.kt looks for these.
+        use pb_transport::Error;
+        for (e, words) in [
+            (Error::Declined, "the other device declined"),
+            (Error::TooLarge, "too large to send"),
+            (Error::Timeout, "timed out"),
+            (Error::Busy, "the other device is busy"),
+            (Error::HashMismatch, "hash mismatch"),
+            (Error::Io("gone".into()), "file error"),
+            (Error::NotPaired, "not paired"),
+            (Error::UnknownPeer, "no such paired peer"),
+            (Error::PeerChanged, "another device answers"),
+            (Error::Unreachable, "could not be reached"),
+        ] {
+            assert!(e.to_string().contains(words), "{e}");
+        }
     }
 
     #[test]

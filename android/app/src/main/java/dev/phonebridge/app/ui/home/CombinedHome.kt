@@ -29,7 +29,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -101,6 +100,7 @@ import dev.phonebridge.app.ui.components.glass
 import dev.phonebridge.app.ui.components.glassOn
 import dev.phonebridge.app.ui.components.lens
 import dev.phonebridge.app.ui.components.lensSource
+import dev.phonebridge.app.ui.glides
 import dev.phonebridge.app.ui.motion
 import dev.phonebridge.app.ui.moves
 import dev.phonebridge.app.ui.settles
@@ -256,12 +256,6 @@ internal fun FollowNewest(list: LazyListState, newest: List<Any?>) {
         }
     }
 }
-
-/** A row rises in and the others glide to make room; with less motion rows are simply there. */
-@Composable
-private fun LazyItemScope.glides(): Modifier =
-    if (!moves()) Modifier
-    else Modifier.animateItem(motion(Tokens.Springs.Effects), motion(Tokens.Springs.Emphasised), motion(Tokens.Springs.Effects))
 
 /** The rows fade out under the head instead of being cut. At the oldest row nothing is hidden, so nothing fades. */
 private fun Modifier.fadesAtTop(list: LazyListState): Modifier = this

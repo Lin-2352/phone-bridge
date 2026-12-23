@@ -123,7 +123,7 @@ class ShotTest {
         shot("paused")
         change { bridge.running.value = true }
         change { dev.phonebridge.app.AudioShare.sharingWith.value = Pc }
-        dev.phonebridge.app.ui.Transfers.items.add(dev.phonebridge.app.ui.TransferItem(1, "", Pc, "Holiday.mp4", 148_000_000, 62_000_000, true, dev.phonebridge.app.ui.TransferState.Running))
+        dev.phonebridge.app.ui.Transfers.items.add(dev.phonebridge.app.ui.TransferItem(1, 1, "", Pc, "Holiday.mp4", 148_000_000, 62_000_000, true, dev.phonebridge.app.ui.TransferState.Running))
         shot("sending")
         change { dev.phonebridge.app.AudioShare.sharingWith.value = null }
         dev.phonebridge.app.ui.Transfers.items.clear()
@@ -234,7 +234,7 @@ class ShotTest {
         assumeTrue(dir != null)
         ThemeChoice.look.intValue = 1
         val states = dev.phonebridge.app.ui.TransferState.entries
-        dev.phonebridge.app.ui.Transfers.items.addAll(states.mapIndexed { i, st -> dev.phonebridge.app.ui.TransferItem(i + 1L, "", "Studio PC", "photo-$i.jpg", 2_000_000, 900_000, i % 2 == 0, st) })
+        dev.phonebridge.app.ui.Transfers.items.addAll(states.mapIndexed { i, st -> dev.phonebridge.app.ui.TransferItem(i + 1L, i + 1L, "", "Studio PC", listOf("Contract.pdf", "Holiday in the mountains, the long cut.mp4", "photo-2.jpg", "Backup.zip", "notes.txt")[i], 148_000_000, 62_000_000, i % 2 == 0, st, asked = true, why = if (st.name == "Failed") "Studio PC declined it" else null, retry = st.name == "Failed" || st.name == "Cancelled") })
         compose.mainClock.autoAdvance = false
         compose.setContent {
             RelayTheme {

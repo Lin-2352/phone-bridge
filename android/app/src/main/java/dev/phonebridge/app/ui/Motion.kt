@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -44,3 +45,9 @@ fun Modifier.settles(source: InteractionSource): Modifier {
         scaleY = scale.value
     }
 }
+
+/** A row rises in and the others glide to make room; with less motion rows are simply there. */
+@Composable
+fun LazyItemScope.glides(): Modifier =
+    if (!moves()) Modifier
+    else Modifier.animateItem(motion(Tokens.Springs.Effects), motion(Tokens.Springs.Emphasised), motion(Tokens.Springs.Effects))

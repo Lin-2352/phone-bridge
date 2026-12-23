@@ -67,7 +67,7 @@ class HomeWithoutPcTest {
     @Test
     fun while_it_starts_nothing_is_said_about_pairing() {
         // One left over from before: it is not moving, so it must not be said to.
-        Transfers.items.add(TransferItem(1, "", "Studio PC", "a.mp4", 100, 41, true, TransferState.Running))
+        Transfers.items.add(TransferItem(1, 1, "", "Studio PC", "a.mp4", 100, 41, true, TransferState.Running))
         open(running = true, ready = false)
         compose.onNodeWithText("Starting…").assertExists()
         compose.onAllNodesWithText("Pair a PC").assertCountEquals(0)

@@ -15,11 +15,20 @@ new renders; what only a phone can show is in `docs/v2/DEVICE-CHECKS.md`.
 | "Sharing" is shown while the link is lost | "Reconnecting to …" and what happens next | Done |
 | "Sending, 41%" could stay after the link was gone | Said only while something moves | Done |
 
+## Transfers and sending files
+
+| What was wrong | Fix | State |
+|---|---|---|
+| "Waiting to X", "Done to X"; no icon, percent, speed or *Cancel* | "Waiting for X to accept", "42% · 12 MB/s · 8 s left", "Sent to X · 148 MB"; a mark, *Cancel* and *Retry* on each file | Done |
+| Every failure asked "Is Relay running there?" | The real reason: declined, too large, nobody answered, not reachable | Done |
+| A batch that failed left up to 20 notifications, most with a dead *Retry* | One message for the batch, *Retry all*, and *Retry* on each row | Done |
+| Two files at once shared one progress line that named either | "Sending 3 of 10 · name", "Receiving 2 files" | Done |
+| Android's share sheet froze while files were opened | The question shows at once; files open behind it | Done |
+
 ## Still to do
 
 | Where | What is wrong | Fix |
 |---|---|---|
-| Transfers | "Waiting to X", "Done to X"; no icon, percent, speed or *Cancel* | Clear words, the shared row, real actions |
 | Questions | *Always allow* is a loose word beside two buttons; three-line bodies | Icon, title, one sentence, stacked buttons |
 | Share and PC picker | Bare text rows, no state; choosing the default PC is titled "Send to" | The shared row with the PC's state |
 | Scanner and pairing | No bar or way back, stray *Cancel*, the code on a beige box | The shared bar, frame, light, *Paste code* |

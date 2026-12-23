@@ -110,43 +110,6 @@ internal class EventNotes(private val ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
-    /** Quiet progress for a file on its way (one per direction). */
-    fun progress(e: PbEvent.TransferProgress) {
-        val id = if (e.incoming) PROGRESS_IN_ID else PROGRESS_OUT_ID
-        if (e.done >= e.total) {
-            cancelProgress(e.incoming)
-            return
-        }
-        val pct = if (e.total == 0uL) 0 else (e.done.toDouble() * 100 / e.total.toDouble()).toInt()
-        val now = android.os.SystemClock.elapsedRealtime()
-        val started = progressStart.compute(e.incoming) { _, old -> if (old != null && old.first == e.name && e.done >= old.third) old else Triple(e.name, now, e.done) }!!
-        val line = transferLine(e.done.toLong() - started.third.toLong(), e.total.toLong() - started.third.toLong(), now - started.second)
-        val stop = PendingIntent.getBroadcast(
-            ctx, if (e.incoming) 61 else 60,
-            Intent(ctx, TransferReceiver::class.java).putExtra("do", "cancel").putExtra("incoming", e.incoming),
-            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-        )
-        val n = Notification.Builder(ctx, CH_PROGRESS)
-            .setSmallIcon(R.drawable.ic_stat_bridge)
-            .setContentTitle(if (e.incoming) "Receiving ${e.name}" else "Sending ${e.name}")
-            .setContentText("${if (e.incoming) "From" else "To"} ${e.peerName} \u00b7 $pct% \u00b7 $line")
-            .addAction(Notification.Action.Builder(null, "Cancel", stop).build())
-            .setProgress(100, pct, false)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setShowWhen(false)
-            .build()
-        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
-    }
-
-    /** Per direction: file name, when its first progress arrived and how much was done then (for speed and ETA). */
-    private val progressStart = java.util.concurrent.ConcurrentHashMap<Boolean, Triple<String, Long, ULong>>()
-
-    fun cancelProgress(incoming: Boolean) {
-        progressStart.remove(incoming)
-        ctx.getSystemService(NotificationManager::class.java).cancel(if (incoming) PROGRESS_IN_ID else PROGRESS_OUT_ID)
-    }
-
     /** Ids 100..139, reused: at most 40 event notes at once. */
     private fun nextId() = 100 + Math.floorMod(count.getAndIncrement(), 40)
 

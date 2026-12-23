@@ -106,10 +106,11 @@ private fun Tab.icon(): ImageVector = when (this) {
  * The selected tab lives in the nav controller's saved state, which survives rotation and process death.
  *
  * [start] is the tab requested by the launch; [startKey] changes when a new intent asks again
- * (onNewIntent). Each key is honoured once, so a rotation does not jump back to [start].
+ * (onNewIntent). Each key is honoured once, so a rotation does not jump back to [start]. [transfers] grows with each
+ * request for the Transfers screen.
  */
 @Composable
-fun RelayNavHost(start: Tab, startKey: Int = 0) {
+fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
     val nav = rememberNavController()
     val entry by nav.currentBackStackEntryAsState()
     val current = Tab.entries.firstOrNull { t -> entry?.destination?.hierarchy?.any { it.route == t.route } == true } ?: Tab.Home
@@ -203,6 +204,13 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
             if (handled != startKey) {
                 handled = startKey
                 if (start != current) go(start)
+            }
+        }
+        var opened by rememberSaveable { mutableIntStateOf(0) }
+        LaunchedEffect(transfers) {
+            if (opened != transfers) {
+                opened = transfers
+                nav.navigate(TRANSFERS_ROUTE) { launchSingleTop = true }
             }
         }
     }

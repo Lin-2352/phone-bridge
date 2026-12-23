@@ -15,18 +15,50 @@ class TransferTextTest {
         assertFalse("a file's name says nothing about it", isCancelled("cancelled-invoice.zip is over the 4 GB limit"))
     }
 
-    @Test fun progressLineHasSizesSpeedAndEta() {
-        assertEquals("46 MB of 400 MB \u00b7 12 MB/s \u00b7 30 s left", transferLine(46_000_000, 400_000_000, 4_000))
+    @Test fun speedAndTimeLeftNeedAMomentOfData() {
+        assertEquals("12 MB/s \u00b7 30 s left", transferLine(46_000_000, 400_000_000, 4_000))
+        assertNull(transferLine(0, 10_000_000, 100))
+        assertNull(transferLine(10, 10_000_000, 999))
     }
 
-    @Test fun progressLineWithoutSpeedYet() {
-        assertEquals("0 B of 10 MB", transferLine(0, 10_000_000, 100))
+    private fun why(reason: String, net: LanFact = LanFact.Ok) = sendProblem("reason=$reason", "ROG", "a.zip", net)
+
+    @Test fun a_send_that_failed_says_what_really_happened() {
+        assertEquals("ROG declined it", why("the other device declined").text)
+        assertTrue("too large" in why("too large to send").text)
+        assertEquals("Cancelled on ROG", why("the other device cancelled the transfer").text)
+        assertEquals("Nobody answered on ROG", why("timed out").text)
+        assertTrue("again" in why("the other device is busy with too many requests from this one; try again in a moment").text)
+        assertTrue("damaged" in why("file was corrupted in transit (hash mismatch); nothing was saved").text)
+        assertTrue("read" in why("file error: gone").text)
+        assertTrue("Pair" in why("no such paired peer").text)
+        assertTrue("Pair" in why("peer is not paired with this device").text)
+        assertTrue("Pair" in why("another device answers for this peer: if it was reinstalled or reset, remove it and pair again").text)
+        for (r in listOf("the other device declined", "too large to send", "timed out")) assertFalse(r, "running there" in why(r).text)
+        assertEquals(notReceivedText("ROG", "a.zip", LanFact.NoLan), why("could not be reached", LanFact.NoLan).text)
+        assertEquals(notReceivedText("ROG", "a.zip", LanFact.Ok), why("transport error: lost").text)
     }
 
-    @Test fun failureWordingOffersRetryOnlyWhenPossible() {
-        assertEquals("Sending cancelled", failureTitle("a.zip", cancelled = true, outgoing = true))
-        assertEquals("Couldn't send a.zip", failureTitle("a.zip", cancelled = false, outgoing = true))
-        assertEquals("Receiving a.zip cancelled", failureTitle("a.zip", cancelled = true, outgoing = false))
+    @Test fun only_a_pc_that_never_answered_counts_as_not_reached() {
+        assertFalse(why("could not be reached").reached)
+        assertFalse(why("connection closed").reached)
+        assertTrue(why("the other device declined").reached)
+        assertTrue(why("too large to send").reached)
+    }
+
+    @Test fun a_retry_is_offered_where_it_can_help() {
+        assertTrue(why("the other device declined").retry)
+        assertTrue(why("could not be reached").retry)
+        assertFalse(why("the other device runs an older version of Relay: update Relay there").retry)
+        assertFalse(why("no such paired peer").retry)
+    }
+
+    @Test fun a_batch_that_failed_is_told_once() {
+        assertEquals("Couldn't send a.zip" to "ROG declined it", batchNote(1, listOf("a.zip" to "ROG declined it"), allCancelled = false, pc = "ROG"))
+        assertEquals("Couldn't send 2 of 10 files" to "ROG declined it", batchNote(10, listOf("a" to "ROG declined it", "b" to "ROG declined it"), allCancelled = false, pc = "ROG"))
+        assertEquals("Couldn't send 2 of 2 files" to "Transfers in Relay says why for each", batchNote(2, listOf("a" to "x", "b" to "y"), allCancelled = false, pc = "ROG"))
+        assertEquals("Sending cancelled" to "a.zip was not sent to ROG", batchNote(1, listOf("a.zip" to "Cancelled"), allCancelled = true, pc = "ROG"))
+        assertEquals("Sending cancelled" to "3 of 5 files were not sent to ROG", batchNote(5, List(3) { "f$it" to "Cancelled" }, allCancelled = true, pc = "ROG"))
     }
 
     private val path = "/data/user/0/app/files/incoming/report.pdf"

@@ -1,0 +1,182 @@
+package dev.phonebridge.app
+
+import android.app.Application
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.Intent
+import android.net.Uri
+import android.os.ParcelFileDescriptor
+import dev.phonebridge.app.ui.TransferState
+import dev.phonebridge.app.ui.Transfers
+import dev.phonebridge.app.ui.transferRow
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import uniffi.pb_ffi.FileOpener
+import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbException
+import uniffi.pb_ffi.PbNode
+import uniffi.pb_ffi.PbPeer
+
+/** A batch of files to a PC that takes, declines or never answers: what the list and the one notification say. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = [34])
+class OutgoingShareTest {
+    private val app = RuntimeEnvironment.getApplication() as Application
+    private val nm = shadowOf(app.getSystemService(NotificationManager::class.java))
+    private val pc = PbPeer("pc", "Studio", "f1")
+    private val asked = ArrayList<String>()
+    private val tokens = ArrayList<List<Byte>>()
+
+    /** What the PC does with a file, by name; null: it arrives. */
+    private var answer: (String) -> String? = { null }
+
+    private val node = object : PbNode(NoHandle) {
+        override fun peers() = listOf(pc)
+        override fun cancelTransfer(transfer: ULong, incoming: Boolean) {}
+        override fun cancelTransfers(incoming: Boolean) {}
+        override suspend fun sendFileResumable(transfer: ULong, peerId: String, opener: FileOpener, name: String, size: ULong, mime: String, token: ByteArray) {
+            asked += name
+            tokens += token.toList()
+            // Raw descriptors do not exist on the desktop: opening the file again is checked on the phone.
+            answer(name)?.let { throw PbException.Failed(it) }
+        }
+    }
+
+    @Before fun a_running_relay() {
+        Transfers.items.clear()
+        Bridge.node = node
+        Prefs(app).enabled = true
+    }
+
+    @After fun off() {
+        Bridge.node = null
+        Transfers.items.clear()
+    }
+
+    private fun file(name: String) =
+        File(app.cacheDir, name).apply { writeText("x") }.let { OutgoingShare.Out(name, 1, "", ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY)) }
+
+    private fun send(vararg names: String) = names.map(::file).also { runBlocking { OutgoingShare.send(app, node, pc, it) } }
+    private fun states() = Transfers.items.toList().map { it.state }
+    private fun note() = nm.allNotifications.singleOrNull()
+    private fun Notification.said() = extras.getCharSequence(Notification.EXTRA_TITLE).toString() to extras.getCharSequence(Notification.EXTRA_TEXT).toString()
+
+    @Test fun a_batch_that_arrives_says_nothing_more() {
+        send("a", "b")
+        assertEquals(listOf(TransferState.Done, TransferState.Done), states())
+        assertEquals(null, note())
+    }
+
+    @Test fun one_message_for_the_whole_batch_and_its_retry_sends_every_failed_file() {
+        answer = { if (it == "b") null else "the other device declined" }
+        send("a", "b", "c", "d", "e", "f", "g")
+        assertEquals("Couldn't send 6 of 7 files" to "Studio declined it", note()!!.said())
+        answer = { null }
+        asked.clear()
+        val first = tokens.toList()
+        tokens.clear()
+        val retry = shadowOf(note()!!.actions.single().actionIntent).savedIntent
+        TransferReceiver().onReceive(app, retry)
+        waitFor { states().all { it == TransferState.Done } }
+        assertEquals(listOf("a", "c", "d", "e", "f", "g"), asked)
+        assertEquals("the PC knows each file again and takes only the rest", first.filterIndexed { i, _ -> i != 1 }, tokens)
+        assertEquals("each goes on in its own row", 7, Transfers.items.size)
+        assertEquals(null, note())
+    }
+
+    @Test fun a_pc_that_is_away_is_not_asked_for_every_file() {
+        answer = { "could not be reached" }
+        send("a", "b", "c")
+        assertEquals(listOf("a"), asked)
+        assertEquals(List(3) { TransferState.Failed }, states())
+        assertTrue(Bridge.attemptFailed.value)
+    }
+
+    @Test fun a_declined_file_is_no_reason_to_call_the_pc_away() {
+        Bridge.attemptFailed.value = false
+        answer = { "the other device declined" }
+        send("a")
+        assertFalse(Bridge.attemptFailed.value)
+        assertEquals("Studio declined it", transferRow(Transfers.items.single(), 0).status)
+    }
+
+    @Test fun a_file_cancelled_on_its_row_before_its_turn_is_never_offered() {
+        val files = listOf("a", "b").map(::file)
+        answer = { if (it == "a") OutgoingShare.cancel(files[1].id); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals(listOf("a"), asked)
+        assertEquals(listOf(TransferState.Done, TransferState.Cancelled), states())
+        assertTrue(Transfers.items[1].retry)
+        assertEquals("the row says it already", null, note())
+    }
+
+    @Test fun cancel_on_the_notification_ends_the_batch_and_offers_it_again() {
+        answer = { OutgoingShare.cancelAll(); "transfer cancelled" }
+        send("a", "b", "c")
+        assertEquals(listOf("a"), asked)
+        assertEquals("Sending cancelled" to "3 of 3 files were not sent to Studio", note()!!.said())
+    }
+
+    @Test fun a_retry_with_relay_off_keeps_the_file() {
+        answer = { "could not be reached" }
+        val id = send("a").single().id
+        Prefs(app).enabled = false
+        OutgoingShare.retry(app, longArrayOf(id))
+        Prefs(app).enabled = true
+        answer = { null }
+        OutgoingShare.retry(app, longArrayOf(id))
+        waitFor { states() == listOf(TransferState.Done) }
+    }
+
+    @Test fun a_stream_without_a_length_becomes_a_file_with_its_real_size() {
+        val source = File(app.filesDir, "made-on-the-fly").apply { writeBytes(ByteArray(70_000)) }
+        val whole = wholeCopy(ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY), app.cacheDir)
+        assertEquals(70_000L, whole.statSize)
+        whole.close()
+    }
+
+    @Test fun only_relays_own_picker_may_send_from_the_save_folder() {
+        val tree = "content://com.android.externalstorage.documents/tree/primary%3ADownload%2FRelay"
+        val inside = Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload%2FRelay%2Fa.jpg")
+        assertFalse(mayShare(inside, own = false, "dev.phonebridge.app", listOf(tree)))
+        assertTrue(mayShare(inside, own = true, "dev.phonebridge.app", listOf(tree)))
+        assertFalse(mayShare(Uri.parse("content://dev.phonebridge.app.files/x"), own = true, "dev.phonebridge.app", emptyList()))
+        assertFalse(mayShare(Uri.parse("file:///data/x"), own = true, "dev.phonebridge.app", emptyList()))
+        val screen = org.robolectric.Robolectric.buildActivity(android.app.Activity::class.java).get()
+        dev.phonebridge.app.widget.sendPickedFiles(screen, listOf(inside))
+        val sent: Intent = shadowOf(screen).nextStartedActivity
+        assertEquals(ownPick, sent.getStringExtra(OWN_PICK))
+    }
+
+    @Test fun a_new_default_pc_outranks_an_old_pick_in_the_share_sheet() {
+        val prefs = Prefs(app)
+        prefs.defaultPc = "a"
+        prefs.lastSharePc = "b"
+        prefs.defaultPc = "a"
+        assertEquals("the same default again changes nothing", "b", prefs.lastSharePc)
+        prefs.defaultPc = "c"
+        assertEquals(null, prefs.lastSharePc)
+    }
+
+    private fun waitFor(done: () -> Boolean) {
+        val end = System.currentTimeMillis() + 5_000
+        while (!done()) {
+            assertTrue("in time", System.currentTimeMillis() < end)
+            Thread.sleep(10)
+        }
+        Thread.sleep(50)
+    }
+}

@@ -6,6 +6,7 @@ import org.junit.Test
 class TransferRowsTest {
     private fun item(id: Long, state: TransferState, done: Long = 0, size: Long = 10) = TransferItem(
         id = id,
+        transfer = id,
         peerId = "p",
         peerName = "Pixel",
         name = "file$id.bin",
@@ -30,10 +31,15 @@ class TransferRowsTest {
     }
 
     @Test
-    fun progress_text_is_rounded_to_whole_percent() {
-        assertEquals("33%", transferRows(listOf(item(1, TransferState.Running, done = 1, size = 3))).single().percentText)
-        assertEquals("67%", transferRows(listOf(item(1, TransferState.Running, done = 2, size = 3))).single().percentText)
-        assertEquals("0%", transferRows(listOf(item(1, TransferState.Waiting, size = 0))).single().percentText)
+    fun a_row_says_what_happened_in_plain_words() {
+        fun said(state: TransferState, outgoing: Boolean) = transferRow(item(1, state, size = 148_000_000).copy(outgoing = outgoing), 0).status
+        assertEquals("Sent to Pixel · 148 MB", said(TransferState.Done, true))
+        assertEquals("Received from Pixel · 148 MB", said(TransferState.Done, false))
+        assertEquals("Cancelled", said(TransferState.Cancelled, true))
+        assertEquals("Did not arrive on Pixel", said(TransferState.Failed, true))
+        assertEquals("Did not arrive on this phone", said(TransferState.Failed, false))
+        assertEquals("33%", transferRow(item(1, TransferState.Running, done = 1, size = 3), 0).status)
+        assertEquals("an empty file", "0%", transferRow(item(1, TransferState.Running, size = 0), 0).status)
     }
 
     @Test

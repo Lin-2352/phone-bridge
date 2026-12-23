@@ -597,7 +597,12 @@ class Prefs(context: Context) {
     /** The PC that sends go to when none is chosen (its peer id), or null when none is paired. */
     var defaultPc: String?
         get() = sp.getString("default_pc", null)?.takeIf { it.isNotEmpty() }
-        set(v) = sp.edit().putString("default_pc", v ?: "").apply()
+        set(v) {
+            val e = sp.edit().putString("default_pc", v ?: "")
+            // A new default is the newer choice: an older pick in the share sheet must not outlive it.
+            if (v != defaultPc) e.putString("last_share_pc", "")
+            e.apply()
+        }
 
     /** This phone's own label for one PC (never sent to it), or null to show the PC's own name. */
     fun pcNickname(id: String): String? = cleanNickname(sp.getString("$id/nickname", null))

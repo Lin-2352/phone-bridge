@@ -78,14 +78,11 @@ class TransferReceiver : BroadcastReceiver() {
         when (intent.getStringExtra("do")) {
             "cancel" -> {
                 val incoming = intent.getBooleanExtra("incoming", false)
-                if (!incoming) OutgoingShare.cancelRequested = true
-                Bridge.node?.cancelTransfers(incoming)
+                if (incoming) Bridge.node?.cancelTransfers(true) else OutgoingShare.cancelAll()
                 Log.i(TAG, "TRANSFER cancel requested incoming=$incoming")
             }
             "retry" -> {
-                val id = intent.getLongExtra("retry", -1)
-                context.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("nid", 0))
-                OutgoingShare.retry(context.applicationContext, id)
+                OutgoingShare.retry(context.applicationContext, intent.getLongArrayExtra("retry") ?: return)
             }
         }
     }
