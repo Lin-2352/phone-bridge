@@ -418,7 +418,32 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::rename(from, to)
 }
 
+/// The history file's writes, in order: each is numbered, and an older one never lands on a newer one.
+#[derive(Default)]
+struct Disk {
+    last: Mutex<u64>,
+    /// Background writes that failed and were not yet counted.
+    failed: std::sync::atomic::AtomicU32,
+}
+
+impl Disk {
+    fn write(&self, seq: u64, path: &Path, bytes: &[u8]) -> io::Result<()> {
+        let mut last = self.last.lock().unwrap_or_else(|p| p.into_inner());
+        if seq > *last {
+            write_atomic(path, bytes)?;
+            *last = seq;
+        }
+        Ok(())
+    }
+}
+
 pub struct Store {
+    disk: std::sync::Arc<Disk>,
+    /// The number of the newest write made or wiped.
+    seq: u64,
+    behind: Option<std::sync::mpsc::Sender<(u64, Vec<u8>)>>,
+    /// A write was handed to the thread and not confirmed by one of our own since.
+    unsure: bool,
     path: PathBuf,
     wrapper: Box<dyn SeedWrapper>,
     entries: Vec<Entry>,
@@ -442,6 +467,10 @@ impl Store {
         let path = dir.join(FILE);
         let _ = std::fs::remove_file(tmp_path(&path)); // a crash mid-write
         let mut s = Store {
+            disk: Default::default(),
+            seq: 0,
+            behind: None,
+            unsure: false,
             path,
             wrapper: w,
             entries: Vec::new(),
@@ -536,13 +565,48 @@ impl Store {
     /// `add` only marks the entry; the file is written by this (from the
     /// tray's 1 s timer) or by `flush`, never on the caller's thread.
     /// Writes if something changed and the last write was over a second ago.
+    /// From now on `flush_if_due` leaves the writing to a thread: the caller is the one that draws.
+    pub fn write_in_background(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel::<(u64, Vec<u8>)>();
+        let (disk, path) = (self.disk.clone(), self.path.clone());
+        std::thread::spawn(move || {
+            while let Ok(mut job) = rx.recv() {
+                // Only the newest of what piled up.
+                while let Ok(newer) = rx.try_recv() {
+                    job = newer;
+                }
+                if disk.write(job.0, &path, &job.1).is_err() {
+                    disk.failed
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            }
+        });
+        self.behind = Some(tx);
+    }
+
+    /// Takes in the writes the thread could not do: their data is written again later.
+    fn count_failures(&mut self) {
+        let failed = self
+            .disk
+            .failed
+            .swap(0, std::sync::atomic::Ordering::SeqCst);
+        if failed > 0 {
+            if self.write_failures == 0 {
+                (self.log)("TIMELINE write failed");
+            }
+            self.write_failures = self.write_failures.saturating_add(failed);
+            self.dirty = true;
+        }
+    }
+
     pub fn flush_if_due(&mut self, now: Instant) {
+        self.count_failures();
         if self.dirty
             && self.last_write.is_none_or(|t| {
                 now.saturating_duration_since(t) >= retry_after(self.write_failures)
             })
         {
-            self.write_at(now);
+            self.write_at(now, true);
         }
     }
 
@@ -553,19 +617,34 @@ impl Store {
     }
 
     pub fn flush(&mut self) {
-        self.write_at(Instant::now());
+        self.count_failures();
+        // At quit: what the thread was handed may not be written when the process ends.
+        self.dirty |= self.unsure;
+        self.write_at(Instant::now(), false);
     }
 
     /// Writes now; `now` is when (the back-off counts from it).
-    fn write_at(&mut self, now: Instant) {
+    fn write_at(&mut self, now: Instant, may_wait: bool) {
         if !self.dirty || !self.enabled || self.write_locked {
             return;
         }
         self.last_write = Some(now);
+        self.seq += 1;
         let r = self
             .wrapper
             .wrap(&encode(&self.entries))
-            .and_then(|sealed| write_atomic(&self.path, &sealed));
+            .and_then(|sealed| match self.behind.as_ref().filter(|_| may_wait) {
+                Some(tx) => {
+                    self.unsure = true;
+                    tx.send((self.seq, sealed))
+                        .map_err(|_| io::Error::other("the history writer stopped"))
+                }
+                None => {
+                    self.disk.write(self.seq, &self.path, &sealed)?;
+                    self.unsure = false;
+                    Ok(())
+                }
+            });
         match r {
             Ok(()) => {
                 self.dirty = false;
@@ -620,6 +699,11 @@ impl Store {
         self.version += 1;
         self.dirty = false;
         self.write_locked = false; // the user asked for it gone
+                                   // A write on its way must not bring it back: it is numbered below this wipe.
+        self.seq += 1;
+        self.unsure = false;
+        let mut last = self.disk.last.lock().unwrap_or_else(|p| p.into_inner());
+        *last = self.seq;
         let _ = std::fs::remove_file(&self.path);
         let _ = std::fs::remove_file(tmp_path(&self.path));
         // And the unreadable history an earlier start set aside: it is history too.
@@ -649,6 +733,7 @@ pub fn init(
     let mut s = Store::open(dir, w);
     s.set_logger(log);
     s.set_enabled(keep_history);
+    s.write_in_background();
     *STORE.lock().unwrap_or_else(|p| p.into_inner()) = Some(s);
 }
 

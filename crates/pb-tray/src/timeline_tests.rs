@@ -451,3 +451,52 @@ fn undo_after_clearing_history_brings_nothing_back() {
     assert!(names(&s).is_empty());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+fn until(what: impl Fn() -> bool) {
+    let end = Instant::now() + Duration::from_secs(3);
+    while !what() {
+        assert!(Instant::now() < end, "never happened");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn an_older_write_never_lands_on_a_newer_one() {
+    let d = tmpdir("write-order");
+    let file = d.join("f");
+    let disk = Disk::default();
+    disk.write(2, &file, b"new").unwrap();
+    disk.write(1, &file, b"old").unwrap();
+    assert_eq!(std::fs::read(&file).unwrap(), b"new");
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn a_due_write_leaves_the_callers_thread_and_quit_and_clear_stay_final() {
+    let d = tmpdir("write-behind");
+    let mut s = Store::open(&d, Box::new(Plain));
+    s.write_in_background();
+    let file = s.path.clone();
+    let named = |name: &str| file_entry("Pixel", Dir::ToPhone, name, 1, None);
+    let disk = s.disk.clone();
+    {
+        // The disk is busy: the caller goes on.
+        let _busy = disk.last.lock().unwrap();
+        s.add(named("a"));
+        s.flush_if_due(Instant::now());
+        assert!(!file.exists(), "written on the caller's thread");
+    }
+    until(|| file.exists());
+    // At quit the last state is on disk when `flush` returns, and stays.
+    s.add(named("b"));
+    s.flush_if_due(Instant::now() + Duration::from_secs(5));
+    s.flush();
+    assert_eq!(Store::open(&d, Box::new(Plain)).entries().len(), 2);
+    // Cleared with a write still on its way: it does not come back.
+    s.add(named("c"));
+    s.flush_if_due(Instant::now() + Duration::from_secs(10));
+    s.clear();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(!file.exists());
+    std::fs::remove_dir_all(&d).unwrap();
+}
