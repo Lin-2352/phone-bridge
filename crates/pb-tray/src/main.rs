@@ -70,6 +70,8 @@ mod flyout_tiles;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod focus;
 #[cfg(windows)]
+mod frame_clock;
+#[cfg(windows)]
 mod frost;
 #[cfg(windows)]
 mod ipc;

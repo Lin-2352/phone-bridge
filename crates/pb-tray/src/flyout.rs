@@ -27,12 +27,11 @@ use windows::{
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect,
-                KillTimer, LoadCursorW, RegisterClassW, SetForegroundWindow, SetTimer,
-                SetWindowPos, ShowWindow, HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE,
-                SWP_NOZORDER, SW_SHOW, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
-                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_SIZE, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_POPUP,
+                LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
+                HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
+                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
+                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -57,9 +56,6 @@ const W: i32 = 360;
 const H: i32 = 412;
 /// Logical width of the "Open Relay" button.
 const OPEN_W: i32 = 112;
-/// Hover and press animation tick (about 60 fps); killed once settled.
-const ANIM_TIMER: usize = 1;
-const ANIM_MS: u32 = 16;
 /// Characters the status line keeps before it is clipped with an ellipsis.
 const STATUS_CHARS: usize = 56;
 const CAMERA: char = '\u{E722}';
@@ -813,17 +809,16 @@ fn animate(hwnd: HWND) {
             if !st.animating {
                 st.animating = true;
                 st.last_tick = Instant::now();
-                // SAFETY: a timer on our own window; killed when settled or
-                // on WM_DESTROY.
-                unsafe { SetTimer(Some(hwnd), ANIM_TIMER, ANIM_MS, None) };
+                crate::frame_clock::request(hwnd);
             }
         }
     }
     repaint(hwnd);
 }
 
-/// One animation step; stops the timer once every value is settled.
+/// One animation step, drawn at once; asks for the next frame until every value is settled.
 fn tick(hwnd: HWND) {
+    let mut moving = false;
     if let Ok(mut g) = CURRENT.lock() {
         if let Some(st) = g.as_mut() {
             let now = Instant::now();
@@ -839,12 +834,16 @@ fn tick(hwnd: HWND) {
             }
             if settled {
                 st.animating = false;
-                // SAFETY: our own timer.
-                let _ = unsafe { KillTimer(Some(hwnd), ANIM_TIMER) };
             }
+            moving = !settled;
         }
     }
     repaint(hwnd);
+    // SAFETY: our own window; sends WM_PAINT at once.
+    let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) };
+    if moving {
+        crate::frame_clock::request(hwnd);
+    }
 }
 
 fn act(a: Action) {
@@ -961,7 +960,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             fluent::set_cursor(hand);
             LRESULT(1)
         }
-        WM_TIMER if wparam.0 == ANIM_TIMER => {
+        crate::frame_clock::WM_FRAME => {
             tick(hwnd);
             LRESULT(0)
         }
@@ -1096,8 +1095,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_DESTROY => {
             fluent::unregister_window(hwnd);
-            // SAFETY: our own timer; harmless if it is not running.
-            let _ = unsafe { KillTimer(Some(hwnd), ANIM_TIMER) };
             // The surface's composition target refers to this window.
             let surface = SURFACE.with(|cell| {
                 let mut slot = cell.borrow_mut();

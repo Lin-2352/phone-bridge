@@ -18,10 +18,7 @@ use windows::Win32::{
         CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits,
         ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
     },
-    UI::WindowsAndMessaging::{
-        DestroyWindow, DispatchMessageW, PeekMessageW, SendMessageW, TranslateMessage, MSG,
-        PM_REMOVE,
-    },
+    UI::WindowsAndMessaging::{DestroyWindow, SendMessageW},
 };
 
 #[link(name = "user32")]
@@ -538,10 +535,7 @@ fn timeline_run() {
     let key = with(hwnd, |st| st.model.timeline.groups[0].rows[0].key).unwrap();
     with(hwnd, |st| {
         st.hidden.insert(key);
-        st.undo = Some(Undo {
-            count: 1,
-            due: Instant::now() + UNDO_FOR,
-        });
+        st.undo = Some(Undo { count: 1 });
         let exp = st.model.timeline.exp.clone();
         rebuild_timeline(st, &exp);
     });
@@ -596,4 +590,83 @@ fn flyout_run() {
     assert_eq!(flyout::focus_for_test(), "Some(CameraInfo)");
     capture(hwnd, &dir, "32-flyout-focus-ring.bmp");
     flyout::close();
+}
+
+/// What one scripted action cost: how many frames, how far apart, how long each took to draw.
+fn measure(name: &str, ms: u64, act: impl FnOnce()) {
+    PAINTS.with(|p| p.borrow_mut().clear());
+    let start = Instant::now();
+    act();
+    pump(ms);
+    let frames = PAINTS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    let ms_of = |d: Duration| d.as_secs_f64() * 1000.0;
+    let pick = |mut v: Vec<f64>, q: f64| {
+        v.sort_by(f64::total_cmp);
+        v.get(((v.len() as f64 - 1.0) * q).round() as usize)
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let gaps: Vec<f64> = frames.windows(2).map(|w| ms_of(w[1].0 - w[0].0)).collect();
+    let cost: Vec<f64> = frames.iter().map(|f| ms_of(f.1 - f.0)).collect();
+    let first = frames.first().map_or(0.0, |f| ms_of(f.1 - start));
+    let last = frames.last().map_or(0.0, |f| ms_of(f.1 - start));
+    println!(
+        "SMOOTH {name}: frames {} first {first:.1} last {last:.0} ms | gap p50 {:.1} p95 {:.1} | draw p50 {:.1} p95 {:.1} max {:.1} ms",
+        frames.len(),
+        pick(gaps.clone(), 0.5),
+        pick(gaps, 0.95),
+        pick(cost.clone(), 0.5),
+        pick(cost.clone(), 0.95),
+        pick(cost, 1.0),
+    );
+}
+
+/// Measures the frames of the real window. Invented data only.
+/// `cargo test -p pb-tray --release -- --ignored smooth_run --nocapture`
+#[test]
+#[ignore]
+fn smooth_run() {
+    let dir = std::env::temp_dir().join(format!("pbm_smooth_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let now = store::now_unix();
+    let timeline = Arc::new(tl::build(&entries(now), true, now, 0));
+    init(Host {
+        log: crate::core::Log::open(dir.join("ux.log")),
+        settings: Default::default(),
+        settings_path: dir.join("settings.txt"),
+        model: Box::new(move || Model {
+            timeline: timeline.clone(),
+            ..Default::default()
+        }),
+        act: Box::new(|_| {}),
+        check_peers: Box::new(|| {}),
+    });
+    measure("open", 800, || open(Page::Timeline));
+    let hwnd = current().expect("window");
+    let (w, h) = client_size(hwnd);
+    measure("rest", 1000, || {});
+    measure("scroll", 900, || {
+        for _ in 0..6 {
+            send(
+                hwnd,
+                WM_MOUSEWHEEL,
+                (-120i16 as u16 as usize) << 16,
+                pack(w / 2.0, h / 2.0),
+            );
+            pump(50);
+        }
+    });
+    measure("page", 500, || open(Page::Settings));
+    measure("page back", 500, || open(Page::Timeline));
+    measure("hover", 500, || mouse(hwnd, 40.0, h / 3.0));
+    measure("undo waiting", 1500, || {
+        with(hwnd, |st| {
+            st.undo = Some(Undo { count: 1 });
+        });
+        sync_timer(hwnd);
+        repaint(hwnd);
+    });
+    // SAFETY: our own window, destroyed on its thread.
+    let _ = unsafe { DestroyWindow(hwnd) };
+    let _ = std::fs::remove_dir_all(&dir);
 }

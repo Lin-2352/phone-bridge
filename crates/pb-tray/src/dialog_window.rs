@@ -55,9 +55,6 @@ use crate::{
 };
 
 const CLASS: PCWSTR = w!("PhoneBridgeDialog");
-/// The hover animation's frame timer: runs only while a hover value is moving.
-const TIMER_ANIM: usize = 1;
-const TICK_MS: u32 = 16;
 /// Polls whether the question is still wanted; far slower than a frame loop.
 const TIMER_ALIVE: usize = 2;
 const ALIVE_MS: u32 = 500;
@@ -740,10 +737,9 @@ fn check_alive(hwnd: HWND) {
     }
 }
 
-/// Starts the frame timer (a repeat just restarts it); the pointer moved, so a hover may change.
+/// Asks for a frame (asking again is free); the pointer moved, so a hover may change.
 fn wake_frames(hwnd: HWND) {
-    // SAFETY: our own timer on our own window.
-    let _ = unsafe { SetTimer(Some(hwnd), TIMER_ANIM, TICK_MS, None) };
+    crate::frame_clock::request(hwnd);
 }
 
 /// A button's fill, boundary and label colour. The primary button is the only one filled with the accent;
@@ -797,9 +793,11 @@ fn tick(hwnd: HWND) {
         // SAFETY: repaint our own window.
         let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
     }
-    if !ease::needs_frame_timer(!settled) {
-        // SAFETY: our own timer; the next pointer move starts it again.
-        let _ = unsafe { KillTimer(Some(hwnd), TIMER_ANIM) };
+    // SAFETY: our own window; sends WM_PAINT at once.
+    let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) };
+    // Settled: nothing is asked for until the pointer moves again.
+    if ease::needs_frame_timer(!settled) {
+        crate::frame_clock::request(hwnd);
     }
 }
 
@@ -811,10 +809,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_TIMER => {
-            match wparam.0 {
-                TIMER_ALIVE => check_alive(hwnd),
-                _ => tick(hwnd),
-            }
+            check_alive(hwnd);
+            LRESULT(0)
+        }
+        crate::frame_clock::WM_FRAME => {
+            tick(hwnd);
             LRESULT(0)
         }
         WM_VERDICT => {
@@ -961,7 +960,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             drop(SURFACE.with(|cell| cell.borrow_mut().take()));
             // SAFETY: our own timer and thread.
             unsafe {
-                let _ = KillTimer(Some(hwnd), TIMER_ANIM);
                 let _ = KillTimer(Some(hwnd), TIMER_ALIVE);
                 PostQuitMessage(0);
             }
@@ -1161,8 +1159,8 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
-        // One frame loop to settle the first hover; it stops itself. The alive check is a slow timer.
-        let _ = SetTimer(Some(hwnd), TIMER_ANIM, TICK_MS, None);
+        // One frame to settle the first hover; frames stop themselves. The alive check is a slow timer.
+        wake_frames(hwnd);
         let _ = SetTimer(Some(hwnd), TIMER_ALIVE, ALIVE_MS, None);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
@@ -1292,7 +1290,6 @@ mod tests {
 
     #[test]
     fn the_alive_check_has_its_own_slow_timer() {
-        assert_ne!(TIMER_ANIM, TIMER_ALIVE);
         // Polling is_alive is not a frame loop (checked when the crate is built).
         const _: () = assert!(ALIVE_MS >= 250);
     }

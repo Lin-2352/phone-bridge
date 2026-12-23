@@ -41,12 +41,13 @@ use windows::{
                 VK_HOME, VK_NEXT, VK_PRIOR, VK_RETURN, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP,
             },
             WindowsAndMessaging::{
-                CreateWindowExW, DefWindowProcW, GetClientRect, GetCursorPos, GetWindowRect,
-                IsIconic, IsZoomed, KillTimer, LoadCursorW, LoadIconW, PostMessageW,
-                RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
-                EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-                IDC_ARROW, IDC_HAND, IDC_IBEAM, MINMAXINFO, NCCALCSIZE_PARAMS, SC_CLOSE,
-                SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
+                CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetCursorPos,
+                GetWindowRect, IsIconic, IsZoomed, KillTimer, LoadCursorW, LoadIconW, PeekMessageW,
+                PostMessageW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
+                SetWindowPos, ShowWindow, TranslateMessage, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
+                HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+                MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE,
+                SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
                 SW_SHOW, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
@@ -91,9 +92,8 @@ const RAIL_W: f32 = 80.0;
 const SIDE_W: f32 = 192.0;
 const MARGIN: f32 = SPACE[2];
 const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + pages::combined::TWO_FROM;
-/// Frame timer: about 60 fps, only while something animates.
-const FRAME_TIMER: usize = 1;
-const FRAME_MS: u32 = 16;
+/// One-shot: the undo time of a History delete is over.
+const UNDO_TIMER: usize = 1;
 /// Focus ids: nav items are 1..=5, the Settings search box `SEARCH_FOCUS`,
 /// page hits `HIT_BASE + id`.
 const HIT_BASE: u32 = 100;
@@ -464,7 +464,6 @@ struct State {
     tquery: String,
     hidden: std::collections::HashSet<u32>,
     undo: Option<Undo>,
-    timer: bool,
     /// The last restored (not maximized or minimized) window rect.
     normal: Option<SavedRect>,
     opened: Instant,
@@ -488,7 +487,6 @@ struct State {
 struct Undo {
     /// How many rows the bar stands for (they are already out of History).
     count: usize,
-    due: Instant,
 }
 
 /// How long a Timeline delete can be undone.
@@ -515,7 +513,6 @@ impl State {
         self.nav_fade.iter().any(|a| a.running(now))
             || self.bar_fade.running(now)
             || matches!(self.drag, Some(Drag::Track { .. }))
-            || self.undo.is_some()
             || self.scroll.iter().any(|s| s.animating(now))
     }
 
@@ -551,6 +548,12 @@ thread_local! {
     static SEARCH: RefCell<Option<SearchBox>> = const { RefCell::new(None) };
     /// The tooltip over the client area.
     static TIP: RefCell<Option<crate::tooltip::Tip>> = const { RefCell::new(None) };
+}
+
+// Start and end of every frame drawn on this thread, for `smooth_run`.
+#[cfg(test)]
+thread_local! {
+    static PAINTS: RefCell<Vec<(Instant, Instant)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs `f` on the search box, if there is one. `f` may send messages to
@@ -769,22 +772,23 @@ fn repaint(hwnd: HWND) {
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
 
-/// Runs the frame timer exactly while something animates.
+/// Asks the frame clock for the next frame while something animates.
 fn sync_timer(hwnd: HWND) {
     let now = Instant::now();
-    let Some((want, had)) = with(hwnd, |st| {
-        let want = st.animating(now);
-        let had = std::mem::replace(&mut st.timer, want);
-        (want, had)
-    }) else {
-        return;
-    };
-    // SAFETY: our own window's timer; killed when idle and on WM_DESTROY.
+    if with(hwnd, |st| st.animating(now)).unwrap_or(false) {
+        crate::frame_clock::request(hwnd);
+    }
+}
+
+/// Handles the mouse and keys that arrived, before a frame is drawn: posted frames are served ahead of input, so a
+/// frame that takes longer than the screen's would otherwise keep input waiting for as long as things move.
+fn take_input() {
+    let mut msg = MSG::default();
+    // SAFETY: a message loop step on this thread; no state is borrowed here.
     unsafe {
-        if want && !had {
-            SetTimer(Some(hwnd), FRAME_TIMER, FRAME_MS, None);
-        } else if !want && had {
-            let _ = KillTimer(Some(hwnd), FRAME_TIMER);
+        while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE | PM_QS_INPUT).as_bool() {
+            let _ = TranslateMessage(&msg);
+            DispatchMessageW(&msg);
         }
     }
 }
@@ -1187,14 +1191,13 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
             with(hwnd, |st| {
                 st.hidden.insert(key);
                 let count = st.undo.take().map_or(0, |u| u.count) + 1;
-                st.undo = Some(Undo {
-                    count,
-                    due: Instant::now() + UNDO_FOR,
-                });
+                st.undo = Some(Undo { count });
                 let exp = st.model.timeline.exp.clone();
                 rebuild_timeline(st, &exp);
             });
             fit_scroll(hwnd);
+            // SAFETY: our own window's timer; restarted by a second delete.
+            unsafe { SetTimer(Some(hwnd), UNDO_TIMER, UNDO_FOR.as_millis() as u32, None) };
             sync_timer(hwnd);
             repaint(hwnd);
         }
@@ -1527,6 +1530,8 @@ fn paint(hwnd: HWND) {
         let _ = unsafe { ValidateRect(Some(hwnd), None) };
         return;
     }
+    #[cfg(test)]
+    PAINTS.with(|p| p.borrow_mut().push((now, Instant::now())));
     if !FIRST_PAINT.swap(true, Ordering::Relaxed) {
         let draw_ms = t_draw.elapsed().as_millis();
         let (ms, t) =
@@ -2143,7 +2148,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             save_rect(hwnd);
             LRESULT(0)
         }
-        WM_TIMER if wparam.0 == FRAME_TIMER => {
+        WM_TIMER if wparam.0 == UNDO_TIMER => {
+            // SAFETY: our own window's timer, done with.
+            let _ = unsafe { KillTimer(Some(hwnd), UNDO_TIMER) };
+            commit_delete(hwnd);
+            repaint(hwnd);
+            LRESULT(0)
+        }
+        crate::frame_clock::WM_FRAME => {
+            take_input();
+            let now = Instant::now();
             with(hwnd, |st| {
                 for sc in &mut st.scroll {
                     sc.tick(now);
@@ -2164,11 +2178,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 rehover(hwnd, st, now);
             });
-            if with(hwnd, |st| st.undo.as_ref().is_some_and(|u| now >= u.due)).unwrap_or(false) {
-                commit_delete(hwnd);
-            }
-            sync_timer(hwnd);
+            // Drawn now, then the next frame is asked for: never one queued behind another.
             repaint(hwnd);
+            // SAFETY: our own window; sends WM_PAINT at once.
+            let _ = unsafe { UpdateWindow(hwnd) };
+            sync_timer(hwnd);
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
@@ -2557,7 +2571,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             save_rect(hwnd);
             fluent::unregister_window(hwnd);
             // SAFETY: our own timer; harmless if it is not running.
-            let _ = unsafe { KillTimer(Some(hwnd), FRAME_TIMER) };
+            let _ = unsafe { KillTimer(Some(hwnd), UNDO_TIMER) };
             // The surface's composition target refers to this window.
             let surface = SURFACE.with(|cell| {
                 let mut slot = cell.borrow_mut();
@@ -2797,7 +2811,6 @@ fn create(page: Page, opened: Instant) {
             tquery: String::new(),
             hidden: Default::default(),
             undo: None,
-            timer: false,
             normal: Some(rect),
             opened,
             timing,
