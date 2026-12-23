@@ -12,6 +12,9 @@ import uniffi.pb_ffi.PbEvent
 
 private const val TAG = "PhoneBridge"
 
+/** Marks an offer's notification: only the process that got the offer can answer it (see [clearStaleSharing]). */
+internal const val OFFER_EXTRA = "dev.phonebridge.app.offer"
+
 /** The notifications for what arrives: files, text, links, offers and a transfer's progress. */
 internal class EventNotes(private val ctx: Context) {
     private val count = AtomicInteger(0)
@@ -74,6 +77,7 @@ internal class EventNotes(private val ctx: Context) {
             .addAction(Notification.Action.Builder(null, "Accept", acceptAction).build())
             // The sender gives up after 2 minutes; so does the question.
             .setTimeoutAfter(120_000)
+            .addExtras(android.os.Bundle().apply { putBoolean(OFFER_EXTRA, true) })
             .setAutoCancel(false)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
@@ -110,8 +114,30 @@ internal class EventNotes(private val ctx: Context) {
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
     }
 
-    /** Ids 100..139, reused: at most 40 event notes at once. */
-    private fun nextId() = 100 + Math.floorMod(count.getAndIncrement(), 40)
+    /** Ids 100..139, reused: at most 40 event notes at once. One still shown (this count starts over with each process) is not written over. */
+    private fun nextId(): Int {
+        val shown = runCatching { ctx.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id } }.getOrDefault(emptyList())
+        val next = count.getAndIncrement()
+        return (0 until 40).map { 100 + Math.floorMod(next + it, 40) }.let { ids -> ids.firstOrNull { it !in shown } ?: ids.first() }
+    }
+
+    /** The file arrived and could not be saved: it is kept, and this saves it again. */
+    fun unsaved(e: PbEvent.FileReceived, title: String, text: String) {
+        val id = nextId()
+        val again = PendingIntent.getBroadcast(
+            ctx, 200 + id,
+            Intent(ctx, TransferReceiver::class.java).putExtra("do", "save").putExtra("nid", id)
+                .putExtra("peer", e.peerName).putExtra("peerId", e.peerId).putExtra("path", e.path).putExtra("name", e.name).putExtra("size", e.size.toLong()),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = Notification.Builder(ctx, CH_EVENTS)
+            .setSmallIcon(R.drawable.ic_stat_bridge)
+            .setContentTitle(title)
+            .infoNote(ctx, text)
+            .addAction(Notification.Action.Builder(null, "Save again", again).build())
+            .build()
+        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+    }
 
     fun simple(title: String, text: String) {
         val n = Notification.Builder(ctx, CH_EVENTS)

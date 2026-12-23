@@ -73,6 +73,9 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
     private var inputSurface: Surface? = null
     private var device: CameraDevice? = null
     private var session: CameraCaptureSession? = null
+
+    /** Counts the opens asked for: opening takes a moment, and only the last one asked for may stay. */
+    private var opening = 0
     @Volatile private var sender: PbScreen? = null
     @Volatile private var closed = false
     private var lastHeaders: ByteArray? = null
@@ -263,18 +266,13 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
         if (closed) return
         if (delay == null) {
             Log.e(TAG, "CAMERA giving up: $why")
-            android.os.Handler(Looper.getMainLooper()).post {
-                android.widget.Toast.makeText(
-                    ctx,
-                    "The phone's camera is busy. Close the Camera app and try again in half a minute",
-                    android.widget.Toast.LENGTH_LONG,
-                ).show()
-            }
+            notifyInfo(ctx, "Camera sharing stopped", "Another app uses the camera. Close it, then start the webcam again from your PC in half a minute")
             CameraShare.cameraFailed()
             return
         }
         Log.i(TAG, "CAMERA retry ${attempt + 1} in $delay ms ($why)")
-        handler.postDelayed({ openCamera(attempt + 1) }, delay)
+        val asked = opening
+        handler.postDelayed({ if (asked == opening) openCamera(attempt + 1) }, delay)
     }
 
     @SuppressLint("MissingPermission")
@@ -286,10 +284,11 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
             return
         }
         val id = cameraId(lens == 1) ?: return
+        val mine = ++opening
         runCatching {
             manager.openCamera(id, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
-                    if (closed) return camera.close()
+                    if (closed || mine != opening) return camera.close()
                     device = camera
                     startSession(camera, id, attempt)
                 }
@@ -297,12 +296,12 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
                     Log.i(TAG, "CAMERA disconnected (another app took it?)")
                     camera.close()
                     if (device === camera) device = null
-                    retryOrFail(attempt, "disconnected")
+                    if (mine == opening) retryOrFail(attempt, "disconnected")
                 }
                 override fun onError(camera: CameraDevice, error: Int) {
                     camera.close()
                     if (device === camera) device = null
-                    retryOrFail(attempt, "error $error")
+                    if (mine == opening) retryOrFail(attempt, "error $error")
                 }
             }, handler)
         }.onFailure {
@@ -352,6 +351,7 @@ class CameraCapture(private val ctx: Context, private var ask: CameraAsk) {
     }
 
     private fun closeCamera() {
+        opening++
         runCatching { session?.close() }
         runCatching { device?.close() }
         session = null

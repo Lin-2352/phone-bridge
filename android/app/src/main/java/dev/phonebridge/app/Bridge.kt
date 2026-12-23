@@ -153,7 +153,7 @@ object Bridge {
     fun attemptDone(ctx: Context, reached: Boolean) {
         if (reached) stampSeen(ctx)
         attemptFailed.value = !reached
-        PbService.refresh(ctx)
+        PbService.refresh()
     }
 
     /** The PC opened or closed a session: count it and stamp the contact time. */

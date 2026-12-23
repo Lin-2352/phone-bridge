@@ -68,7 +68,7 @@ class TransferTextTest {
         val kept = afterSave("report.pdf", savedUri = null, receivedPath = path, receivedUri = fileUri, kept = emptySet())
         assertFalse(kept.deleteReceived)
         assertEquals(fileUri, kept.rowUri)
-        assertEquals("Couldn't save report.pdf to Downloads" to "It is kept in Relay's files.", kept.notice)
+        assertEquals("Couldn't save report.pdf to Downloads" to "Check the phone's storage, then save it again. Until then Relay keeps it.", kept.notice)
         assertEquals(setOf(path), kept.kept)
         // Saved: the received copy goes, the row points at the saved file, and the usual "sent" note tells the person.
         val saved = afterSave("report.pdf", savedUri = "content://media/downloads/7", receivedPath = path, receivedUri = fileUri, kept = emptySet())

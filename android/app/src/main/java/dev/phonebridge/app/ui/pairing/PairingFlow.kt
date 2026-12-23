@@ -170,7 +170,7 @@ object PairingFlow {
             Bridge.stampSeen(ctx)
             // The new PC gets its link now (audit d3: only the existing PCs had one).
             dev.phonebridge.app.syncLink(ctx)
-            PbService.refresh(ctx)
+            PbService.refresh()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {

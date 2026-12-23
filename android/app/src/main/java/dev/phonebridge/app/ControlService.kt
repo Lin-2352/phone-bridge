@@ -145,7 +145,7 @@ class ControlService : AccessibilityService(), InputListener {
         hideCursor()
         holdWifi(false)
         Bridge.controlledBy.value = null
-        PbService.refresh(this)
+        PbService.refresh()
         super.onDestroy()
     }
 
@@ -207,7 +207,7 @@ class ControlService : AccessibilityService(), InputListener {
                 Bridge.controlledBy.value = null
                 Toast.makeText(this, "$peerName stopped controlling this phone", Toast.LENGTH_SHORT).show()
             }
-            PbService.refresh(this)
+            PbService.refresh()
             Log.i(TAG, "CONTROL ${if (active) "started" else "ended"} by $peerName")
             if (!active) maybeSwitchOff()
         }

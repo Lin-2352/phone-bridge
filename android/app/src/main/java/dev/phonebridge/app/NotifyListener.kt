@@ -123,7 +123,8 @@ class NotifyListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
-        if (!baseSkip(sbn) && Prefs(this).notifyToPc) {
+        val on = Prefs(this).notifyToPc
+        if (!baseSkip(sbn) && on) {
             val v = verdict(sbn)
             remember(sbn)
             // Blocked ones count only while Relay runs; mirrored ones count once the PC got them (below).
@@ -141,7 +142,7 @@ class NotifyListener : NotificationListenerService() {
         }
         val update = live.put(sbn.key, liveNoteOf(sbn))
         val node = Bridge.node ?: return
-        if (!Prefs(this).notifyToPc) return
+        if (!on) return
         val r = Ranking()
         val ranked = rankingMap?.getRanking(sbn.key, r) == true
         val onlyOnce = sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0

@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.PersistableBundle
 import android.util.Log
+import kotlinx.coroutines.launch
+import uniffi.pb_ffi.PbEvent
 
 private const val TAG = "PhoneBridge"
 
@@ -80,6 +82,15 @@ class TransferReceiver : BroadcastReceiver() {
                 val incoming = intent.getBooleanExtra("incoming", false)
                 if (incoming) Bridge.node?.cancelTransfers(true) else OutgoingShare.cancelAll()
                 Log.i(TAG, "TRANSFER cancel requested incoming=$incoming")
+            }
+            "save" -> {
+                val app = context.applicationContext
+                val e = PbEvent.FileReceived(
+                    intent.getStringExtra("peer").orEmpty(), intent.getStringExtra("peerId").orEmpty(),
+                    intent.getStringExtra("path") ?: return, intent.getStringExtra("name") ?: return, intent.getLongExtra("size", 0).toULong(),
+                )
+                app.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("nid", 0))
+                Bridge.scope.launch { ReceivedFiles(app, EventNotes(app)).saveAgain(e) }
             }
             "retry" -> {
                 OutgoingShare.retry(context.applicationContext, intent.getLongArrayExtra("retry") ?: return)

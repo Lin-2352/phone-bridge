@@ -43,6 +43,13 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         p.halfSaved = null
     }
 
+    /** "Save again" on the notice of a file whose save failed; it says so if it fails once more. */
+    fun saveAgain(e: PbEvent.FileReceived) {
+        if (!File(e.path).exists()) return
+        save(e)
+        if (File(e.path).exists()) unsavedText(e.name).let { (title, text) -> notes.unsaved(e, title, text) }
+    }
+
     /** Into the folder the user picked, else Downloads/Relay. */
     fun save(e: PbEvent.FileReceived) {
         val src = File(e.path)
@@ -120,7 +127,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         Log.e(TAG, "FILE save to Downloads failed ($why), kept ext=${LogFields.extOnly(e.name)}")
         // Offered again at a later start and still not saved: no second row or notice.
         after.rowUri?.let { Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), it)) }
-        after.notice?.let { (title, text) -> notes.simple(title, text) }
+        after.notice?.let { (title, text) -> notes.unsaved(e, title, text) }
     }
 
     /** [afterSave] for this file, with the kept list updated (a saved file leaves it, a newly kept one joins it). */

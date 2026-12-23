@@ -125,7 +125,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
                 renaming = false
                 Bridge.pcsChanged(ctx)
                 dev.phonebridge.app.publishShareTargets(ctx)
-                dev.phonebridge.app.PbService.refresh(ctx)
+                dev.phonebridge.app.PbService.refresh()
             },
             dismissText = "Cancel",
         ) {
@@ -182,7 +182,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
                     prefs.defaultPc = p.id
                     // Every surface names the default PC with its own state.
                     Bridge.pcsChanged(ctx)
-                    dev.phonebridge.app.PbService.refresh(ctx)
+                    dev.phonebridge.app.PbService.refresh()
                 },
             )
             RowDivider()

@@ -58,6 +58,9 @@ fun batchNote(of: Int, failed: List<Pair<String, String>>, allCancelled: Boolean
     }
 }
 
+/** A received file that could not be saved: the notice's title and line. */
+fun unsavedText(name: String): Pair<String, String> = "Couldn't save $name to Downloads" to "Check the phone's storage, then save it again. Until then $APP_NAME keeps it."
+
 /**
  * What the phone does with a whole received file once its save is over: [rowUri] is the history row to add (null:
  * none), [notice] a title and a line, [kept] the received files kept after a failed save, from now on.
@@ -75,7 +78,7 @@ fun afterSave(name: String, savedUri: String?, receivedPath: String, receivedUri
     else -> AfterSave(
         deleteReceived = false,
         rowUri = receivedUri,
-        notice = "Couldn't save $name to Downloads" to "It is kept in $APP_NAME's files.",
+        notice = unsavedText(name),
         kept = kept + receivedPath,
     )
 }

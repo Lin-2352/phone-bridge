@@ -14,7 +14,7 @@ fun clearStaleSharing(ctx: Context) {
     val nm = ctx.getSystemService(NotificationManager::class.java)
     SHARE_NOTICE_IDS.forEach { nm.cancel(it) }
     // Questions of the old process can no longer be answered (each has its own id now, e7).
-    runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) }.forEach { nm.cancel(it.id) } }
+    runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) || it.notification.extras.getBoolean(OFFER_EXTRA) }.forEach { nm.cancel(it.id) } }
 }
 
 /** A tap on a share's notice shows Relay, where the share has its row and its Stop. */

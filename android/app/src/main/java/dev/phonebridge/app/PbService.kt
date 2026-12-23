@@ -20,8 +20,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import uniffi.pb_ffi.EventListener
 import uniffi.pb_ffi.PbEvent
@@ -221,7 +221,6 @@ class PbService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (intent?.action == ACTION_REFRESH) updateStatus()
         return START_STICKY
     }
 
@@ -679,12 +678,11 @@ class PbService : Service() {
 
 
         const val ACTION_STOP = "dev.phonebridge.app.STOP"
-        private const val ACTION_REFRESH = "dev.phonebridge.app.REFRESH"
 
         /** Pairing changed: refresh the status line and the tile. */
-        fun refresh(ctx: Context) {
-            // Only a service that is up: during onDestroy a late event must not start a new one.
-            if (Bridge.running.value && instance != null) ctx.startService(Intent(ctx, PbService::class.java).setAction(ACTION_REFRESH))
+        fun refresh() {
+            // Asked of the service that runs, never by starting it: right after a Stop that turned Relay on again.
+            Bridge.scope.launch { instance?.updateStatus() }
         }
     }
 }

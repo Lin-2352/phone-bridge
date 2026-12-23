@@ -58,7 +58,7 @@ fun afterPcRemoved(ctx: Context, id: String, from: String) {
     Prefs(ctx).forgetPc(id, left)
     Bridge.pcsChanged(ctx)
     publishShareTargets(ctx)
-    PbService.refresh(ctx)
+    PbService.refresh()
 }
 
 /** What the phone says when the person removed it on PC [name]: title and text. */
