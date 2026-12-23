@@ -5,16 +5,17 @@ import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.media.AudioManager
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import android.net.wifi.WifiManager
 import android.view.Choreographer
 import android.view.Gravity
 import android.view.KeyEvent
+import android.view.ViewConfiguration
 import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
@@ -22,8 +23,8 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.Toast
-import uniffi.pb_ffi.InputListener
 import kotlin.math.abs
+import uniffi.pb_ffi.InputListener
 
 private const val TAG = "PhoneBridge"
 
@@ -302,7 +303,7 @@ class ControlService : AccessibilityService(), InputListener {
                 stopWheel()
                 finger.press(x, y)
             }
-            2 -> if (finger.down && !wheeling) finger.moveTo(x, y)
+            2 -> if (finger.down && wheel == null) finger.moveTo(x, y)
             3 -> finger.release()
         }
         if (cursor != null && !frameQueued) {
@@ -412,7 +413,7 @@ class ControlService : AccessibilityService(), InputListener {
     private fun move(dx: Int, dy: Int) {
         x = (x + dx * 1.4f).coerceIn(0f, w - 1f)
         y = (y + dy * 1.4f).coerceIn(0f, h - 1f)
-        if (finger.down && !wheeling) finger.moveTo(x, y)
+        if (finger.down && wheel == null) finger.moveTo(x, y)
         if (cursor != null && !frameQueued) {
             frameQueued = true
             Choreographer.getInstance().postFrameCallback(frame)
@@ -563,12 +564,8 @@ class ControlService : AccessibilityService(), InputListener {
 
     private val finger = Finger()
 
-    /** Wheel scrolling streamed through the same finger, eased per frame. */
-    private var wheeling = false
-    private var wheelX = 0f
-    private var wheelY = 0f
-    private var wheelToX = 0f
-    private var wheelToY = 0f
+    /** Wheel scrolling streamed through the same finger, while the wheel turns. */
+    private var wheel: WheelFinger? = null
     private var wheelLastNotch = 0L
     private val wheelFrame = Choreographer.FrameCallback { onWheelFrame() }
 
@@ -592,45 +589,36 @@ class ControlService : AccessibilityService(), InputListener {
      * arrive during a scroll extend it instead of starting a new gesture.
      */
     private fun wheel(dx: Int, dy: Int) {
-        if (finger.down && !wheeling) return // dragging with the button held
-        if (!wheeling) {
-            wheeling = true
-            wheelX = x
-            wheelY = y
-            wheelToX = x
-            wheelToY = y
-            finger.press(x, y)
+        if (finger.down && wheel == null) return // dragging with the button held
+        val f = wheel ?: WheelFinger(w.toFloat(), h.toFloat(), ViewConfiguration.get(this).scaledTouchSlop.toFloat()).also {
+            wheel = it
             Choreographer.getInstance().postFrameCallback(wheelFrame)
         }
         // Wheel up shows content above: the finger moves down.
-        wheelToY = (wheelToY + h / 5f * (dy / 120f)).coerceIn(1f, h - 2f)
-        wheelToX = (wheelToX - w / 5f * (dx / 120f)).coerceIn(1f, w - 2f)
+        f.notch(-w / 5f * (dx / 120f), h / 5f * (dy / 120f), x, y)
         wheelLastNotch = SystemClock.uptimeMillis()
     }
 
     private fun onWheelFrame() {
-        if (!wheeling) return
-        val ex = wheelToX - wheelX
-        val ey = wheelToY - wheelY
-        if (abs(ex) < 1f && abs(ey) < 1f) {
-            // Arrived; lift once no new notch came for a moment.
-            if (SystemClock.uptimeMillis() - wheelLastNotch > 60) {
-                stopWheel()
-                return
+        val f = wheel ?: return
+        // The last stroke's lift is still on its way: a press now would cancel it.
+        if (f.down || !finger.down) {
+            when (val s = f.frame(idle = SystemClock.uptimeMillis() - wheelLastNotch > 60)) {
+                is WheelFinger.Step.Press -> finger.press(s.x, s.y)
+                is WheelFinger.Step.Move -> finger.moveTo(s.x, s.y)
+                WheelFinger.Step.Lift -> finger.release()
+                WheelFinger.Step.Wait -> {}
+                WheelFinger.Step.End -> return stopWheel()
             }
-        } else {
-            // Ease: most of the remaining distance each frame (about 120 ms).
-            wheelX += ex * 0.3f
-            wheelY += ey * 0.3f
-            finger.moveTo(wheelX, wheelY)
         }
         Choreographer.getInstance().postFrameCallback(wheelFrame)
     }
 
     private fun stopWheel() {
-        if (!wheeling) return
-        wheeling = false
+        val f = wheel ?: return
+        wheel = null
         Choreographer.getInstance().removeFrameCallback(wheelFrame)
+        f.safeEnd()?.let { finger.moveTo(it.first, it.second) }
         finger.release()
     }
 

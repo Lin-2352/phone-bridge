@@ -120,15 +120,6 @@ class SilencerPlanTest {
         }
     }
 
-    /** Android keeps a volume per output: the speaker's level walked onto earphones could be painfully loud. */
-    @Test
-    fun a_saved_volume_only_goes_back_on_the_output_it_came_from() {
-        assertEquals(true, volumeGoesBack(savedOnEarphones = false, earphonesOn = false))
-        assertEquals(true, volumeGoesBack(savedOnEarphones = true, earphonesOn = true))
-        assertEquals(false, volumeGoesBack(savedOnEarphones = false, earphonesOn = true))
-        assertEquals(false, volumeGoesBack(savedOnEarphones = true, earphonesOn = false))
-    }
-
     /** Part 5 F2: the row must not say "Audio plays only on the PC" once Android refused the silencer on this phone. */
     @Test
     fun the_silence_row_says_when_this_phone_cannot_do_it() {

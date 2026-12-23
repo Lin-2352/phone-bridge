@@ -81,6 +81,9 @@ class PbService : Service() {
         }
     }
 
+    /** This phone's own hotspot changes no network Android reports: looked at when somebody looks at the phone. */
+    fun lookAtNetwork() { scope.launch { lanChanged() } }
+
     /** New Wi-Fi or new address: find the paired PC again (debounced). */
     private fun rediscoverSoon() {
         rediscoverJob?.cancel()
@@ -640,6 +643,7 @@ class PbService : Service() {
     private val screenWatch = object : android.content.BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
             Bridge.screenOn.value = i.action == Intent.ACTION_SCREEN_ON
+            if (Bridge.screenOn.value) lookAtNetwork()
             syncTouchWatch(c)
             syncLink(c)
         }

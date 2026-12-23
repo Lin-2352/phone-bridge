@@ -32,6 +32,15 @@ class PrefsMigrationTest {
     }
 
     @Test
+    fun a_volume_held_on_earphones_stays_theirs() {
+        val held = mapOf(PREFS_VERSION_KEY to 1, "audio_held_index" to 7)
+        assertEquals(7, migratePrefs(1, held + ("audio_held_on_earphones" to false)).second["audio_held_index"])
+        val ears = migratePrefs(1, held + ("audio_held_on_earphones" to true)).second
+        assertEquals(7, ears["audio_held_index_earphones"])
+        assertTrue("audio_held_index" !in ears && "audio_held_on_earphones" !in ears)
+    }
+
+    @Test
     fun current_version_changes_nothing() {
         val now = old + (PREFS_VERSION_KEY to PREFS_VERSION)
         val (v, out) = migratePrefs(PREFS_VERSION, now)

@@ -87,6 +87,21 @@ object AudioShare {
     /** The PC whose audio plays on this phone, while it does. */
     val playingFrom = mutableStateOf<String?>(null)
 
+    /** The session runs but nothing is heard: a call or another app has the microphone, or the sound. */
+    val micSilenced = mutableStateOf(false)
+    val playingPaused = mutableStateOf(false)
+
+    /** Main thread. */
+    private fun quiet(d: AudioDirection, now: Boolean) {
+        val state = if (d == AudioDirection.PHONE_TO_PC) micSilenced else playingPaused
+        if (state.value == now) return
+        state.value = now
+        // Not begun yet (a call was on already): the first notice says it.
+        val peer = peerOf[d.ordinal] ?: return
+        Log.i(TAG, "AUDIO $d ${if (now) "silent: a call or another app has it" else "heard again"}")
+        PbService.instance?.let { notifySession(it, d, if (d == AudioDirection.PHONE_TO_PC) sharingSource.value else AudioSource.PLAYBACK, peer) }
+    }
+
     /**
      * The PC this phone's capture is kept for after a dead link (muted, capturing, nothing sent), until it resumes,
      * is stopped or the grace ends. Home, Settings, the status line, the tile and the widget say so from this.
@@ -271,6 +286,7 @@ object AudioShare {
             AudioStreamer(
                 app, a.source, projection, a.sampleRate, a.channels,
                 onEnded = { reason -> sourceEnded(lc, reason) },
+                onSilenced = { quiet(AudioDirection.PHONE_TO_PC, it) },
                 onLevel = { silent ->
                     if (!silent) heardSound.set(true)
                     if (PhoneSpeaker.onFrame(app, silent)) {
@@ -435,6 +451,7 @@ object AudioShare {
                 ),
             )
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .setContentIntent(openRelay(ctx))
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(AUDIO_SHARE_ID, n)
     }
@@ -514,12 +531,19 @@ object AudioShare {
     private fun onFocus(action: PlayerAction) {
         val p = player ?: return
         when (action) {
-            PlayerAction.Play -> p.setGain(1f)
-            PlayerAction.Pause -> p.setGain(0f)
+            PlayerAction.Play -> {
+                p.setGain(1f)
+                quiet(AudioDirection.PC_TO_PHONE, false)
+            }
+            PlayerAction.Pause -> {
+                p.setGain(0f)
+                quiet(AudioDirection.PC_TO_PHONE, true)
+            }
             is PlayerAction.Duck -> p.setGain(action.gain)
-            PlayerAction.End -> {
+            is PlayerAction.End -> {
                 Log.i(TAG, "AUDIO PC to phone ended by the phone: focus lost or headphones unplugged")
                 stop(AudioDirection.PC_TO_PHONE)
+                PbService.instance?.let { notice(it, "PC audio stopped", "${action.why} Start it again from the PC.") }
             }
         }
     }
@@ -676,6 +700,7 @@ object AudioShare {
         peerIdOf[d.ordinal] = null
         startedAt[d.ordinal] = 0
         if (d == AudioDirection.PHONE_TO_PC) sharingWith.value = null else playingFrom.value = null
+        if (d == AudioDirection.PC_TO_PHONE) playingPaused.value = false
         // A capture kept for the PC's retry (PC audio ending meanwhile must not drop the locks it needs) holds the locks.
         if (!audioLocksNeeded(sharingWith.value != null, playingFrom.value != null, kept != null)) {
             locks?.release()
@@ -688,6 +713,7 @@ object AudioShare {
 
     private fun teardownCapture() {
         kept = null
+        micSilenced.value = false
         heldFor.value = null
         heldForId = ""
         format = null
@@ -733,6 +759,7 @@ object AudioShare {
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(title)
             .infoNote(ctx, text)
+            .setContentIntent(openRelay(ctx))
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(AUDIO_NOTICE_ID, n)
     }
@@ -744,15 +771,17 @@ object AudioShare {
             ctx, 60 + d.wire, Intent(ctx, AudioReceiver::class.java).putExtra("dir", d.wire),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val detail = sessionDetail(d, peer, noSound, shownLinked)
+        val quiet = if (d == AudioDirection.PHONE_TO_PC) micSilenced.value else playingPaused.value
+        val detail = sessionDetail(d, peer, noSound, shownLinked, quiet)
         val n = Notification.Builder(ctx, "control")
             .setSmallIcon(R.drawable.ic_stat_bridge)
-            .setContentTitle(sessionNoticeText(d, source))
+            .setContentTitle(sessionNoticeText(d, source, quiet))
             .setContentText(detail)
             .setStyle(Notification.BigTextStyle().bigText(detail))
             .setOnlyAlertOnce(true)
             .setOngoing(true)
             .addAction(Notification.Action.Builder(null, "Stop", stop).build())
+            .setContentIntent(openRelay(ctx))
             .build()
         ctx.getSystemService(NotificationManager::class.java)
             .notify(if (d == AudioDirection.PHONE_TO_PC) AUDIO_SHARE_ID else AUDIO_PLAY_ID, n)

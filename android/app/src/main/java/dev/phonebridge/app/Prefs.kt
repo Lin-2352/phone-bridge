@@ -283,11 +283,6 @@ class Prefs(context: Context) {
         get() = sp.getBoolean("audio_silence_earphones", true)
         set(v) = sp.edit().putBoolean("audio_silence_earphones", v).apply()
 
-    /** Whether [audioHeldIndex] is the volume of the earphones rather than the speaker. */
-    var audioHeldOnEarphones: Boolean
-        get() = sp.getBoolean("audio_held_on_earphones", false)
-        set(v) = sp.edit().putBoolean("audio_held_on_earphones", v).commit().let {}
-
     /** Muting was tried here and silenced the capture too. */
     var audioSilenceUnsupported: Boolean
         get() = sp.getBoolean("audio_silence_unsupported", false)
@@ -298,15 +293,19 @@ class Prefs(context: Context) {
         get() = sp.getInt("audio_pc_level", dev.phonebridge.app.audio.PC_LEVEL_STEPS)
         set(v) = sp.edit().putInt("audio_pc_level", v).apply()
 
-    /** The volume to give back when the share ends, -1 when none is held (survives a crash). */
     /** A held volume could not be restored (Android 17 refuses outside a service): do it at the next start or open. */
     var pendingVolumeRestore: Boolean
         get() = sp.getBoolean("pending_volume_restore", false)
         set(v) = sp.edit().putBoolean("pending_volume_restore", v).commit().let {}
 
-    var audioHeldIndex: Int
-        get() = sp.getInt("audio_held_index", -1)
-        set(v) = sp.edit().putInt("audio_held_index", v).commit().let {}
+    private fun heldKey(earphones: Boolean) = if (earphones) "audio_held_index_earphones" else "audio_held_index"
+
+    /** The volume to give back to that output when the share ends, -1 when none is held (survives a crash). */
+    fun audioHeldIndex(earphones: Boolean): Int = sp.getInt(heldKey(earphones), -1)
+
+    fun holdAudioIndex(earphones: Boolean, index: Int) {
+        sp.edit().putInt(heldKey(earphones), index).commit()
+    }
 
     /** The one-time pairing is done: Relay may start the helper by itself. */
     var audioHelperPaired: Boolean

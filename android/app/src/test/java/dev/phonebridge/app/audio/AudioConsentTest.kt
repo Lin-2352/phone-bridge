@@ -124,4 +124,16 @@ class AudioConsentTest {
         assertFalse(sessionNoticeText(AudioDirection.PHONE_TO_PC, AudioSource.PLAYBACK).contains("Microphone"))
         assertFalse(sessionNoticeText(AudioDirection.PC_TO_PHONE, AudioSource.PLAYBACK).contains("Microphone"))
     }
+
+    /** Bugs 23 and 24: "is playing" and "is being shared" stood there while a call had the sound or the microphone. */
+    @Test
+    fun a_call_is_said_while_it_has_the_sound_or_the_microphone() {
+        assertEquals("PC audio is paused", sessionNoticeText(AudioDirection.PC_TO_PHONE, AudioSource.PLAYBACK, quiet = true))
+        assertEquals("It goes on by itself after the call, or when the other app stops", sessionDetail(AudioDirection.PC_TO_PHONE, "Studio", noSound = false, quiet = true))
+        assertEquals(
+            "A call or another app has the microphone. Studio hears nothing",
+            sessionDetail(AudioDirection.PHONE_TO_PC, "Studio", noSound = false, quiet = true),
+        )
+        assertEquals("Reconnecting to Studio…", sessionDetail(AudioDirection.PHONE_TO_PC, "Studio", noSound = false, linked = false, quiet = true))
+    }
 }

@@ -110,16 +110,22 @@ fun refusalNotice(reason: AudioReason, source: AudioSource): String = when (reas
 }
 
 /** The persistent notification's text while a session runs. */
-fun sessionNoticeText(direction: AudioDirection, source: AudioSource): String = when {
+fun sessionNoticeText(direction: AudioDirection, source: AudioSource, quiet: Boolean = false): String = when {
     source == AudioSource.MICROPHONE -> "Microphone is being shared"
     direction == AudioDirection.PHONE_TO_PC -> "Phone audio is playing on the PC"
+    quiet -> "PC audio is paused"
     else -> "PC audio is playing on this phone"
 }
 
-/** The line under [sessionNoticeText]. [noSound]: see [NoSoundHint]. */
-fun sessionDetail(direction: AudioDirection, peer: String, noSound: Boolean, linked: Boolean = true): String = when {
+/** Said while Android gives the microphone, or the sound, to a call or another app. */
+fun quietText(direction: AudioDirection, peer: String): String =
+    if (direction == AudioDirection.PHONE_TO_PC) "A call or another app has the microphone. $peer hears nothing" else "It goes on by itself after the call, or when the other app stops"
+
+/** The line under [sessionNoticeText]. [noSound]: see [NoSoundHint]; [quiet]: see [quietText]. */
+fun sessionDetail(direction: AudioDirection, peer: String, noSound: Boolean, linked: Boolean = true, quiet: Boolean = false): String = when {
     // The PC's session is gone while the share runs: it comes back by itself (the PC dials again).
     !linked -> "Reconnecting to $peer…"
+    quiet -> quietText(direction, peer)
     noSound -> "Nothing to send to $peer right now. Some apps don't allow their sound to be shared."
     direction == AudioDirection.PHONE_TO_PC -> "Sent to $peer"
     else -> "From $peer"

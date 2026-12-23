@@ -28,7 +28,7 @@ class FocusPlanTest {
 
     @Test
     fun another_app_taking_over_ends_playback() {
-        assertEquals(PlayerAction.End, playerReaction(FocusEvent.LOSS))
+        assertEquals(PlayerAction.End("Another app started playing."), playerReaction(FocusEvent.LOSS))
     }
 
     @Test
@@ -39,6 +39,6 @@ class FocusPlanTest {
     @Test
     fun unplugged_headphones_end_playback() {
         // Never blast PC audio from the speaker.
-        assertEquals(PlayerAction.End, playerReaction(FocusEvent.NOISY))
+        assertEquals(PlayerAction.End("The earphones were unplugged."), playerReaction(FocusEvent.NOISY))
     }
 }

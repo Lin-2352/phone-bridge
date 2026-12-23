@@ -26,6 +26,7 @@ import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.audio.AudioDirection
 import dev.phonebridge.app.audio.AudioSource
+import dev.phonebridge.app.audio.quietText
 import dev.phonebridge.app.ui.components.Mark
 
 /** What a PC can be doing with this phone; [what] ends "Your PC's window …" sentences while the link is lost. */
@@ -38,17 +39,19 @@ enum class SessionKind(val icon: ImageVector, val what: String) {
     PcAudio(Icons.AutoMirrored.Filled.VolumeUp, "audio"),
 }
 
-/** A session with [peer], shown with its Stop. [waiting]: the link is lost and nothing passes now. */
-class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, val onStop: () -> Unit) {
+/** A session with [peer], shown with its Stop. [waiting]: the link is lost and nothing passes now; [quiet]: a call has the sound. */
+class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, quiet: Boolean = false, val onStop: () -> Unit) {
     val title: String = if (waiting) "Reconnecting to $peer…" else when (kind) {
         SessionKind.Control -> "$peer is controlling this phone"
         SessionKind.Screen -> "Sharing your screen with $peer"
         SessionKind.Camera -> "$peer is using the camera"
         SessionKind.PhoneAudio -> "Sharing this phone's audio with $peer"
         SessionKind.Microphone -> "Sharing your microphone with $peer"
-        SessionKind.PcAudio -> "Playing audio from $peer"
+        SessionKind.PcAudio -> if (quiet) "Audio from $peer is paused" else "Playing audio from $peer"
     }
-    val body: String = if (waiting) "The connection was lost. The ${kind.what} goes on by itself when it is back." else when (kind) {
+    val body: String = if (waiting) "The connection was lost. The ${kind.what} goes on by itself when it is back." else if (quiet) {
+        quietText(if (kind == SessionKind.PcAudio) AudioDirection.PC_TO_PHONE else AudioDirection.PHONE_TO_PC, peer)
+    } else when (kind) {
         SessionKind.Control -> "Its mouse and keyboard work here"
         SessionKind.Screen -> "Everything on this screen shows on your PC"
         SessionKind.Camera -> "This phone is your PC's webcam"
@@ -67,8 +70,8 @@ internal fun liveSessions(): List<LiveSession> = buildList {
     val out = if (AudioShare.sharingSource.value == AudioSource.MICROPHONE) SessionKind.Microphone else SessionKind.PhoneAudio
     val audioOut = AudioShare.sharingWith.value
     // Held: the link died and the phone waits for the PC's retry.
-    (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
-    AudioShare.playingFrom.value?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
+    (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null, quiet = AudioShare.micSilenced.value) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+    AudioShare.playingFrom.value?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false, quiet = AudioShare.playingPaused.value) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
 }
 
 @Composable

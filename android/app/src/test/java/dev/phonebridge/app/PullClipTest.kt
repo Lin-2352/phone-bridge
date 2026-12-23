@@ -7,6 +7,32 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PullClipTest {
+    /** Bug 18: a copy the first PC took was "nothing new" for the second. */
+    @Test
+    fun a_copy_one_pc_took_is_still_new_to_the_other() {
+        val m = CopyMarks()
+        m.mark("a", 1_000)
+        assertEquals(AutoVerdict.UNCHANGED, autoPullVerdict(1_000, 1_500, m.last("a", forAll = 0), 0))
+        assertEquals(AutoVerdict.SEND, autoPullVerdict(1_000, 1_500, m.last("b", forAll = 0), 0))
+        assertEquals(false, m.allHave(listOf("a", "b"), 1_000))
+        m.mark("b", 1_000)
+        assertTrue(m.allHave(listOf("a", "b"), 1_000))
+    }
+
+    @Test
+    fun a_failed_send_leaves_the_copy_new_to_that_pc_only() {
+        val m = CopyMarks()
+        m.mark("a", 1_000)
+        m.mark("b", 1_000)
+        m.undo("a", 1_000)
+        assertEquals(0, m.last("a", forAll = 0))
+        assertEquals(1_000, m.last("b", forAll = 0))
+        // A newer copy marked meanwhile stays.
+        m.mark("b", 2_000)
+        m.undo("b", 1_000)
+        assertEquals(2_000, m.last("b", forAll = 0))
+    }
+
     @Test
     fun a_pull_is_answered_only_when_the_phone_can_open_a_window_and_read() {
         assertNull(pullRefusal(interactive = true, locked = false, overlay = true))

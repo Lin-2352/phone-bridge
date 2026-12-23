@@ -20,15 +20,15 @@ sealed class PlayerAction {
 
     data class Duck(val gain: Float) : PlayerAction()
 
-    /** Stop playback and tell the PC. */
-    data object End : PlayerAction()
+    /** Stop playback and tell the PC; [why] is said on the phone. */
+    data class End(val why: String) : PlayerAction()
 }
 
 /** A call pauses PC audio, another player ends it, a short sound ducks it; unplugged headphones end it. */
 fun playerReaction(e: FocusEvent): PlayerAction = when (e) {
     FocusEvent.GAIN -> PlayerAction.Play
-    FocusEvent.LOSS -> PlayerAction.End
+    FocusEvent.LOSS -> PlayerAction.End("Another app started playing.")
     FocusEvent.LOSS_TRANSIENT -> PlayerAction.Pause
     FocusEvent.LOSS_CAN_DUCK -> PlayerAction.Duck(0.2f)
-    FocusEvent.NOISY -> PlayerAction.End
+    FocusEvent.NOISY -> PlayerAction.End("The earphones were unplugged.")
 }

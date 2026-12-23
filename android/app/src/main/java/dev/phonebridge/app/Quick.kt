@@ -362,6 +362,7 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
             .onSuccess {
                 // Only an actual delivery counts; skipped/failed sends are retried next focus.
                 ClipFingerprints.remember(app, text)
+                PullClip.noteSent(app, text, sensitive)
                 Log.i(TAG, if (sensitive) "CLIPSYNC sent (marked sensitive)" else "CLIPSYNC sent ${text.length} chars")
                 feedback("Copied text sent to your enabled PCs")
             }

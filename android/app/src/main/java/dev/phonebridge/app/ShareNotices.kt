@@ -17,6 +17,11 @@ fun clearStaleSharing(ctx: Context) {
     runCatching { nm.activeNotifications.filter { isAskNoteId(it.id) }.forEach { nm.cancel(it.id) } }
 }
 
+/** A tap on a share's notice shows Relay, where the share has its row and its Stop. */
+fun openRelay(ctx: Context): PendingIntent = PendingIntent.getActivity(
+    ctx, 48, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
+)
+
 /** Shown while a PC uses this camera. */
 fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
     val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -35,6 +40,7 @@ fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 52)).build())
         .addAction(Notification.Action.Builder(null, "Switch lens", action("lens", 53)).build())
+        .setContentIntent(openRelay(ctx))
         .build()
     nm.notify(CAMERA_SHARE_ID, n)
 }
@@ -62,6 +68,7 @@ fun notifySharing(ctx: Context, peer: String?) {
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 50)).build())
         .addAction(Notification.Action.Builder(null, "Restore brightness", action("bright", 51)).build())
+        .setContentIntent(openRelay(ctx))
         .build()
     nm.notify(SCREEN_SHARE_ID, n)
 }

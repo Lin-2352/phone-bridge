@@ -28,7 +28,6 @@ import dev.phonebridge.app.audio.playerIds
 import dev.phonebridge.app.audio.rememberedStep
 import dev.phonebridge.app.audio.shareStartStep
 import dev.phonebridge.app.audio.silenceWanted
-import dev.phonebridge.app.audio.volumeGoesBack
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -119,6 +118,8 @@ object PhoneSpeaker {
         override fun run() {
             synchronized(this@PhoneSpeaker) {
                 val ctx = app ?: return
+                // The share ended while this look waited for the lock.
+                if (!listening) return
                 val captured = capturedSound(audibleFrames.getAndSet(0), seenFrames.getAndSet(0))
                 route?.let { r ->
                     val before = r.mode
@@ -238,8 +239,7 @@ object PhoneSpeaker {
             // Saved before anything changes: a crash from here on still gets it back.
             walkBackIfOwed(ctx)
             val index = am.getStreamVolume(AudioManager.STREAM_MUSIC)
-            p.audioHeldIndex = index
-            p.audioHeldOnEarphones = earphonesOn
+            p.holdAudioIndex(earphonesOn, index)
             p.audioMutedByRelay = true
             heldHere = true
             guard = SpeakerGuard(frameMs, proven = p.audioMuteKeepsCapture)
@@ -328,7 +328,14 @@ object PhoneSpeaker {
     private fun holdMute(ctx: Context) {
         if (!listening || guard?.isChecking == true) return
         if (route?.muteHeld == false) return
-        if (!audio(ctx).isStreamMute(AudioManager.STREAM_MUSIC)) adjust(ctx, AudioManager.ADJUST_MUTE)
+        if (audio(ctx).isStreamMute(AudioManager.STREAM_MUSIC)) return
+        if (route == null) {
+            // The person ended their own mute: from here on it is Relay's, with a volume to give back.
+            stopMuting(ctx)
+            apply(ctx)
+        } else {
+            adjust(ctx, AudioManager.ADJUST_MUTE)
+        }
     }
 
     /**
@@ -412,9 +419,9 @@ object PhoneSpeaker {
         adjust(ctx, AudioManager.ADJUST_UNMUTE)
         p.audioMutedByRelay = false
         // Another output has its own volume, so only the mute can be compared there.
-        val index = if (volumeGoesBack(p.audioHeldOnEarphones, earphonesOn)) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
+        val index = if (p.audioHeldIndex(earphonesOn) >= 0) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
         if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX)) {
-            p.audioHeldIndex = -1
+            p.holdAudioIndex(earphonesOn, -1)
             // The mute may be the person's own.
             if (mutesAgain(wasMuted, walkedBack = false)) adjust(ctx, AudioManager.ADJUST_MUTE)
             Log.i(TAG, "AUDIO volume set since the share ended unexpectedly: left as it is")
@@ -426,15 +433,15 @@ object PhoneSpeaker {
     /** The phone's own volume goes back, as soon as the output it belongs to is the one in use. */
     private fun walkBackIfOwed(ctx: Context) {
         val p = Prefs(ctx)
-        val index = p.audioHeldIndex
-        if (index < 0 || p.audioMutedByRelay) return
-        if (!volumeGoesBack(p.audioHeldOnEarphones, earphonesOn)) {
-            Log.i(TAG, "AUDIO phone's own volume waits for its output to come back")
+        val index = p.audioHeldIndex(earphonesOn)
+        if (p.audioMutedByRelay) return
+        if (index < 0) {
+            if (p.audioHeldIndex(!earphonesOn) >= 0) Log.i(TAG, "AUDIO phone's own volume waits for its output to come back")
             return
         }
         val am = audio(ctx)
         stepIndex(ctx, index - am.getStreamVolume(AudioManager.STREAM_MUSIC))
-        p.audioHeldIndex = -1
+        p.holdAudioIndex(earphonesOn, -1)
         Log.i(TAG, "AUDIO phone speaker restored to $index, reads ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}")
     }
 }

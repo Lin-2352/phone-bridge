@@ -115,8 +115,6 @@ class MainActivity : FragmentActivity() {
             val app = applicationContext
             dev.phonebridge.app.audio.VolumeJobs.shared.submit { PhoneSpeaker.restore(app) }
         }
-        // With the identity lost, Home shows the reset card; a start would only fail and notify again.
-        if (startsOnOpen(prefs.enabled, prefs.identityLost)) startForegroundService(Intent(this, PbService::class.java))
         setContent {
             RelayTheme {
                 val dark = isDark()
@@ -133,6 +131,10 @@ class MainActivity : FragmentActivity() {
 
     override fun onStart() {
         super.onStart()
+        // At every open, so "Open Relay to try again" is true. With the identity lost, Home shows the reset card; a
+        // start would only fail and notify again.
+        if (!Bridge.running.value && startsOnOpen(prefs.enabled, prefs.identityLost)) startForegroundService(Intent(this, PbService::class.java))
+        PbService.instance?.lookAtNetwork()
         Bridge.uiVisible.incrementAndGet()
         Bridge.refreshActivity()
     }

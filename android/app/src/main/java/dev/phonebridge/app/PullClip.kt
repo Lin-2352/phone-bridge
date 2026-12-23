@@ -96,6 +96,29 @@ class PictureTries {
  */
 fun pullMarkAfterUndo(current: Long, marked: Long, before: Long): Long = if (current == marked) before else current
 
+/**
+ * The copy each PC took last, by its copy time. One PC having it says nothing about another, so only a copy that every
+ * PC sharing the clipboard has is done with ([Prefs.lastPullSentTs], the mark for all). Kept in memory: a new process
+ * hands a PC the same copy again at most once.
+ */
+class CopyMarks {
+    private val of = HashMap<String, Long>()
+
+    @Synchronized
+    fun last(id: String, forAll: Long): Long = maxOf(forAll, of[id] ?: 0L)
+
+    @Synchronized
+    fun mark(id: String, ts: Long) { of[id] = maxOf(ts, of[id] ?: 0L) }
+
+    /** The send to PC [id] failed: it may ask for the copy made at [ts] again. */
+    @Synchronized
+    fun undo(id: String, ts: Long) { if (of[id] == ts) of -= id }
+
+    /** Whether every one of [ids] has the copy made at [ts]. */
+    @Synchronized
+    fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { (of[it] ?: 0L) >= ts }
+}
+
 /** What to send for what is on the clipboard (the PC may only ask; the phone's switches decide). */
 sealed class PullAction {
     object SendText : PullAction()
@@ -114,6 +137,27 @@ fun pullAction(hasText: Boolean, hasImage: Boolean, wantImage: Boolean, imagesOn
 /** The PC asked for the clipboard: open [PullClipActivity] (Android lets only the focused app read it) or say why not. */
 object PullClip {
     private val pictureTries = PictureTries()
+    private val marks = CopyMarks()
+
+    private fun sharingPcs(ctx: Context): List<String> {
+        val prefs = Prefs(ctx)
+        return Bridge.pcs.value.peers.map { it.id }.filter { prefs.pcFlag(it, "clipboard_sync") }
+    }
+
+    /** PC [id] has the copy made at [ts]; once every PC has it, it is new to none. */
+    private fun delivered(ctx: Context, id: String, ts: Long, text: String?) {
+        marks.mark(id, ts)
+        if (!marks.allHave(sharingPcs(ctx) - id, ts)) return
+        val prefs = Prefs(ctx)
+        prefs.lastPullSentTs = maxOf(prefs.lastPullSentTs, ts)
+        text?.let { ClipFingerprints.remember(ctx, it) }
+    }
+
+    /** Text the PCs [ids] got, in History. */
+    fun noteSent(ctx: Context, text: String, sensitive: Boolean, ids: List<String> = sharingPcs(ctx)) {
+        val names = ids.mapNotNull { Bridge.pcs.value.name(it) }
+        if (names.isNotEmpty()) Timeline.add(clipTextEntry(names.joinToString(" and "), text, sensitive = sensitive))
+    }
 
     fun handle(ctx: Context, peerId: String, wantImage: Boolean, auto: Boolean = false, pcChangedAgoMs: Long = 0) {
         if (!Prefs(ctx).pcFlag(peerId, "clipboard_sync")) return refuse(peerId, "Share clipboard is off for this PC on the phone")
@@ -146,10 +190,10 @@ object PullClip {
     ) { cm ->
         val desc = cm.primaryClipDescription
         val ts = desc?.timestamp ?: 0L
-        val prefs = Prefs(app)
+        val last = marks.last(peerId, Prefs(app).lastPullSentTs)
         // No content: only the copy time, its clock base, and the kinds of data, to diagnose "nothing arrives".
-        Log.i(PTAG, "PULL auto: copyTs=$ts wall=${System.currentTimeMillis()} uptime=${SystemClock.elapsedRealtime()} lastSent=${prefs.lastPullSentTs} pcChangedAgo=$pcChangedAgoMs types=${(0 until (desc?.mimeTypeCount ?: 0)).map { desc!!.getMimeType(it) }}")
-        when (autoPullVerdict(ts, System.currentTimeMillis(), prefs.lastPullSentTs, pcChangedAgoMs)) {
+        Log.i(PTAG, "PULL auto: copyTs=$ts wall=${System.currentTimeMillis()} uptime=${SystemClock.elapsedRealtime()} lastSent=$last pcChangedAgo=$pcChangedAgoMs types=${(0 until (desc?.mimeTypeCount ?: 0)).map { desc!!.getMimeType(it) }}")
+        when (autoPullVerdict(ts, System.currentTimeMillis(), last, pcChangedAgoMs)) {
             AutoVerdict.NOTHING -> refuse(peerId, "Nothing is copied on the phone")
             AutoVerdict.UNCHANGED -> {
                 Log.i(PTAG, "PULL auto: nothing new")
@@ -157,11 +201,8 @@ object PullClip {
             }
             AutoVerdict.SEND -> {
                 // Marked before the send: the next poll comes soon, often before a send is done.
-                val before = prefs.lastPullSentTs
-                prefs.lastPullSentTs = ts
-                answer(app, peerId, wantImage, auto = true, failed = { prefs.lastPullSentTs = pullMarkAfterUndo(prefs.lastPullSentTs, ts, before) }) {
-                    prefs.lastPullSentTs = ts
-                }
+                marks.mark(peerId, ts)
+                answer(app, peerId, wantImage, auto = true) { marks.undo(peerId, ts) }
             }
         }
     }
@@ -214,7 +255,10 @@ object PullClip {
                 Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
                     runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).syncClipboard(text, sensitive) }
-                        .onSuccess { ClipFingerprints.remember(app, text) }
+                        .onSuccess {
+                            ClipFingerprints.remember(app, text)
+                            noteSent(app, text, sensitive)
+                        }
                         .onFailure { Log.w(PTAG, "PUSH text not sent: $it"); undo() }
                 }
             }
@@ -271,7 +315,7 @@ object PullClip {
     }
 
     /** The clip on the phone, as an answer to the PC: text, a picture, or the reason there is none. */
-    fun answer(app: Context, peerId: String, wantImage: Boolean, auto: Boolean = false, failed: (() -> Unit)? = null, sent: (() -> Unit)? = null) {
+    fun answer(app: Context, peerId: String, wantImage: Boolean, auto: Boolean = false, failed: () -> Unit = {}) {
         val prefs = Prefs(app)
         if (!prefs.pcFlag(peerId, "clipboard_sync")) return refuse(peerId, "Share clipboard is off for this PC on the phone")
         val clip = app.getSystemService(ClipboardManager::class.java).primaryClip
@@ -279,38 +323,34 @@ object PullClip {
         val uri = item?.uri
         val isImage = clip?.description?.hasMimeType("image/*") == true && uri != null
         val text = if (isImage) null else item?.text?.toString()
+        val ts = clip?.description?.timestamp ?: 0L
         val sensitive = clip?.description?.extras?.getBoolean(ClipDescription.EXTRA_IS_SENSITIVE) == true
         when (val a = pullAction(!text.isNullOrEmpty(), isImage, wantImage, prefs.clipboardImages, sensitive, prefs.sendSensitive)) {
-            is PullAction.Refuse -> {
-                refuse(peerId, a.reason)
-                // An automatic pull that was refused for this clip is done with it: asking again would only repeat the
-                // refusal (and the notice) every few seconds.
-                if (auto) sent?.invoke()
-            }
+            // An automatic pull that was refused for this clip is done with it (its mark stays): asking again would only
+            // repeat the refusal, and the notice, every few seconds.
+            is PullAction.Refuse -> refuse(peerId, a.reason)
             PullAction.SendText -> {
                 // Text the PC itself sent is stamped here a moment after the PC copied it, so the copy time alone
                 // can read as newer: an automatic pull never hands the PC its own text back.
                 if (auto && ClipFingerprints.unchanged(app, text!!)) {
                     Log.i(PTAG, "PULL auto: that text came from the PC, nothing new")
-                    sent?.invoke()
                     Bridge.scope.launch { runCatching { Bridge.awaitNode()?.answerClipboardUnchanged(peerId) } }
                     return
                 }
                 if (clipTooLong(text!!)) {
                     refuse(peerId, CLIP_TOO_LONG)
-                    if (auto) sent?.invoke()
                     return
                 }
                 Log.i(PTAG, "PULL answering with text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
                     runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).answerClipboardPull(peerId, text, sensitive) }
                         .onSuccess {
-                            ClipFingerprints.remember(app, text)
-                            sent?.invoke()
+                            delivered(app, peerId, ts, text)
+                            noteSent(app, text, sensitive, listOf(peerId))
                         }
                         .onFailure {
                             Log.w(PTAG, "PULL text not sent: $it")
-                            failed?.invoke()
+                            failed()
                         }
                 }
             }
@@ -322,12 +362,11 @@ object PullClip {
                     val bytes = stream?.let { ClipImages.readPicture(it) }
                     if (bytes == null) {
                         refuse(peerId, "The copied picture couldn't be read")
-                        if (auto) sent?.invoke()
                     } else {
                         val problem = ClipImages.sendPicture(app, bytes, requestedPeerId = peerId)
                         if (problem != null) refuse(peerId, problem.notice)
                         // Only a lost link is worth another try, as for text; anything else is about this picture.
-                        if (problem?.kind == PictureFailure.NoLink) failed?.invoke() else if (problem == null || auto) sent?.invoke()
+                        if (problem?.kind == PictureFailure.NoLink) failed() else if (problem == null) delivered(app, peerId, ts, null)
                     }
                 }
             }

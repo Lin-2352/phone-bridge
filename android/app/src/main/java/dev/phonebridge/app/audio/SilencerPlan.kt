@@ -50,9 +50,6 @@ fun isEarphones(type: Int): Boolean = when (type) {
     else -> false
 }
 
-/** Android keeps a volume per output, so a saved one is only walked back on the output it came from. */
-fun volumeGoesBack(savedOnEarphones: Boolean, earphonesOn: Boolean): Boolean = savedOnEarphones == earphonesOn
-
 /**
  * Whether a volume hold left by a process that died is walked back: only while the stream is still as Relay left it,
  * muted and at the held step. Otherwise someone has set it since, and walking back could make the speaker louder than

@@ -6,7 +6,9 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.os.Build
@@ -62,6 +64,8 @@ class AudioStreamer(
     val sampleRate: Int = 48000,
     val channels: Int = 2,
     private val onEnded: (AudioReason?) -> Unit = {},
+    /** Android takes the microphone away for a call or another app (true), or gives it back. On the main thread. */
+    private val onSilenced: (Boolean) -> Unit = {},
     /** Each frame's verdict: true when it held no sound. */
     private val onLevel: (Boolean) -> Unit = {},
     private val onFrame: (ByteArray, Int) -> Unit,
@@ -75,6 +79,12 @@ class AudioStreamer(
     override fun takeMaxFrameGapMs(): Long = maxFrameGapMs.getAndSet(0)
 
     private val loop = LoopTimings()
+
+    private val silenced = object : AudioManager.AudioRecordingCallback() {
+        override fun onRecordingConfigChanged(configs: List<AudioRecordingConfiguration>) {
+            if (!stopped.get()) onSilenced(configs.any { it.isClientSilenced })
+        }
+    }
 
     override fun takeLoopWindow(): LoopWindow = loop.take()
 
@@ -131,6 +141,7 @@ class AudioStreamer(
                 release()
                 return AudioStartResult(AudioReason.UNAVAILABLE)
             }
+            if (source == AudioSource.MICROPHONE) rec.registerAudioRecordingCallback(ctx.mainExecutor, silenced)
             rec.startRecording()
             if (rec.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
                 release()
