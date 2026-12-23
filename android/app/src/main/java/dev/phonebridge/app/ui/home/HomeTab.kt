@@ -122,7 +122,8 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val resumed = LocalResumeCount.current
     val prefs = remember { Prefs(ctx) }
     val linkedPc = Bridge.linked.value
-    val running = Bridge.running.value
+    // On, or just asked to start: a service on its way up reads "Starting", never "off".
+    val running = Bridge.shownOn()
     val ready = Bridge.nodeReady.value
     // Remember the PC while it is live; forget it only once the running node says nothing is paired.
     LaunchedEffect(linkedPc, running, ready) {

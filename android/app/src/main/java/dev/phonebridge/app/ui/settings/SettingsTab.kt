@@ -213,7 +213,7 @@ private fun Overview(nav: SettingsNav, onQuery: (String) -> Unit, open: (Group, 
     val ctx = LocalContext.current
     val pcs = Bridge.pcs.value
     // Live status lines: read again on resume, and whenever the list is shown again after a page.
-    val status = remember(LocalResumeCount.current, pcs, Bridge.answersChanged.intValue, Bridge.allowControl.value, ControlService.running.value, Bridge.running.value) {
+    val status = remember(LocalResumeCount.current, pcs, Bridge.answersChanged.intValue, Bridge.allowControl.value, ControlService.running.value, Bridge.shownOn()) {
         val prefs = Prefs(ctx)
         StatusInput(
             pairedNames = pcs.peers.map { pcs.name(it.id) ?: it.name },
@@ -228,7 +228,7 @@ private fun Overview(nav: SettingsNav, onQuery: (String) -> Unit, open: (Group, 
             saveLabel = treeLabel(prefs.saveTree),
             themeName = listOf("System", "Light", "Dark").getOrElse(ThemeChoice.mode.intValue) { "System" },
             unlock = prefs.unlockGate && ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true,
-            running = Bridge.running.value,
+            running = Bridge.shownOn(),
             unrestricted = isBatteryUnrestricted(ctx),
             version = runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull().orEmpty(),
         )

@@ -27,7 +27,10 @@ use std::{
     collections::{HashMap, HashSet},
     fmt,
     net::{IpAddr, SocketAddr},
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -50,6 +53,11 @@ pub const PAIR_ALPN: &[u8] = b"pb-pair/0";
 
 /// Heartbeat interval; a session with no traffic for 3 intervals is dead.
 pub const HEARTBEAT: Duration = Duration::from_secs(5);
+/// How long [`Session::finish`] waits for the acknowledgement: a large text on weak Wi-Fi takes seconds.
+const CONFIRM: Duration = Duration::from_secs(10);
+/// How long a dial runs before the peer is also looked for on the network. A peer that is where it was answers in
+/// milliseconds.
+const LOOK_AFTER: Duration = Duration::from_millis(500);
 /// How long a session waits for anything from a peer before it is called dead.
 pub const DEFAULT_WATCHDOG: Duration = Duration::from_secs(15);
 /// The same for audio: a Wi-Fi outage of tens of seconds is waited out, as the sound comes back by
@@ -193,6 +201,27 @@ fn has_unsaved_candidate(cands: &[SocketAddr], saved: &[String]) -> bool {
 
 /// A dial that failed because the device answering is not the paired one:
 /// TLS rejects its certificate (its key is not the saved peer's).
+/// The first of two attempts to succeed. When neither does, the first one's error stands; the second may not try.
+async fn first_ok<T>(
+    a: impl std::future::Future<Output = Result<T, Error>>,
+    b: impl std::future::Future<Output = Option<Result<T, Error>>>,
+) -> Result<T, Error> {
+    tokio::pin!(a, b);
+    tokio::select! {
+        r = &mut a => match r {
+            Ok(v) => Ok(v),
+            Err(e) => match b.await {
+                Some(Ok(v)) => Ok(v),
+                _ => Err(e),
+            },
+        },
+        s = &mut b => match s {
+            Some(Ok(v)) => Ok(v),
+            _ => a.await,
+        },
+    }
+}
+
 fn is_identity_mismatch(e: &Error) -> bool {
     matches!(e, Error::Transport(m) if m.contains("invalid peer certificate"))
 }
@@ -361,7 +390,7 @@ struct Inner {
     /// a connection still closes when its last user drops it.
     live: Mutex<Vec<(PeerId, iroh::endpoint::WeakConnectionHandle)>>,
     /// When a failed dial last probed the network (see `dial_known`).
-    last_probe: Mutex<Option<Instant>>,
+    last_probe: Mutex<HashMap<PeerId, Instant>>,
     /// Paired peers whose last dial reached a device with a different identity.
     changed: Mutex<Changed>,
     /// What this device knows about each peer (see [`presence`]); the counter changes when a shown state does.
@@ -510,7 +539,7 @@ impl Node {
                 discovery: Mutex::new(None),
                 candidates: Mutex::default(),
                 live: Mutex::default(),
-                last_probe: Mutex::new(None),
+                last_probe: Mutex::default(),
                 changed: Mutex::default(),
                 presence: Mutex::default(),
                 presence_tx: tokio::sync::watch::channel(0u64).0,
@@ -1091,9 +1120,10 @@ impl Node {
     }
 
     /// Dial a paired peer, recovering from a network change: addresses
-    /// learned by discovery and the saved ones are tried together; if none
-    /// answers, probe the local network and try what answers. Learned
-    /// addresses are saved only after the authenticated connection succeeds.
+    /// learned by discovery and the saved ones are tried together; if none has
+    /// answered after [`LOOK_AFTER`], the local network is probed too and what
+    /// answers is tried at the same time. Learned addresses are saved only
+    /// after the authenticated connection succeeds.
     async fn dial_known(
         &self,
         peer: PeerId,
@@ -1132,55 +1162,75 @@ impl Node {
         // All paths are tried at once, so a stale or forged candidate costs
         // nothing when a saved address works (and vice versa).
         let cands = self.candidates(&peer);
-        let had_candidates = !cands.is_empty();
-        let unsaved = has_unsaved_candidate(&cands, saved);
-        let mut first = try_candidates(cands, saved, first_wait).await;
-        if had_candidates && matches!(&first, Err(e) if is_identity_mismatch(e)) {
-            // The wrong key may have come from a planted candidate (any LAN
-            // host can send the discovery tag); those were dropped above.
-            // Ask the saved addresses alone once. iroh may still send to the
-            // planted address (it remembers dialled paths), so from now on
-            // this peer's mismatches prove nothing (`Changed::untrusted`).
-            if unsaved {
-                self.distrust_mismatches(&peer);
-            }
-            if !saved.is_empty() {
-                first = try_candidates(Vec::new(), saved, first_wait).await;
-            }
-        }
-        if first.is_ok() || !rediscover || lock(&self.inner.discovery).is_none() {
-            return first;
-        }
-        // Saved addresses failed: maybe the network changed. Ask once and
-        // wait for an answer (failed candidates were dropped above, so
-        // whatever appears now is fresh). While a peer is away, every copy
-        // or send fails here: probe at most every 30 s, not on each one.
-        {
-            let mut last = lock(&self.inner.last_probe);
-            if last.is_some_and(|t| t.elapsed() < Duration::from_secs(30)) {
-                return first;
-            }
-            *last = Some(Instant::now());
-        }
-        self.rediscover().await;
-        for _ in 0..30 {
-            let cands = self.candidates(&peer);
-            if !cands.is_empty() {
-                let unsaved = has_unsaved_candidate(&cands, saved);
-                let r = try_candidates(cands, &[], Duration::from_secs(10)).await;
-                if matches!(&r, Err(e) if is_identity_mismatch(e)) {
-                    // Only learned addresses were asked: the saved ones
-                    // already gave their answer (`first`).
-                    if unsaved {
-                        self.distrust_mismatches(&peer);
-                    }
-                    return first;
+        let tried = cands.clone();
+        let failed = AtomicBool::new(false);
+        let first = async {
+            let had_candidates = !cands.is_empty();
+            let unsaved = has_unsaved_candidate(&cands, saved);
+            let mut first = try_candidates(cands, saved, first_wait).await;
+            if had_candidates && matches!(&first, Err(e) if is_identity_mismatch(e)) {
+                // The wrong key may have come from a planted candidate (any LAN
+                // host can send the discovery tag); those were dropped above.
+                // Ask the saved addresses alone once. iroh may still send to the
+                // planted address (it remembers dialled paths), so from now on
+                // this peer's mismatches prove nothing (`Changed::untrusted`).
+                if unsaved {
+                    self.distrust_mismatches(&peer);
                 }
-                return r;
+                if !saved.is_empty() {
+                    first = try_candidates(Vec::new(), saved, first_wait).await;
+                }
             }
-            tokio::time::sleep(Duration::from_millis(100)).await;
+            failed.store(first.is_err(), Ordering::SeqCst);
+            first
+        };
+        if !rediscover || lock(&self.inner.discovery).is_none() {
+            return first.await;
         }
-        first
+        // Maybe the network changed: look for the peer while the old address is still being tried.
+        let look = async {
+            tokio::time::sleep(LOOK_AFTER).await;
+            // While a peer is away, every copy or send gets here: probe for it at most every 30 s.
+            {
+                let mut last = lock(&self.inner.last_probe);
+                if last
+                    .get(&peer)
+                    .is_some_and(|t| t.elapsed() < Duration::from_secs(30))
+                {
+                    return None;
+                }
+                last.insert(peer, Instant::now());
+            }
+            self.rediscover().await;
+            let probed = Instant::now();
+            loop {
+                // While the first try runs, only an address it does not have; once it has failed (its learned
+                // addresses dropped), whatever answered is fresh.
+                let gave_up = failed.load(Ordering::SeqCst);
+                let found: Vec<SocketAddr> = self
+                    .candidates(&peer)
+                    .into_iter()
+                    .filter(|a| gave_up || (!tried.contains(a) && !saved.contains(&a.to_string())))
+                    .collect();
+                if !found.is_empty() {
+                    let unsaved = has_unsaved_candidate(&found, saved);
+                    let r = try_candidates(found, &[], Duration::from_secs(10)).await;
+                    if matches!(&r, Err(e) if is_identity_mismatch(e)) {
+                        // Only learned addresses were asked: the saved ones give their own answer.
+                        if unsaved {
+                            self.distrust_mismatches(&peer);
+                        }
+                        return None;
+                    }
+                    return Some(r);
+                }
+                if gave_up && probed.elapsed() >= Duration::from_secs(3) {
+                    return None;
+                }
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        };
+        first_ok(first, look).await
     }
 
     async fn dial(&self, peer: PeerId, addrs: &[String], alpn: &[u8]) -> Result<Connection, Error> {
@@ -1804,11 +1854,26 @@ impl Session {
         }
     }
 
-    pub async fn finish(self) {
+    /// Ends the session, and says whether the peer's end has everything sent on it. `Err` when that was never
+    /// acknowledged (a dead link, or the peer cut the session first): what was sent may not have arrived.
+    pub async fn finish(self) -> Result<(), Error> {
         self.heartbeat.abort();
-        let _ = self.send.lock().await.finish();
-        let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.closed()).await;
+        let acknowledged = {
+            let mut send = self.send.lock().await;
+            let _ = send.finish();
+            tokio::time::timeout(CONFIRM, send.stopped()).await
+        };
+        let result = match acknowledged {
+            Ok(Ok(None)) => Ok(()),
+            Ok(_) => Err(Error::Closed),
+            Err(_) => Err(Error::Timeout),
+        };
+        if result.is_ok() {
+            // The peer closes once it has read to the end: give it that, so it reads an end and not a reset.
+            let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.closed()).await;
+        }
         self.conn.close(0u32.into(), b"bye");
+        result
     }
 
     /// Ends a link held only while this device's screen is on: the peer reads "still there", not "gone".

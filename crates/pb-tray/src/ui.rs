@@ -669,12 +669,6 @@ fn page_action(a: crate::pages::Action) {
                 balloon(HWND(raw as *mut _), "Relay", "Couldn't set the clipboard");
             }
         },
-        // A Timeline delete whose undo window passed: gone for good.
-        Action::TimelineDelete(keys) => {
-            crate::timeline::with(|t| {
-                t.remove_where(|e| keys.contains(&crate::pages::timeline::entry_key(e)));
-            });
-        }
         Action::Flyout(f) => flyout_action(raw, &st.cmds, f),
         // The same path as the hotkey and IPC: private clips are refused.
         Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
@@ -3151,19 +3145,31 @@ fn ask_send_target(hwnd: HWND, st: &State, action: usize) -> bool {
         return false;
     };
     let mut items = Vec::new();
+    let mut offered = Vec::new();
     for id in &order {
-        let Some(k) = peers.iter().position(|(p, _)| p == id) else {
+        let Some((_, name)) = peers.iter().find(|(p, _)| p == id) else {
             continue;
         };
         items.push(crate::menu::Item::new(
             crate::fluent::glyph::PHONE,
-            &peers[k].1,
-            ID_SEND_TO_BASE + k,
+            name,
+            ID_SEND_TO_BASE + offered.len(),
         ));
+        offered.push(id.clone());
     }
+    *SEND_MENU.lock().unwrap_or_else(|p| p.into_inner()) = offered;
     PENDING_SEND.store(action, std::sync::atomic::Ordering::SeqCst);
     crate::menu::show(hwnd, items);
     true
+}
+
+/// The phones the open "Send to" menu lists, item by item.
+static SEND_MENU: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The phone item `item` of a "Send to" menu stands for: the one it named, if still paired. The list can change
+/// while the menu is open.
+fn send_choice(offered: &[String], paired: &[String], item: usize) -> Option<String> {
+    offered.get(item).filter(|id| paired.contains(id)).cloned()
 }
 
 /// Runs one of the three sends, to the phone `to` (hex) or the default one. The phone travels with the command: a
@@ -3222,11 +3228,13 @@ fn command(hwnd: HWND, st: &State, id: usize) {
     }
     match id {
         n if (ID_SEND_TO_BASE..ID_SEND_TO_BASE + 64).contains(&n) => {
-            let phone = st
+            let paired: Vec<String> = st
                 .peers
                 .lock()
-                .ok()
-                .and_then(|g| g.get(n - ID_SEND_TO_BASE).map(|(i, _)| i.to_string()));
+                .map(|g| g.iter().map(|(i, _)| i.to_string()).collect())
+                .unwrap_or_default();
+            let offered = std::mem::take(&mut *SEND_MENU.lock().unwrap_or_else(|p| p.into_inner()));
+            let phone = send_choice(&offered, &paired, n - ID_SEND_TO_BASE);
             let action = PENDING_SEND.swap(0, std::sync::atomic::Ordering::SeqCst);
             if let (Some(phone), true) = (phone, action != 0) {
                 send(hwnd, st, action, Some(phone));
@@ -3833,6 +3841,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // The history first: stopping the camera can take a while
                 // and Windows may end the process at any moment now.
                 crate::timeline::with(|t| t.flush());
+                crate::core::save_unsaved_devices();
                 // The PC's speakers come back before Windows ends the process (no clean-up runs after this).
                 crate::audio::stop_all();
                 crate::pc_mute::restore_now();
@@ -3846,6 +3855,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_DESTROY => {
             crate::camera::stop();
             crate::timeline::with(|t| t.flush());
+            crate::core::save_unsaved_devices();
             let nid = icon_data(hwnd);
             // SAFETY: removes our icon; then ends the message loop.
             unsafe {
@@ -4090,6 +4100,25 @@ pub fn message_loop() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_send_to_choice_is_the_phone_the_menu_named() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let offered = s(&["a", "b"]);
+        // Unchanged, then a phone paired and one removed while the menu was open.
+        for paired in [s(&["a", "b"]), s(&["c", "a", "b"]), s(&["b"])] {
+            assert_eq!(
+                super::send_choice(&offered, &paired, 1),
+                Some("b".into()),
+                "{paired:?}"
+            );
+        }
+        assert_eq!(
+            super::send_choice(&offered, &s(&["b"]), 0),
+            None,
+            "a is gone"
+        );
+    }
+
     use super::*;
 
     #[test]

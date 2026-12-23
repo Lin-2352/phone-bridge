@@ -695,6 +695,7 @@ object AudioShare {
     /** The session is over: leave Home and write the Timeline entry (who, which way, how long; never audio). */
     private fun finished(d: AudioDirection) {
         val peer = peerOf[d.ordinal]
+        val peerId = peerIdOf[d.ordinal]
         val began = startedAt[d.ordinal]
         peerOf[d.ordinal] = null
         peerIdOf[d.ordinal] = null
@@ -708,7 +709,8 @@ object AudioShare {
         }
         if (peer == null || began == 0L) return
         val dir = if (d == AudioDirection.PHONE_TO_PC) TlDir.ToPc else TlDir.ToPhone
-        Timeline.add(audioEntry(peer, dir, audioTitle(dir), (System.currentTimeMillis() - began) / 1000))
+        val who = if (peerId == null) peer else Bridge.shownName(peerId, peer)
+        Timeline.add(audioEntry(who, dir, audioTitle(dir), (System.currentTimeMillis() - began) / 1000))
     }
 
     private fun teardownCapture() {

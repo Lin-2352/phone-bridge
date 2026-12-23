@@ -398,3 +398,56 @@ fn one_bad_line_costs_only_that_line() {
     assert!(d.join(FILE).exists());
     assert_eq!(msgs.lock().unwrap().len(), 1);
 }
+
+/// A, B and C, newest first, written.
+fn three(d: &Path) -> Store {
+    let mut s = Store::open(d, Box::new(Plain));
+    for (ago, name) in [(30, "a"), (20, "b"), (10, "c")] {
+        let mut e = file_entry("Pixel", Dir::ToPhone, name, 1, None);
+        e.at = now_unix() - ago;
+        s.add(e);
+    }
+    s.flush();
+    s
+}
+
+fn names(s: &Store) -> Vec<&str> {
+    s.entries()
+        .iter()
+        .filter_map(|e| e.name.as_deref())
+        .collect()
+}
+
+#[test]
+fn a_row_deleted_during_the_undo_time_stays_deleted_after_quit() {
+    let d = tmpdir("delete-quit");
+    let mut s = three(&d);
+    assert_eq!(s.remove_where(|e| e.name.as_deref() == Some("b")), 1);
+    // Relay quits before the undo time ends.
+    s.flush();
+    assert_eq!(names(&Store::open(&d, Box::new(Plain))), ["c", "a"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn undo_puts_a_deleted_row_back_in_its_place() {
+    let d = tmpdir("delete-undo");
+    let mut s = three(&d);
+    s.remove_where(|e| e.name.as_deref() == Some("b"));
+    assert_eq!(names(&s), ["c", "a"], "gone from the list at once");
+    s.restore_removed();
+    s.flush();
+    assert_eq!(names(&Store::open(&d, Box::new(Plain))), ["c", "b", "a"]);
+    std::fs::remove_dir_all(&d).unwrap();
+}
+
+#[test]
+fn undo_after_clearing_history_brings_nothing_back() {
+    let d = tmpdir("delete-clear");
+    let mut s = three(&d);
+    s.remove_where(|e| e.name.as_deref() == Some("b"));
+    s.clear();
+    s.restore_removed();
+    assert!(names(&s).is_empty());
+    std::fs::remove_dir_all(&d).unwrap();
+}

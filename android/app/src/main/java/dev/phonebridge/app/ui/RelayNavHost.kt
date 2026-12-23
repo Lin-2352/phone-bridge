@@ -283,7 +283,9 @@ fun OnTabAgain(then: suspend () -> Unit) {
 private fun shellMood(): Mood {
     // Derived: every progress step rewrites the list, and only "is anything moving" matters here.
     val passing by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Running } } }
-    return moodFor(running = dev.phonebridge.app.Bridge.running.value, link = dev.phonebridge.app.Bridge.defaultLink(), passing = passing)
+    val bridge = dev.phonebridge.app.Bridge
+    if (!bridge.running.value && bridge.shownOn()) return Mood.Connecting
+    return moodFor(running = bridge.running.value, link = bridge.defaultLink(), passing = passing)
 }
 
 /** The ground of a screen outside the tabs (scanner, touchpad): the same light as in them, or the Native look's plain page. */

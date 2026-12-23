@@ -125,9 +125,6 @@ pub enum Action {
     TimelineDetails(u32),
     /// Put this text on the clipboard (a row's path); not shared with the phone.
     CopyText(String),
-    /// Timeline: remove the entries with these keys from the history (a
-    /// delete whose undo window passed).
-    TimelineDelete(Vec<u32>),
 }
 
 /// What kind of control a hit is, for screen readers (UI Automation).

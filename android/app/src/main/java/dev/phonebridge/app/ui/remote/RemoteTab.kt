@@ -41,7 +41,7 @@ fun remoteState(running: Boolean, ready: Boolean, peerCount: Int?): RemoteState 
 @Composable
 fun RemoteTab() {
     val ctx = LocalContext.current
-    val running = Bridge.running.value
+    val running = Bridge.shownOn()
     val ready = Bridge.nodeReady.value
     // null until the node is up: the tab says Starting, never a flash of "No PC paired".
     val peers = if (ready) Bridge.pcs.value.peers.size else null

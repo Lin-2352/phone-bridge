@@ -180,7 +180,7 @@ object ClipImages {
             node.sendClipboardImageFd(peer.id, fd)
             Log.i(TAG, "CLIPIMG sent ${png.size} bytes to ${peer.name}")
             if (report) Bridge.attemptDone(ctx, reached = true)
-            Timeline.add(clipImageEntry(peer.name, TlDir.ToPc, png.size.toLong(), pngDims(png)))
+            Timeline.add(clipImageEntry(Bridge.shownName(peer.id, peer.name), TlDir.ToPc, png.size.toLong(), pngDims(png)))
             null
         } catch (t: Throwable) {
             Log.e(TAG, "CLIPIMG send failed: $t")

@@ -94,7 +94,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
                 // A file kept after an earlier failed save leaves the kept list too.
                 if (afterSaveOf(e, src, saved.toString()).deleteReceived) src.delete()
                 Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
-                Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), saved.toString()))
+                Timeline.add(fileEntry(Bridge.shownName(e.peerId, e.peerName), TlDir.ToPhone, e.name, e.size.toLong(), saved.toString()))
                 shown(e, saved.toString())
                 notes.file(e.peerName, e.name, e.size, saved, mime, treeLabel(tree))
                 return
@@ -129,7 +129,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         val after = afterSaveOf(e, src, uri.toString())
         if (after.deleteReceived) src.delete()
         Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
-        Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), after.rowUri))
+        Timeline.add(fileEntry(Bridge.shownName(e.peerId, e.peerName), TlDir.ToPhone, e.name, e.size.toLong(), after.rowUri))
         shown(e, uri.toString())
         notes.file(e.peerName, e.name, e.size, uri, mime, "Downloads/$APP_NAME")
     }
@@ -143,7 +143,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         if (after.deleteReceived) src.delete()
         Log.e(TAG, "FILE save to Downloads failed ($why), kept ext=${LogFields.extOnly(e.name)}")
         // Offered again at a later start and still not saved: no second row or notice.
-        after.rowUri?.let { Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), it)) }
+        after.rowUri?.let { Timeline.add(fileEntry(Bridge.shownName(e.peerId, e.peerName), TlDir.ToPhone, e.name, e.size.toLong(), it)) }
         shown(e, Uri.fromFile(src).toString())
         after.notice?.let { (title, text) -> notes.unsaved(e, title, text) }
     }
@@ -157,6 +157,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         val prefs = Prefs(ctx)
         val after = afterSave(e.name, savedUri, src.absolutePath, Uri.fromFile(src).toString(), prefs.keptReceived)
         if (after.kept != prefs.keptReceived) prefs.keptReceived = after.kept
+        if (savedUri != null) notes.saved(e.path)
         return after
     }
 }

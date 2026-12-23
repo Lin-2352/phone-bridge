@@ -85,7 +85,8 @@ class Prefs(context: Context) {
 
     /** What a gate reads: live when any paired PC has the switch on (the stored PC list while Relay is off). */
     private fun anyPc(key: String, stored: Boolean): Boolean =
-        dev.phonebridge.app.devices.anyPcSwitch(dev.phonebridge.app.devices.pcSwitchFlags(sp.all, key, livePcs(), pairedPcs), stored)
+        // Read key by key: gates ask on every notification and copy, and `sp.all` would copy every setting.
+        dev.phonebridge.app.devices.anyPcSwitch(dev.phonebridge.app.devices.pcSwitchFlags({ sp.getBoolean(it, false) }, key, livePcs(), pairedPcs), stored)
 
     /** The node's PC list, or null while Relay is off (no node). */
     private fun livePcs(): List<String>? = Bridge.node?.peers()?.map { it.id }

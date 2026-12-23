@@ -41,11 +41,13 @@ fun wakeForTap(ctx: android.content.Context): String? {
     if (!prefs.enabled) return "$APP_NAME is off. Turn it on from its Quick Settings tile"
     if (!startsOnOpen(enabled = true, identityLost = prefs.identityLost)) return "$APP_NAME can't open its keys. Open $APP_NAME to reset it"
     ctx.startForegroundService(android.content.Intent(ctx, PbService::class.java))
+    Bridge.noteStarting()
     return null
 }
 
 /** The line under Settings' master switch. */
-fun relayRowLine(running: Boolean, identityLost: Boolean): String = when {
+fun relayRowLine(running: Boolean, identityLost: Boolean, starting: Boolean = false): String = when {
+    starting -> "Starting\u2026"
     running -> "On: your PC can reach this phone. Quick Settings tile turns it off"
     identityLost -> "Off: $APP_NAME can't open its keys. Reset and pair again from Home"
     else -> "Off: your PC cannot reach this phone"

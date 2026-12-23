@@ -267,12 +267,20 @@ class AudioConsentActivity : FragmentActivity() {
     companion object {
         @Volatile private var live: AudioConsentActivity? = null
 
-        /** The question [id] is over (timeout, PC left): close the window. */
+        /** The question [id] is over (timeout, PC left): close the window, and Android's prompt over it. */
         fun closeFor(id: ULong) {
             val a = live ?: return
             if (a.ask?.id != id) return
+            val answered = a.finished
             a.finished = true
-            a.runOnUiThread { a.finish() }
+            a.runOnUiThread {
+                if (!answered) {
+                    // The person may stand before Android's own prompt: "Start now" there must not look like it works.
+                    android.widget.Toast.makeText(a, "${a.ask?.peer ?: "Your PC"} cancelled the request", android.widget.Toast.LENGTH_SHORT).show()
+                    a.finishActivity(REQ_CAPTURE)
+                }
+                a.finish()
+            }
         }
     }
 }

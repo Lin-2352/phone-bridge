@@ -919,7 +919,7 @@ fn start_session(
                         ctl_shared.why("stopped here");
                         ctl_shared.end(AudioEvent::Stopped { by_peer: false });
                         // Waits for the peer to close, so the stop is not lost.
-                        session.finish().await;
+                        let _ = session.finish().await;
                         return;
                     }
                     None => break,

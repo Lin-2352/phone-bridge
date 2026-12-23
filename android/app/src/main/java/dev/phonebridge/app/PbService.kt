@@ -488,7 +488,7 @@ class PbService : Service() {
                 // Share clipboard: writing the clipboard is allowed in the background.
                 writeClipboard(e.text, e.sensitive)
                 Log.i(TAG, "CLIPSYNC received from ${e.peerName}${if (e.sensitive) " (sensitive)" else ""}")
-                Timeline.add(clipTextEntry(e.peerName, e.text, TlDir.ToPhone, sensitive = e.sensitive))
+                Timeline.add(clipTextEntry(Bridge.shownName(e.peerId, e.peerName), e.text, TlDir.ToPhone, sensitive = e.sensitive))
             }
             is PbEvent.RemoteImage -> {
                 // Share copied images: a picture copied on the PC goes on the clipboard.
@@ -499,7 +499,7 @@ class PbService : Service() {
                     .getOrNull()?.let(::pngDims)
                 ClipImages.applyReceived(this, e.path)
                 Log.i(TAG, "CLIPIMG received from ${e.peerName}")
-                Timeline.add(clipImageEntry(e.peerName, TlDir.ToPhone, size, dims))
+                Timeline.add(clipImageEntry(Bridge.shownName(e.peerId, e.peerName), TlDir.ToPhone, size, dims))
             }
             is PbEvent.FileReceived -> files.save(e)
             is PbEvent.SharedText -> {
@@ -508,7 +508,8 @@ class PbService : Service() {
                     // The clipboard was just replaced: say so (F14).
                     notifyInfo(this, "Text from ${e.peerName} copied", "It is on this phone's clipboard. Paste it anywhere")
                 }
-                Timeline.add(if (e.isLink) linkEntry(e.peerName, e.text, TlDir.ToPhone) else clipTextEntry(e.peerName, e.text, TlDir.ToPhone))
+                val from = Bridge.shownName(e.peerId, e.peerName)
+                Timeline.add(if (e.isLink) linkEntry(from, e.text, TlDir.ToPhone) else clipTextEntry(from, e.text, TlDir.ToPhone))
             }
             is PbEvent.IncomingOffer -> asks.offer(e)
             is PbEvent.ControlRequest -> asks.control(e)
@@ -522,6 +523,7 @@ class PbService : Service() {
             is PbEvent.Connected -> {
                 Log.i(TAG, "Connected: ${e.peerName}")
                 Bridge.pcContact(this, opened = true)
+                PullClip.connected()
             }
             is PbEvent.Disconnected -> {
                 Log.i(TAG, "Disconnected: ${e.peerName} (${e.reason})")

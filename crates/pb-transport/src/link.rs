@@ -90,7 +90,7 @@ pub fn next_step(o: Outcome, failures: u32) -> Step {
 /// The first step when a link is wanted again: a dial, unless a link dial to that peer failed a moment ago.
 pub fn first_step(since_failure: Option<Duration>) -> Step {
     match since_failure {
-        Some(d) if d < AFTER_FAILURE => Step::Wait(STEADY),
+        Some(d) if d < AFTER_FAILURE => Step::Wait(AFTER_FAILURE - d),
         _ => Step::Dial,
     }
 }
@@ -347,6 +347,9 @@ async fn keep_link(node: &Node, peer: PeerId) {
         .get(&peer)
         .map(|t| t.elapsed());
     let mut step = first_step(since_failure);
+    // The last try failed and the link is wanted again (the screen came on): look for the peer too, so one that is
+    // back answers now. A screen coming on is the user's own act, so this one probe is not rate-limited.
+    let mut look = since_failure.is_some();
     let mut failures = 0u32;
     let mut kicks = node
         .inner
@@ -360,6 +363,9 @@ async fn keep_link(node: &Node, peer: PeerId) {
         // Only contacts newer than the last attempt count: those that came while the link was up, or during the
         // dial, are old news (they would skip the waits).
         let mut contact = node.inner.contact_tx.subscribe();
+        if std::mem::take(&mut look) {
+            look_for(&node, peer);
+        }
         let wake = match step {
             Step::Dial => Wake::Due,
             Step::Wait(d) => wait_for(&node, peer, &mut wanted, &mut contact, d, kicks).await,
@@ -404,23 +410,11 @@ async fn keep_link(node: &Node, peer: PeerId) {
                     lock(&node.inner.links.failed_at).insert(peer, Instant::now());
                     // The saved address may be old (a new lease, another access point): look for the peer again,
                     // at most once per LINK_PROBE_EVERY (its answer is a contact that wakes this task at once).
-                    let due = {
-                        let mut at = lock(&node.inner.links.probed_at);
-                        let due = at
-                            .get(&peer)
-                            .is_none_or(|t| t.elapsed() >= LINK_PROBE_EVERY);
-                        if due {
-                            at.insert(peer, Instant::now());
-                        }
-                        due
-                    };
+                    let due = lock(&node.inner.links.probed_at)
+                        .get(&peer)
+                        .is_none_or(|t| t.elapsed() >= LINK_PROBE_EVERY);
                     if due {
-                        node.inner
-                            .links
-                            .rediscovers
-                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-                        let n = node.clone();
-                        tokio::spawn(async move { n.rediscover().await });
+                        look_for(&node, peer);
                     }
                 }
                 o
@@ -438,6 +432,17 @@ async fn keep_link(node: &Node, peer: PeerId) {
         }
         step = next_step(outcome, failures);
     }
+}
+
+/// Probes for `peer`; its answer is a contact that wakes a waiting link.
+fn look_for(node: &Node, peer: PeerId) {
+    let links = &node.inner.links;
+    lock(&links.probed_at).insert(peer, Instant::now());
+    links
+        .rediscovers
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    let n = node.clone();
+    tokio::spawn(async move { n.rediscover().await });
 }
 
 /// Returns once the link is no longer wanted.
@@ -472,7 +477,10 @@ mod tests {
     #[test]
     fn the_screen_coming_on_right_after_a_failed_dial_does_not_dial_again() {
         assert_eq!(first_step(None), Step::Dial);
-        assert_eq!(first_step(Some(Duration::ZERO)), Step::Wait(STEADY));
+        assert_eq!(first_step(Some(Duration::ZERO)), Step::Wait(AFTER_FAILURE));
+        // Only what is left is waited: most of a minute gone means a short wait, not another whole minute.
+        let left = Duration::from_millis(10);
+        assert_eq!(first_step(Some(AFTER_FAILURE - left)), Step::Wait(left));
         assert_eq!(first_step(Some(AFTER_FAILURE)), Step::Dial);
     }
 

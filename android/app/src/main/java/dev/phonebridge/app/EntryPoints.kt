@@ -19,6 +19,7 @@ import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.loadFrom
 import dev.phonebridge.app.ui.shareDialogModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -45,6 +46,9 @@ private const val TAG = "PhoneBridge"
 /** The share sheet's saved state: the PC picked with "Change PC", and whether the PC list is open. */
 private const val KEY_CHOSEN_PC = "chosen_pc"
 private const val KEY_PICKING = "picking"
+
+/** With "Send without confirming" the sheet appears only for files that take longer than this to open. */
+private const val SLOW_OPEN_MS = 400L
 
 /** The PC the sheet names: the one picked before a rotation ([saved]), else the [default]. */
 internal fun sheetChoice(saved: String?, default: String?): String? = saved ?: default
@@ -78,7 +82,9 @@ class ShareActivity : FragmentActivity() {
     /** Send or Cancel was tapped: the dialog stays until finish() lands, and a second tap must not send again. */
     private var decided = false
     /** Where to send once every file is open: set by Send, which may come before that. */
-    private var sendTo: String? = null
+    private var sendTo by mutableStateOf<String?>(null)
+    /** The files are with the background sender: nothing here may close or cancel them any more. */
+    private var handedOver = false
 
     /** A tap that went through another app's overlay is not a decision. */
     override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean =
@@ -92,7 +98,13 @@ class ShareActivity : FragmentActivity() {
     }
 
     override fun onDestroy() {
-        files?.forEach { it.close() }
+        if (!handedOver) {
+            // Left while a file was still opening: this window has no history, so nothing would ever send it.
+            if (sendTo != null && !isChangingConfigurations) {
+                Toast.makeText(applicationContext, "Not sent: the file was still opening", Toast.LENGTH_LONG).show()
+            }
+            files?.forEach { it.close() }
+        }
         files = null
         super.onDestroy()
     }
@@ -127,9 +139,12 @@ class ShareActivity : FragmentActivity() {
             val ask = savedInstanceState != null || uris.any { isMediaAuthority(it.authority) } ||
                 shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this@ShareActivity), chosenId in paired)
             if (ask) showSheet(uris.size, toSend) else decide(chosenId)
+            // Not asked and not quick: the sheet, so it is plain that nothing has gone yet, and there is a Cancel.
+            val slow = if (ask) null else launch { delay(SLOW_OPEN_MS); showSheet(uris.size, toSend) }
             // While this activity still holds the sender's permission (it ends with finish()); a slow provider must not
             // hold up the sheet.
             val opened = open(uris)
+            slow?.cancel()
             if (uris.isNotEmpty() && opened.isEmpty()) return@launch leave("Couldn't read the shared files")
             files = opened
             if (sendTo != null) go(uris.size - opened.size, toSend)
@@ -156,6 +171,7 @@ class ShareActivity : FragmentActivity() {
     }
 
     private fun leave(why: String) {
+        sendTo = null
         Toast.makeText(this, why, Toast.LENGTH_LONG).show()
         finish()
     }
@@ -176,12 +192,26 @@ class ShareActivity : FragmentActivity() {
                     defaultId = pcs.defaultId,
                     live = Bridge.links.value.filterValues { it.state == LinkState.Connected }.keys,
                 )
+                val waitingFor = sendTo.takeIf { files == null }
                 if (picking) {
                     DevicePickerSheet(
                         m.rows,
                         onPick = { id -> prefs.lastSharePc = id; chosenId = id; picking = false },
                         onDismiss = { picking = false },
                     )
+                } else if (waitingFor != null) {
+                    RelayDialog(
+                        title = "Sending to ${pcs.name(waitingFor) ?: "your PC"}",
+                        onDismissRequest = { cancel() },
+                        confirmText = null,
+                        dismissText = "Cancel",
+                    ) {
+                        IgnoreObscuredTouches()
+                        Text(
+                            if (count == 1) "Sending when the file is open" else "Sending when the files are open",
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
                 } else {
                     RelayDialog(
                         title = m.title,
@@ -213,8 +243,9 @@ class ShareActivity : FragmentActivity() {
     }
 
     private fun cancel() {
-        if (decided) return
+        if (handedOver || isFinishing) return
         decided = true
+        sendTo = null
         finish()
     }
 
@@ -228,8 +259,8 @@ class ShareActivity : FragmentActivity() {
     private fun go(dropped: Int, toSend: SharedTextKind?) {
         val peerId = sendTo ?: return
         val opened = files ?: return
-        sendTo = null
-        files = null
+        if (handedOver) return
+        handedOver = true
         val app = applicationContext
         Bridge.scope.launch {
             val to = OutgoingShare.target(app, peerId) ?: return@launch opened.forEach { it.close() }
@@ -287,8 +318,15 @@ internal fun sharedUris(intent: Intent?): List<Uri>? {
 /** Starts anywhere: a restarted Relay must not always write over the last run's first message. */
 private val nextInfoId = java.util.concurrent.atomic.AtomicInteger((System.nanoTime() % 50).toInt())
 
-/** A plain one-off notification (e.g. a send that failed after its toast). */
-fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
+/** A plain one-off notification (e.g. a send that failed after its toast). [tag] and [id]: one that replaces itself. */
+fun notifyInfo(
+    ctx: android.content.Context,
+    title: String,
+    text: String,
+    tag: String? = null,
+    id: Int? = null,
+    action: android.app.Notification.Action? = null,
+) {
     val nm = ctx.getSystemService(android.app.NotificationManager::class.java)
     nm.createNotificationChannel(
         android.app.NotificationChannel("events", "Files and clipboard", android.app.NotificationManager.IMPORTANCE_DEFAULT),
@@ -297,7 +335,8 @@ fun notifyInfo(ctx: android.content.Context, title: String, text: String) {
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle(title)
         .infoNote(ctx, text)
+        .apply { if (action != null) addAction(action) }
         .build()
-    // Ids 200 to 249 in turn, so a new message does not replace a recent one.
-    nm.notify(200 + Math.floorMod(nextInfoId.getAndIncrement(), 50), n)
+    // Without an id of its own: 200 to 249 in turn, so a new message does not replace a recent one.
+    nm.notify(tag, id ?: (200 + Math.floorMod(nextInfoId.getAndIncrement(), 50)), n)
 }

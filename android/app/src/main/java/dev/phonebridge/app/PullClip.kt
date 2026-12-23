@@ -139,6 +139,25 @@ object PullClip {
     private val pictureTries = PictureTries()
     private val marks = CopyMarks()
 
+    private val textTries = PictureTries()
+
+    /** The undo of a text push given up: run when a PC connects. */
+    @Volatile
+    private var waiting: (() -> Unit)? = null
+
+    /**
+     * An automatic text push failed. The next touch pause tries it again, [PICTURE_TRIES] times in all; after that it
+     * waits for a PC to connect, so an absent PC does not cost a window and a send at every pause.
+     */
+    internal fun textFailed(ts: Long, undo: () -> Unit) {
+        if (textTries.next(ts) < PICTURE_TRIES) undo() else waiting = undo
+    }
+
+    /** A PC connected: a text that waited for one is sent at the next touch pause. */
+    fun connected() {
+        waiting?.also { waiting = null }?.invoke()
+    }
+
     private fun sharingPcs(ctx: Context): List<String> {
         val prefs = Prefs(ctx)
         return Bridge.pcs.value.peers.map { it.id }.filter { prefs.pcFlag(it, "clipboard_sync") }
@@ -269,7 +288,7 @@ object PullClip {
                 Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
                     runCatching { check(sendText(app, text, sensitive, ts)) { "a PC missed it" } }
-                        .onFailure { Log.w(PTAG, "PUSH text not sent: $it"); undo() }
+                        .onFailure { Log.w(PTAG, "PUSH text not sent: $it"); textFailed(ts, undo) }
                 }
             }
         }

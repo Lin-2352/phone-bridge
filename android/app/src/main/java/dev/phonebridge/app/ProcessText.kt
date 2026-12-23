@@ -7,6 +7,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.lifecycleScope
 import dev.phonebridge.app.ui.RelayTheme
 import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.loadFrom
@@ -39,8 +40,17 @@ class ProcessTextActivity : FragmentActivity() {
             finish()
             return
         }
+        lifecycleScope.launch {
+            // Right after Android stopped Relay the PC list is not there yet: without it the question names no PC
+            // and "Send without confirming" is ignored.
+            Bridge.awaitNode()
+            ask(text, prefs, fresh = savedInstanceState == null)
+        }
+    }
+
+    private fun ask(text: String, prefs: Prefs, fresh: Boolean) {
         // A recreated window (rotation) shows the question again rather than sending twice.
-        if (savedInstanceState == null && !shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this), Bridge.defaultPeer(this) != null)) {
+        if (fresh && !shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this), Bridge.defaultPeer(this) != null)) {
             send(text)
             return
         }

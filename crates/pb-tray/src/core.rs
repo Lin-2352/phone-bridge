@@ -952,16 +952,79 @@ pub fn update_devices(f: impl FnOnce(&mut crate::devices::DeviceStore) -> bool) 
         return false;
     };
     let changed = f(&mut g);
+    drop(g);
     if changed {
-        // A permission the person just set that is not on disk would be lost at the next start: say so (b5).
-        if let Err(e) = g.save(path) {
+        keep_saved(store, path, std::time::Duration::from_secs(10), |e| {
             crate::applog::emit(crate::applog::error(
                 "devices",
                 &format!("the phones' permissions were not saved: {e}"),
             ));
-        }
+            // A permission the person just turned off would be on again at the next start: say so (b5).
+            crate::ui::pill(
+                "Couldn't save the phone's permissions. Relay keeps trying; until it can, a restart may bring the old ones back.",
+                8,
+            );
+        });
     }
     changed
+}
+
+/// The last chance before the process ends: permissions still not on disk are written now.
+pub fn save_unsaved_devices() {
+    if DEVICES_UNSAVED.load(std::sync::atomic::Ordering::SeqCst) {
+        update_devices(|_| true);
+    }
+}
+
+/// Set while the phones' permissions are not on disk (a thread is trying again).
+static DEVICES_UNSAVED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Writes the per-phone store. A failed write is tried again every `wait` until it lands, by one thread at a time;
+/// `failed` hears of the first failure of such a run. True when this write worked.
+fn keep_saved(
+    store: &Arc<Mutex<crate::devices::DeviceStore>>,
+    path: &std::path::Path,
+    wait: std::time::Duration,
+    failed: impl FnOnce(&std::io::Error),
+) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let Ok(g) = store.lock() else {
+        return false;
+    };
+    let Err(e) = g.save(path) else {
+        DEVICES_UNSAVED.store(false, SeqCst);
+        return true;
+    };
+    // Set under the store's lock: the retry thread clears it under the same lock, so no failure slips between.
+    if DEVICES_UNSAVED.swap(true, SeqCst) {
+        return false;
+    }
+    drop(g);
+    failed(&e);
+    // A store that could not be read at start is never written over: trying again cannot help.
+    if store.lock().is_ok_and(|g| g.save_blocked()) {
+        return false;
+    }
+    let (store, path) = (store.clone(), path.to_path_buf());
+    std::thread::spawn(move || {
+        let mut pause = wait;
+        loop {
+            std::thread::sleep(pause);
+            // Slower each time, to six times the first wait.
+            pause = (pause * 2).min(wait * 6);
+            let Ok(g) = store.lock() else {
+                return;
+            };
+            if !DEVICES_UNSAVED.load(SeqCst) {
+                return;
+            }
+            if g.save(&path).is_ok() {
+                DEVICES_UNSAVED.store(false, SeqCst);
+                return;
+            }
+        }
+    });
+    false
 }
 
 fn globals_of(s: &crate::settings::Settings) -> crate::devices::Globals {
@@ -2012,7 +2075,7 @@ pub async fn run(
                             s.send(ControlMsg::ClipboardPull(pb_protocol::control::ClipboardPull { want_image, auto, pc_changed_ago_ms })).await?;
                             // A phone that cannot answer on a connection of its own refuses on this one.
                             let reply = crate::clip_pull::reply_on_request(&mut s, crate::clip_pull::REPLY_WAIT).await;
-                            s.finish().await;
+                            let _ = s.finish().await;
                             Ok::<_, pb_transport::Error>(reply)
                         }
                         .await;
@@ -2073,8 +2136,7 @@ pub async fn run(
                                         return Err(pb_transport::Error::Declined);
                                     }
                                     s.send(ControlMsg::ClipboardUpdate(ClipboardUpdate { text: (*text).clone(), hash: h.to_vec(), sensitive })).await?;
-                                    s.finish().await;
-                                    Ok::<_, pb_transport::Error>(())
+                                    s.finish().await
                                 }
                                 .await;
                                 if r.is_ok() {
@@ -2356,8 +2418,7 @@ pub async fn run(
                                 return Err(pb_transport::Error::Declined);
                             }
                             s.send(ControlMsg::ClipboardText(ClipboardText { text: text.clone(), sensitive: false })).await?;
-                            s.finish().await;
-                            Ok::<_, pb_transport::Error>(())
+                            s.finish().await
                         }
                         .await;
                         match result {
@@ -3932,6 +3993,31 @@ fn pb_platform_win_wrapper() -> pb_platform_win::Dpapi {
 
 #[cfg(test)]
 mod tests {
+    /// A permission the person turned off must reach the disk, or it comes back at the next start.
+    #[test]
+    fn a_permission_that_failed_to_save_is_written_once_it_can_be() {
+        let d = std::env::temp_dir().join(format!("pb-devices-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        // The folder is not there, so the write fails.
+        let path = d.join("devices.txt");
+        let store =
+            std::sync::Arc::new(std::sync::Mutex::new(crate::devices::DeviceStore::default()));
+        let wait = std::time::Duration::from_millis(20);
+        let mut told = 0;
+        assert!(
+            !super::keep_saved(&store, &path, wait, |_| told += 1),
+            "the first write fails"
+        );
+        assert_eq!(told, 1, "the person is told");
+        std::fs::create_dir_all(&d).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !path.exists() {
+            assert!(std::time::Instant::now() < until, "never tried again");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     /// Part 5 C2: the notice after pairing promised "Devices on this PC", which has no clipboard control; the only way
     /// to include a phone paired later is the Share clipboard switch itself (it grants every paired phone).
     #[test]

@@ -431,6 +431,8 @@ pub struct Store {
     last_write: Option<Instant>,
     /// Failed writes in a row (0 after a success); spaces out retries.
     pub(crate) write_failures: u32,
+    /// Deleted entries while their undo time runs: already out of `entries` (and so of the file).
+    removed: Vec<Entry>,
     log: Box<dyn Fn(&str) + Send>,
     pending_log: Vec<String>,
 }
@@ -449,6 +451,7 @@ impl Store {
             version: 0,
             last_write: None,
             write_failures: 0,
+            removed: Vec::new(),
             log: Box::new(|_| {}),
             pending_log: Vec::new(),
         };
@@ -582,18 +585,38 @@ impl Store {
     /// Removes the entries `gone` says yes to (the Timeline's delete);
     /// returns how many.
     pub fn remove_where(&mut self, gone: impl Fn(&Entry) -> bool) -> usize {
-        let before = self.entries.len();
-        self.entries.retain(|e| !gone(e));
-        let n = before - self.entries.len();
+        let (taken, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.entries)
+            .into_iter()
+            .partition(|e| gone(e));
+        self.entries = kept;
+        let n = taken.len();
         if n > 0 {
+            self.removed.extend(taken);
             self.dirty = true;
             self.version += 1;
         }
         n
     }
 
+    /// Puts back what `remove_where` took out (Undo).
+    pub fn restore_removed(&mut self) {
+        if !self.enabled || self.removed.is_empty() {
+            return;
+        }
+        self.entries.append(&mut self.removed);
+        prune(&mut self.entries, now_unix());
+        self.dirty = true;
+        self.version += 1;
+    }
+
+    /// The undo time passed: what was removed is gone for good.
+    pub fn forget_removed(&mut self) {
+        self.removed.clear();
+    }
+
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.removed.clear();
         self.version += 1;
         self.dirty = false;
         self.write_locked = false; // the user asked for it gone

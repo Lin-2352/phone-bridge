@@ -201,7 +201,7 @@ private fun ControlFromPc() {
  * the microphone is never offered by the PC and has no switch either.
  */
 @Composable
-private fun AudioToPc() {
+internal fun AudioToPc() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     // Re-read when a PC's own answer changes (its page, a question's "Always allow").
@@ -225,15 +225,18 @@ private fun AudioToPc() {
         },
     )
     if (dev.phonebridge.app.audio.HELPER_OFFERED) HelperRow()
-    // Re-read when the row is drawn: the user comes back from Android's page.
-    val overDisplay = android.provider.Settings.canDrawOverlays(ctx)
-    val captureAllowed = runCatching {
-        ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow(
-            "android:project_media",
-            android.os.Process.myUid(),
-            ctx.packageName,
-        ) == android.app.AppOpsManager.MODE_ALLOWED
-    }.getOrDefault(false)
+    // Read again on every return: the person comes back from Android's page.
+    val back = LocalResumeCount.current
+    val overDisplay = remember(back) { android.provider.Settings.canDrawOverlays(ctx) }
+    val captureAllowed = remember(back) {
+        runCatching {
+            ctx.getSystemService(android.app.AppOpsManager::class.java).unsafeCheckOpNoThrow(
+                "android:project_media",
+                android.os.Process.myUid(),
+                ctx.packageName,
+            ) == android.app.AppOpsManager.MODE_ALLOWED
+        }.getOrDefault(false)
+    }
     // The helper needs neither of these, so this row is only for phones without it.
     if (!prefs.audioHelperPaired) {
         RowDivider()

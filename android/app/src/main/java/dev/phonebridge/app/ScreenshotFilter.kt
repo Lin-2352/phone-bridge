@@ -24,9 +24,15 @@ data class MediaRow(
  * finished writing, recent, of a sendable size, and in a Screenshots folder or
  * named Screenshot_*. Other photos in the gallery are never sent.
  */
-fun isScreenshot(row: MediaRow, nowSec: Long, seen: Set<Long>): Boolean {
-    if (row.id in seen || row.isPending) return false
-    if (row.sizeBytes <= 0 || row.sizeBytes > MAX_IMAGE_BYTES) return false
+fun isScreenshot(row: MediaRow, nowSec: Long, seen: Set<Long>): Boolean =
+    row.sizeBytes <= MAX_IMAGE_BYTES && newScreenshot(row, nowSec, seen)
+
+/** A new screenshot too large to send: the person is told rather than left waiting for it. */
+fun isOversizeScreenshot(row: MediaRow, nowSec: Long, seen: Set<Long>): Boolean =
+    row.sizeBytes > MAX_IMAGE_BYTES && newScreenshot(row, nowSec, seen)
+
+private fun newScreenshot(row: MediaRow, nowSec: Long, seen: Set<Long>): Boolean {
+    if (row.id in seen || row.isPending || row.sizeBytes <= 0) return false
     if (nowSec - row.dateAddedSec > RECENT_SECONDS) return false
     val inFolder = row.relativePath?.contains("screenshots", ignoreCase = true) == true
     val named = row.displayName?.startsWith("Screenshot", ignoreCase = true) == true

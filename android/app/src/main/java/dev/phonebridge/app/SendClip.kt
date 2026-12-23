@@ -160,16 +160,17 @@ suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String
     if (clipTooLong(text)) return CLIP_TOO_LONG
     val node = Bridge.awaitNode() ?: return "$APP_NAME is not running"
     val peer = Bridge.defaultPeer(app) ?: return "No PC paired. Pair a PC in $APP_NAME first"
+    val name = Bridge.shownName(peer.id, peer.name)
     return try {
         node.sendClipboard(peer.id, text, sensitive)
         Log.i(TAG, "SENDCLIP text to ${peer.name}")
         Bridge.attemptDone(app, reached = true)
-        Timeline.add(clipTextEntry(peer.name, text, sensitive = sensitive))
+        Timeline.add(clipTextEntry(name, text, sensitive = sensitive))
         null
     } catch (t: Throwable) {
         Log.e(TAG, "SENDCLIP failed: $t")
         Bridge.attemptDone(app, reached = false)
-        outdatedText(t.message, peer.name) ?: "${peer.name} did not receive it"
+        outdatedText(t.message, name) ?: "$name did not receive it"
     }
 }
 

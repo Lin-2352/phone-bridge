@@ -1,6 +1,10 @@
 package dev.phonebridge.app
 
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
 import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
@@ -10,6 +14,9 @@ import android.util.Log
 import kotlinx.coroutines.launch
 
 private const val TAG = "PhoneBridge"
+
+/** The notice of a screenshot that did not go, one per screenshot. */
+private const val NOTE_TAG = "screenshot"
 
 /** Nothing is watched while Relay is off: opening the app or a settings row must not start it again. */
 fun screenshotWatchWanted(enabled: Boolean, switchOn: Boolean, access: Boolean): Boolean = enabled && switchOn && access
@@ -54,7 +61,7 @@ object ScreenshotWatcher {
     }
 
     @Synchronized
-    private fun check(app: Context) {
+    internal fun check(app: Context) {
         val cols = arrayOf(
             MediaStore.Images.Media._ID,
             MediaStore.Images.Media.RELATIVE_PATH,
@@ -64,21 +71,45 @@ object ScreenshotWatcher {
             MediaStore.Images.Media.SIZE,
         )
         val rows = mutableListOf<MediaRow>()
+        val now = System.currentTimeMillis() / 1000
+        // Only what was added just now: the gallery changes often and can hold tens of thousands of pictures.
+        val recent = "${MediaStore.Images.Media.DATE_ADDED} >= ?"
+        val since = arrayOf((now - RECENT_SECONDS).toString())
         runCatching {
-            app.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, null, null, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
+            app.contentResolver.query(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cols, recent, since, "${MediaStore.Images.Media.DATE_ADDED} DESC")?.use { c ->
                 while (c.moveToNext() && rows.size < 5) {
                     rows += MediaRow(c.getLong(0), c.getString(1), c.getString(2), c.getLong(3), c.getInt(4) != 0, c.getLong(5))
                 }
             }
         }.onFailure { Log.e(TAG, "SCREENSHOTS query failed: $it") }
-        val now = System.currentTimeMillis() / 1000
-        for (row in rows.filter { isScreenshot(it, now, seen.toSet()) }) {
-            seen = rememberSeen(seen, row.id)
-            val uri = Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, row.id.toString())
-            Bridge.scope.launch {
-                val problem = ClipImages.send(app, uri)
-                Log.i(TAG, "SCREENSHOTS ${problem ?: "sent"}")
+        for (row in rows) {
+            val handled = seen.toSet()
+            if (isScreenshot(row, now, handled)) {
+                seen = rememberSeen(seen, row.id)
+                send(app, Uri.withAppendedPath(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, row.id.toString()), row.id)
+            } else if (isOversizeScreenshot(row, now, handled)) {
+                seen = rememberSeen(seen, row.id)
+                notice(app, row.id, imageSendNotice("too large"), retry = null)
             }
         }
+    }
+
+    /** Sends the screenshot at [uri]; when it did not go, a notice says so, with a way to try again. */
+    fun send(app: Context, uri: Uri, id: Long) {
+        Bridge.scope.launch {
+            val problem = ClipImages.send(app, uri)
+            Log.i(TAG, "SCREENSHOTS ${problem ?: "sent"}")
+            if (problem == null) app.getSystemService(NotificationManager::class.java).cancel(NOTE_TAG, id.toInt())
+            else notice(app, id, problem, retry = uri)
+        }
+    }
+
+    private fun notice(app: Context, id: Long, text: String, retry: Uri?) {
+        val action = retry?.let {
+            val again = Intent(app, TransferReceiver::class.java).setData(it).putExtra("do", "screenshot").putExtra("shot", id)
+            val tap = PendingIntent.getBroadcast(app, id.toInt(), again, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            Notification.Action.Builder(null, "Retry", tap).build()
+        }
+        notifyInfo(app, "Screenshot not sent", text, NOTE_TAG, id.toInt(), action)
     }
 }

@@ -67,6 +67,16 @@ class ConsentWithdrawnTest {
         assertEquals(emptyList<String>(), answers)
     }
 
+    @Test fun the_sound_request_ends_under_androids_prompt() {
+        shadowOf(app).grantPermissions(Manifest.permission.RECORD_AUDIO)
+        Prefs(app).setPcAllow("pc", ConsentKind.Audio, Allow.Always)
+        val a = asked(AudioConsentActivity::class.java).get()
+        shadowOf(a).nextStartedActivityForResult.let { assertTrue("Android's prompt is up", it != null) }
+        assertFalse(a.isFinishing)
+        AudioConsentActivity.closeFor(7u)
+        gone(a)
+    }
+
     @Test fun the_screen_request_ends_under_androids_prompt() {
         val a = asked(ScreenConsentActivity::class.java).get()
         val prompt = shadowOf(a).nextStartedActivityForResult

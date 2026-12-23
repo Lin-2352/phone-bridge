@@ -123,7 +123,11 @@ fun pcSwitchIds(live: List<String>?, stored: Collection<String>): List<String> =
 
 /** Each of those PCs' own value for [key] (off for a PC that never had it set). */
 fun pcSwitchFlags(all: Map<String, Any?>, key: String, live: List<String>?, stored: Collection<String>): List<Boolean> =
-    pcSwitchIds(live, stored).map { all["$it/$key"] == true }
+    pcSwitchFlags({ all[it] == true }, key, live, stored)
+
+/** The same read one key at a time, for a caller that should not copy every setting. */
+fun pcSwitchFlags(on: (String) -> Boolean, key: String, live: List<String>?, stored: Collection<String>): List<Boolean> =
+    pcSwitchIds(live, stored).map { on("$it/$key") }
 
 /** An all-PCs switch set to [on]: every PC it speaks for follows (the global key is the caller's). */
 fun withPcSwitch(all: Map<String, Any?>, key: String, live: List<String>?, stored: Collection<String>, on: Boolean): Map<String, Any?> =

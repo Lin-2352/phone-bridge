@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.util.Log
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 import uniffi.pb_ffi.PbEvent
 
@@ -14,6 +15,9 @@ private const val TAG = "PhoneBridge"
 
 /** Marks an offer's notification: only the process that got the offer can answer it (see [clearStaleSharing]). */
 internal const val OFFER_EXTRA = "dev.phonebridge.app.offer"
+
+/** Under the file's path as tag, so it cannot meet the numbered notices. */
+private const val UNSAVED_ID = 1
 
 /** The notifications for what arrives: files, text, links, offers and a transfer's progress. */
 internal class EventNotes(private val ctx: Context) {
@@ -121,12 +125,16 @@ internal class EventNotes(private val ctx: Context) {
         return (0 until 40).map { 100 + Math.floorMod(next + it, 40) }.let { ids -> ids.firstOrNull { it !in shown } ?: ids.first() }
     }
 
+    /** The file was saved: the notice saying it could not be goes. */
+    fun saved(path: String) = ctx.getSystemService(NotificationManager::class.java).cancel(path, UNSAVED_ID)
+
     /** The file arrived and could not be saved: it is kept, and this saves it again. */
     fun unsaved(e: PbEvent.FileReceived, title: String, text: String) {
-        val id = nextId()
+        // One notice per file, however often its save fails: the file's path is its name. The data keeps each
+        // file's button apart from the others'.
         val again = PendingIntent.getBroadcast(
-            ctx, 200 + id,
-            Intent(ctx, TransferReceiver::class.java).setAction("save").putExtra("do", "save").putExtra("nid", id)
+            ctx, 0,
+            Intent(ctx, TransferReceiver::class.java).setAction("save").setData(Uri.fromFile(File(e.path))).putExtra("do", "save")
                 .putExtra("peer", e.peerName).putExtra("peerId", e.peerId).putExtra("path", e.path).putExtra("name", e.name).putExtra("size", e.size.toLong()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
@@ -138,7 +146,7 @@ internal class EventNotes(private val ctx: Context) {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .addAction(Notification.Action.Builder(null, "Save again", again).build())
             .build()
-        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+        ctx.getSystemService(NotificationManager::class.java).notify(e.path, UNSAVED_ID, n)
     }
 
     fun simple(title: String, text: String) {

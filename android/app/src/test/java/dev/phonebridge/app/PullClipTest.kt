@@ -93,6 +93,17 @@ class PullClipTest {
     }
 
     @Test
+    fun a_text_that_keeps_failing_waits_for_a_pc_to_connect() {
+        var open = 0
+        repeat(10) { PullClip.textFailed(77_000L) { open++ } }
+        assertEquals("a few touch pauses try it again, not every one", PICTURE_TRIES - 1, open)
+        PullClip.connected()
+        assertEquals("a PC connected: one more try", PICTURE_TRIES, open)
+        PullClip.connected()
+        assertEquals("nothing waits any more", PICTURE_TRIES, open)
+    }
+
+    @Test
     fun a_picture_refused_for_its_size_is_not_sent_again() {
         assertEquals(1, sendsOfOnePicture(PictureFailure.TooLarge))
         assertEquals(1, sendsOfOnePicture(PictureFailure.Refused))

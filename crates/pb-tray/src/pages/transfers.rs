@@ -797,6 +797,31 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
     }
 }
 
+/// The id the keyboard focus should have after the list changed from `was` to `now`: the same file, the same
+/// button, or its checkbox when that button went. None when the file is gone. Rows are drawn by position, so a
+/// focus left on a place would act on whatever file moved there.
+pub fn follow(id: u32, was: &TransfersModel, now: &TransfersModel) -> Option<u32> {
+    let rows = was.count() as u32;
+    let (p, slot) = if (CHECK_BASE..CHECK_BASE + rows).contains(&id) {
+        ((id - CHECK_BASE) as usize, None)
+    } else if (ROW_BASE..ROW_BASE + rows * SLOTS).contains(&id) {
+        let n = id - ROW_BASE;
+        ((n / SLOTS) as usize, Some((n % SLOTS) as usize))
+    } else {
+        return Some(id);
+    };
+    let key = was.key_at(p)?;
+    let q = now.keys().iter().position(|k| *k == key)?;
+    let check = CHECK_BASE + q as u32;
+    let Some(slot) = slot else {
+        return Some(check);
+    };
+    let kept = buttons_at(was, p)
+        .get(slot)
+        .and_then(|b| buttons_at(now, q).iter().position(|x| x == b));
+    Some(kept.map_or(check, |s| ROW_BASE + q as u32 * SLOTS + s as u32))
+}
+
 pub fn describe(hit: &Hit, m: &TransfersModel) -> Option<Desc> {
     control(hit.id, m).map(|c| c.0)
 }
@@ -861,6 +886,32 @@ mod tests {
             .into_iter()
             .find(|h| describe(h, m).is_some_and(|d| d.name == name))
             .unwrap_or_else(|| panic!("no control named {name}"))
+    }
+
+    /// Enter on a focused "Cancel" must stop that file, however the list moved meanwhile.
+    #[test]
+    fn keyboard_focus_stays_with_its_file_when_the_list_moves() {
+        let listed = |rows: Vec<TransferRow>| TransfersModel {
+            rows,
+            ..Default::default()
+        };
+        let running = |id| row(id, Kind::Running, 1, 10);
+        let was = listed(vec![running(1), running(2)]);
+        let cancel = hit_for(&was, "Cancel file1.bin").id;
+        // A newer file joins above the focused one.
+        let now = listed(vec![running(3), running(1), running(2)]);
+        let id = follow(cancel, &was, &now).expect("still listed");
+        let hit = Hit { id, r: page() };
+        assert_eq!(click(&hit, &now), Some(Action::TransferCancel(1)));
+        // It finishes, so there is no Cancel left: the focus stays on that file.
+        let done = listed(vec![running(2), row(1, Kind::Done, 10, 10)]);
+        let id = follow(cancel, &was, &done).expect("still listed");
+        let hit = Hit { id, r: page() };
+        assert_eq!(describe(&hit, &done).unwrap().name, "Select file1.bin");
+        // It is gone: the focus moves to no other file.
+        assert_eq!(follow(cancel, &was, &listed(vec![running(2)])), None);
+        // Controls that are not rows keep their place.
+        assert_eq!(follow(CANCEL_ALL, &was, &now), Some(CANCEL_ALL));
     }
 
     #[test]

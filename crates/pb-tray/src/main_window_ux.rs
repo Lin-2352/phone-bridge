@@ -539,7 +539,7 @@ fn timeline_run() {
     with(hwnd, |st| {
         st.hidden.insert(key);
         st.undo = Some(Undo {
-            keys: vec![key],
+            count: 1,
             due: Instant::now() + UNDO_FOR,
         });
         let exp = st.model.timeline.exp.clone();

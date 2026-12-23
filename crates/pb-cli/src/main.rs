@@ -339,7 +339,7 @@ async fn run(o: Opts) -> Res<()> {
                 },
             ))
             .await?;
-            s.finish().await;
+            s.finish().await?;
             println!("SENT CLIPSYNC");
         }
         ["send-clip", text] => {
@@ -355,7 +355,7 @@ async fn run(o: Opts) -> Res<()> {
             }))
             .await?;
             println!("SENT {} bytes to \"{}\"", text.len(), peer.name);
-            s.finish().await;
+            s.finish().await?;
         }
         _ => return Err("usage: see the top of crates/pb-cli/src/main.rs".into()),
     }

@@ -35,6 +35,9 @@ class PairingFlowTest {
 
     @org.junit.Before fun overlays() = org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
 
+    /** A start another test asked for (a tap starts the service) must not read as this one's. */
+    @org.junit.Before fun no_start_pending() { Bridge.startingSince = 0L }
+
     @After fun clean() {
         PairingFlow.cancel()
         PairingFlow.phase.value = PairPhase.Idle

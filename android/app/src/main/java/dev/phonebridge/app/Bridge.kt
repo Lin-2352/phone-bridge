@@ -3,9 +3,11 @@ package dev.phonebridge.app
 import android.app.Notification
 import android.content.Context
 import android.util.Log
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import dev.phonebridge.app.widget.RelayWidget
 import dev.phonebridge.app.widget.inContact
 import dev.phonebridge.app.widget.widgetConnected
@@ -39,7 +41,15 @@ object Bridge {
     val running = mutableStateOf(false)
     /** When a start was requested (uptime ms), 0 if none is pending. The
      *  service starts asynchronously; until it is up, the UI shows "starting". */
-    @Volatile var startingSince = 0L
+    var startingSince by mutableLongStateOf(0L)
+
+    /** A start was just asked for: screens and tiles read "Starting" until the service is up, [STARTING_SHOWN_MS] at most. */
+    fun noteStarting() {
+        if (running.value) return
+        val at = android.os.SystemClock.uptimeMillis()
+        startingSince = at
+        android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({ if (startingSince == at) startingSince = 0L }, STARTING_SHOWN_MS)
+    }
 
     /** What the UI should show: running, or a start requested in the last 10 s. */
     fun shownOn(): Boolean =
@@ -263,6 +273,9 @@ object Bridge {
         val saved = prefs.defaultPc
         return peers.firstOrNull { it.id == saved } ?: peers.firstOrNull()
     }
+
+    /** What to call PC [peerId] in History and messages: the name the person gave it, else [peerName], its own. */
+    fun shownName(peerId: String, peerName: String): String = pcs.value.name(peerId) ?: peerName
 
     /** The node, waiting up to [ms] for a service that is just starting. */
     suspend fun awaitNode(ms: Long = 10_000): PbNode? {

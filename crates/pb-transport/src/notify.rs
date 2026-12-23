@@ -361,6 +361,12 @@ impl NotifyOutbox {
     }
 
     /// Whether any notify session is running or being opened.
+    /// Whether something for this PC is still waiting to get through.
+    #[cfg(test)]
+    pub(crate) fn behind(&self, peer: PeerId) -> bool {
+        lock(&self.0.peers).get(&peer).is_some_and(|p| p.behind)
+    }
+
     #[cfg(test)]
     pub(crate) fn busy(&self) -> bool {
         lock(&self.0.peers).values().any(|p| p.tx.is_some())
@@ -534,15 +540,8 @@ impl Outbox {
             queue.push(item);
         }
         let st = peers.entry(peer).or_default();
-        st.behind |= !queue.is_empty();
-        for item in queue {
-            if let Out::Post(n) = item {
-                st.missed.retain(|k| *k != n.key);
-                st.missed.push_back(n.key);
-                if st.missed.len() > MAX_RESEND {
-                    st.missed.pop_front();
-                }
-            }
+        if !queue.is_empty() {
+            note_lost(st, queue);
         }
         st.tx = None;
     }
@@ -571,6 +570,8 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
         })
         .unwrap_or_default();
     let mut sent_icons = HashSet::new();
+    // Written to this session and not yet confirmed: kept until `finish` says the PC has it.
+    let mut unconfirmed: Vec<Out> = Vec::new();
     let mut pace = Pace::new(SEND_NOTIFY_PER_SEC);
     let resend: Vec<Notification> = {
         let active = lock(&o.active);
@@ -584,7 +585,9 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
         s.send(ControlMsg::NotifySync(o.sync())).await?;
         for mut n in resend {
             n.quiet = true;
-            o.send_post(&s, n, &mut sent_icons, &mut pace).await?;
+            o.send_post(&s, n.clone(), &mut sent_icons, &mut pace)
+                .await?;
+            unconfirmed.push(Out::Post(Box::new(n)));
         }
         Ok::<_, Error>(())
     };
@@ -616,14 +619,23 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
                 }
             };
             if sent.is_err() {
-                let rest = std::iter::once(item).chain(batch).collect();
-                return o.failed(peer, rest, &mut rx);
+                unconfirmed.push(item);
+                unconfirmed.extend(batch);
+                return o.failed(peer, unconfirmed, &mut rx);
+            }
+            unconfirmed.push(item);
+            // A session can stay open for hours: what was written long before the newest has arrived.
+            if unconfirmed.len() > 2 * MAX_RESEND {
+                unconfirmed.remove(0);
             }
         }
         // Also ends with the connection: this task holds the node, and so its port, while it waits.
         let next = tokio::select! {
             next = tokio::time::timeout(o.linger, rx.recv()) => next,
-            () = s.closed() => return o.failed(peer, std::mem::take(&mut queue), &mut rx),
+            () = s.closed() => {
+                unconfirmed.append(&mut queue);
+                return o.failed(peer, unconfirmed, &mut rx);
+            }
         };
         match next {
             Ok(Some(item)) => queue.push(item),
@@ -642,7 +654,25 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
             }
         }
     }
-    s.finish().await;
+    if s.finish().await.is_err() {
+        // A newer session may already run for this PC: only note what this one may have lost.
+        note_lost(lock(&o.peers).entry(peer).or_default(), unconfirmed);
+    }
+}
+
+/// What a session may not have delivered: its posts are sent again, quietly, and the PC is told what is on the
+/// phone now (which also covers a lost removal).
+fn note_lost(st: &mut PeerState, items: Vec<Out>) {
+    st.behind = true;
+    for item in items {
+        if let Out::Post(n) = item {
+            st.missed.retain(|k| *k != n.key);
+            st.missed.push_back(n.key);
+            if st.missed.len() > MAX_RESEND {
+                st.missed.pop_front();
+            }
+        }
+    }
 }
 
 impl Node {
@@ -667,7 +697,7 @@ impl Node {
         })
         .await
         .map_err(|_| Error::Timeout)?;
-        s.finish().await;
+        let _ = s.finish().await;
         answer
     }
 

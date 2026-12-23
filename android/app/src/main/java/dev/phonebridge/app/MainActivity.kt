@@ -134,7 +134,10 @@ class MainActivity : FragmentActivity() {
         super.onStart()
         // At every open, so "Open Relay to try again" is true. With the identity lost, Home shows the reset card; a
         // start would only fail and notify again.
-        if (!Bridge.running.value && startsOnOpen(prefs.enabled, prefs.identityLost)) startForegroundService(Intent(this, PbService::class.java))
+        if (!Bridge.running.value && startsOnOpen(prefs.enabled, prefs.identityLost)) {
+            startForegroundService(Intent(this, PbService::class.java))
+            Bridge.noteStarting()
+        }
         PbService.instance?.lookAtNetwork()
         Bridge.uiVisible.incrementAndGet()
         Bridge.refreshActivity()

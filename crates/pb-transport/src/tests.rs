@@ -48,6 +48,51 @@ async fn port_comes_free(port: u16) -> bool {
     false
 }
 
+/// Forwards UDP to `target` until `dark` is set: a link that has just died, seen from both ends.
+async fn dark_relay(target: u16) -> (u16, Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    use tokio::net::UdpSocket;
+    let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    back.connect(("127.0.0.1", target)).await.unwrap();
+    let port = front.local_addr().unwrap().port();
+    let dark = Arc::new(AtomicBool::new(false));
+    let client = Arc::new(Mutex::new(None));
+    {
+        let (front, back, dark, client) =
+            (front.clone(), back.clone(), dark.clone(), client.clone());
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 65_536];
+            loop {
+                // Windows reports an earlier send to a closed port here: not this relay's end.
+                let Ok((n, from)) = front.recv_from(&mut buf).await else {
+                    continue;
+                };
+                *lock(&client) = Some(from);
+                if !dark.load(SeqCst) {
+                    let _ = back.send(&buf[..n]).await;
+                }
+            }
+        });
+    }
+    {
+        let dark = dark.clone();
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 65_536];
+            loop {
+                let Ok(n) = back.recv(&mut buf).await else {
+                    continue;
+                };
+                let to = *lock(&client);
+                if let (Some(to), false) = (to, dark.load(SeqCst)) {
+                    let _ = front.send_to(&buf[..n], to).await;
+                }
+            }
+        });
+    }
+    (port, dark)
+}
+
 fn loopback(n: &Node) -> Vec<String> {
     vec![format!("127.0.0.1:{}", n.port())]
 }
@@ -128,6 +173,68 @@ async fn pair_then_exchange_clipboard_both_ways() {
     let _s = pc.connect(&phone.peer_id()).await.unwrap();
     let s2 = phone_ev.sessions.recv().await.unwrap();
     assert_eq!(s2.peer, pc.peer_id());
+}
+
+/// A text "sent" into a link that has died must not read as delivered; one the peer took reads as delivered.
+#[tokio::test(flavor = "multi_thread")]
+async fn finish_says_whether_the_peer_has_what_was_sent() {
+    // A direct path found around the relay makes a run meaningless: then run it again.
+    for _ in 0..3 {
+        if unconfirmed_through_a_dead_link().await {
+            return;
+        }
+    }
+    panic!("a text written into a dead link reads as delivered");
+}
+
+async fn unconfirmed_through_a_dead_link() -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (pc, mut pc_ev, pc_store) = node(71, "PC").await;
+    let (phone, mut phone_ev, _) = node(72, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok());
+    let (port, dark) = dark_relay(phone.port()).await;
+    let mut p = lock(&pc_store).get(&phone.peer_id()).unwrap();
+    p.addrs = vec![format!("127.0.0.1:{port}")];
+    lock(&pc_store).pin(p);
+    // A fresh endpoint with the same identity: the old one remembers the phone's real address from pairing.
+    drop(pc_ev);
+    pc.shutdown().await;
+    let (pc, _pc_ev) = Node::bind(
+        &Identity::from_seed([71; 32]),
+        pc_store.clone(),
+        NodeConfig {
+            device_name: "PC".into(),
+            port: None,
+            discovery_port: None,
+            tuning: Default::default(),
+        },
+    )
+    .await
+    .unwrap();
+    let say = |t: &str| {
+        ControlMsg::ClipboardText(ClipboardText {
+            text: t.into(),
+            sensitive: false,
+        })
+    };
+    // The phone takes what arrives and lets the session go at its end, as the app does.
+    let reader = tokio::spawn(async move {
+        while let Some(mut s) = phone_ev.sessions.recv().await {
+            tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} });
+        }
+    });
+    let s = pc.connect(&phone.peer_id()).await.unwrap();
+    s.send(say("taken")).await.unwrap();
+    s.finish().await.expect("a live link confirms");
+    let s = pc.connect(&phone.peer_id()).await.unwrap();
+    dark.store(true, SeqCst);
+    s.send(say("lost")).await.unwrap();
+    let reported = s.finish().await.is_err();
+    reader.abort();
+    pc.shutdown().await;
+    phone.shutdown().await;
+    reported
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -326,7 +433,7 @@ async fn a_session_either_way_reads_connected_on_both_and_finishing_it_reads_rea
         let _ = incoming.recv().await;
         incoming.closer().close(b"done");
     });
-    s.finish().await;
+    let _ = s.finish().await;
     let _ = pc_side.await;
     wait_link(&phone, &pc.peer_id(), Link::Ready).await;
     wait_link(&pc, &phone.peer_id(), Link::Ready).await;
@@ -2739,6 +2846,82 @@ mod discovery2_wire {
         [w - 1, w, w + 1]
     }
 
+    /// A dialler that looks for its peers, paired with `n` of them and started again, so iroh knows none of their
+    /// addresses; every saved address is one where nothing answers.
+    async fn moved(seed: u8, n: u8) -> (Node, Vec<Node>, std::net::UdpSocket) {
+        let free = || {
+            std::net::UdpSocket::bind("127.0.0.1:0")
+                .unwrap()
+                .local_addr()
+                .unwrap()
+                .port()
+        };
+        let store: SharedStore = Arc::new(Mutex::new(MemoryPeerStore::default()));
+        let config = |port| NodeConfig {
+            device_name: "Phone".into(),
+            port: None,
+            discovery_port: Some(port),
+            tuning: Default::default(),
+        };
+        let identity = Identity::from_seed([seed; 32]);
+        let (first, mut first_ev) = Node::bind(&identity, store.clone(), config(free()))
+            .await
+            .unwrap();
+        let mut pcs = Vec::new();
+        for i in 1..=n {
+            let (pc, mut pc_ev, _) = node(seed + i, "PC").await;
+            let (h, j, _, _) = pair(&first, &mut first_ev, &pc, true, true).await;
+            assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+            tokio::spawn(async move {
+                while let Some(mut s) = pc_ev.sessions.recv().await {
+                    tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} });
+                }
+            });
+            pcs.push(pc);
+        }
+        first.shutdown().await;
+        drop((first, first_ev));
+        let nowhere = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+        for pc in &pcs {
+            let mut p = lock(&store).get(&pc.peer_id()).unwrap();
+            p.addrs = vec![nowhere.local_addr().unwrap().to_string()];
+            lock(&store).pin(p);
+        }
+        let (again, _) = Node::bind(&identity, store, config(free())).await.unwrap();
+        (again, pcs, nowhere)
+    }
+
+    /// The PC got a new address (a new lease, another access point): half a second into dialling the old one it is
+    /// looked for too, and the new one is dialled long before the old one is given up on.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_moved_peer_is_dialled_while_the_old_address_is_still_being_tried() {
+        let (phone, pcs, _nowhere) = moved(120, 1).await;
+        let id = pcs[0].peer_id();
+        let dialler = phone.clone();
+        let dial = tokio::spawn(async move { dialler.connect(&id).await.map(|_| ()) });
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        // What the probe's answer would teach.
+        phone.test_add_candidate(id, SocketAddr::from(([127, 0, 0, 1], pcs[0].port())));
+        let got = tokio::time::timeout(Duration::from_secs(8), dial).await;
+        assert!(matches!(got, Ok(Ok(Ok(())))), "{got:?}");
+    }
+
+    /// Looking for one PC must not stop another from being looked for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn looking_for_one_peer_does_not_stop_looking_for_another() {
+        let (phone, pcs, _nowhere) = moved(130, 2).await;
+        let (first, second) = (pcs[0].peer_id(), pcs[1].peer_id());
+        let dialler = phone.clone();
+        let _first = tokio::spawn(async move { dialler.connect(&first).await.map(|_| ()) });
+        tokio::time::sleep(Duration::from_millis(1000)).await;
+        let dialler = phone.clone();
+        let dial = tokio::spawn(async move { dialler.connect(&second).await.map(|_| ()) });
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        phone.test_add_candidate(second, SocketAddr::from(([127, 0, 0, 1], pcs[1].port())));
+        let got = tokio::time::timeout(Duration::from_secs(8), dial).await;
+        assert!(matches!(got, Ok(Ok(Ok(())))), "{got:?}");
+    }
+
     #[tokio::test]
     async fn a_pbd2_probe_gets_a_maced_answer_and_teaches_nothing() {
         let r = rig(41, 42).await;
@@ -3083,6 +3266,68 @@ mod notify {
         assert!(port_comes_free(port).await, "the dial still holds the port");
     }
 
+    /// Written into a link that had just died: kept, and sent again, quietly, when the PC is back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_post_written_into_a_dead_link_is_sent_again() {
+        // A direct path found around the relay makes a run meaningless: then run it again.
+        for _ in 0..3 {
+            if post_through_a_dying_link().await {
+                return;
+            }
+        }
+        panic!("a notification written into a dead link is never sent again");
+    }
+
+    async fn post_through_a_dying_link() -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let (pc, mut pc_ev, _pc_store, phone, phone_ev, phone_store) = paired().await;
+        let (port, dark) = super::dark_relay(pc.port()).await;
+        // The phone dials the PC through the relay, from a fresh endpoint with the same identity.
+        let mut p = lock(&phone_store).get(&pc.peer_id()).unwrap();
+        p.addrs = vec![format!("127.0.0.1:{port}")];
+        lock(&phone_store).pin(p);
+        drop(phone_ev);
+        phone.shutdown().await;
+        let (phone, _phone_ev) = Node::bind(
+            &Identity::from_seed([22; 32]),
+            phone_store.clone(),
+            NodeConfig {
+                device_name: "Phone".into(),
+                port: None,
+                discovery_port: None,
+                tuning: Default::default(),
+            },
+        )
+        .await
+        .unwrap();
+        let out = NotifyOutbox::new(phone.clone()).with_linger(Duration::from_secs(1));
+        out.post(note("first", "here"), None);
+        let mut s = pc_ev.sessions.recv().await.unwrap();
+        loop {
+            match s.recv().await.unwrap() {
+                Some(ControlMsg::Notification(n)) if n.key == "first" => break,
+                Some(_) => continue,
+                None => panic!("the session ended before the first post"),
+            }
+        }
+        dark.store(true, SeqCst);
+        out.post(note("lost", "into the void"), None);
+        // The link stays dead until the outbox has given up on the session.
+        let noticed = tokio::time::timeout(Duration::from_secs(20), async {
+            while !out.behind(pc.peer_id()) {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        })
+        .await
+        .is_ok();
+        dark.store(false, SeqCst);
+        out.catch_up(pc.peer_id());
+        let again = tokio::time::timeout(Duration::from_secs(30), collect(&mut pc_ev)).await;
+        pc.shutdown().await;
+        phone.shutdown().await;
+        noticed && again.is_ok_and(|got| posted(&got).iter().any(|n| n.key == "lost" && n.quiet))
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn missed_posts_are_resent_quietly() {
         let (pc, pc_ev, pc_store, phone, _, _) = paired().await;
@@ -3191,7 +3436,7 @@ mod notify {
             while let Ok(Some(m)) = s.recv().await {
                 if matches!(m, ControlMsg::NotifySyncRequest(_)) {
                     out.answer_sync_request(&s).await.unwrap();
-                    s.finish().await;
+                    let _ = s.finish().await;
                     return;
                 }
             }
@@ -5463,7 +5708,7 @@ mod link {
         until("Away", || link_of(&phone, &pc.peer_id()) == Link::Away).await;
         pc.set_away(None);
         let s = pc.connect(&phone.peer_id()).await.unwrap();
-        s.finish().await;
+        let _ = s.finish().await;
         until("Connected again", || {
             link_of(&phone, &pc.peer_id()) == Link::Connected
         })
@@ -5501,7 +5746,7 @@ mod link {
         // Three sessions from the PC while the link is up: three contacts queue on the phone.
         for _ in 0..3 {
             let s = pc.connect(&phone.peer_id()).await.unwrap();
-            s.finish().await;
+            let _ = s.finish().await;
         }
         let dials = phone.link_dials();
         pc.set_away(Some(b"paused"));
@@ -5771,6 +6016,28 @@ mod link {
         assert!(
             phone.link_rediscovers() >= 1,
             "a failed link dial never looked for the PC again"
+        );
+    }
+
+    /// The screen comes on after a try that just failed: the dial waits only what is left of that moment, and the PC
+    /// is looked for at once, so a PC that is back answers long before.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screen_on_after_a_failed_try_waits_only_what_is_left_and_looks_for_the_pc() {
+        let (pc, phone, _served) = paired(98, 99).await;
+        pc.inner.endpoint.close().await;
+        phone.set_link_wanted(true);
+        until("a failed dial", || phone.link_rediscovers() >= 1).await;
+        phone.set_link_wanted(false);
+        until("no task left", || phone.link_tasks() == 0).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        let dials = phone.link_dials();
+        phone.set_link_wanted(true);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(phone.link_rediscovers() >= 2, "the PC was not looked for");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(
+            phone.link_dials() > dials,
+            "a whole new wait, not what was left"
         );
     }
 

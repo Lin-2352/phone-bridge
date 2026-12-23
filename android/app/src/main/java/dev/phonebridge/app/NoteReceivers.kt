@@ -74,7 +74,7 @@ class CameraReceiver : BroadcastReceiver() {
     }
 }
 
-/** "Cancel" on a progress notification and "Retry" on a failed send. */
+/** "Cancel" on a progress notification and "Retry" on a failed send or screenshot. */
 class TransferReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         when (intent.getStringExtra("do")) {
@@ -91,12 +91,13 @@ class TransferReceiver : BroadcastReceiver() {
                     intent.getStringExtra("peer").orEmpty(), intent.getStringExtra("peerId").orEmpty(),
                     intent.getStringExtra("path") ?: return, intent.getStringExtra("name") ?: return, intent.getLongExtra("size", 0).toULong(),
                 )
-                app.getSystemService(NotificationManager::class.java).cancel(intent.getIntExtra("nid", 0))
+                EventNotes(app).saved(e.path)
                 Bridge.scope.launch { ReceivedFiles(app, EventNotes(app)).saveAgain(e) }
             }
             "retry" -> {
                 OutgoingShare.retry(context.applicationContext, intent.getLongArrayExtra("retry") ?: return)
             }
+            "screenshot" -> ScreenshotWatcher.send(context.applicationContext, intent.data ?: return, intent.getLongExtra("shot", 0))
         }
     }
 }

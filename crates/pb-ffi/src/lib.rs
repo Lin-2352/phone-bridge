@@ -1555,7 +1555,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 if let Err(e) = answered {
                     break e.to_string();
                 }
-                s.finish().await;
+                let _ = s.finish().await;
                 break "notifications synced".to_owned();
             }
             Ok(Some(ControlMsg::NotifyAction(a))) => {
@@ -1601,7 +1601,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     };
                     let _ = s.send(ControlMsg::ClipboardPullResult(no)).await;
                 }
-                s.finish().await;
+                let _ = s.finish().await;
                 break "clipboard pull".to_owned();
             }
             Ok(Some(ControlMsg::ClipboardUpdate(u))) => {
@@ -2492,8 +2492,7 @@ impl PbNode {
             .send(ControlMsg::ClipboardUpdate(update))
             .await
             .map_err(fail)?;
-        session.finish().await;
-        Ok(())
+        session.finish().await.map_err(fail)
     }
 
     /// Answer a `PbEvent::ClipboardPull` with a reason nothing was sent (locked, nothing copied, ...).
@@ -2516,8 +2515,7 @@ impl PbNode {
             ))
             .await
             .map_err(fail)?;
-        session.finish().await;
-        Ok(())
+        session.finish().await.map_err(fail)
     }
 
     pub async fn refuse_clipboard_pull(
@@ -2541,8 +2539,7 @@ impl PbNode {
             ))
             .await
             .map_err(fail)?;
-        session.finish().await;
-        Ok(())
+        session.finish().await.map_err(fail)
     }
 
     /// Send clipboard text to a paired device (user action only).
@@ -2566,8 +2563,7 @@ impl PbNode {
             .send(ControlMsg::ClipboardText(ClipboardText { text, sensitive }))
             .await
             .map_err(fail)?;
-        session.finish().await;
-        Ok(())
+        session.finish().await.map_err(fail)
     }
 
     /// Share a file that can be sent again from where a broken link stopped: `token` (16 bytes,
@@ -2741,8 +2737,7 @@ impl PbNode {
                 let sent = tokio::spawn(async move {
                     let s = node.connect(&id).await?;
                     s.send(ControlMsg::ClipboardUpdate(update)).await?;
-                    s.finish().await;
-                    Ok::<_, pb_transport::Error>(())
+                    s.finish().await
                 });
                 (id, sent)
             })

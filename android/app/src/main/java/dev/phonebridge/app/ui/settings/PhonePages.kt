@@ -351,8 +351,10 @@ internal fun BackgroundPage() {
     RelayCard {
         RelayRow(
             title = APP_NAME,
-            supporting = dev.phonebridge.app.relayRowLine(Bridge.running.value, dev.phonebridge.app.Prefs(ctx).identityLost),
-            checked = Bridge.running.value,
+            supporting = dev.phonebridge.app.relayRowLine(
+                Bridge.running.value, dev.phonebridge.app.Prefs(ctx).identityLost, starting = !Bridge.running.value && Bridge.shownOn(),
+            ),
+            checked = Bridge.shownOn(),
             onChecked = { setBridgeEnabled(ctx, it) },
         )
         RowDivider()

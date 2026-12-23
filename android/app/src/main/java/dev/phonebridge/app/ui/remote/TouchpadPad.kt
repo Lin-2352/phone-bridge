@@ -153,9 +153,13 @@ private class TouchpadSession(private val appContext: android.content.Context) {
         status = linkText(LinkPhase.Connecting, "")
         phase = LinkPhase.Connecting
         if (!Bridge.shownOn()) {
-            status = "$APP_NAME is off. Turn it on first"
-            phase = LinkPhase.Off
-            return
+            // A shortcut can open this while Android has the service stopped: start it, as every other tap does.
+            val why = dev.phonebridge.app.wakeForTap(appContext)
+            if (why != null) {
+                status = why
+                phase = LinkPhase.Off
+                return
+            }
         }
         Bridge.scope.launch {
             val node = Bridge.awaitNode()
@@ -218,11 +222,7 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
     DisposableEffect(lifecycle, view) {
         val obs = LifecycleEventObserver { _, e ->
             when (e) {
-                Lifecycle.Event.ON_START -> {
-                    // Held only while the pad is visible (the activity host sets its own window flag too).
-                    view.keepScreenOn = true
-                    session.start()
-                }
+                Lifecycle.Event.ON_START -> session.start()
                 Lifecycle.Event.ON_STOP -> {
                     view.keepScreenOn = false
                     session.stop()
@@ -237,6 +237,8 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
             session.stop()
         }
     }
+    // The screen is held on only while this really controls a PC: a pad with no answer must not keep the phone awake.
+    LaunchedEffect(session.phase) { view.keepScreenOn = session.phase == LinkPhase.Connected }
     var keyboard by rememberSaveable { mutableStateOf(false) }
     val prefs = remember { dev.phonebridge.app.Prefs(appCtx) }
     var speed by remember { mutableIntStateOf(prefs.pointerSpeed.coerceIn(SPEEDS.indices)) }

@@ -486,7 +486,8 @@ struct State {
 /// Rows removed from the list that can still come back: the host deletes
 /// them for good at `due`, or when the window closes.
 struct Undo {
-    keys: Vec<u32>,
+    /// How many rows the bar stands for (they are already out of History).
+    count: usize,
     due: Instant,
 }
 
@@ -969,24 +970,25 @@ fn undo_rects(f: &Frame, s: f32) -> (RectF, RectF) {
 
 /// Brings the rows removed from the list back.
 fn undo_delete(hwnd: HWND) {
-    with(hwnd, |st| {
-        if st.undo.take().is_some() {
+    let held = with(hwnd, |st| st.undo.take().is_some()).unwrap_or(false);
+    if held {
+        crate::timeline::with(|t| t.restore_removed());
+        with(hwnd, |st| {
             st.hidden.clear();
             let exp = st.model.timeline.exp.clone();
             rebuild_timeline(st, &exp);
-        }
-    });
+        });
+        refresh();
+    }
     fit_scroll(hwnd);
     sync_timer(hwnd);
     repaint(hwnd);
 }
 
-/// Deletes for good the rows whose undo window passed (or the window is
-/// closing). Outside the state borrow: the host posts to the tray.
+/// The undo time passed (or the window is closing): the removed rows are gone for good.
 fn commit_delete(hwnd: HWND) {
-    let keys = with(hwnd, |st| st.undo.take().map(|u| u.keys)).flatten();
-    if let (Some(keys), Some(host)) = (keys, HOST.get()) {
-        (host.act)(pages::Action::TimelineDelete(keys));
+    if with(hwnd, |st| st.undo.take().is_some()).unwrap_or(false) {
+        crate::timeline::with(|t| t.forget_removed());
     }
 }
 
@@ -1178,12 +1180,15 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
         }
         RowAct::Details => show_details(hwnd, key),
         RowAct::Delete => {
+            // Out of History at once, so quitting during the undo time cannot bring it back.
+            crate::timeline::with(|t| {
+                t.remove_where(|e| pages::timeline::entry_key(e) == key);
+            });
             with(hwnd, |st| {
                 st.hidden.insert(key);
-                let mut keys = st.undo.take().map(|u| u.keys).unwrap_or_default();
-                keys.push(key);
+                let count = st.undo.take().map_or(0, |u| u.count) + 1;
                 st.undo = Some(Undo {
-                    keys,
+                    count,
                     due: Instant::now() + UNDO_FOR,
                 });
                 let exp = st.model.timeline.exp.clone();
@@ -1489,7 +1494,7 @@ fn paint(hwnd: HWND) {
         },
         hover: st.hover,
         pressed: st.pressed,
-        undo: st.undo.as_ref().map_or(0, |u| u.keys.len()),
+        undo: st.undo.as_ref().map_or(0, |u| u.count),
         search: None,
     });
     // The search field: placed where this frame puts it (History's scrolls), then measured.
@@ -2894,6 +2899,13 @@ pub fn refresh() {
             model.timeline = st.model.timeline.clone();
         }
         let changed = st.model != model;
+        // The keyboard stays on the same file when the transfer list moves under it.
+        if st.page == Page::Transfers {
+            if let Some(Target::Hit(id)) = st.focus.and_then(target_of) {
+                st.focus = pages::transfers::follow(id, &st.model.transfers, &model.transfers)
+                    .map(|id| focus_id(Target::Hit(id)));
+            }
+        }
         st.model = model;
         (changed, anchor)
     });

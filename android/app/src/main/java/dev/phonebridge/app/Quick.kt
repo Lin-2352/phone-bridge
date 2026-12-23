@@ -61,7 +61,7 @@ fun setBridgeEnabled(ctx: Context, on: Boolean) {
         return
     }
     Prefs(ctx).enabled = on
-    Bridge.startingSince = if (on && !Bridge.running.value) android.os.SystemClock.uptimeMillis() else 0L
+    if (on) Bridge.noteStarting() else Bridge.startingSince = 0L
     if (on) {
         consumeUserStop(ctx)
         ctx.startForegroundService(Intent(ctx, PbService::class.java))

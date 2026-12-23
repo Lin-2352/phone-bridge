@@ -123,6 +123,9 @@ class NotifyListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        // Ongoing notices (players, downloads) change many times a second and are never mirrored: unless one was
+        // mirrored before it became ongoing, nothing is read for it.
+        if (baseSkip(sbn) && live.get(sbn.key) == null) return
         val on = Prefs(this).notifyToPc
         if (!baseSkip(sbn) && on) {
             val v = verdict(sbn)

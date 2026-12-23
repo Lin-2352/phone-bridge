@@ -58,6 +58,35 @@ class ReceivedAgainTest {
         assertTrue(File(e.path).exists())
     }
 
+    /** Storage that works. */
+    private class Storage : ContentProvider() {
+        override fun onCreate() = true
+        override fun insert(uri: Uri, values: ContentValues?): Uri = Uri.withAppendedPath(uri, "1")
+        override fun query(uri: Uri, p: Array<out String>?, s: String?, a: Array<out String>?, o: String?): Cursor? = null
+        override fun getType(uri: Uri): String? = null
+        override fun delete(uri: Uri, s: String?, a: Array<out String>?) = 0
+        override fun update(uri: Uri, v: ContentValues?, s: String?, a: Array<out String>?) = 1
+    }
+
+    @Test fun an_unsaved_file_has_one_notice_and_it_goes_once_the_file_is_saved() {
+        val e = received()
+        val files = ReceivedFiles(app, EventNotes(app))
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, NoStorage())
+        files.saveAgain(e)
+        files.saveAgain(e)
+        assertEquals("one notice for one file", 1, nm.activeNotifications.size)
+        ShadowContentResolver.registerProviderInternal(MediaStore.AUTHORITY, Storage())
+        shadowOf(app.contentResolver).registerOutputStreamSupplier(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "1")) {
+            java.io.ByteArrayOutputStream()
+        }
+        files.saveAgain(e)
+        assertFalse("saved", File(e.path).exists())
+        assertFalse(
+            "no notice still says it could not be saved",
+            nm.activeNotifications.any { it.notification.actions?.any { a -> a.title == "Save again" } == true },
+        )
+    }
+
     @Test fun the_way_to_an_unsaved_file_outlives_the_timer_of_plain_messages() {
         Prefs(app).noteTimeoutOn = true
         EventNotes(app).simple("Paired with Studio", "Ready")
