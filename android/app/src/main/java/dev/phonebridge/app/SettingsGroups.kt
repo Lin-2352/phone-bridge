@@ -1,68 +1,61 @@
 package dev.phonebridge.app
 
 /** The phone's settings groups; declaration order is display order. */
-enum class Group { Connection, Camera, Screen, Audio, Notifications, Files, Settings }
+enum class Group { Connection, Clipboard, Files, Notifications, Screen, Camera, Audio, Appearance, Security, Background, About }
 
-/** Which group a settings section (by its title) is shown under; unknown sections land in Settings. */
-fun groupFor(section: String): Group = when (section) {
-    "Devices" -> Group.Connection
-    "Camera" -> Group.Camera
-    "Control from PC" -> Group.Screen
-    "Audio" -> Group.Audio
-    "Notifications" -> Group.Notifications
-    "Sharing" -> Group.Files
-    else -> Group.Settings
+/** The page's title, on the page and in the list. */
+fun groupTitle(g: Group): String = when (g) {
+    Group.Connection -> "Paired PCs"
+    Group.Screen -> "Screen and control"
+    else -> g.name
 }
-
-/** The page title; the last group is shown as "General" (its enum name stays [Group.Settings]). */
-fun groupTitle(g: Group): String = if (g == Group.Settings) "General" else g.name
 
 /** One setting as search sees it: the page it lives on, its title and its one-line description. */
 data class SettingEntry(val group: Group, val title: String, val subtitle: String)
 
 /** Every individual setting, in page order; mirrors the rows on the pages. */
 val settingEntries: List<SettingEntry> = listOf(
-    SettingEntry(Group.Settings, "Look", "Wallpaper colours (Android 12 and later) or Relay colours"),
-    SettingEntry(Group.Settings, "Lite mode", "No blur and no idle animation; turns on by itself when the phone needs it"),
-    SettingEntry(Group.Connection, "Paired PCs", "Remove a PC you no longer use"),
+    SettingEntry(Group.Connection, "Paired PCs", "What each one may do, its name, the default, and removing one"),
     SettingEntry(Group.Connection, "Pair a new PC", "Scan the QR code shown on your PC"),
-    SettingEntry(Group.Camera, "PCs always allowed to use the camera", "Skip the question; Android's camera indicator still shows"),
-    SettingEntry(Group.Screen, "Let my PC control this phone", "Use the PC's mouse and keyboard here; needs Accessibility permission"),
-    SettingEntry(Group.Screen, "Keep Control on between sessions", "Don't switch Relay control off after each session"),
+    SettingEntry(Group.Connection, "Remove on both devices", "When a PC removes this phone, remove the PC here too"),
+    SettingEntry(Group.Clipboard, "Share clipboard", "Share what you copy with your paired PC"),
+    SettingEntry(Group.Clipboard, "Allow clipboard requests from PC", "Let a paired PC ask for this phone's clipboard"),
+    SettingEntry(Group.Clipboard, "Send copies right away", "A copy reaches your PC in about a second"),
+    SettingEntry(Group.Clipboard, "Passwords and codes", "Whether text marked sensitive is sent"),
+    SettingEntry(Group.Clipboard, "Share copied images", "Put pictures copied on your PC on this phone's clipboard"),
+    SettingEntry(Group.Clipboard, "Send new screenshots to PC", "Each screenshot you take is copied to your PC's clipboard"),
+    SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
+    SettingEntry(Group.Files, "Send without confirming", "Files and text you share to a PC go straight there"),
+    SettingEntry(Group.Files, "Save files to", "Choose the folder for received files"),
     SettingEntry(Group.Notifications, "Notifications on PC", "Show this phone's notifications on your PC"),
     SettingEntry(Group.Notifications, "Apps on your PC", "Choose which apps may show notifications on your PC; banking apps are blocked by default"),
     SettingEntry(Group.Notifications, "Remove information notifications automatically", "Received files, links and other $APP_NAME notes that only tell you something"),
+    SettingEntry(Group.Notifications, "Hide the status notification", "Open the notification's Android settings"),
+    SettingEntry(Group.Screen, "Let my PC control this phone", "Use the PC's mouse and keyboard here; needs Accessibility permission"),
+    SettingEntry(Group.Screen, "Keep Control on between sessions", "Don't switch Relay control off after each session"),
     SettingEntry(Group.Screen, "Instant screen", "Skip Android's prompt after the first share"),
     SettingEntry(Group.Screen, "Show my screen on my PC without asking", "Skip the question before your screen is shared"),
-    SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
-    SettingEntry(Group.Files, "Send without confirming", "Files and text you share to a PC go straight there. Turning this on asks for your unlock."),
-    SettingEntry(Group.Files, "Save files to", "Choose the folder for received files"),
+    SettingEntry(Group.Camera, "Who may use the camera", "Ask, always or never, for each PC"),
     SettingEntry(Group.Audio, "Start from the PC with nothing to tap", "Display over other apps, so the PC can start phone audio without a tap"),
     SettingEntry(Group.Audio, "Silence this phone while streaming", "Its speaker stays quiet while its audio plays on your PC"),
     SettingEntry(Group.Audio, "Silence earphones too", "Connected earphones stay silent as well"),
     SettingEntry(Group.Audio, "Volume keys in every app", "Set the PC's level in YouTube and Instagram too, through $APP_NAME control"),
     SettingEntry(Group.Audio, "Share this phone's audio without asking", "Skips only $APP_NAME's question; Android's capture prompt and the microphone question always appear"),
-    SettingEntry(Group.Settings, "Theme", "System, Light or Dark"),
-    SettingEntry(Group.Settings, "Ask for unlock before sensitive actions", "Allowing, always-allow and pairing ask for your fingerprint or screen lock"),
-    SettingEntry(Group.Settings, "Ask to unlock before accepting a file", "Accept on a file's notification asks for your fingerprint or screen lock; needs the unlock above"),
-    SettingEntry(Group.Settings, "Make way for banking apps", "Switch off what $APP_NAME has on that banking apps often refuse"),
-    SettingEntry(Group.Settings, "Remove on both devices", "When a PC removes this phone, remove the PC here too"),
-    SettingEntry(Group.Settings, "Disconnect everything", "Close every connection, stop every share and turn every always allow off"),
-    SettingEntry(Group.Settings, "Share clipboard", "Share what you copy with your paired PC"),
-    SettingEntry(Group.Settings, "Allow clipboard requests from PC", "Let a paired PC ask for this phone's clipboard"),
-    SettingEntry(Group.Settings, "Send copies right away", "A copy reaches your PC in about a second"),
-    SettingEntry(Group.Settings, "Passwords and codes", "Whether text marked sensitive is sent"),
-    SettingEntry(Group.Settings, "Share copied images", "Put pictures copied on your PC on this phone's clipboard"),
-    SettingEntry(Group.Settings, "Send new screenshots to PC", "Each screenshot you take is copied to your PC's clipboard"),
-    SettingEntry(Group.Settings, APP_NAME, "Turn it on or off; off means your PC cannot reach this phone"),
-    SettingEntry(Group.Settings, "Your phone's background settings", "Your phone maker's settings that keep $APP_NAME running"),
-    SettingEntry(Group.Settings, "Keep running in background", "Let Android bring $APP_NAME back when memory is low"),
-    SettingEntry(Group.Settings, "Keep logs", "Technical notes about connections and transfers, never your content"),
-    SettingEntry(Group.Settings, "Log size", "How much space the daily logs use"),
-    SettingEntry(Group.Settings, "Export logs", "Share a zip of the daily logs"),
-    SettingEntry(Group.Settings, "Clear all logs", "Delete every daily log on this phone"),
-    SettingEntry(Group.Settings, "Hide the status notification", "Open the notification's Android settings"),
-    SettingEntry(Group.Settings, "Check for updates", "Look for a newer release of $APP_NAME"),
+    SettingEntry(Group.Appearance, "Look", "Wallpaper colours (Android 12 and later) or Relay colours"),
+    SettingEntry(Group.Appearance, "Lite mode", "No blur and no idle animation; turns on by itself when the phone needs it"),
+    SettingEntry(Group.Appearance, "Theme", "System, Light or Dark"),
+    SettingEntry(Group.Security, "Ask for unlock before sensitive actions", "Allowing, always-allow and pairing ask for your fingerprint or screen lock"),
+    SettingEntry(Group.Security, "Ask to unlock before accepting a file", "Accept on a file's notification asks for your fingerprint or screen lock; needs the unlock above"),
+    SettingEntry(Group.Security, "Make way for banking apps", "Switch off what $APP_NAME has on that banking apps often refuse"),
+    SettingEntry(Group.Security, "Disconnect everything", "Close every connection, stop every share and turn every always allow off"),
+    SettingEntry(Group.Background, APP_NAME, "Turn it on or off; off means your PC cannot reach this phone"),
+    SettingEntry(Group.Background, "Your phone's background settings", "Your phone maker's settings that keep $APP_NAME running"),
+    SettingEntry(Group.Background, "Keep running in background", "Let Android bring $APP_NAME back when memory is low"),
+    SettingEntry(Group.About, "Keep logs", "Technical notes about connections and transfers, never your content"),
+    SettingEntry(Group.About, "Log size", "How much space the daily logs use"),
+    SettingEntry(Group.About, "Export logs", "Share a zip of the daily logs"),
+    SettingEntry(Group.About, "Clear all logs", "Delete every daily log on this phone"),
+    SettingEntry(Group.About, "Check for updates", "Look for a newer release of $APP_NAME"),
 )
 
 /** Settings whose title or subtitle contains [query] (case-insensitive); a blank query matches nothing. */
@@ -75,25 +68,18 @@ fun searchSettings(query: String, entries: List<SettingEntry> = settingEntries):
 /** Whether the home screen should warn that phone notifications cannot reach the PC (switch on, Android access missing). */
 fun notifyAccessMissing(notifyToPc: Boolean, access: Boolean): Boolean = notifyToPc && !access
 
-/** The one-line description under a group's entry in the settings list. */
-fun pageSummary(g: Group): String = when (g) {
-    Group.Connection -> "Paired PCs and pairing a new one"
-    Group.Camera -> "Which PCs may use this phone's camera"
-    Group.Screen -> "Control and screen sharing with your PC"
-    Group.Audio -> "Sharing this phone's audio and playing your PC's"
-    Group.Notifications -> "This phone's notifications on your PC, and how long $APP_NAME's own stay"
-    Group.Files -> "Accepting files and where they are saved"
-    Group.Settings -> "Theme, clipboard, background and logs"
-}
-
 /**
- * Where the settings screen is: the group list ([page] null, optionally filtered by [query]) or one group's page.
- * [back] gives the previous place, or null when Back should leave settings.
+ * Where the settings screen is: the list ([page] null, optionally filtered by [query]), one group's page, or the page of
+ * the paired PC [pc] above it. [sought] is the row a search hit leads to, by its title. [back] gives the previous place,
+ * or null when Back should leave settings.
  */
-data class SettingsNav(val page: Group? = null, val query: String = "") {
-    fun open(g: Group) = copy(page = g)
+data class SettingsNav(val page: Group? = null, val query: String = "", val pc: String? = null, val sought: String? = null) {
+    val depth: Int get() = if (pc != null) 2 else if (page != null) 1 else 0
+
+    fun open(g: Group, title: String? = null) = copy(page = g, pc = null, sought = title)
     fun back(): SettingsNav? = when {
-        page != null -> copy(page = null)
+        pc != null -> copy(pc = null)
+        page != null -> copy(page = null, sought = null)
         query.isNotEmpty() -> copy(query = "")
         else -> null
     }
@@ -110,8 +96,12 @@ data class StatusInput(
     val notifyAccess: Boolean = false,
     val saveLabel: String = "",
     val themeName: String = "System",
-    val keepLogs: Boolean = true,
-    val logSize: String = "0 B",
+    val clipboardAll: Boolean = false,
+    val clipboardAny: Boolean = false,
+    val unlock: Boolean = false,
+    val running: Boolean = false,
+    val unrestricted: Boolean = false,
+    val version: String = "",
 )
 
 /** The live one-line status shown under a group's entry; falls back to nothing blank. */
@@ -134,7 +124,19 @@ fun statusLine(g: Group, s: StatusInput): String = when (g) {
         else -> "On, showing on your PC"
     }
     Group.Files -> "Saving to ${s.saveLabel}"
-    Group.Settings -> "Theme ${s.themeName.lowercase()}, " + if (s.keepLogs) "logs ${s.logSize}" else "logs off"
+    Group.Clipboard -> when {
+        s.pairedNames.isEmpty() || !s.clipboardAny -> "Off"
+        s.clipboardAll -> "Shared with your PC"
+        else -> "On for some PCs"
+    }
+    Group.Appearance -> if (s.themeName == "System") "Light or dark with the system" else s.themeName
+    Group.Security -> if (s.unlock) "Asks for your unlock" else "No unlock asked"
+    Group.Background -> when {
+        !s.running -> "$APP_NAME is off"
+        s.unrestricted -> "$APP_NAME is on"
+        else -> "$APP_NAME is on, but Android may stop it"
+    }
+    Group.About -> "Version ${s.version}"
 }
 
 /** Settings rows that act on a tap (no switch): each one either runs at once or asks first. */

@@ -42,6 +42,8 @@ object PairingFlow {
     const val JOIN_LIMIT_MS = 40_000L
 
     val phase = mutableStateOf<PairPhase>(PairPhase.Idle)
+    /** The PC just paired, until the person has said what to share with it: nothing is shared before that. */
+    val added = mutableStateOf<String?>(null)
     @Volatile private var job: Job? = null
     private val lock = Any()
     /** Bumped by every start and cancel: an attempt whose number is out of date has been given up. */
@@ -157,14 +159,12 @@ object PairingFlow {
             val prefs = Prefs(ctx)
             // The new PC starts at "Ask each time" (ruling P12; moved here from the unused Bridge.confirm, M9).
             prefs.applyNewPcs(pairedBefore, pairedAfter)
-            if ((pairedAfter - pairedBefore.toSet()).any { !prefs.pcFlag(it, "clipboard_sync") }) {
-                dev.phonebridge.app.notifyInfo(ctx, "Paired with $name", dev.phonebridge.app.NEW_PC_CLIPBOARD_NOTICE)
-            }
             Bridge.allowControl.value = prefs.allowControl
             // The node and the touch window follow the new list (each PC's own clipboard, notification and accept switches).
             Bridge.applyPeerSwitches(ctx, n)
             // The default PC's name (a second pairing does not change which PC the surfaces describe).
             Bridge.pcsChanged(ctx)
+            added.value = pairedAfter.firstOrNull { it !in pairedBefore }
             dev.phonebridge.app.publishShareTargets(ctx)
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
             Bridge.stampSeen(ctx)

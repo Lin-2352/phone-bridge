@@ -209,7 +209,7 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
             composable(TRANSFERS_ROUTE) { Above(lit, pad) { TransfersScreen(onBack = { nav.popBackStack() }) } }
             composable(Tab.Timeline.route) { Above(lit, pad) { TimelineTab() } }
             composable(Tab.Remote.route) { Above(lit, pad) { RemoteTab() } }
-            composable(Tab.Settings.route) { Above(lit, pad) { SettingsTab(onDone = { go(Tab.Home) }) } }
+            composable(Tab.Settings.route) { Above(lit, pad) { SettingsTab() } }
         }
         // After the NavHost so its graph is set when this runs.
         var handled by rememberSaveable { mutableIntStateOf(-1) }

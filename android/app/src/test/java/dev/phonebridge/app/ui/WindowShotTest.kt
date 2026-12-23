@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onFirst
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -151,7 +152,12 @@ class WindowShotTest {
         compose.onAllNodesWithContentDescription(description, substring = true).onFirst().performClick()
     }
     private fun openGroup(g: Group) {
-        compose.onNode(hasContentDescription("${groupTitle(g)}. ", substring = true)).performClick()
+        val row = compose.onNode(hasContentDescription("${groupTitle(g)}. ", substring = true))
+        // A scroll is an animation: it never ends while the clock stands still.
+        compose.mainClock.autoAdvance = true
+        row.performScrollTo()
+        compose.mainClock.autoAdvance = false
+        row.performClick()
         await { !shows("Search settings") }
     }
 
@@ -168,16 +174,20 @@ class WindowShotTest {
     @Test
     @Config(sdk = [34], qualifiers = "w412dp-h2700dp-xhdpi")
     fun settings_pages_whole() {
-        for (g in listOf(Group.Settings, Group.Audio)) shot("settings-${g.name.lowercase()}-whole", MainActivity::class.java, main("settings")) { openGroup(g) }
+        for (g in listOf(Group.Clipboard, Group.Audio)) shot("settings-${g.name.lowercase()}-whole", MainActivity::class.java, main("settings")) { openGroup(g) }
     }
 
     @Test
     fun settings_search_and_dialogs() {
         shot("settings-search", MainActivity::class.java, main("settings")) { compose.onNodeWithText("Search settings").performTextInput("clip") }
-        shot("pc-menu", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Studio PC") }
-        shot("pc-permissions", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tap("Studio PC"); await { shows("Done") } }
-        shot("pc-rename", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Laptop"); settle(); tap("Rename") }
-        shot("pc-remove", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Laptop"); settle(); tap("Remove") }
+        val pc = { name: String -> openGroup(Group.Connection); settle(); tap(name); await { shows("Rename") } }
+        shot("pc-page", MainActivity::class.java, main("settings")) { pc("Laptop") }
+        shot("pc-answer", MainActivity::class.java, main("settings")) { pc("Studio PC"); settle(); tap("See the screen"); await { shows("Never") } }
+        shot("pc-rename", MainActivity::class.java, main("settings")) { pc("Laptop"); settle(); tap("Rename") }
+        shot("pc-remove", MainActivity::class.java, main("settings")) { pc("Laptop"); settle(); tap("Remove") }
+        shot("settings-found", MainActivity::class.java, main("settings")) {
+            compose.onNodeWithText("Search settings").performTextInput("screenshots"); settle(); tapNamed("Send new screenshots to PC. "); await { shows("Pictures") }
+        }
     }
 
     @Test
@@ -237,6 +247,13 @@ class WindowShotTest {
         shot("history-details", MainActivity::class.java, main("timeline")) { tap("IMG_2041.jpg, 2.1 MB"); await { shows("Close") } }
         shot("history-more", MainActivity::class.java, main("timeline")) { compose.onNodeWithContentDescription("More").performClick(); await { shows("Clear history") } }
         shot("history-clear", MainActivity::class.java, main("timeline")) { compose.onNodeWithContentDescription("More").performClick(); tap("Clear history") }
+    }
+
+    @Test
+    fun just_paired() {
+        PairingFlow.added.value = LAPTOP
+        shot("pair-share", MainActivity::class.java, main())
+        PairingFlow.added.value = null
     }
 
     private companion object {

@@ -14,8 +14,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -36,85 +37,78 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import dev.phonebridge.app.AppLog
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.AudioShare
-import dev.phonebridge.app.audio.AudioDirection
 import dev.phonebridge.app.Bridge
-import dev.phonebridge.app.notifyInfo
-import dev.phonebridge.app.heroPc
 import dev.phonebridge.app.CameraShare
 import dev.phonebridge.app.ClipImages
-import dev.phonebridge.app.PbService
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.Quick
 import dev.phonebridge.app.QuickTile
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.RelayDialog
+import dev.phonebridge.app.START_FROM_PC_TITLE
 import dev.phonebridge.app.ScanActivity
-import dev.phonebridge.app.tileDisabledReason
 import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.ScreenshotWatcher
 import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.Timeline
 import dev.phonebridge.app.TouchpadActivity
-import dev.phonebridge.app.pruneAllowed
+import dev.phonebridge.app.heroPc
+import dev.phonebridge.app.notifyInfo
 import dev.phonebridge.app.quickTiles
-import dev.phonebridge.app.START_FROM_PC_TITLE
-import dev.phonebridge.app.startFromPcRows
 import dev.phonebridge.app.setBridgeEnabled
+import dev.phonebridge.app.startFromPcRows
+import dev.phonebridge.app.tileDisabledReason
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.IconBadge
+import dev.phonebridge.app.ui.components.LinkIndicator
+import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTint
 import dev.phonebridge.app.ui.components.RelayTopBar
-import androidx.compose.ui.graphics.Color
 import dev.phonebridge.app.ui.components.cardColor
 import dev.phonebridge.app.ui.components.glass
 import dev.phonebridge.app.ui.components.glassOn
-import dev.phonebridge.app.ui.components.tintColor
-import dev.phonebridge.app.ui.components.LinkIndicator
-import dev.phonebridge.app.ui.components.LocalModes
 import dev.phonebridge.app.ui.components.linkFlows
-import dev.phonebridge.app.ui.components.RelaySnackbarHost
+import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.timeline.EntryDetails
 import dev.phonebridge.app.ui.timeline.EntryRow
 import dev.phonebridge.app.ui.timeline.keyedEntries
 import dev.phonebridge.app.ui.timeline.rememberEntryHandler
-import java.time.ZoneId
-import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.widget.sendPickedFiles
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 /**
@@ -245,15 +239,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val highContrast = dev.phonebridge.app.ui.components.LocalModes.current.highContrast
     val combined = dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost
     val barInset = dev.phonebridge.app.ui.LocalBarInset.current
-    val sessions = buildList {
-        controller?.let { add(LiveSession(SessionKind.Control, it, waiting = false) { Bridge.node?.stopControl() }) }
-        screenTo?.let { add(LiveSession(SessionKind.Screen, it, ScreenShare.waiting.value) { ScreenShare.stop(userStopped = true) }) }
-        cameraTo?.let { add(LiveSession(SessionKind.Camera, it, CameraShare.waiting.value) { CameraShare.stop(userStopped = true) }) }
-        val out = if (AudioShare.sharingSource.value == dev.phonebridge.app.audio.AudioSource.MICROPHONE) SessionKind.Microphone else SessionKind.PhoneAudio
-        // Held: the link died and the phone waits for the PC's retry.
-        (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
-        audioIn?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
-    }
+    val sessions = liveSessions()
     if (combined) {
         // Read where it is drawn: each step of a file redraws the head's line and drawing, not Home.
         val passing: () -> Passing? = {

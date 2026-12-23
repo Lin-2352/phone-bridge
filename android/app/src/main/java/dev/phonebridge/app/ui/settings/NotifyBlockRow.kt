@@ -47,7 +47,7 @@ fun NotifyBlockRow() {
     val off = apps.count { mirrorVerdict(it, false, blocked, allowed) != MirrorVerdict.Send }
     RelayRow(
         title = "Apps on your PC",
-        supporting = "${counts.summary()}. $off app${if (off == 1) "" else "s"} blocked. Banking and authenticator apps are blocked by default",
+        supporting = (if (off == 0) "None blocked yet" else "$off blocked") + ". Banking and authenticator apps start blocked",
         onClick = { open = true },
     )
     if (open) {

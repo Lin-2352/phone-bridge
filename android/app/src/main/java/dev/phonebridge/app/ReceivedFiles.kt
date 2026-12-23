@@ -2,6 +2,7 @@ package dev.phonebridge.app
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
@@ -15,6 +16,20 @@ private const val TAG = "PhoneBridge"
 
 /** This process has looked for a copy the one before it was killed in. */
 private val halfSaveChecked = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** Of the folders Relay still holds, those it can let go: not the one in use, and with no file History can open. */
+internal fun foldersToLetGo(held: List<String>, current: String?, kept: List<String>): List<String> =
+    held.filter { tree -> tree != current && kept.none { isUnderTree(it, tree) } }
+
+/** After a new save folder: access to an older one stays while History lists a file in it, or that file could not be opened. */
+internal fun letGoOfOldFolders(ctx: Context, current: Uri?) {
+    val held = ctx.contentResolver.persistedUriPermissions.map { it.uri.toString() }
+    for (tree in foldersToLetGo(held, current?.toString(), Timeline.entries.value.mapNotNull { it.uri })) {
+        runCatching {
+            ctx.contentResolver.releasePersistableUriPermission(Uri.parse(tree), Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+        }
+    }
+}
 
 /** Puts a received file where the person keeps them, and never loses the only copy. */
 internal class ReceivedFiles(private val ctx: Context, private val notes: EventNotes) {

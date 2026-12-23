@@ -37,8 +37,13 @@ new renders; what only a phone can show is in `docs/v2/DEVICE-CHECKS.md`.
 | Tabs changed with a jump | The new page slides in from its side and the marker glides; tapping the open tab goes to the top | Done |
 | History: bands behind the days, *Keep history* in the best spot, four badge colours in circles, an ISO date | Plain day headings, the switch in the menu (off still asks), the entry mark from Home, the phone's own date format | Done |
 
-## Still to do
+## Settings and the first minute after pairing
 
-| Where | What is wrong | Fix |
+| What was wrong | Fix | State |
 |---|---|---|
-| Settings | *General* holds everything left over, with Clipboard hidden in it; circles here, squares elsewhere; amber marks what is no warning | Pages for Clipboard, Appearance, Security, Background and About; one mark; amber only warns |
+| *General* held everything left over, with Clipboard hidden in it | Pages for Clipboard, Appearance, Security, Background and About; a page for each PC | Done |
+| Circles here, squares elsewhere; amber marked what is no warning | One mark; amber only warns | Done |
+| Always allow and Never were spread over several pages | One place: the PC's page, *Ask*, *Always* or *Never* for each thing it may ask | Done |
+| Switches looked on before the first pairing and were off after it | "Pair a PC first", off and not pressable | Done |
+| A search hit opened a page and left you looking for the row | The row comes into view and glows once | Done |
+| A new PC shared nothing, and only a notification said so | One sheet after pairing asks what to share; closing it leaves everything off | Done |

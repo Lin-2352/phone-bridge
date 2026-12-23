@@ -2,6 +2,7 @@ package dev.phonebridge.app.ui.pairing
 
 import android.content.Intent
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ActivityScenario
@@ -10,6 +11,7 @@ import dev.phonebridge.app.MainActivity
 import dev.phonebridge.app.Prefs
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -35,6 +37,7 @@ class PairingFlowTest {
     @After fun clean() {
         PairingFlow.cancel()
         PairingFlow.phase.value = PairPhase.Idle
+        PairingFlow.added.value = null
         Bridge.sas.value = null
         Bridge.node = null
         Bridge.running.value = false
@@ -61,6 +64,13 @@ class PairingFlowTest {
             onPc.complete("Studio")
             compose.waitUntil(5_000) { PairingFlow.phase.value == PairPhase.Idle }
             compose.waitUntil(5_000) { Bridge.pcs.value.peers.map { it.id } == listOf("pc") }
+            // A new PC starts with everything off, and the phone asks what to share.
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Paired with Studio").fetchSemanticsNodes().isNotEmpty() }
+            assertFalse(Prefs(app).pcFlag("pc", "clipboard_sync"))
+            compose.onNodeWithText("Show phone notifications").performClick()
+            assertTrue(Prefs(app).pcFlag("pc", "notifications"))
+            compose.onNodeWithText("Done").performClick()
+            compose.waitUntil(5_000) { PairingFlow.added.value == null }
         }
     }
 

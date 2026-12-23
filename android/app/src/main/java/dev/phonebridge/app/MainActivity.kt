@@ -54,6 +54,7 @@ import dev.phonebridge.app.ui.pairing.CONFIRM_ON_PC
 import dev.phonebridge.app.ui.pairing.PairPhase
 import dev.phonebridge.app.ui.pairing.PairingFlow
 import dev.phonebridge.app.ui.pairing.pairingProgressText
+import dev.phonebridge.app.ui.settings.NewPcSheet
 import dev.phonebridge.app.ui.startTab
 import dev.phonebridge.app.widget.RelayWidget
 import kotlinx.coroutines.launch
@@ -260,6 +261,9 @@ class MainActivity : FragmentActivity() {
                 onDismiss = { PairingFlow.dismiss() },
             ) { Text(ph.text, style = MaterialTheme.typography.bodyMedium) }
             PairPhase.Idle -> {}
+        }
+        PairingFlow.added.value?.let { id ->
+            Bridge.pcs.value.name(id)?.let { NewPcSheet(id, it) { PairingFlow.added.value = null } }
         }
     }
 }

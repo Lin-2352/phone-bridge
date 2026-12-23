@@ -11,9 +11,4 @@ class ClipboardPermissionTest {
         assertEquals(false, needsClipboardOverlay(false, false))
         assertEquals(false, needsClipboardOverlay(false, true))
     }
-    @Test fun the_pairing_notice_explains_default_off_and_both_devices() {
-        assertTrue(NEW_PC_CLIPBOARD_NOTICE.contains("off"))
-        assertTrue(NEW_PC_CLIPBOARD_NOTICE.contains("phone"))
-        assertTrue(NEW_PC_CLIPBOARD_NOTICE.contains("PC"))
-    }
 }

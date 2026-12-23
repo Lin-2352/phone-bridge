@@ -244,9 +244,11 @@ class QuickPanelActivity : FragmentActivity() {
     private fun Panel() {
         // What is running (or starting), not the saved wish; follows the service.
         var on by remember(Bridge.running.value, Bridge.startingSince) { mutableStateOf(Bridge.shownOn()) }
-        var clip by remember { mutableStateOf(prefs.clipboardSyncAll) }
+        // Before the first pairing nothing is shared with anyone, whatever the stored choices say.
+        val paired = Bridge.pcs.value.peers.isNotEmpty()
+        var clip by remember(paired) { mutableStateOf(paired && prefs.clipboardSyncAll) }
         var sens by remember { mutableStateOf(prefs.sendSensitive) }
-        var auto by remember { mutableStateOf(prefs.autoAcceptAll) }
+        var auto by remember(paired) { mutableStateOf(paired && prefs.autoAcceptAll) }
         val clipboard = clipboardPanel(on, prefs.clipboardSync, clip)
         Column(
             Modifier
@@ -269,13 +271,13 @@ class QuickPanelActivity : FragmentActivity() {
             dev.phonebridge.app.ui.components.RowDivider()
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Share clipboard",
-                supporting = "Copy on one device, paste on the other",
+                supporting = if (paired) "Copy on one device, paste on the other" else dev.phonebridge.app.ui.settings.PAIR_FIRST,
                 checked = clipboard.checked,
                 onChecked = { v ->
                     // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
                     flipSwitch(SwitchKey.ShareClipboard, v) { clip = v; prefs.clipboardSync = v; Bridge.node?.setClipboardSync(v); requestClipboardOverlay(this@QuickPanelActivity, v) }
                 },
-                switchEnabled = on,
+                switchEnabled = on && paired,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Send clipboard now",
@@ -292,10 +294,10 @@ class QuickPanelActivity : FragmentActivity() {
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Accept files automatically",
-                supporting = "From your paired PC only",
+                supporting = if (paired) "From your paired PC only" else dev.phonebridge.app.ui.settings.PAIR_FIRST,
                 checked = auto,
                 onChecked = { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } },
-                switchEnabled = on,
+                switchEnabled = on && paired,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Touchpad and keyboard",

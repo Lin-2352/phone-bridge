@@ -47,12 +47,14 @@ class BankingAppsTest {
         )
     }
 
-    /** The switch it turns off on the same page must say so at once. */
+    /** The switch it turns off is on another page, which reads what is stored each time it opens. */
     @Test
-    fun the_switch_beside_the_row_follows_it() {
-        val src = listOf("src/main/java", "app/src/main/java").map { java.io.File(it, "dev/phonebridge/app/ui/settings/SettingsTab.kt") }
-            .first { it.isFile }.readText()
-        assertTrue("BankingAppsRow(onSwitchedOff = { touchPush = false })" in src)
-        assertTrue("onSwitchedOff()" in src)
+    fun the_switch_it_turns_off_follows_it() {
+        val dir = listOf("src/main/java", "app/src/main/java").map { java.io.File(it, "dev/phonebridge/app/ui/settings") }.first { it.isDirectory }
+        val src = java.io.File(dir, "PhonePages.kt").readText()
+        val row = src.substring(src.indexOf("fun BankingAppsRow("))
+        assertTrue("prefs.clipboardTouchPush = false" in row)
+        val page = src.substring(src.indexOf("fun ClipboardPage("), src.indexOf("fun FilesPage("))
+        assertTrue("by remember(resumed) { mutableStateOf(prefs.clipboardTouchPush) }" in page)
     }
 }

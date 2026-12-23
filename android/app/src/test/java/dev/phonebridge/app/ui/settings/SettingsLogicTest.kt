@@ -7,7 +7,7 @@ import org.junit.Test
 
 class SettingsLogicTest {
     @Test fun nav_survives_save_and_restore() {
-        for (n in listOf(SettingsNav(), SettingsNav(Group.Files), SettingsNav(null, "cam"), SettingsNav(Group.Settings, "x:y"))) {
+        for (n in listOf(SettingsNav(), SettingsNav(Group.Files), SettingsNav(null, "cam"), SettingsNav(Group.About, "x:y"), SettingsNav(Group.Connection, pc = "ab"))) {
             assertEquals(n, settingsNavFromSaved(n.toSaved()))
         }
     }

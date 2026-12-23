@@ -5,33 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SettingsGroupsTest {
-    @Test
-    fun devices_belong_to_connection() {
-        assertEquals(Group.Connection, groupFor("Devices"))
-    }
-
-    @Test
-    fun control_from_pc_belongs_to_screen() {
-        assertEquals(Group.Screen, groupFor("Control from PC"))
-    }
-
-    @Test
-    fun sharing_belongs_to_files() {
-        assertEquals(Group.Files, groupFor("Sharing"))
-    }
-
-    @Test
-    fun appearance_clipboard_and_background_belong_to_settings() {
-        for (s in listOf("Appearance", "Clipboard", "Background")) {
-            assertEquals(s, Group.Settings, groupFor(s))
-        }
-    }
-
-    @Test
-    fun an_unknown_section_falls_back_to_settings() {
-        assertEquals(Group.Settings, groupFor("Something new"))
-    }
-
     /** AND-4: one tap on Disconnect everything ends every connection and every "always allow": it asks first. */
     @Test
     fun disconnect_everything_asks_first() {
@@ -63,7 +36,7 @@ class SettingsGroupsTest {
     @Test
     fun groups_are_listed_in_display_order() {
         assertEquals(
-            listOf("Connection", "Camera", "Screen", "Audio", "Notifications", "Files", "General"),
+            listOf("Paired PCs", "Clipboard", "Files", "Notifications", "Screen and control", "Camera", "Audio", "Appearance", "Security", "Background", "About"),
             Group.entries.map(::groupTitle),
         )
     }
@@ -73,7 +46,7 @@ class SettingsSearchTest {
     private val index = listOf(
         SettingEntry(Group.Camera, "PCs always allowed to use the camera", "Skip the question"),
         SettingEntry(Group.Files, "Save files to", "Downloads folder"),
-        SettingEntry(Group.Settings, "Share clipboard", "Share what you copy"),
+        SettingEntry(Group.Clipboard, "Share clipboard", "Share what you copy"),
     )
 
     @Test
@@ -105,12 +78,7 @@ class SettingsSearchTest {
     @Test
     fun the_real_index_covers_every_group_and_finds_the_clipboard() {
         assertEquals(Group.entries.toSet(), settingEntries.map { it.group }.toSet())
-        assertEquals(Group.Settings, searchSettings("clipboard").first().group)
-    }
-
-    @Test
-    fun every_page_has_a_summary() {
-        for (g in Group.entries) assertEquals(g.name, false, pageSummary(g).isBlank())
+        assertEquals(Group.Clipboard, searchSettings("clipboard").first().group)
     }
 }
 
@@ -134,12 +102,28 @@ class SettingsNavTest {
         val n = SettingsNav(query = "cam").open(Group.Camera)
         assertEquals(SettingsNav(query = "cam"), n.back())
     }
+
+    @Test
+    fun a_pcs_page_goes_back_to_where_it_was_opened() {
+        for (g in listOf(Group.Connection, Group.Camera)) {
+            val n = SettingsNav().open(g).copy(pc = "pc")
+            assertEquals(2, n.depth)
+            assertEquals(SettingsNav(g), n.back())
+        }
+    }
+
+    @Test
+    fun a_search_hit_opens_the_page_that_shows_its_row() {
+        val hit = searchSettings("screenshots").single()
+        val n = SettingsNav(query = "screenshots").open(hit.group, hit.title)
+        assertEquals("Send new screenshots to PC", n.sought)
+        assertEquals("back on the list nothing is sought any more", SettingsNav(query = "screenshots"), n.back())
+    }
 }
 
 class NotificationsPageTest {
     @Test
     fun notifications_have_their_own_page_that_search_finds() {
-        assertEquals(Group.Notifications, groupFor("Notifications"))
         val hit = searchSettings("notifications on pc").single()
         assertEquals(Group.Notifications, hit.group)
     }
@@ -154,16 +138,16 @@ class NotificationsPageTest {
 
 class ClipboardImagesSettingsTest {
     @Test
-    fun the_two_image_switches_live_under_settings_and_search_finds_them() {
+    fun the_two_image_switches_live_under_clipboard_and_search_finds_them() {
         val copied = searchSettings("copied images").single()
-        assertEquals(Group.Settings, copied.group)
+        assertEquals(Group.Clipboard, copied.group)
         val shots = searchSettings("screenshots").single()
-        assertEquals(Group.Settings, shots.group)
+        assertEquals(Group.Clipboard, shots.group)
     }
 }
 
 class SettingsStatusTest {
-    private val base = StatusInput(saveLabel = "Downloads/Relay", logSize = "4.2 MB")
+    private val base = StatusInput(saveLabel = "Downloads/Relay")
 
     @Test
     fun connection_names_the_pc() {
@@ -194,10 +178,22 @@ class SettingsStatusTest {
     }
 
     @Test
-    fun files_and_general() {
+    fun files_and_this_phone() {
         assertEquals("Saving to Downloads/Relay", statusLine(Group.Files, base))
-        assertEquals("Theme dark, logs 4.2 MB", statusLine(Group.Settings, base.copy(themeName = "Dark")))
-        assertEquals("Theme system, logs off", statusLine(Group.Settings, base.copy(keepLogs = false)))
+        assertEquals("Dark", statusLine(Group.Appearance, base.copy(themeName = "Dark")))
+        assertEquals("Light or dark with the system", statusLine(Group.Appearance, base))
+        assertEquals("No unlock asked", statusLine(Group.Security, base))
+        assertEquals("Relay is off", statusLine(Group.Background, base.copy(unrestricted = true)))
+        assertEquals("Relay is on, but Android may stop it", statusLine(Group.Background, base.copy(running = true)))
+        assertEquals("Version 0.3.0", statusLine(Group.About, base.copy(version = "0.3.0")))
+    }
+
+    @Test
+    fun the_clipboard_is_off_until_a_pc_shares_it() {
+        val on = base.copy(clipboardAny = true, clipboardAll = true)
+        assertEquals("no PC, so nobody to share with", "Off", statusLine(Group.Clipboard, on))
+        assertEquals("Shared with your PC", statusLine(Group.Clipboard, on.copy(pairedNames = listOf("A"))))
+        assertEquals("On for some PCs", statusLine(Group.Clipboard, on.copy(pairedNames = listOf("A", "B"), clipboardAll = false)))
     }
 
     @Test
@@ -278,11 +274,12 @@ class SettingsStatusTest {
         assertTrue("found the rows: $drawn", "Keep logs" in drawn && "Let my PC control this phone" in drawn && APP_NAME in drawn)
         // Drawn but not a setting of its own: the fact above the pair row, what Check for updates turns into once a
         // release is found, and a shortcut shown only while "Volume keys in every app" waits for Relay control.
-        val notSettings = setOf("No PC paired", "Open the release page", "Open $APP_NAME control settings")
+        // A PC's own page is found as "Paired PCs"; its rows act on that PC alone.
+        val notSettings = setOf("Make default", "Rename", "Remove", "No PC paired", "Open the release page", "Open $APP_NAME control settings")
         val searchable = settingEntries.map { it.title }.toSet()
         assertEquals("drawn rows search cannot find", emptyList<String>(), drawn.filter { it !in searchable && it !in notSettings }.sorted())
         for (q in listOf("Disconnect everything", "Ask for unlock before sensitive actions")) {
-            assertTrue(q, searchSettings(q).any { it.title == q && it.group == Group.Settings })
+            assertTrue(q, searchSettings(q).any { it.title == q && it.group == Group.Security })
         }
     }
 

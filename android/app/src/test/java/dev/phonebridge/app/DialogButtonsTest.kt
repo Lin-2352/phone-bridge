@@ -41,8 +41,8 @@ class DialogButtonsTest {
         val ui = src("Ui.kt")
         val body = ui.substring(ui.indexOf("fun RelayDialog("), ui.indexOf("fun ConsentDialog("))
         assertTrue("RelayDialog's content does not scroll", "verticalScroll(" in body)
-        // The per-PC permissions dialog draws no button with an empty label (it had a blank dismiss).
-        val settings = src("ui/settings/SettingsTab.kt")
+        // No Settings dialog draws a button with an empty label (one had a blank dismiss).
+        val settings = listOf("PcPages", "PhonePages", "SharePages", "NotifyBlockRow").joinToString("\n") { src("ui/settings/$it.kt") }
         assertTrue("blank button label", !Regex("""(confirm|dismiss|extra)Text\s*=\s*""""").containsMatchIn(settings))
     }
 
@@ -59,15 +59,15 @@ class DialogButtonsTest {
         assertEquals("tapping the chosen one changes nothing", null, permissionAfterTap(Allow.Always, Allow.Always))
     }
 
-    /** The paired-PC row: the name gets the room; its actions sit in a menu instead of squeezing it. */
+    /** The paired-PC row: the name gets the room; what can be done with the PC is on its page. */
     @Test fun the_paired_pc_name_is_not_squeezed() {
-        val settings = src("ui/settings/SettingsTab.kt")
-        val start = settings.indexOf("peers.forEachIndexed")
+        val settings = src("ui/settings/PcPages.kt")
+        val start = settings.indexOf("pcs.peers.forEachIndexed")
         val end = settings.indexOf("\"Pair a new PC\"")
         assertTrue("paired PC rows found", start in 0 until end)
         val row = settings.substring(start, end)
-        assertTrue("trailing buttons squeeze the name", "TextButton(" !in row)
-        assertTrue("the actions are in the row's menu", "RelayMenu(" in row)
+        assertTrue("trailing buttons squeeze the name", "Button(" !in row)
+        assertTrue("the row leads to the PC's page", "onPc(p.id)" in row)
         assertTrue("the name is one line, cut with an ellipsis", "titleMaxLines = 1" in row)
     }
 }

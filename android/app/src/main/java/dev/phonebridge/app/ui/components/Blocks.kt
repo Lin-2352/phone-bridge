@@ -2,6 +2,8 @@ package dev.phonebridge.app.ui.components
 
 import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,9 +38,13 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,6 +62,7 @@ import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.isDark
 import dev.phonebridge.app.ui.lookOf
 import dev.phonebridge.app.ui.tokensFor
+import kotlinx.coroutines.delay
 
 /** Android's animation duration scale (Developer options, or "Remove animations"); 1 when it cannot be read. */
 fun animatorScale(ctx: Context): Float =
@@ -230,7 +239,7 @@ fun RelayRow(
     }
     val quiet = colors.onSurfaceVariant
     Row(
-        modifier.then(action).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.lg, vertical = Spacing.md),
+        modifier.sought(title).then(action).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.lg, vertical = Spacing.md),
         Arrangement.spacedBy(Spacing.lg),
         Alignment.CenterVertically,
     ) {
@@ -248,6 +257,23 @@ fun RelayRow(
         trailing?.invoke()
         if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
     }
+}
+
+/** The title of the row a search led to, or null: that row comes into view and glows once. */
+val LocalSought = compositionLocalOf<String?> { null }
+
+@Composable
+fun Modifier.sought(title: String): Modifier {
+    if (LocalSought.current != title) return this
+    val place = remember { BringIntoViewRequester() }
+    val glow = remember { Animatable(0.16f) }
+    LaunchedEffect(place) {
+        place.bringIntoView()
+        delay(900)
+        glow.animateTo(0f, tween(900))
+    }
+    val ink = MaterialTheme.colorScheme.primary
+    return bringIntoViewRequester(place).drawBehind { drawRect(ink, alpha = glow.value) }
 }
 
 /** The colours of one switch state. */
@@ -289,7 +315,7 @@ fun RelaySwitch(checked: Boolean, onCheckedChange: ((Boolean) -> Unit)?, modifie
     Switch(checked, onCheckedChange, modifier, enabled = enabled, colors = colors)
 }
 
-/** A top-level category entry: tinted icon, title, live status, chevron. */
+/** A top-level category entry: its icon (in the Relay look the square every row has), title, live status, chevron. */
 @Composable
 fun CategoryRow(icon: ImageVector, tint: Color, title: String, status: String, onClick: () -> Unit) {
     Row(
@@ -301,7 +327,7 @@ fun CategoryRow(icon: ImageVector, tint: Color, title: String, status: String, o
             .padding(horizontal = Spacing.lg, vertical = Spacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconBadge(icon, tint)
+        if (LocalLit.current) Mark(icon) else IconBadge(icon, tint)
         Column(Modifier.weight(1f).padding(horizontal = Spacing.lg)) {
             Text(title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
             Text(

@@ -3,8 +3,6 @@ package dev.phonebridge.app
 /** Ask only after an explicit enable, never on disabling or merely opening a panel. */
 fun needsClipboardOverlay(enabled: Boolean, granted: Boolean): Boolean = enabled && !granted
 
-const val NEW_PC_CLIPBOARD_NOTICE = "Share clipboard starts off for a new PC. Turn it on in this PC's settings on the phone and in Relay on the PC."
-
 /** Opens the existing Android permission page; only the owner can grant permission. */
 fun requestClipboardOverlay(ctx: android.content.Context, enabled: Boolean) {
     if (!needsClipboardOverlay(enabled, android.provider.Settings.canDrawOverlays(ctx))) return

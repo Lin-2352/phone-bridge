@@ -208,6 +208,21 @@ object Bridge {
         ScreenShare.controlChanged()
     }
 
+    /** One PC's answer to one question. Never also ends what that PC is doing with it now. */
+    fun answer(ctx: Context, p: PbPeer, kind: dev.phonebridge.app.devices.ConsentKind, allow: dev.phonebridge.app.devices.Allow) {
+        Prefs(ctx).setPcAllow(p.id, kind, allow)
+        // A share already running learns a new Control answer at once (Never = view only).
+        if (kind == dev.phonebridge.app.devices.ConsentKind.Control) ScreenShare.controlChanged()
+        if (allow != dev.phonebridge.app.devices.Allow.Never) return
+        // Sessions carry the PC's name, not its id: of two PCs with one name, either's Never ends it.
+        when (kind) {
+            dev.phonebridge.app.devices.ConsentKind.Control -> if (controlledBy.value == p.name) node?.stopControl()
+            dev.phonebridge.app.devices.ConsentKind.Screen -> if (ScreenShare.sharingWith.value == p.name) ScreenShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Camera -> if (CameraShare.usedBy.value == p.name) CameraShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Audio -> if (AudioShare.sharingWith.value == p.name || AudioShare.heldFor.value == p.name) AudioShare.stop(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
+        }
+    }
+
     /** The previous node's shutdown; a new node waits for it so the ports are free. */
     @Volatile var stopping: kotlinx.coroutines.Job? = null
 

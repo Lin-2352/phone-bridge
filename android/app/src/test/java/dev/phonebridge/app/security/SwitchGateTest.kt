@@ -82,7 +82,7 @@ class SwitchGateTest {
             }
         }
         // The scan must see the known places, or it proves nothing.
-        assertTrue("found only $hits", hits.any { it.startsWith("Quick.kt") } && hits.any { it.startsWith("SettingsTab.kt") })
+        assertTrue("found only $hits", hits.any { it.startsWith("Quick.kt") } && listOf("SharePages.kt", "PhonePages.kt", "PcPages.kt").all { f -> hits.any { it.startsWith(f) } })
         assertEquals("writes that skip gateFor", emptyList<String>(), bypass)
     }
 }

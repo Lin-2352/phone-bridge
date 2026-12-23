@@ -3,11 +3,11 @@ package dev.phonebridge.app.ui.settings
 import dev.phonebridge.app.Group
 import dev.phonebridge.app.SettingsNav
 
-/** [SettingsNav] as saveable strings (page name or "", then the query), so rotation and a tab switch keep the place. */
-fun SettingsNav.toSaved(): List<String> = listOf(page?.name.orEmpty(), query)
+/** [SettingsNav] as saveable strings (page name or "", the query, then the PC), so rotation and a tab switch keep the place. */
+fun SettingsNav.toSaved(): List<String> = listOf(page?.name.orEmpty(), query, pc.orEmpty())
 
 fun settingsNavFromSaved(l: List<String>): SettingsNav =
-    SettingsNav(Group.entries.firstOrNull { it.name == l.getOrNull(0) }, l.getOrNull(1).orEmpty())
+    SettingsNav(Group.entries.firstOrNull { it.name == l.getOrNull(0) }, l.getOrNull(1).orEmpty(), l.getOrNull(2)?.ifEmpty { null })
 
 fun pcCount(n: Int): String = if (n == 1) "1 PC" else "$n PCs"
 

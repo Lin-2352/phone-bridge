@@ -18,8 +18,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import dev.phonebridge.app.AudioShare
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.CameraShare
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.audio.AudioDirection
+import dev.phonebridge.app.audio.AudioSource
 import dev.phonebridge.app.ui.components.Mark
 
 /** What a PC can be doing with this phone; [what] ends "Your PC's window …" sentences while the link is lost. */
@@ -50,6 +56,19 @@ class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, val onS
         SessionKind.Microphone -> "Your PC hears this phone's microphone"
         SessionKind.PcAudio -> "Your PC's sound plays on this phone"
     }
+}
+
+/** What runs between this phone and a PC now, on Home and on each session's page in Settings. */
+@Composable
+internal fun liveSessions(): List<LiveSession> = buildList {
+    Bridge.controlledBy.value?.let { add(LiveSession(SessionKind.Control, it, waiting = false) { Bridge.node?.stopControl() }) }
+    ScreenShare.sharingWith.value?.let { add(LiveSession(SessionKind.Screen, it, ScreenShare.waiting.value) { ScreenShare.stop(userStopped = true) }) }
+    CameraShare.usedBy.value?.let { add(LiveSession(SessionKind.Camera, it, CameraShare.waiting.value) { CameraShare.stop(userStopped = true) }) }
+    val out = if (AudioShare.sharingSource.value == AudioSource.MICROPHONE) SessionKind.Microphone else SessionKind.PhoneAudio
+    val audioOut = AudioShare.sharingWith.value
+    // Held: the link died and the phone waits for the PC's retry.
+    (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+    AudioShare.playingFrom.value?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
 }
 
 @Composable
