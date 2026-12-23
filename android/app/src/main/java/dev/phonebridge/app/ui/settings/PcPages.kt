@@ -45,11 +45,13 @@ import dev.phonebridge.app.ScanActivity
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.devices.Allow
 import dev.phonebridge.app.devices.ConsentKind
+import dev.phonebridge.app.hasNotifyAccess
 import dev.phonebridge.app.notifyInfo
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.security.SwitchKey
 import dev.phonebridge.app.security.flipSwitch
 import dev.phonebridge.app.security.gated
+import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.Mark
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayMenu
@@ -189,7 +191,10 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
         }
         RelayRow(title = "Rename", onClick = { renaming = true })
         RowDivider()
-        RelayRow(title = "Remove", danger = true, onClick = { removing = true })
+        // Only the running node can remove a PC.
+        val up = Bridge.nodeReady.value
+        val hint = if (up) null else "Turn on $APP_NAME first"
+        RelayRow(title = "Remove", supporting = hint, danger = up, enabled = up, onClick = { removing = true })
     }
     Note("Fingerprint ${p.fingerprint}")
 }
@@ -245,6 +250,9 @@ private fun PermissionRow(p: PbPeer, kind: ConsentKind) {
 fun PcShares(id: String) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
+    val resumed = LocalResumeCount.current
+    val access = remember(resumed) { hasNotifyAccess(ctx) }
+    val opener = rememberAccessOpener()
     listOf(
         Triple("clipboard_sync", "Share the clipboard", "Copy on one, paste on the other. Turn it on in $APP_NAME on the PC too"),
         Triple("notifications", "Show phone notifications", "They appear on the PC as they arrive"),
@@ -252,15 +260,18 @@ fun PcShares(id: String) {
     ).forEachIndexed { i, (key, title, line) ->
         if (i > 0) RowDivider()
         val on = remember(id, Bridge.answersChanged.intValue) { prefs.pcFlag(id, key) }
+        val ungranted = key == "notifications" && on && !access
         RelayRow(
             title = title,
-            supporting = line,
+            supporting = if (ungranted) "Not allowed yet. Tap here, then turn on $APP_NAME" else line,
+            onClick = if (ungranted) ({ opener(SpecialAccess.Notifications) }) else null,
             checked = on,
             onChecked = { v ->
                 val apply = { prefs.setPcFlag(id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
                 // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
                 val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }
                 if (gate != null) ctx.flipSwitch(gate, v) { apply() } else apply()
+                if (key == "notifications" && v && !access) opener(SpecialAccess.Notifications)
             },
         )
     }

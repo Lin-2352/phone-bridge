@@ -31,6 +31,8 @@ class SpeakerHoldTest {
     private val earphones = AudioDeviceInfoBuilder.newBuilder().setType(AudioDeviceInfo.TYPE_WIRED_HEADPHONES).build()
 
     @Before fun up() {
+        // The object outlives a test, its registration is with that test's phone.
+        PhoneSpeaker::class.java.getDeclaredField("watchingOutputs").apply { isAccessible = true }.setBoolean(PhoneSpeaker, false)
         PbService.instance = Robolectric.buildService(PbService::class.java).get()
         Prefs(app).audioSilencePhone = true
         volume(6)
@@ -64,6 +66,20 @@ class SpeakerHoldTest {
         assertEquals("the earphones' own", 8, volume)
         plug(false, itsVolume = 1)
         assertEquals("the speaker's own", 6, volume)
+    }
+
+    /** The process died between the share and the unplugging: only the saved volume is left. */
+    @Test fun the_next_start_gives_the_speaker_its_volume() {
+        for ((now, then) in listOf(1 to 6, 4 to 4)) {
+            volume(6)
+            PhoneSpeaker.begin(app, 10)
+            plug(true, itsVolume = 1)
+            PhoneSpeaker.restore(app)
+            shadow.removeOutputDevice(earphones, false)
+            volume(now)
+            PhoneSpeaker.restore(app)
+            assertEquals("found at $now", then, volume)
+        }
     }
 
     @Test fun a_mute_the_person_ends_during_a_share_is_given_back() {

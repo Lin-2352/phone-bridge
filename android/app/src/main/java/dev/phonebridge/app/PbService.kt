@@ -289,7 +289,6 @@ class PbService : Service() {
             }
         }
         Bridge.nodeReady.value = false
-        Bridge.pcs.value = Pcs()
         // Late Links events of the stopped node are dropped from here on; a PC Connected until now was seen now.
         Bridge.resetLinks(this, begin = false)
         Bridge.liveSessions.intValue = 0
@@ -468,7 +467,8 @@ class PbService : Service() {
     fun askAnswered(id: ULong) = asks.answered(id)
 
     /** One event of the node, on the events thread. [gen]: the node it came from (see [Bridge.linksChanged]). */
-    internal fun handle(e: PbEvent, gen: Long) {
+    internal fun handle(event: PbEvent, gen: Long) {
+        val e = event.named { id, name -> Bridge.pcs.value.name(id) ?: name }
         // Late events from a node that is shutting down: no progress bar or
         // offer that nothing can update or answer any more. A file that
         // already arrived is still saved.

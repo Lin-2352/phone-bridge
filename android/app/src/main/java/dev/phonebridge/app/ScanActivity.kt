@@ -144,7 +144,12 @@ class ScanActivity : ComponentActivity() {
                 setContent { RelayTheme { ScanUi() } }
             })
         })
-        if (hasCamera()) beginScanning()
+        if (savedInstanceState?.getBoolean(PASTING) == true) mode = ScanMode.Paste else if (hasCamera()) beginScanning()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean(PASTING, mode == ScanMode.Paste)
     }
 
     override fun onResume() {
@@ -366,5 +371,7 @@ class ScanActivity : ComponentActivity() {
         }
     }
 }
+
+private const val PASTING = "pasting"
 
 private enum class ScanMode { Explain, Denied, Busy, Scanning, Paste }

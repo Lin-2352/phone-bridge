@@ -81,12 +81,23 @@ class PcsTest {
     }
 
     @Test
-    fun without_a_node_there_is_no_pc() {
-        paired(studio)
+    fun with_relay_off_the_paired_pcs_stay_known() {
+        paired(studio, laptop)
+        Bridge.node = null
+        // A new process: nothing in memory.
+        Bridge.pcs.value = Pcs()
+        Bridge.pcsChanged(ctx)
+        assertEquals(listOf(studio, laptop), Bridge.pcs.value.peers)
+        assertEquals("none is linked", null, Bridge.linked.value)
+        paired()
         Bridge.node = null
         Bridge.pcsChanged(ctx)
-        assertEquals(emptyList<PbPeer>(), Bridge.pcs.value.peers)
-        assertEquals(null, Bridge.pcs.value.defaultId)
-        assertEquals(null, Bridge.linked.value)
+        assertEquals("removed is removed", emptyList<PbPeer>(), Bridge.pcs.value.peers)
+    }
+
+    @Test
+    fun what_arrives_carries_the_name_given_here() {
+        val e = uniffi.pb_ffi.PbEvent.FileReceived("Studio PC", "a1", "/x", "x", 1uL).named { id, own -> if (id == "a1") "Desk" else own }
+        assertEquals("Desk", (e as uniffi.pb_ffi.PbEvent.FileReceived).peerName)
     }
 }

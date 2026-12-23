@@ -58,6 +58,22 @@ class ReceivedAgainTest {
         assertTrue(File(e.path).exists())
     }
 
+    @Test fun the_way_to_an_unsaved_file_outlives_the_timer_of_plain_messages() {
+        Prefs(app).noteTimeoutOn = true
+        EventNotes(app).simple("Paired with Studio", "Ready")
+        assertTrue(nm.activeNotifications.single().notification.timeoutAfter > 0)
+        nm.cancelAll()
+        EventNotes(app).unsaved(received(), "Couldn't save report.pdf", "")
+        assertEquals(0L, nm.activeNotifications.single().notification.timeoutAfter)
+    }
+
+    @Test fun a_file_another_save_took_is_not_reported_lost() {
+        val e = received()
+        File(e.path).delete()
+        ReceivedFiles(app, EventNotes(app)).save(e)
+        assertEquals(0, nm.activeNotifications.size)
+    }
+
     @Test fun a_new_service_drops_offers_nobody_can_answer_and_keeps_the_rest() {
         val notes = EventNotes(app)
         notes.offer(PbEvent.IncomingOffer(7uL, "Studio", "pc", "report.pdf", 5uL))

@@ -40,16 +40,26 @@ class OutgoingShareTest {
     private val asked = ArrayList<String>()
     private val tokens = ArrayList<List<Byte>>()
 
+    /** Whether the node can cancel the file yet, what it cancelled, and what happens just before it can. */
+    private var known = false
+    private val stopped = ArrayList<Long>()
+    private var beforeKnown: () -> Unit = {}
+
     /** What the PC does with a file, by name; null: it arrives. */
     private var answer: (String) -> String? = { null }
 
     private val node = object : PbNode(NoHandle) {
         override fun peers() = listOf(pc)
-        override fun cancelTransfer(transfer: ULong, incoming: Boolean) {}
+        override fun cancelTransfer(transfer: ULong, incoming: Boolean) { if (known) stopped += transfer.toLong() }
         override fun cancelTransfers(incoming: Boolean) {}
         override suspend fun sendFileResumable(transfer: ULong, peerId: String, opener: FileOpener, name: String, size: ULong, mime: String, token: ByteArray) {
             asked += name
             tokens += token.toList()
+            beforeKnown()
+            known = true
+            opener.open()
+            known = false
+            if (transfer.toLong() in stopped) throw PbException.Failed("transfer cancelled")
             // Raw descriptors do not exist on the desktop: opening the file again is checked on the phone.
             answer(name)?.let { throw PbException.Failed(it) }
         }
@@ -115,12 +125,56 @@ class OutgoingShareTest {
 
     @Test fun a_file_cancelled_on_its_row_before_its_turn_is_never_offered() {
         val files = listOf("a", "b").map(::file)
-        answer = { if (it == "a") OutgoingShare.cancel(files[1].id); null }
+        answer = {
+            if (it == "a") {
+                OutgoingShare.cancel(files[1].id)
+                assertEquals("its row says so at once", TransferState.Cancelled, Transfers.items[1].state)
+            }
+            null
+        }
         runBlocking { OutgoingShare.send(app, node, pc, files) }
         assertEquals(listOf("a"), asked)
         assertEquals(listOf(TransferState.Done, TransferState.Cancelled), states())
         assertTrue(Transfers.items[1].retry)
         assertEquals("the row says it already", null, note())
+    }
+
+    @Test fun a_waiting_file_that_was_cancelled_can_go_again_while_the_batch_runs() {
+        val files = listOf("a", "b").map(::file)
+        answer = {
+            if (it == "a") {
+                OutgoingShare.cancel(files[1].id)
+                OutgoingShare.retry(app, longArrayOf(files[1].id))
+                waitFor { states()[1] == TransferState.Done }
+            }
+            null
+        }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals("sent once", listOf("a", "b"), asked)
+        assertEquals(List(2) { TransferState.Done }, states())
+        assertEquals(null, note())
+    }
+
+    @Test fun a_cancel_in_the_moment_a_file_starts_still_stops_it() {
+        val f = file("a")
+        beforeKnown = { OutgoingShare.cancel(f.id) }
+        runBlocking { OutgoingShare.send(app, node, pc, listOf(f)) }
+        assertEquals(listOf(TransferState.Cancelled), states())
+    }
+
+    @Test fun retry_and_save_again_keep_their_own_jobs() {
+        answer = { "the other device declined" }
+        send("a")
+        val retry = note()!!.actions.single().actionIntent
+        // Enough of the other kind to meet every number a failed send can have.
+        repeat(40) { EventNotes(app).unsaved(uniffi.pb_ffi.PbEvent.FileReceived("Studio", "pc", "/x", "x", 1uL), "Couldn't save x", "") }
+        assertEquals("retry", shadowOf(retry).savedIntent.getStringExtra("do"))
+    }
+
+    @Test fun cancel_on_a_notice_nobody_stands_behind_takes_it_away() {
+        nm.let { app.getSystemService(NotificationManager::class.java).notify(PROGRESS_OUT_ID, Notification.Builder(app, "x").build()) }
+        TransferReceiver().onReceive(app, Intent().putExtra("do", "cancel"))
+        assertEquals(null, note())
     }
 
     @Test fun cancel_on_the_notification_ends_the_batch_and_offers_it_again() {
@@ -146,6 +200,12 @@ class OutgoingShareTest {
         val whole = wholeCopy(ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY), app.cacheDir)
         assertEquals(70_000L, whole.statSize)
         whole.close()
+        fun copy(max: Long = 1L shl 30, wanted: () -> Boolean = { true }) =
+            runCatching { wholeCopy(ParcelFileDescriptor.open(source, ParcelFileDescriptor.MODE_READ_ONLY), app.cacheDir, max, wanted) }
+        val before = app.cacheDir.list()!!.size
+        assertTrue("one that never ends", copy(max = 69_999).isFailure)
+        assertTrue("one nobody waits for", copy { false }.isFailure)
+        assertEquals("nothing stays behind", before, app.cacheDir.list()!!.size)
     }
 
     @Test fun only_relays_own_picker_may_send_from_the_save_folder() {

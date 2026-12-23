@@ -410,6 +410,12 @@ object PhoneSpeaker {
         sharing = false
         watchOutputs(ctx)
         stopMuting(ctx)
+        // Owed since a share an earlier process ended on another output. A volume the person set since then stays.
+        val p = Prefs(ctx)
+        val am = audio(ctx)
+        if (p.audioHeldIndex(earphonesOn) < 0 || am.isStreamMute(AudioManager.STREAM_MUSIC)) return
+        if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != HELD_INDEX) p.holdAudioIndex(earphonesOn, -1)
+        walkBackIfOwed(ctx)
     }
 
     private fun giveBack(ctx: Context) {

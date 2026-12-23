@@ -25,7 +25,7 @@ object TransferNotes {
         val note = progressNote(Transfers.items.toList(), incoming, SystemClock.elapsedRealtime()) ?: return nm.cancel(id)
         val stop = PendingIntent.getBroadcast(
             ctx, if (incoming) 61 else 60,
-            Intent(ctx, TransferReceiver::class.java).putExtra("do", "cancel").putExtra("incoming", incoming),
+            Intent(ctx, TransferReceiver::class.java).setAction("cancel").putExtra("do", "cancel").putExtra("incoming", incoming),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         nm.notify(

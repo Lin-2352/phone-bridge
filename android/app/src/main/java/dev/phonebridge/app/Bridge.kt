@@ -81,11 +81,14 @@ object Bridge {
 
     /** The list of PCs, a name or the default changed. The node is read inside the lock, so the newest list stays. */
     fun pcsChanged(ctx: Context) = synchronized(pcsLock) {
-        val peers = node?.peers().orEmpty()
         val prefs = Prefs(ctx)
+        val live = node?.peers()
+        // With Relay off its PCs are still paired: the last list, so their settings stay within reach.
+        val peers = live ?: prefs.knownPcs
+        if (live != null && live != prefs.knownPcs) prefs.knownPcs = live
         val now = Pcs(peers, dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) }), defaultOf(peers, prefs)?.id)
         pcs.value = now
-        linked.value = now.name(now.defaultId)
+        linked.value = if (live == null) null else now.name(now.defaultId)
     }
 
     /** The default PC's link (what the notification, tile and widget describe). */
@@ -214,12 +217,13 @@ object Bridge {
         // A share already running learns a new Control answer at once (Never = view only).
         if (kind == dev.phonebridge.app.devices.ConsentKind.Control) ScreenShare.controlChanged()
         if (allow != dev.phonebridge.app.devices.Allow.Never) return
-        // Sessions carry the PC's name, not its id: of two PCs with one name, either's Never ends it.
+        // Sessions carry the PC's name (its own, or the one given to it here), not its id.
+        fun its(name: String?) = name != null && (name == p.name || name == pcs.value.name(p.id))
         when (kind) {
-            dev.phonebridge.app.devices.ConsentKind.Control -> if (controlledBy.value == p.name) node?.stopControl()
-            dev.phonebridge.app.devices.ConsentKind.Screen -> if (ScreenShare.sharingWith.value == p.name) ScreenShare.stop(userStopped = true)
-            dev.phonebridge.app.devices.ConsentKind.Camera -> if (CameraShare.usedBy.value == p.name) CameraShare.stop(userStopped = true)
-            dev.phonebridge.app.devices.ConsentKind.Audio -> if (AudioShare.sharingWith.value == p.name || AudioShare.heldFor.value == p.name) AudioShare.stop(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
+            dev.phonebridge.app.devices.ConsentKind.Control -> if (its(controlledBy.value)) node?.stopControl()
+            dev.phonebridge.app.devices.ConsentKind.Screen -> if (its(ScreenShare.sharingWith.value)) ScreenShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Camera -> if (its(CameraShare.usedBy.value)) CameraShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Audio -> if (its(AudioShare.sharingWith.value) || its(AudioShare.heldFor.value)) AudioShare.stop(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
         }
     }
 

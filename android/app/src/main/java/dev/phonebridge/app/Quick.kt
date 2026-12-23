@@ -217,6 +217,7 @@ class QuickPanelActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         SecureWindow.apply(this)
         prefs = Prefs(this)
+        if (Bridge.node == null) Bridge.pcsChanged(this)
         ThemeChoice.loadFrom(prefs)
         if (Build.VERSION.SDK_INT >= 31) {
             window.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
@@ -344,6 +345,7 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         return
     }
     // Taken together with the text: a text that arrives from the PC meanwhile must not make this one look new.
+    val copiedAt = ctx.getSystemService(ClipboardManager::class.java).primaryClipDescription?.timestamp ?: 0L
     val last = ClipFingerprints.last(app)
     Bridge.scope.launch {
         // Only when it changed since the last sync in either direction.
@@ -354,18 +356,17 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         }
         feedback("Sending copied text to your enabled PCs")
         // Opened cold: the node may still be starting.
-        val node = Bridge.awaitNode() ?: run {
+        if (Bridge.awaitNode() == null) {
             feedback("$APP_NAME did not start. Try again")
             return@launch
         }
-        runCatching { node.syncClipboard(text, sensitive) }
+        // Asked for by hand, it goes to every PC, also to one that has this copy.
+        runCatching { check(PullClip.sendText(app, text, sensitive, copiedAt, again = manual)) { "a PC missed it" } }
             .onSuccess {
-                // Only an actual delivery counts; skipped/failed sends are retried next focus.
-                ClipFingerprints.remember(app, text)
-                PullClip.noteSent(app, text, sensitive)
                 Log.i(TAG, if (sensitive) "CLIPSYNC sent (marked sensitive)" else "CLIPSYNC sent ${text.length} chars")
                 feedback("Copied text sent to your enabled PCs")
             }
+            // Only an actual delivery counts; skipped/failed sends are retried next focus.
             .onFailure {
                 Log.i(TAG, "CLIPSYNC deferred: ${it.message}")
                 feedback("Not sent to every enabled PC. Check the connection and clipboard switches, then try again")

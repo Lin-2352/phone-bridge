@@ -19,6 +19,7 @@ fun resetIdentity(ctx: Context) {
     val p = Prefs(app)
     p.dropAllowancesExcept(emptyList())
     p.lastPcName = null
+    p.knownPcs = emptyList()
     p.lastSeenMs = 0L
     p.identityLost = false
     AppLog.event("events", "identity_reset")

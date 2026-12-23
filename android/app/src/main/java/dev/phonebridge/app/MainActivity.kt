@@ -84,6 +84,7 @@ class MainActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
         prefs = Prefs(this)
+        if (Bridge.node == null) Bridge.pcsChanged(this)
         // Kept across rotation and process death so a handled request is not replayed.
         tabRequest.intValue = savedInstanceState?.getInt(TAB_REQUEST) ?: 0
         if (savedInstanceState == null) requestedTab.value = startTab(intent, debuggable)

@@ -25,3 +25,27 @@ class NodeGeneration {
     fun end() { current.incrementAndGet() }
     fun isCurrent(gen: Long): Boolean = gen == current.get()
 }
+
+/** The event with its PC called what the person calls it ([name]: from its id and its own name). */
+internal fun PbEvent.named(name: (String, String) -> String): PbEvent = when (this) {
+    is PbEvent.Connected -> copy(peerName = name(peerId, peerName))
+    is PbEvent.Disconnected -> copy(peerName = name(peerId, peerName))
+    is PbEvent.RemovedByPeer -> copy(peerName = name(peerId, peerName))
+    is PbEvent.Clipboard -> copy(peerName = name(peerId, peerName))
+    is PbEvent.ClipboardPull -> copy(peerName = name(peerId, peerName))
+    is PbEvent.RemoteClipboard -> copy(peerName = name(peerId, peerName))
+    is PbEvent.RemoteImage -> copy(peerName = name(peerId, peerName))
+    is PbEvent.OfferRefused -> copy(peerName = name(peerId, peerName))
+    is PbEvent.FileReceived -> copy(peerName = name(peerId, peerName))
+    is PbEvent.SharedText -> copy(peerName = name(peerId, peerName))
+    is PbEvent.IncomingOffer -> copy(peerName = name(peerId, peerName))
+    is PbEvent.TransferFailed -> copy(peerName = name(peerId, peerName))
+    is PbEvent.ControlRequest -> copy(peerName = name(peerId, peerName))
+    is PbEvent.ScreenRequest -> copy(peerName = name(peerId, peerName))
+    is PbEvent.CameraRequest -> copy(peerName = name(peerId, peerName))
+    is PbEvent.AudioRequest -> copy(peerName = name(peerId, peerName))
+    is PbEvent.AudioStarted -> copy(peerName = name(peerId, peerName))
+    is PbEvent.AudioRefused -> copy(peerName = name(peerId, peerName))
+    is PbEvent.TransferProgress -> copy(peerName = name(peerId, peerName))
+    else -> this
+}

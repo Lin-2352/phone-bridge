@@ -30,27 +30,49 @@ private const val TAG = "PhoneBridge"
 /** Failed files kept open for Retry; more than the Transfers screen lists. */
 private const val MAX_KEPT = 200
 
+/** The largest file a PC takes, and the free space a copied stream leaves on the phone. */
+private const val MAX_COPY = 4L shl 30
+private const val SPACE_LEFT = 256L shl 20
+
 /**
  * Opens a file another app shared or dropped, while its permission still holds. Reads its provider: never call it on the
  * main thread. A stream without a length (a document made on the fly) is copied first: the PC is told the size before
- * the first byte, and a resume has to read from the start again.
+ * the first byte, and a resume has to read from the start again. That copy ends when [wanted] says no.
  */
-internal fun openForSending(resolver: ContentResolver, uri: Uri, cache: File): OutgoingShare.Out? = try {
+internal fun openForSending(resolver: ContentResolver, uri: Uri, cache: File, wanted: () -> Boolean = { true }): OutgoingShare.Out? = try {
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
     val opened = resolver.openFileDescriptor(uri, "r") ?: error("no file descriptor")
-    val file = if (opened.statSize >= 0) opened else opened.use { wholeCopy(it, cache) }
+    val file = if (opened.statSize >= 0) opened else opened.use { wholeCopy(it, cache, wanted = wanted) }
     OutgoingShare.Out(name, file.statSize, resolver.getType(uri) ?: "", file)
 } catch (t: Throwable) {
     Log.e(TAG, "SHARE could not open a file: ${t.javaClass.simpleName}")
     null
 }
 
-/** Everything [stream] gives, as a file that is gone from the folder already: it lives as long as it is open. */
-internal fun wholeCopy(stream: ParcelFileDescriptor, cache: File): ParcelFileDescriptor {
+/**
+ * Everything [stream] gives, as a file that is gone from the folder already: it lives as long as it is open. A stream
+ * may never end, so past [max] bytes, or once it is not [wanted] any more, there is no copy.
+ */
+internal fun wholeCopy(
+    stream: ParcelFileDescriptor, cache: File, max: Long = minOf(MAX_COPY, cache.usableSpace - SPACE_LEFT), wanted: () -> Boolean = { true },
+): ParcelFileDescriptor {
     val tmp = File.createTempFile("send", null, cache)
     try {
-        FileInputStream(stream.fileDescriptor).use { from -> tmp.outputStream().use { from.copyTo(it) } }
+        FileInputStream(stream.fileDescriptor).use { from ->
+            tmp.outputStream().use { to ->
+                val buf = ByteArray(64 * 1024)
+                var left = max
+                while (true) {
+                    val n = from.read(buf)
+                    if (n < 0) break
+                    left -= n
+                    check(left >= 0) { "too large" }
+                    check(wanted()) { "not wanted any more" }
+                    to.write(buf, 0, n)
+                }
+            }
+        }
         return ParcelFileDescriptor.open(tmp, ParcelFileDescriptor.MODE_READ_ONLY)
     } finally {
         tmp.delete()
@@ -59,7 +81,8 @@ internal fun wholeCopy(stream: ParcelFileDescriptor, cache: File): ParcelFileDes
 
 /** Sending files to a PC: for the share sheet, a drop on a wide window, and Retry. */
 object OutgoingShare {
-    private val seq = AtomicLong(1)
+    /** From the clock: a notice left by an earlier process must not name a file of this one. */
+    private val seq = AtomicLong(System.currentTimeMillis())
 
     /** One opened file. [id] is its number in the Transfers list; [token] names it for the PC, so a retry sends only the rest. */
     class Out(val name: String, val size: Long, val mime: String, val file: ParcelFileDescriptor) {
@@ -68,17 +91,22 @@ object OutgoingShare {
         fun close() { runCatching { file.close() } }
     }
 
-    private class Kept(val file: Out, val peerId: String, val note: Int)
+    private class Kept(val file: Out, val peerId: String, val pc: String, val note: Int)
 
     private val kept = RetryStore<Kept>(MAX_KEPT)
     private val notes = AtomicLong()
+
+    /** Files of a running batch whose turn has not come. Whoever takes one out ends it: its turn, or a Cancel. */
+    private val waiting = ConcurrentHashMap<Long, Kept>()
 
     /** Files whose Cancel was tapped; true: on the notification, which then says what was not sent and offers Retry. */
     private val cancelled = ConcurrentHashMap<Long, Boolean>()
 
     /** A fresh descriptor at the file's start for each read (a resume reads the start again, then the rest). */
-    private class Reopen(private val file: ParcelFileDescriptor) : uniffi.pb_ffi.FileOpener {
+    private class Reopen(private val id: Long, private val file: ParcelFileDescriptor) : uniffi.pb_ffi.FileOpener {
         override fun open(): Int = runCatching {
+            // The first read comes once the node can cancel this file: a Cancel tapped just before was lost on it.
+            if (cancelled.containsKey(id)) Bridge.node?.cancelTransfer(id.toULong(), incoming = false)
             android.system.Os.lseek(file.fileDescriptor, 0, android.system.OsConstants.SEEK_SET)
             file.dup().detachFd()
         }.getOrDefault(-1)
@@ -98,7 +126,14 @@ object OutgoingShare {
         if (node != null && peer != null) return node to peer
         AppLog.event("events", "share_dropped", "why" to if (node == null) "no_node" else "not_paired")
         Log.e(TAG, "SHARE dropped: ${if (node == null) "$APP_NAME did not start" else "not paired"}")
-        toast(app, if (node == null) "$APP_NAME couldn't start. Try again" else "No PC paired. Pair a PC in $APP_NAME first")
+        toast(
+            app,
+            when {
+                node == null -> "$APP_NAME couldn't start. Try again"
+                node.peers().isEmpty() -> "No PC paired. Pair a PC in $APP_NAME first"
+                else -> "That PC is no longer paired. Share it again to another one"
+            },
+        )
         return null
     }
 
@@ -111,11 +146,20 @@ object OutgoingShare {
         val note = 300 + Math.floorMod(notes.getAndIncrement(), 20L).toInt()
         val failed = ArrayList<Pair<String, String>>()
         val retryable = ArrayList<Long>()
+        val mine = files.associate { it.id to Kept(it, peer.id, pc, note) }
+        waiting.putAll(mine)
         var allCancelled = true
         var tell = false
         // Set once the PC could not be reached: the files after that one do not each wait for it again.
         var away: String? = null
         for (f in files) {
+            if (!waiting.remove(f.id, mine.getValue(f.id))) {
+                // Cancelled while it waited: its row has ended and offers Retry (which may be under way again).
+                failed.add(f.name to sendProblem(CANCELLED_HERE, pc, f.name, LanRoute.fact).text)
+                retryable.add(f.id)
+                tell = tell || cancelled[f.id] == true
+                continue
+            }
             val reason = when {
                 cancelled.containsKey(f.id) -> CANCELLED_HERE
                 away != null -> away
@@ -138,7 +182,7 @@ object OutgoingShare {
             }
             Transfers.feed(TransferSignal.Ended(f.id, incoming = false, if (stopped) TransferState.Cancelled else TransferState.Failed, p.text, p.retry))
             if (p.retry) {
-                kept.put(f.id, Kept(f, peer.id, note)).forEach { it.file.close() }
+                kept.put(f.id, mine.getValue(f.id)).forEach { it.file.close() }
                 retryable.add(f.id)
             } else {
                 f.close()
@@ -154,7 +198,7 @@ object OutgoingShare {
 
     /** Null: it arrived. Otherwise why it did not. */
     private suspend fun sendOne(app: Context, node: PbNode, peerId: String, pc: String, f: Out): String? = try {
-        node.sendFileResumable(f.id.toULong(), peerId, Reopen(f.file), f.name, f.size.toULong(), f.mime, f.token)
+        node.sendFileResumable(f.id.toULong(), peerId, Reopen(f.id, f.file), f.name, f.size.toULong(), f.mime, f.token)
         Log.i(TAG, "SHARE sent file ext=${LogFields.extOnly(f.name)} (${f.size} bytes)")
         Bridge.attemptDone(app, reached = true)
         AppLog.event("events", "share_sent", "kind" to "file", "ext" to LogFields.extOnly(f.name), "bytes" to f.size)
@@ -178,7 +222,7 @@ object OutgoingShare {
         if (retryable.isNotEmpty()) {
             val retry = PendingIntent.getBroadcast(
                 app, note,
-                Intent(app, TransferReceiver::class.java).putExtra("do", "retry").putExtra("retry", retryable.toLongArray()),
+                Intent(app, TransferReceiver::class.java).setAction("retry").putExtra("do", "retry").putExtra("retry", retryable.toLongArray()),
                 PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
             n.addAction(Notification.Action.Builder(null, if (retryable.size > 1) "Retry all" else "Retry", retry).build())
@@ -189,13 +233,22 @@ object OutgoingShare {
     /** Cancel on one row: that file alone, waiting or on its way. */
     fun cancel(id: Long) {
         cancelled[id] = false
-        Bridge.node?.cancelTransfer(id.toULong(), incoming = false)
+        if (!endWaiting(id)) Bridge.node?.cancelTransfer(id.toULong(), incoming = false)
+    }
+
+    /** A file whose turn has not come ends at once, kept for Retry. False: it is not waiting. */
+    private fun endWaiting(id: Long): Boolean {
+        val k = waiting.remove(id) ?: return false
+        kept.put(id, k).forEach { it.file.close() }
+        val p = sendProblem(CANCELLED_HERE, k.pc, k.file.name, LanRoute.fact)
+        Transfers.feed(TransferSignal.Ended(id, incoming = false, TransferState.Cancelled, p.text, p.retry))
+        return true
     }
 
     /** Cancel on the notification: everything this phone is sending. */
     fun cancelAll() {
         Transfers.items.toList().filter { it.outgoing && (it.state == TransferState.Waiting || it.state == TransferState.Running) }
-            .forEach { cancelled[it.transfer] = true }
+            .forEach { cancelled[it.transfer] = true; endWaiting(it.transfer) }
         Bridge.node?.cancelTransfers(incoming = false)
     }
 

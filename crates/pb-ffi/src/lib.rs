@@ -359,35 +359,6 @@ pub enum PbEvent {
     },
 }
 
-/// Which PCs a copied text reached while it still misses another: the retry goes only to those that missed it, so no
-/// PC gets the same text twice.
-#[derive(Default)]
-struct ClipReached {
-    hash: Option<[u8; 32]>,
-    peers: Vec<pb_identity::PeerId>,
-}
-
-impl ClipReached {
-    /// The ones of `all` that text `h` has not reached yet.
-    fn missing(
-        &self,
-        h: [u8; 32],
-        all: impl Iterator<Item = pb_identity::PeerId>,
-    ) -> Vec<pb_identity::PeerId> {
-        all.filter(|p| self.hash != Some(h) || !self.peers.contains(p))
-            .collect()
-    }
-
-    /// Text `h` was sent to `reached`. Once `all` have it nothing is remembered: copied again, it goes to everyone.
-    fn note(&mut self, h: [u8; 32], reached: Vec<pb_identity::PeerId>, all: bool) {
-        if self.hash != Some(h) {
-            self.peers.clear();
-        }
-        self.hash = (!all).then_some(h);
-        self.peers.extend(reached);
-    }
-}
-
 /// Cancel handles of the transfers running now: number, direction (true = incoming), handle.
 static CANCELS: Mutex<Vec<(u64, bool, pb_transport::files::Cancel)>> = Mutex::new(Vec::new());
 /// Numbers for the files this phone receives; for those it sends the app brings its own.
@@ -1127,7 +1098,6 @@ struct Shared {
     clipboard_images: std::sync::atomic::AtomicBool,
     pending: Mutex<std::collections::HashMap<u64, tokio::sync::oneshot::Sender<bool>>>,
     last_remote_clip: Mutex<clip_echo::RemoteEcho>,
-    clip_reached: Mutex<ClipReached>,
     input: Mutex<Option<Arc<dyn InputListener>>>,
     /// Accept PC control without asking (otherwise each request asks).
     allow_control: std::sync::atomic::AtomicBool,
@@ -1434,7 +1404,6 @@ pub async fn start_node(
         clipboard_images: std::sync::atomic::AtomicBool::new(false),
         pending: Mutex::default(),
         last_remote_clip: Mutex::new(clip_echo::RemoteEcho::default()),
-        clip_reached: Mutex::default(),
         input: Mutex::new(None),
         allow_control: std::sync::atomic::AtomicBool::new(false),
         control: Mutex::new(None),
@@ -2616,6 +2585,8 @@ impl PbNode {
         mime: String,
         token: Vec<u8>,
     ) -> Result<(), PbError> {
+        // Before the first descriptor is asked for: the app looks there whether Cancel was tapped by now.
+        let guard = CancelGuard::new(transfer, false);
         // The first descriptor Kotlin hands out is detached and ours to close: take it before any check can
         // fail, and keep it for the first read.
         let first = {
@@ -2628,7 +2599,6 @@ impl PbNode {
         let peer = self.find(&peer_id)?;
         let mut first = first;
         let started = std::time::Instant::now();
-        let guard = CancelGuard::new(transfer, false);
         let peer_name = self
             .node
             .paired_peers()
@@ -2714,10 +2684,15 @@ impl PbNode {
     }
 
     /// Universal Clipboard, phone -> PC. Skips text that just arrived from
-    /// the PC so the two clipboards never bounce the same text. Success means
-    /// every enabled recipient was sent the update; skips and failed sends remain
-    /// retryable instead of letting Android record an undelivered fingerprint.
-    pub async fn sync_clipboard(&self, text: String, sensitive: bool) -> Result<(), PbError> {
+    /// the PC so the two clipboards never bounce the same text. The PCs in
+    /// `had` have this copy already. Returns the PCs it reached now: the app
+    /// tries again for those that missed it.
+    pub async fn sync_clipboard(
+        &self,
+        text: String,
+        sensitive: bool,
+        had: Vec<String>,
+    ) -> Result<Vec<String>, PbError> {
         if !self
             .shared
             .clipboard_sync
@@ -2752,13 +2727,10 @@ impl PbNode {
         if peers.is_empty() {
             return Err(fail("No paired PC has clipboard sharing enabled"));
         }
-        let tasks: Vec<_> = self
-            .shared
-            .clip_reached
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .missing(h, peers.iter().map(|p| p.id))
-            .into_iter()
+        let tasks: Vec<_> = peers
+            .iter()
+            .map(|p| p.id)
+            .filter(|id| !had.contains(&id.to_string()))
             .map(|id| {
                 let node = self.node.clone();
                 let update = pb_protocol::control::ClipboardUpdate {
@@ -2775,25 +2747,13 @@ impl PbNode {
                 (id, sent)
             })
             .collect();
-        let mut first_err = None;
         let mut reached = Vec::new();
         for (id, t) in tasks {
-            match t.await {
-                Ok(Ok(())) => reached.push(id),
-                Ok(Err(e)) => {
-                    first_err.get_or_insert(fail(e));
-                }
-                Err(e) => {
-                    first_err.get_or_insert(fail(e));
-                }
+            if matches!(t.await, Ok(Ok(()))) {
+                reached.push(id.to_string());
             }
         }
-        self.shared
-            .clip_reached
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .note(h, reached, first_err.is_none());
-        first_err.map_or(Ok(()), Err)
+        Ok(reached)
     }
 
     /// Register (service connected) or clear (service gone) the PC-control handler.
@@ -3265,25 +3225,6 @@ mod android_init {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn a_text_that_missed_one_pc_is_sent_again_only_there() {
-        let [a, b] = [1u8, 2].map(|n| pb_identity::Identity::from_seed([n; 32]).peer_id());
-        let mut clips = super::ClipReached::default();
-        let all = || [a, b].into_iter();
-        assert_eq!(clips.missing([7; 32], all()), [a, b]);
-        clips.note([7; 32], vec![a], false);
-        assert_eq!(clips.missing([7; 32], all()), [b], "the retry");
-        assert_eq!(clips.missing([8; 32], all()), [a, b], "another text");
-        clips.note([7; 32], vec![], false);
-        assert_eq!(
-            clips.missing([7; 32], all()),
-            [b],
-            "a retry that failed too"
-        );
-        clips.note([7; 32], vec![b], true);
-        assert_eq!(clips.missing([7; 32], all()), [a, b], "copied again");
-    }
-
-    #[test]
     fn one_transfer_is_cancelled_alone() {
         // Numbers no other test uses: the list of running transfers is one for the process.
         let one = super::CancelGuard::new(9_001, false);
@@ -3452,12 +3393,12 @@ mod tests {
         .await
         .unwrap();
         let disabled = node
-            .sync_clipboard("copy while disabled".into(), false)
+            .sync_clipboard("copy while disabled".into(), false, Vec::new())
             .await;
         node.set_clipboard_sync(true);
         node.set_clipboard_peers(Vec::new());
         let no_recipient = node
-            .sync_clipboard("copy with nobody enabled".into(), false)
+            .sync_clipboard("copy with nobody enabled".into(), false, Vec::new())
             .await;
         node.shutdown().await;
         assert!(

@@ -223,6 +223,7 @@ class AudioStreamer(
 
     @Synchronized
     private fun cleanup() {
+        runCatching { audioRecord?.unregisterAudioRecordingCallback(silenced) }
         try { audioRecord?.release() } catch (e: Exception) { Log.w(TAG, "release: ${e.message}") }
         audioRecord = null
         try { projection?.stop() } catch (e: Exception) { Log.w(TAG, "projection stop: ${e.message}") }

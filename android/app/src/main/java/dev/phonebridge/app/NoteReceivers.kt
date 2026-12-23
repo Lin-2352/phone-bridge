@@ -81,6 +81,8 @@ class TransferReceiver : BroadcastReceiver() {
             "cancel" -> {
                 val incoming = intent.getBooleanExtra("incoming", false)
                 if (incoming) Bridge.node?.cancelTransfers(true) else OutgoingShare.cancelAll()
+                // A notice left by a process that is gone has nothing to cancel: it goes.
+                TransferNotes.show(context, incoming)
                 Log.i(TAG, "TRANSFER cancel requested incoming=$incoming")
             }
             "save" -> {

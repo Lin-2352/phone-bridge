@@ -15,7 +15,10 @@ import uniffi.pb_ffi.PbEvent
 private const val TAG = "PhoneBridge"
 
 /** This process has looked for a copy the one before it was killed in. */
-private val halfSaveChecked = java.util.concurrent.atomic.AtomicBoolean(false)
+@Volatile private var halfSaveChecked = false
+
+/** One save at a time: the service's own, and "Save again", which may run before there is a service. */
+private val saving = Any()
 
 /** Of the folders Relay still holds, those it can let go: not the one in use, and with no file History can open. */
 internal fun foldersToLetGo(held: List<String>, current: String?, kept: List<String>): List<String> =
@@ -35,7 +38,11 @@ internal fun letGoOfOldFolders(ctx: Context, current: Uri?) {
 internal class ReceivedFiles(private val ctx: Context, private val notes: EventNotes) {
     /** Once per process, before the received files are offered again: a copy the last process was killed in goes. */
     fun dropHalfSave() {
-        if (!halfSaveChecked.compareAndSet(false, true)) return
+        if (halfSaveChecked) return
+        synchronized(saving) { if (!halfSaveChecked) { dropIt(); halfSaveChecked = true } }
+    }
+
+    private fun dropIt() {
         val p = Prefs(ctx)
         val uri = p.halfSaved?.let(Uri::parse) ?: return
         val gone = runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, uri) }.getOrDefault(false)
@@ -45,14 +52,20 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
 
     /** "Save again" on the notice of a file whose save failed; it says so if it fails once more. */
     fun saveAgain(e: PbEvent.FileReceived) {
+        // First, or a service starting now would take this copy for the last run's.
+        dropHalfSave()
         if (!File(e.path).exists()) return
         save(e)
         if (File(e.path).exists()) unsavedText(e.name).let { (title, text) -> notes.unsaved(e, title, text) }
     }
 
     /** Into the folder the user picked, else Downloads/Relay. */
-    fun save(e: PbEvent.FileReceived) {
+    fun save(e: PbEvent.FileReceived) = synchronized(saving) { saveNow(e) }
+
+    private fun saveNow(e: PbEvent.FileReceived) {
         val src = File(e.path)
+        // A started node offers a kept file again while "Save again" copies it: the second one finds it saved.
+        if (!src.exists()) { Log.i(TAG, "FILE already saved"); return }
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(src.extension.lowercase()) ?: "application/octet-stream"
         val tree = Prefs(ctx).saveTree
         if (tree != null) {

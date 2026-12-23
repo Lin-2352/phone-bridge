@@ -153,8 +153,22 @@ object PullClip {
         text?.let { ClipFingerprints.remember(ctx, it) }
     }
 
+    /**
+     * The text copied at [ts] to every PC sharing the clipboard; a PC that has this copy gets it only [again]. History
+     * lists the PCs it reached now. False: one missed it, and the next try goes there alone. Throws when none may have it.
+     */
+    suspend fun sendText(ctx: Context, text: String, sensitive: Boolean, ts: Long, again: Boolean = false): Boolean {
+        val node = Bridge.awaitNode() ?: error("Relay is not running")
+        val sharing = sharingPcs(ctx)
+        val had = if (again || ts <= 0) emptyList() else sharing.filter { marks.allHave(listOf(it), ts) }
+        val reached = node.syncClipboard(text, sensitive, had)
+        reached.forEach { delivered(ctx, it, ts, text) }
+        noteSent(ctx, text, sensitive, reached)
+        return (sharing - had.toSet() - reached.toSet()).isEmpty().also { if (it) ClipFingerprints.remember(ctx, text) }
+    }
+
     /** Text the PCs [ids] got, in History. */
-    fun noteSent(ctx: Context, text: String, sensitive: Boolean, ids: List<String> = sharingPcs(ctx)) {
+    private fun noteSent(ctx: Context, text: String, sensitive: Boolean, ids: List<String>) {
         val names = ids.mapNotNull { Bridge.pcs.value.name(it) }
         if (names.isNotEmpty()) Timeline.add(clipTextEntry(names.joinToString(" and "), text, sensitive = sensitive))
     }
@@ -254,11 +268,7 @@ object PullClip {
                 }
                 Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
-                    runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).syncClipboard(text, sensitive) }
-                        .onSuccess {
-                            ClipFingerprints.remember(app, text)
-                            noteSent(app, text, sensitive)
-                        }
+                    runCatching { check(sendText(app, text, sensitive, ts)) { "a PC missed it" } }
                         .onFailure { Log.w(PTAG, "PUSH text not sent: $it"); undo() }
                 }
             }

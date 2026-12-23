@@ -522,6 +522,14 @@ class Prefs(context: Context) {
         get() = sp.getLong("last_seen_ms", 0L)
         set(v) = sp.edit().putLong("last_seen_ms", v).apply()
 
+    /** The paired PCs as the node last listed them, for the time there is no node. */
+    var knownPcs: List<uniffi.pb_ffi.PbPeer>
+        get() = runCatching {
+            val a = org.json.JSONArray(sp.getString("known_pcs", null) ?: return emptyList())
+            (0 until a.length()).map { a.getJSONArray(it) }.map { uniffi.pb_ffi.PbPeer(it.getString(0), it.getString(1), it.getString(2)) }
+        }.getOrDefault(emptyList())
+        set(v) = sp.edit().putString("known_pcs", org.json.JSONArray(v.map { org.json.JSONArray(listOf(it.id, it.name, it.fingerprint)) }).toString()).apply()
+
     /** Name of the last paired PC, so Home can show it (dimmed) while Relay is off. Cleared once the node says nothing is paired. */
     var lastPcName: String?
         get() = sp.getString("last_pc_name", null)

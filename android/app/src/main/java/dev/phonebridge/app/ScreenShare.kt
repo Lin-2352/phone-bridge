@@ -470,7 +470,14 @@ object ScreenShare : ScreenListener {
     @Volatile private var screen: PbScreen? = null
     @Volatile private var ask: ScreenAsk? = null
     private val main = Handler(Looper.getMainLooper())
-    private val graceEnd = Runnable { stop(userStopped = false) }
+    private val graceEnd = Runnable {
+        val peer = sharingWith.value
+        stop(userStopped = false)
+        if (peer != null) ended("The connection to $peer was lost")
+    }
+
+    /** Why a share ended that nobody here stopped. */
+    private fun ended(why: String) { PbService.instance?.let { notifyInfo(it, "Screen sharing stopped", why) } }
 
     /** Consent and the capture prompt are done: start capturing. */
     fun start(ctx: Context, projection: MediaProjection, a: ScreenAsk): Boolean {
@@ -665,6 +672,7 @@ object ScreenShare : ScreenListener {
     fun stopLocked() {
         runCatching { screen?.stopLocked() }
         stop(userStopped = false, projectionAlive = false)
+        ended("Android stops it when the phone locks")
     }
 
     fun stop(userStopped: Boolean, projectionAlive: Boolean = true) {

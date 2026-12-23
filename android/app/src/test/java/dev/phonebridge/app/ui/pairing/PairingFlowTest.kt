@@ -5,6 +5,7 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ActivityScenario
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.MainActivity
@@ -71,6 +72,29 @@ class PairingFlowTest {
             assertTrue(Prefs(app).pcFlag("pc", "notifications"))
             compose.onNodeWithText("Done").performClick()
             compose.waitUntil(5_000) { PairingFlow.added.value == null }
+        }
+    }
+
+    @Test fun a_second_tap_on_the_answer_does_nothing() {
+        var asked = 0
+        Bridge.node = object : PbNode(NoHandle) {
+            override fun peers() = emptyList<PbPeer>()
+            override suspend fun confirmPairing(accept: Boolean): String { asked++; throw uniffi.pb_ffi.PbException.Failed("no pairing") }
+        }
+        Bridge.sas.value = "482913"
+        kotlinx.coroutines.runBlocking { PairingFlow.confirm(app, false); PairingFlow.confirm(app, true) }
+        org.junit.Assert.assertEquals(1, asked)
+        org.junit.Assert.assertEquals(PairPhase.Idle, PairingFlow.phase.value)
+    }
+
+    @Test fun turning_the_phone_keeps_the_page_for_a_pasted_code() {
+        fun mode(a: dev.phonebridge.app.ScanActivity) = a.javaClass.getDeclaredMethod("getMode").apply { isAccessible = true }.invoke(a)!!.toString()
+        ActivityScenario.launch(dev.phonebridge.app.ScanActivity::class.java).use { s ->
+            s.onActivity { it.javaClass.getDeclaredMethod("pasteInstead").apply { isAccessible = true }.invoke(it) }
+            compose.onNodeWithText("Starts with pb1:").performTextInput("pb1:half")
+            s.recreate()
+            s.onActivity { org.junit.Assert.assertEquals("Paste", mode(it)) }
+            compose.onNodeWithText("pb1:half").assertExists()
         }
     }
 

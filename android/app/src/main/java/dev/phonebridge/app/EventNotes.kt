@@ -126,14 +126,16 @@ internal class EventNotes(private val ctx: Context) {
         val id = nextId()
         val again = PendingIntent.getBroadcast(
             ctx, 200 + id,
-            Intent(ctx, TransferReceiver::class.java).putExtra("do", "save").putExtra("nid", id)
+            Intent(ctx, TransferReceiver::class.java).setAction("save").putExtra("do", "save").putExtra("nid", id)
                 .putExtra("peer", e.peerName).putExtra("peerId", e.peerId).putExtra("path", e.path).putExtra("name", e.name).putExtra("size", e.size.toLong()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(title)
-            .infoNote(ctx, text)
+            // Never on the timer of plain messages: this is the way to the file.
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .addAction(Notification.Action.Builder(null, "Save again", again).build())
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)

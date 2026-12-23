@@ -20,6 +20,7 @@ import dev.phonebridge.app.ui.loadFrom
 import dev.phonebridge.app.ui.shareDialogModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -143,7 +144,7 @@ class ShareActivity : FragmentActivity() {
                 val trees = contentResolver.persistedUriPermissions.map { it.uri.toString() }
                 for (uri in uris) {
                     ensureActive()
-                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir)?.let(got::add)
+                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir) { isActive }?.let(got::add)
                     else Log.e(TAG, "SHARE refused scheme=${uri.scheme}")
                 }
             }

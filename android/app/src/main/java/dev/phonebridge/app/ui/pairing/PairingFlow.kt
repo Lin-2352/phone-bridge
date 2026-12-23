@@ -144,7 +144,8 @@ object PairingFlow {
 
     /** Step 2: the user compared the codes. */
     suspend fun confirm(ctx: Context, accept: Boolean) {
-        Bridge.sas.value = null
+        // The first answer counts: a second tap would ask the node again and read as a failure.
+        if (synchronized(lock) { (Bridge.sas.value == null).also { Bridge.sas.value = null } }) return
         AppLog.event("events", "pair_step", "step" to if (accept) "confirmed" else "rejected")
         val n = Bridge.node ?: run { fail("Relay stopped. Turn it on and scan again."); return }
         if (accept) phase.value = PairPhase.Confirming
