@@ -28,6 +28,9 @@ sealed interface TransferSignal {
 
     /** That file's transfer is over: [state] is its outcome, [why] the reason to show, [retry] whether Retry is offered. */
     data class Ended(val transfer: Long, val incoming: Boolean, val state: TransferState, val why: String? = null, val retry: Boolean = false) : TransferSignal
+
+    /** A received file is at [uri] now (see [TransferItem.uri]). */
+    data class Saved(val peerId: String, val name: String, val size: Long, val uri: String) : TransferSignal
 }
 
 private fun TransferItem.active() = state == TransferState.Running || state == TransferState.Waiting
@@ -67,6 +70,13 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
                     going.copy(done = signal.done, size = signal.total, state = TransferState.Running)
                 }
             }
+        is TransferSignal.Saved -> {
+            // The save knows no transfer number: the newest row of that file still without a saved copy.
+            val row = items.lastOrNull {
+                !it.outgoing && it.peerId == signal.peerId && it.name == signal.name && it.size == signal.size && it.uri?.startsWith("content:") != true
+            }
+            items.map { if (it === row) it.copy(uri = signal.uri) else it }
+        }
         is TransferSignal.Ended -> change(signal.transfer, !signal.incoming) { it.copy(state = signal.state, why = signal.why, retry = signal.retry) }
     }
     if (next.size <= MAX_TRANSFERS) return next

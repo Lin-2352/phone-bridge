@@ -10,6 +10,8 @@ import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
 import java.io.File
+import dev.phonebridge.app.ui.TransferSignal
+import dev.phonebridge.app.ui.Transfers
 import uniffi.pb_ffi.PbEvent
 
 private const val TAG = "PhoneBridge"
@@ -93,6 +95,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
                 if (afterSaveOf(e, src, saved.toString()).deleteReceived) src.delete()
                 Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
                 Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), saved.toString()))
+                shown(e, saved.toString())
                 notes.file(e.peerName, e.name, e.size, saved, mime, treeLabel(tree))
                 return
             }
@@ -127,6 +130,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         if (after.deleteReceived) src.delete()
         Log.i(TAG, "FILE saved ext=${LogFields.extOnly(e.name)} (${e.size} bytes)")
         Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), after.rowUri))
+        shown(e, uri.toString())
         notes.file(e.peerName, e.name, e.size, uri, mime, "Downloads/$APP_NAME")
     }
 
@@ -140,8 +144,13 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         Log.e(TAG, "FILE save to Downloads failed ($why), kept ext=${LogFields.extOnly(e.name)}")
         // Offered again at a later start and still not saved: no second row or notice.
         after.rowUri?.let { Timeline.add(fileEntry(e.peerName, TlDir.ToPhone, e.name, e.size.toLong(), it)) }
+        shown(e, Uri.fromFile(src).toString())
         after.notice?.let { (title, text) -> notes.unsaved(e, title, text) }
     }
+
+    /** The Transfers row of this file learns where it is. */
+    private fun shown(e: PbEvent.FileReceived, uri: String) =
+        Transfers.feed(TransferSignal.Saved(e.peerId, e.name, e.size.toLong(), uri))
 
     /** [afterSave] for this file, with the kept list updated (a saved file leaves it, a newly kept one joins it). */
     private fun afterSaveOf(e: PbEvent.FileReceived, src: File, savedUri: String?): AfterSave {

@@ -235,6 +235,8 @@ class ShotTest {
         ThemeChoice.look.intValue = 1
         val states = dev.phonebridge.app.ui.TransferState.entries
         dev.phonebridge.app.ui.Transfers.items.addAll(states.mapIndexed { i, st -> dev.phonebridge.app.ui.TransferItem(i + 1L, i + 1L, "", "Studio PC", listOf("Contract.pdf", "Holiday in the mountains, the long cut.mp4", "photo-2.jpg", "Backup.zip", "notes.txt")[i], 148_000_000, 62_000_000, i % 2 == 0, st, asked = true, why = if (st.name == "Failed") "Studio PC declined it" else null, retry = st.name == "Failed" || st.name == "Cancelled") })
+        // A received file, saved and one that still has to be.
+        dev.phonebridge.app.ui.Transfers.items.addAll(listOf("content://media/1", "file:///x/files/incoming/a.pdf").mapIndexed { i, u -> dev.phonebridge.app.ui.TransferItem(20L + i, 20L + i, "", "Studio PC", "Report $i.pdf", 2_400_000, 2_400_000, false, dev.phonebridge.app.ui.TransferState.Done, uri = u) })
         compose.mainClock.autoAdvance = false
         compose.setContent {
             RelayTheme {

@@ -32,7 +32,12 @@ data class TransferItem(
     /** Why it did not arrive. */
     val why: String? = null,
     val retry: Boolean = false,
+    /** Where a received file went: a content uri, or, while it could not be saved, the copy Relay keeps. */
+    val uri: String? = null,
 )
+
+/** Received, and still waiting for a save that works. */
+val TransferItem.unsaved get() = !outgoing && state == TransferState.Done && uri?.startsWith("file:") == true
 
 /** A transfer as its row shows it. */
 data class TransferListRow(val id: Long, val title: String, val status: String, val state: TransferState)
@@ -70,12 +75,15 @@ private fun percent(done: Long, size: Long) = if (size <= 0L) 0 else Math.round(
 private fun speed(t: TransferItem, now: Long): String? =
     transferLine(t.done - t.startedDone, t.size - t.startedDone, now - t.startedAt)
 
-fun transferRow(t: TransferItem, now: Long): TransferListRow = TransferListRow(id = t.id, title = t.name, status = statusText(t, now), state = t.state)
+fun transferRow(t: TransferItem, now: Long): TransferListRow = TransferListRow(id = t.id, title = t.name, status = batchPlace(t) + statusText(t, now), state = t.state)
+
+/** "3 of 10 · " while a file of a batch is on its way or waiting. */
+private fun batchPlace(t: TransferItem) = if (t.of > 1 && (t.state == TransferState.Running || t.state == TransferState.Waiting)) "${t.part} of ${t.of} \u00b7 " else ""
 
 private fun statusText(t: TransferItem, now: Long): String = when (t.state) {
     TransferState.Waiting -> if (t.asked) "Waiting for ${t.peerName} to accept" else "Waiting its turn"
     TransferState.Running -> listOfNotNull("${percent(t.done, t.size)}%", speed(t, now)).joinToString(" \u00b7 ")
-    TransferState.Done -> "${if (t.outgoing) "Sent to" else "Received from"} ${t.peerName} \u00b7 ${sizeText(t.size)}"
+    TransferState.Done -> if (t.unsaved) "Not saved yet \u00b7 ${sizeText(t.size)}" else "${if (t.outgoing) "Sent to" else "Received from"} ${t.peerName} \u00b7 ${sizeText(t.size)}"
     TransferState.Failed -> t.why ?: "Did not arrive on ${if (t.outgoing) t.peerName else "this phone"}"
     TransferState.Cancelled -> "Cancelled"
 }

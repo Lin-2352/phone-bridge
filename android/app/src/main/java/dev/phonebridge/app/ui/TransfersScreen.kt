@@ -2,6 +2,7 @@ package dev.phonebridge.app.ui
 
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -35,7 +37,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.EventNotes
 import dev.phonebridge.app.OutgoingShare
+import dev.phonebridge.app.ReceivedFiles
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.fileEntry
@@ -44,6 +48,11 @@ import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.pageColor
 import dev.phonebridge.app.ui.timeline.EntryMark
+import dev.phonebridge.app.ui.timeline.isOpenable
+import dev.phonebridge.app.ui.timeline.openSavedFile
+import dev.phonebridge.app.ui.timeline.shareSavedFile
+import kotlinx.coroutines.launch
+import uniffi.pb_ffi.PbEvent
 
 /** The Transfers screen: files moving now, waiting, and finished, fed from [Transfers.items]. */
 @Composable
@@ -78,9 +87,15 @@ private fun TransferRow(t: TransferItem) {
     val colors = MaterialTheme.colorScheme
     val r = transferRow(t, SystemClock.elapsedRealtime())
     val running = t.state == TransferState.Running
+    val scope = rememberCoroutineScope()
+    // A received file that is saved: a tap opens it.
+    val saved = t.uri?.takeIf { t.state == TransferState.Done && isOpenable(true, it) }
+    fun toast(why: String?) { why?.let { OutgoingShare.toast(app, it) } }
+    val context = LocalContext.current
     Column(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs, top = Spacing.md, bottom = Spacing.md), Arrangement.spacedBy(Spacing.sm)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
-            EntryMark(remember(t.name) { fileEntry(t.peerName, TlDir.ToPc, t.name, t.size, null) }, colors.primary, colors.primary.copy(alpha = 0.10f))
+        val open = if (saved == null) Modifier else Modifier.clickable(onClickLabel = "Open") { scope.launch { toast(openSavedFile(context, saved)) } }
+        Row(Modifier.fillMaxWidth().then(open).heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
+            EntryMark(remember(t.name, saved) { fileEntry(t.peerName, TlDir.ToPc, t.name, t.size, saved) }, colors.primary, colors.primary.copy(alpha = 0.10f))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
                 Text(r.status, style = MaterialTheme.typography.bodySmall, color = if (t.state == TransferState.Failed) colors.error else colors.onSurfaceVariant)
@@ -89,6 +104,12 @@ private fun TransferRow(t: TransferItem) {
                 running || t.state == TransferState.Waiting -> IconButton(onClick = {
                     if (t.outgoing) OutgoingShare.cancel(t.transfer) else Bridge.node?.cancelTransfer(t.transfer.toULong(), incoming = true)
                 }) { Icon(Icons.Filled.Close, contentDescription = "Cancel ${t.name}", tint = colors.onSurfaceVariant) }
+                saved != null -> TextButton(onClick = { scope.launch { toast(shareSavedFile(context, saved)) } }) { Text("Share") }
+                t.unsaved -> TextButton(onClick = {
+                    val path = android.net.Uri.parse(t.uri).path ?: return@TextButton
+                    val e = PbEvent.FileReceived(t.peerName, t.peerId, path, t.name, t.size.toULong())
+                    Bridge.scope.launch { ReceivedFiles(app, EventNotes(app)).saveAgain(e) }
+                }) { Text("Save again") }
                 t.retry -> TextButton(onClick = { OutgoingShare.retry(app, longArrayOf(t.transfer)) }) { Text("Retry") }
             }
         }

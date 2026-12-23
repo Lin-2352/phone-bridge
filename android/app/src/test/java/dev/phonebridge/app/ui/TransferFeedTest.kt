@@ -36,10 +36,26 @@ class TransferFeedTest {
     @Test
     fun a_file_is_seen_before_its_first_byte_and_can_be_cancelled_there() {
         val list = after(queued(7, 8), TransferSignal.Asked(7))
-        assertEquals(listOf("Waiting for Studio to accept", "Waiting its turn"), list.map { transferRow(it, 0).status })
+        assertEquals(listOf("1 of 2 \u00b7 Waiting for Studio to accept", "2 of 2 \u00b7 Waiting its turn"), list.map { transferRow(it, 0).status })
         assertEquals(listOf(1 to 2, 2 to 2), list.map { it.part to it.of })
         val cancelled = applyTransferSignal(list, ended(TransferState.Cancelled, n = 8, incoming = false))
         assertEquals(listOf(TransferState.Waiting, TransferState.Cancelled), cancelled.map { it.state })
+    }
+
+    /** Where a received file went comes from the save, which may run before or after the transfer's end. */
+    @Test
+    fun a_received_file_learns_where_it_went() {
+        val done = after(progress(10, n = 1, name = "a.pdf"), ended(n = 1))
+        val saved = applyTransferSignal(done, TransferSignal.Saved("p", "a.pdf", 10, "content://d/1"))
+        assertEquals("content://d/1", saved.single().uri)
+        assertEquals("Received from Pixel \u00b7 10 B", transferRow(saved.single(), 0).status)
+        val early = after(progress(10, n = 1, name = "a.pdf"), TransferSignal.Saved("p", "a.pdf", 10, "content://d/1"), ended(n = 1))
+        assertEquals("content://d/1", early.single().uri)
+        val failed = applyTransferSignal(done, TransferSignal.Saved("p", "a.pdf", 10, "file:///data/incoming/a.pdf"))
+        assertEquals("Not saved yet \u00b7 10 B", transferRow(failed.single(), 0).status)
+        // "Save again" worked: the same row takes the new place.
+        assertEquals("content://d/2", applyTransferSignal(failed, TransferSignal.Saved("p", "a.pdf", 10, "content://d/2")).single().uri)
+        assertEquals("another PC's file is not this one", null, applyTransferSignal(done, TransferSignal.Saved("q", "a.pdf", 10, "content://d/1")).single().uri)
     }
 
     @Test
