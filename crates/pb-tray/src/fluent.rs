@@ -809,6 +809,24 @@ fn metrics(
     Some(m)
 }
 
+/// Windows' "lines to scroll at a time" (3 unless changed; `u32::MAX` means one screen at a time).
+pub fn wheel_lines() -> u32 {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SystemParametersInfoW, SPI_GETWHEELSCROLLLINES, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
+    };
+    let mut lines = 3u32;
+    // SAFETY: SPI_GETWHEELSCROLLLINES writes one UINT through the pointer.
+    let _ = unsafe {
+        SystemParametersInfoW(
+            SPI_GETWHEELSCROLLLINES,
+            0,
+            Some(std::ptr::addr_of_mut!(lines).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    };
+    lines
+}
+
 /// Width in pixels `s` takes in `font` on one line.
 #[allow(dead_code)] // used by the widgets, and by the tests
 /// Windows' "Show animations" setting is off (Settings > Accessibility >
