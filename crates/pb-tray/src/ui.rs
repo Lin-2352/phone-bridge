@@ -2648,20 +2648,53 @@ fn pause_for_an_hour(hwnd: HWND, st: &State) {
     set_paused_until(hwnd, st, true, until);
 }
 
+/// What the Settings page shows that costs a look at the disk or the registry.
+#[derive(Clone)]
+struct SettingsFacts {
+    sendto: bool,
+    startup: bool,
+    log_bytes: u64,
+}
+
+static SETTINGS_FACTS: crate::stale::Stale<SettingsFacts> = crate::stale::Stale::new();
+static CAMERA_FACTS: crate::stale::Stale<(bool, bool, crate::camera_status::Access)> =
+    crate::stale::Stale::new();
+/// The page is rebuilt every second while it shows.
+const FACTS_AGE: std::time::Duration = std::time::Duration::from_secs(5);
+
+fn read_settings_facts() -> SettingsFacts {
+    SettingsFacts {
+        sendto: sendto_enabled(),
+        startup: startup_enabled(),
+        log_bytes: crate::applog::size_bytes(),
+    }
+}
+
+/// Installed, an update waiting, and Windows' camera switch.
+fn read_camera_facts() -> (bool, bool, crate::camera_status::Access) {
+    let installed = crate::camera_register::is_registered();
+    (
+        installed,
+        installed && crate::camera_register::needs_install(),
+        crate::camera_register::camera_access(),
+    )
+}
+
 /// Snapshot of everything the Settings page shows.
 fn settings_model(st: &State) -> crate::settings_rows::Model {
     let n = st.settings.lock().map(|s| s.clone()).unwrap_or_default();
     let avail = crate::unlock::cached_availability();
     let (update_note, update_open) =
         crate::update_check::note(&crate::update_check::phase(), env!("CARGO_PKG_VERSION"));
+    let facts = SETTINGS_FACTS.get(FACTS_AGE, read_settings_facts);
     crate::settings_rows::Model {
         relay: crate::fluent::look() == crate::look::Look::Relay,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
-        sendto: sendto_enabled(),
-        startup: startup_enabled(),
+        sendto: facts.sendto,
+        startup: facts.startup,
         log_dir: crate::applog::dir().display().to_string(),
-        log_bytes: crate::applog::size_bytes(),
+        log_bytes: facts.log_bytes,
         update_note,
         update_open,
         logs_failed: crate::applog::handle().is_none(),
@@ -2676,7 +2709,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
 /// (the slow measurements are left to that window).
 fn camera_summary(st: &State) -> crate::camera_status::Summary {
     let streaming = crate::camera::is_running();
-    let installed = crate::camera_register::is_registered();
+    let (installed, update_ready, access) = CAMERA_FACTS.get(FACTS_AGE, read_camera_facts);
     // The phone the camera is asked from (the default), and whether it can be reached now (audit, Part 8).
     let saved = st
         .settings
@@ -2695,8 +2728,8 @@ fn camera_summary(st: &State) -> crate::camera_status::Summary {
         phone: shown.map(|(_, n)| n),
         phone_connected,
         installed,
-        update_ready: installed && crate::camera_register::needs_install(),
-        access: crate::camera_register::camera_access(),
+        update_ready,
+        access,
         streaming,
         fps: crate::camera::fps(),
         listed: None,
@@ -2930,6 +2963,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 move |yes| {
                     if yes {
                         crate::applog::clear_all();
+                        SETTINGS_FACTS.forget();
                         // The row shows the new size.
                         post_settings_action(raw);
                     }
@@ -2940,6 +2974,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             if let Err(e) = set_startup(!startup_enabled()) {
                 balloon(hwnd, "Relay", &format!("Couldn't change startup: {e}"));
             }
+            SETTINGS_FACTS.forget();
         }
         Action::ChangeFolder => {
             let raw = hwnd.0 as isize;
@@ -3258,7 +3293,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 pc_changed_ago_ms: 0,
             });
         }
-        ID_SENDTO => match toggle_sendto() {
+        ID_SENDTO => match toggle_sendto().inspect(|_| SETTINGS_FACTS.forget()) {
             Ok(true) => balloon(hwnd, "Relay", "Added: right-click files, Send to, Relay"),
             Ok(false) => balloon(hwnd, "Relay", "Removed from the Send to menu"),
             Err(e) => balloon(
