@@ -925,3 +925,10 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
   - PC: 47 ms of CPU in 128 s (0.04 % of one core), 13.2 MB private, 6 threads.
   - Phone: 49 to 59 ticks in 60 s, about 1 % of one core, against 1 to 2 ticks in earlier rounds. Nearly all of it is one binder thread called about once a second. Android was renewing a notification of its own at about that rate, and on each change it sends the notification listener the ranking of every notification (about 200 here). Relay itself does not poll. Not isolated by turning the listener off, because that is a phone setting.
   - Possible fix, not built: let go of the listener (`requestUnbind`) while nothing needs it. The cost of that: the listener is also what brings Relay back within seconds after the realme's cleaner kills it (2026-12-03), so it is only worth trying while no PC is paired.
+
+## The phone's smoothness (2026-12-23, Part 25)
+
+- The realme (Android 13) refuses `cmd package compile` in every mode. Install with the start profile instead: `base.apk` and `base.dm` side by side, `adb install-multiple -r base.apk base.dm`, which reads `reason=install-dm`.
+- The `debug` build was never compiled ahead of time. The phone moves to `qa` (release settings, debug-signed).
+- A glass pane keeps its picture while it moves and takes the new place only after 60 ms at rest. Following every step of a tab change repainted the blur each frame.
+- Measured in Relay Lab, late frames / 90th percentile: Home scroll 12.7 % / 19 ms before, 2.5 % / 10 ms after; History 9.5 % / 18 to 0.4 % / 9; Settings 13.8 % / 19 to 0.4 % / 8; 60 s at rest 12 frames to 0. Tab changes still 7.2 % late (the first 2 or 3 frames build the page). The 8.3 ms target is missed on Home and History. The Lab has invented data, so the real app is measured after the install.

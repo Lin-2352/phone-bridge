@@ -414,3 +414,16 @@ Builds now installed: PC `fffd8b8a3bbc` (p23d, zip `d00cd29390ef`, from `4271b6d
   - A camera start cancelled at once, the camera preview, surround sound, and Relay control ending when the phone locks.
   - A file each way, with a cancel and a resume. These four are also the baseline for the next build.
 - Not run: the fuzz targets (no nightly toolchain on this PC; they compile), idle power on the finished build.
+
+## Part 25 (2026-12-23): smoothness, the critique and the bugs
+Both devices are paired and connected (the owner, 2026-12-23). Not installed yet; all of this is owed on the phone.
+- [ ] A file each way with a cancel, before and after the installs.
+- [ ] `smooth.py` on the real app; the glass still on after 3 minutes at rest.
+- [ ] Scrolling and the movement feel right (the owner, a minute).
+- [ ] The fingerprint question turned off in the `qa` build (the owner).
+- [ ] Wheel past the screen's edge; the hotspot text; microphone and PC audio during a call.
+- [ ] Screen share picture after turning the phone (not reproduced in a test).
+- [ ] Retry and Save again on their notifications; "3 of 10", Open, Share and Save again in Transfers.
+- [ ] Settings with Relay off still lists the paired PCs.
+- [ ] Earphones plugged in during a silenced share, and the speaker's volume after the app was killed.
+- Unconfirmed: the volume of earphones plugged in mid-share while silencing covers both outputs is not saved if the process dies; a double tap on the pairing confirm and Transfers restored after a tab change were only read in the code.

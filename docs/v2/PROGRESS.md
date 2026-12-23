@@ -423,3 +423,8 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
   - The phone asked about files it could not save.
 - Not installed yet: the owner checks p23 first (DEVICE-CHECKS "Part 23").
 - Suspected, not proven: `a_replayed_pbd2_probe_gets_no_second_answer` failed once under load and passed in every later run.
+
+## Part 25 (2026-12-23)
+- Done, phone code: smoothness (nothing is drawn at rest, glass repainted only at rest), Home with room for messages, sorted Settings, movement, the critique's fixes (`design/PHONE-REVIEW-2026-12.md`), and the bugs found by the hunt and by one Opus review, each with a test where a test can show it.
+- Not installed yet: DEVICE-CHECKS "Part 25".
+- Left for later: cold-start time, the camera's Wi-Fi and wake locks (measure first), AUDIT AND-8, 9, 12, 14, 15, the "sending" colour (phone and PC together).
