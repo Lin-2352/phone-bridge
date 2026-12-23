@@ -99,6 +99,8 @@ pub struct Settings {
     pub main_window_rect: Option<(i32, i32, i32, i32)>,
     /// The Timeline days the user opened or closed ("day:1,day:0").
     pub timeline_days: String,
+    /// The main window's side bar is folded to icons.
+    pub side_folded: bool,
     /// The settings file's format version (`version=` on its first line).
     pub version: u32,
     /// Keys this build doesn't know (from a newer or older build), written back unchanged.
@@ -159,6 +161,7 @@ impl Default for Settings {
             log_dir: PathBuf::new(),
             main_window_rect: None,
             timeline_days: String::new(),
+            side_folded: false,
             version: SETTINGS_VERSION,
             extra: Vec::new(),
             save_blocked: false,
@@ -393,6 +396,7 @@ impl Settings {
                 }
                 "paused" => s.paused = parse_bool(v).unwrap_or(s.paused),
                 "pause_until" => s.pause_until = v.trim().parse().unwrap_or(0),
+                "side_folded" => s.side_folded = v == "on",
                 "timeline_days" => s.timeline_days = v.chars().take(4096).collect(),
                 "log_dir" => {
                     if !v.is_empty() {
@@ -505,6 +509,9 @@ gate_control={}
             }
             .display()
         );
+        if self.side_folded {
+            text += "side_folded=on\n";
+        }
         if !self.timeline_days.is_empty() {
             text += &format!("timeline_days={}\n", self.timeline_days);
         }
@@ -1021,6 +1028,7 @@ pause_until=soon
             "version",
             "main_window_rect",
             "timeline_days",
+            "side_folded",
             "log_dir",
             "paused",
             "pause_until",
@@ -1118,6 +1126,7 @@ pause_until=soon
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("settings.txt");
         let s = Settings {
+            side_folded: true,
             universal_clipboard: true,
             skip_private: false,
             keep_in_history: true,

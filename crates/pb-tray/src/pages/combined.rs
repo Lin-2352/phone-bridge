@@ -433,7 +433,42 @@ pub fn side_describe(hit: &Hit, m: &DevicesModel) -> Option<Desc> {
 pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
     let (s, pal) = (c.s, c.p);
     let (rows, pair) = side_parts(r, s, &m.devices);
+    // Folded: each phone and Pair a phone are their icons; a dot says which phone is connected.
+    let folded = r.right - r.left < 60.0 * s;
     for (row, i) in rows {
+        if folded {
+            let name = &m.devices.devices[i].0;
+            let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
+            if chosen {
+                round_rect(
+                    c,
+                    &row,
+                    Some((pal.primary, 0.12)),
+                    None,
+                    RADIUS[1] * s,
+                    false,
+                );
+            }
+            fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, row, pal.text);
+            if m.home
+                .phone
+                .as_ref()
+                .is_some_and(|p| p.name == *name && p.connected)
+            {
+                let x = (row.left + row.right) / 2.0 + 8.0 * s;
+                let y = (row.top + row.bottom) / 2.0 + 8.0 * s;
+                let dot = rectf(x - 4.0 * s, y - 4.0 * s, x + 4.0 * s, y + 4.0 * s);
+                round_rect(
+                    c,
+                    &dot,
+                    Some((pal.primary, 1.0)),
+                    None,
+                    fluent::pill(&dot),
+                    false,
+                );
+            }
+            continue;
+        }
         // With one phone there is nothing to choose, so nothing marks it.
         let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
         let name = &m.devices.devices[i].0;

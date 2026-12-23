@@ -198,6 +198,12 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             false,
         );
     }
+    // The side bar folded to icons: the glyph alone, its name in a tooltip.
+    if p.relay && r.right - r.left < 60.0 * c.s {
+        let ink = if selected { p.primary } else { quiet };
+        icon_sized(c, Font::IconLarge, glyph, r, ink);
+        return;
+    }
     if is_side(r, c.s) {
         let g = rectf(r.left + 12.0 * c.s, r.top, r.left + 36.0 * c.s, r.bottom);
         icon_sized(

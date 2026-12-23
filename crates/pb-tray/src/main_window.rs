@@ -87,6 +87,8 @@ const DEFAULT_H: f32 = 700.0;
 const MIN_W: f32 = 640.0;
 const MIN_H: f32 = 480.0;
 const RAIL_W: f32 = 80.0;
+/// The Relay side bar folded to icons.
+const FOLD_W: f32 = 56.0;
 /// The Relay side bar names its pages beside the icons from the window width where the page still holds two columns
 /// next to it: `MARGIN` left and right of the bar and right of the page.
 const SIDE_W: f32 = 192.0;
@@ -98,6 +100,9 @@ const UNDO_TIMER: usize = 1;
 /// page hits `HIT_BASE + id`.
 const HIT_BASE: u32 = 100;
 const SEARCH_FOCUS: u32 = 6;
+const FOLD_FOCUS: u32 = 7;
+/// The "three lines" menu glyph of Segoe Fluent Icons.
+const FOLD_GLYPH: char = '\u{E700}';
 /// A saved rect must show this much of its caption strip on one monitor.
 const MIN_VISIBLE_W: i32 = 64;
 const MIN_VISIBLE_H: i32 = 20;
@@ -178,6 +183,8 @@ pub fn init(host: Host) {
 /// Something the pointer or keyboard can act on in the client area.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
+    /// The side bar's fold button.
+    Fold,
     Nav(Page),
     Hit(u32),
 }
@@ -185,6 +192,7 @@ enum Target {
 fn focus_id(t: Target) -> u32 {
     match t {
         Target::Nav(p) => p.index() as u32 + 1,
+        Target::Fold => FOLD_FOCUS,
         Target::Hit(id) => HIT_BASE + id,
     }
 }
@@ -192,6 +200,7 @@ fn focus_id(t: Target) -> u32 {
 fn target_of(id: u32) -> Option<Target> {
     match id {
         1..=5 => Some(Target::Nav(Page::ALL[id as usize - 1])),
+        FOLD_FOCUS => Some(Target::Fold),
         n if n >= HIT_BASE => Some(Target::Hit(n - HIT_BASE)),
         _ => None,
     }
@@ -225,14 +234,39 @@ struct Frame {
     /// The Relay side bar, and with words in it the devices block above its pages.
     bar: Option<RectF>,
     side: Option<RectF>,
+    /// The side bar's fold button.
+    fold: Option<RectF>,
+    /// The side bar lies over the page.
+    over: bool,
+}
+
+/// What the person chose for the Relay side bar.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SideBar {
+    /// Folded to icons.
+    folded: bool,
+    /// Opened over the page, in a window too narrow to hold it beside the page.
+    over: bool,
 }
 
 /// `phones`: how many are paired. The Relay side bar lists them above the pages, so whoever draws, clicks or reads the
 /// window has to say.
+#[cfg(test)]
 fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32, phones: usize) -> Frame {
+    frame_with(look, w, h, s, phones, SideBar::default())
+}
+
+fn frame_with(
+    look: crate::look::Look,
+    w: f32,
+    h: f32,
+    s: f32,
+    phones: usize,
+    side: SideBar,
+) -> Frame {
     let cap = titlebar::layout(w, s);
     if look == crate::look::Look::Relay {
-        return relay_frame(cap, w, h, s, phones);
+        return relay_frame(cap, w, h, s, phones, side);
     }
     let top = cap.close.bottom;
     let rail = rectf(0.0, top, RAIL_W * s, h);
@@ -256,6 +290,8 @@ fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32, phones: usize) -> 
         nav,
         bar: None,
         side: None,
+        fold: None,
+        over: false,
     }
 }
 
@@ -267,26 +303,34 @@ pub fn relay_page(w: f32, h: f32, s: f32) -> RectF {
 
 /// The Relay frame: the side bar and the page are two panes with one margin around and between them, so they start and
 /// end on the same lines. Every page has its own padding inside its pane.
-fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize) -> Frame {
+fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: SideBar) -> Frame {
     let (margin, inset, gap) = (MARGIN * s, SPACE[1] * s, SPACE[0] * s);
-    let wide = w >= SIDE_FROM * s;
-    let (bar_w, row) = if wide {
-        (SIDE_W * s, pages::combined::SIDE_ROW * s)
-    } else {
-        (RAIL_W * s, 52.0 * s)
-    };
+    // Beside the page only where it keeps two columns; else folded, and opened over the page on request.
+    let fits = w >= SIDE_FROM * s;
+    let open = if fits { !chosen.folded } else { chosen.over };
+    let bar_w = if open { SIDE_W * s } else { FOLD_W * s };
+    let row = pages::combined::SIDE_ROW * s;
     let top = cap.close.bottom;
     let bottom = (h - margin).max(top);
     let bar = rectf(margin, top, margin + bar_w, bottom);
-    let left = bar.right + margin;
+    let over = open && !fits;
+    let left = if over {
+        margin + FOLD_W * s + margin
+    } else {
+        bar.right + margin
+    };
     let pane = rectf(left, top, (w - margin).max(left), bottom);
     let (l, r) = (bar.left + inset, bar.right - inset);
-    // The phones, Pair a phone and a rule, then the pages; the last page (Settings) sits at the foot.
-    let side = wide.then(|| {
-        let y = bar.top + inset;
-        rectf(l, y, r, y + pages::combined::side_height(phones) * s)
-    });
-    let first = side.map_or(bar.top, |b| b.bottom) + inset;
+    // The fold button, the phones with Pair a phone and a rule, then the pages; Settings sits at the foot.
+    let fold = rectf(l, bar.top + inset, r, bar.top + inset + row);
+    let top_of_phones = fold.bottom + gap;
+    let side = rectf(
+        l,
+        top_of_phones,
+        r,
+        top_of_phones + pages::combined::side_height(phones) * s,
+    );
+    let first = side.bottom + inset;
     let foot = Page::ALL.len() - 1;
     let nav = Page::ALL
         .iter()
@@ -306,7 +350,9 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize) -> Frame {
         content: pane,
         nav,
         bar: Some(bar),
-        side,
+        side: Some(side),
+        fold: Some(fold),
+        over,
     }
 }
 
@@ -327,9 +373,27 @@ fn within(r: &RectF, x: f32, y: f32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
 }
 
+fn fold_name(f: &Frame) -> &'static str {
+    if folded(f) {
+        "Open side bar"
+    } else {
+        "Fold side bar"
+    }
+}
+
+/// The Relay side bar shows icons only, so every control in it wants its name in a tooltip.
+fn folded(f: &Frame) -> bool {
+    // Folded, the button is about as wide as it is tall.
+    f.fold
+        .is_some_and(|r| r.right - r.left < 2.0 * (r.bottom - r.top))
+}
+
 /// What a click at (x, y) lands on: a nav item or a page hit. Nothing under the search field (`search`)
 /// takes it: the field is on top (COMPONENTS C4.5).
 fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> Option<Target> {
+    if f.fold.is_some_and(|r| within(&r, x, y)) {
+        return Some(Target::Fold);
+    }
     if let Some((_, p)) = f.nav.iter().find(|(r, _)| within(r, x, y)) {
         return Some(Target::Nav(*p));
     }
@@ -337,7 +401,10 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
     if !(within(&f.pane, x, y) || on_side) || search.is_some_and(|r| within(&r, x, y)) {
         return None;
     }
+    // Under an opened side bar the page takes nothing.
+    let covered = f.over && f.bar.is_some_and(|r| within(&r, x, y));
     hits.iter()
+        .filter(|h| !covered || pages::combined::is_side(h))
         .find(|h| within(&h.r, x, y))
         .map(|h| Target::Hit(h.id))
 }
@@ -346,6 +413,10 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
 /// the title row, scrolling with the page like the title beside it (COMPONENTS C4.5). `tsearch`: History
 /// has rows or a query.
 fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
+    // The field is a child window and would show through an opened side bar.
+    if f.over {
+        return None;
+    }
     let relay = f.bar.is_some();
     match page {
         Page::Settings => Some(settings::search_rect(f.content, f.pane, s, relay)),
@@ -432,6 +503,7 @@ fn min_size(s: f32) -> (i32, i32) {
 }
 
 struct State {
+    side: SideBar,
     hwnd: isize,
     page: Page,
     model: Model,
@@ -521,7 +593,7 @@ impl State {
     /// The window's regions for a client area of `w` by `h` pixels.
     fn frame(&self, w: f32, h: f32) -> Frame {
         let phones = self.model.devices.devices.len();
-        frame_for(fluent::look(), w, h, self.scale, phones)
+        frame_with(fluent::look(), w, h, self.scale, phones, self.side)
     }
 
     fn bar(&self, f: &Frame) -> Bar {
@@ -922,6 +994,18 @@ fn publish_tree(hwnd: HWND, force: bool) {
                 current: *p == st.page,
             })
             .collect();
+        let mut nav = nav;
+        if let Some(r) = f.fold {
+            nav.insert(
+                0,
+                crate::a11y::NavItem {
+                    id: FOLD_FOCUS,
+                    label: fold_name(&f),
+                    rect: r,
+                    current: false,
+                },
+            );
+        }
         let nodes = crate::a11y::tree(&nav, st.page, &hits, HIT_BASE, &st.model);
         crate::uia::Snapshot {
             nodes,
@@ -1245,6 +1329,7 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             return Out::None;
         };
         if vk == VK_ESC {
+            st.side.over = false;
             st.focus = None;
             return Out::Cleared;
         }
@@ -1367,9 +1452,44 @@ fn retimeline(
     });
 }
 
+/// The fold button and Ctrl+B. Where the bar fits beside the page the choice is kept; in a narrower window it opens
+/// over the page and closes again.
+fn toggle_side(hwnd: HWND) {
+    let (w, _) = client_size(hwnd);
+    let kept = with(hwnd, |st| {
+        if fluent::look() != crate::look::Look::Relay {
+            return None;
+        }
+        if w >= SIDE_FROM * st.scale {
+            st.side.folded = !st.side.folded;
+            Some(st.side.folded)
+        } else {
+            st.side.over = !st.side.over;
+            None
+        }
+    })
+    .flatten();
+    if let (Some(folded), Some(host)) = (kept, HOST.get()) {
+        if let Ok(mut s) = host.settings.lock() {
+            s.side_folded = folded;
+            let _ = s.save(&host.settings_path);
+        }
+    }
+    fit_scroll(hwnd);
+    sync_search(hwnd);
+    repaint(hwnd);
+}
+
 /// A click, Enter or Space on `t`.
 fn activate(hwnd: HWND, t: Target) {
+    if t == Target::Fold {
+        toggle_side(hwnd);
+        return;
+    }
+    // A choice made from the opened side bar closes it.
+    with(hwnd, |st| st.side.over = false);
     let action = with(hwnd, |st| match t {
+        Target::Fold => None,
         Target::Nav(p) => {
             switch(st, p);
             None
@@ -1451,6 +1571,7 @@ fn activate(hwnd: HWND, t: Target) {
 
 /// What `paint` needs, copied out of the state.
 struct Snapshot {
+    side: SideBar,
     look: crate::look::Look,
     page: Page,
     model: Model,
@@ -1477,6 +1598,7 @@ fn paint(hwnd: HWND) {
     // SAFETY: plain query on our own window.
     let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
     let snap = with(hwnd, |st| Snapshot {
+        side: st.side,
         look: fluent::look(),
         page: st.page,
         model: st.model.clone(),
@@ -1548,14 +1670,75 @@ fn paint(hwnd: HWND) {
 /// The shared accent ring just outside `r`.
 use fluent::focus_ring;
 
+/// The side bar: in Relay's look a panel with the fold button, the phones and the pages; else the rail.
+fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
+    let (s, p) = (c.s, c.p);
+    // The Relay side bar is a glass panel with the devices above the pages.
+    if let Some(panel) = f.bar {
+        let tint = crate::lens::tint_bare(crate::fluent::dark());
+        // Over the page it is solid: the glass would show the page's words through.
+        if f.over || !crate::lens::bar(c, panel, RADIUS[2], tint) {
+            round_rect(
+                c,
+                &panel,
+                Some((if f.over { p.bg } else { p.card }, 1.0)),
+                Some(p.stroke),
+                RADIUS[2] * s,
+                false,
+            );
+        }
+    }
+    if let Some(block) = f.side {
+        pages::combined::side_draw(c, block, &snap.model);
+        for h in side_hits(f, s, &snap.model) {
+            if snap.hover == Some(Target::Hit(h.id)) {
+                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
+            }
+            if snap.focus == Some(focus_id(Target::Hit(h.id))) {
+                focus_ring(c, h.r);
+            }
+        }
+    }
+
+    if let Some(r) = f.fold {
+        if snap.hover == Some(Target::Fold) {
+            round_rect(c, &r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
+        }
+        fluent::icon_sized(
+            c,
+            Font::IconLarge,
+            FOLD_GLYPH,
+            rectf(r.left + 12.0 * s, r.top, r.left + 36.0 * s, r.bottom),
+            p.text,
+        );
+        if snap.focus == Some(FOLD_FOCUS) {
+            focus_ring(c, r);
+        }
+    }
+
+    // Nav rail.
+    for (r, page) in &f.nav {
+        let selected = *page == snap.page;
+        let t = snap.nav_t[page.index()];
+        if !selected && t > 0.0 {
+            round_rect(c, r, Some((p.hover, t)), None, RADIUS[1] * s, false);
+        }
+        widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
+        if snap.focus == Some(focus_id(Target::Nav(*page))) {
+            focus_ring(c, *r);
+        }
+    }
+}
+
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
-    let f = frame_for(
+    let f = frame_with(
         snap.look,
         area.right,
         area.bottom,
         s,
         snap.model.devices.devices.len(),
+        snap.side,
     );
 
     // Content layer: a rounded top-left corner and a hairline edge; its right
@@ -1605,43 +1788,9 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         snap.active,
     );
 
-    // The Relay side bar is a glass panel with the devices above the pages.
-    if let Some(panel) = f.bar {
-        let tint = crate::lens::tint_bare(crate::fluent::dark());
-        if !crate::lens::bar(c, panel, RADIUS[2], tint) {
-            round_rect(
-                c,
-                &panel,
-                Some((p.card, 1.0)),
-                Some(p.stroke),
-                RADIUS[2] * s,
-                false,
-            );
-        }
-    }
-    if let Some(block) = f.side {
-        pages::combined::side_draw(c, block, &snap.model);
-        for h in side_hits(&f, s, &snap.model) {
-            if snap.hover == Some(Target::Hit(h.id)) {
-                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
-            }
-            if snap.focus == Some(focus_id(Target::Hit(h.id))) {
-                focus_ring(c, h.r);
-            }
-        }
-    }
-
-    // Nav rail.
-    for (r, page) in &f.nav {
-        let selected = *page == snap.page;
-        let t = snap.nav_t[page.index()];
-        if !selected && t > 0.0 {
-            round_rect(c, r, Some((p.hover, t)), None, RADIUS[1] * s, false);
-        }
-        widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
-        if snap.focus == Some(focus_id(Target::Nav(*page))) {
-            focus_ring(c, *r);
-        }
+    // Over the page the side bar is drawn after it.
+    if !f.over {
+        draw_side_bar(c, &f, snap);
     }
 
     // The page, clipped to the pane, with an overlay scrollbar.
@@ -1705,6 +1854,10 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             c.dc.PopAxisAlignedClip()
         }
     };
+    // Over the page: last, outside the page's clip.
+    if f.over {
+        draw_side_bar(c, &f, snap);
+    }
 }
 
 /// The scrollbar: a thin track and thumb that widen on hover or drag. It is
@@ -2096,6 +2249,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let (x, y) = cursor_client(hwnd)?;
                 let (f, hits) = layout_now(hwnd, st);
                 let name = match target_at(&f, &hits, search_now(st, &f), x, y)? {
+                    Target::Fold => return Some(fold_name(&f).to_owned()),
+                    Target::Nav(p) if folded(&f) => return Some(p.label().to_owned()),
                     Target::Nav(p) => p.label().to_owned(),
                     Target::Hit(id) => {
                         let h = hits.iter().find(|h| h.id == id)?;
@@ -2104,7 +2259,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                                 return history_row_tip(row, h, &hits, st.scale, f.bar.is_some());
                             }
                         }
-                        pages::describe(st.page, h, &st.model)?.name
+                        let name = pages::describe(st.page, h, &st.model)?.name;
+                        if folded(&f) && pages::combined::is_side(h) {
+                            return Some(name);
+                        }
+                        name
                     }
                 };
                 crate::tooltip::text_for(&name)
@@ -2246,6 +2405,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_LBUTTONDOWN => {
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
+            // A press outside the opened side bar only closes it.
+            let closed = with(hwnd, |st| {
+                let (w, h) = client_size(hwnd);
+                let f = st.frame(w, h);
+                let outside = f.over && !f.bar.is_some_and(|r| within(&r, x, y));
+                st.side.over &= !outside;
+                outside
+            })
+            .unwrap_or(false);
+            if closed {
+                sync_search(hwnd);
+                repaint(hwnd);
+                return LRESULT(0);
+            }
             // The scrollbar first: its hit area is wider than what is drawn.
             let grabbed = with(hwnd, |st| {
                 let (w, h) = client_size(hwnd);
@@ -2451,13 +2624,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let back = unsafe { GetKeyState(VK_SHIFT.0 as i32) } < 0;
             // The search box forwards Tab here too.
             let has_search = with_search(|_| ()).is_some();
+            let with_fold = with(hwnd, |st| {
+                let (w, h) = client_size(hwnd);
+                st.frame(w, h).fold.is_some()
+            })
+            .unwrap_or(false);
             let moved = with(hwnd, |st| {
                 let (_, hits) = layout_now(hwnd, st);
                 let search = has_search
                     && (st.page == Page::Settings
                         || (st.page == Page::Timeline
                             && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())));
-                let order = focus_order(&hits, search);
+                let mut order = focus_order(&hits, search);
+                if with_fold {
+                    order.insert(0, FOLD_FOCUS);
+                }
                 let next = tab(&order, st.focus, st.search_focused, back);
                 let into = next == Some(SEARCH_FOCUS);
                 st.focus = if into { None } else { next };
@@ -2480,6 +2661,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 _ => {}
             }
             repaint(hwnd);
+            LRESULT(0)
+        }
+        // Ctrl+B folds the side bar.
+        WM_KEYDOWN
+            if wparam.0 == 0x42
+                // SAFETY: plain keyboard state query.
+                && unsafe { GetKeyState(0x11) } < 0 =>
+        {
+            toggle_side(hwnd);
             LRESULT(0)
         }
         // Ctrl+V sends the clipboard, as the "Clipboard" button does.
@@ -2789,6 +2979,13 @@ fn create(page: Page, opened: Instant) {
     SURFACE.with(|cell| *cell.borrow_mut() = Some((hwnd.0 as isize, surface)));
     STATE.with(|cell| {
         *cell.borrow_mut() = Some(State {
+            side: SideBar {
+                folded: HOST
+                    .get()
+                    .and_then(|h| h.settings.lock().ok().map(|s| s.side_folded))
+                    .unwrap_or(false),
+                over: false,
+            },
             hwnd: hwnd.0 as isize,
             page,
             model,
@@ -3051,8 +3248,8 @@ mod tests {
         assert_eq!(f.bar, Some(rectf(12.0, 40.0, 204.0, 688.0)));
         assert_eq!(f.pane, rectf(216.0, 40.0, 988.0, 688.0));
         let f = relay(640.0, 480.0, 1.0, 1);
-        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 92.0, 468.0)));
-        assert_eq!(f.pane, rectf(104.0, 40.0, 628.0, 468.0));
+        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 68.0, 468.0)));
+        assert_eq!(f.pane, rectf(80.0, 40.0, 628.0, 468.0));
         for s in [1.0, 1.25, 1.5, 1.75] {
             for (w, h) in [
                 (640.0, 480.0),
@@ -3084,6 +3281,37 @@ mod tests {
     }
 
     #[test]
+    fn the_side_bar_folds_and_opens_over_a_narrow_page() {
+        let side = |w: f32, folded, over| {
+            let chosen = SideBar { folded, over };
+            frame_with(crate::look::Look::Relay, w, 480.0, 1.0, 2, chosen)
+        };
+        let width = |f: &Frame| f.bar.map(|b| b.right - b.left).unwrap();
+        // Wide: open unless folded by hand, and the page follows.
+        for (folded, bar, pane) in [(false, 192.0, 216.0), (true, 56.0, 80.0)] {
+            let f = side(1000.0, folded, false);
+            assert_eq!((width(&f), f.pane.left), (bar, pane), "folded {folded}");
+        }
+        // Narrow: folded whatever was chosen; opened, it lies over the page, which stays put.
+        for (over, bar) in [(false, 56.0), (true, 192.0)] {
+            let f = side(640.0, false, over);
+            assert_eq!((width(&f), f.pane.left), (bar, 80.0), "over {over}");
+        }
+        // Folded or not: a fold button on top, then the phones, then the pages, none overlapping or cut off.
+        for f in [side(640.0, false, false), side(1000.0, false, false)] {
+            let fold = f.fold.expect("a fold button");
+            let (bar, block) = (f.bar.unwrap(), f.side.expect("the phones"));
+            assert!(fold.top >= bar.top && fold.bottom <= block.top);
+            assert!(fold.right - fold.left >= 32.0 && fold.bottom - fold.top >= 32.0);
+            let mut last = block.bottom;
+            for (r, page) in &f.nav {
+                assert!(r.top >= last && r.bottom <= bar.bottom, "{page:?}");
+                last = r.bottom;
+            }
+        }
+    }
+
+    #[test]
     fn the_side_bar_rows_are_evenly_spaced_for_any_number_of_phones() {
         for s in [1.0, 1.25, 1.5, 1.75] {
             for (w, h) in [(640.0, 480.0), (980.0, 480.0), (1000.0, 700.0)] {
@@ -3106,10 +3334,9 @@ mod tests {
                         .iter()
                         .map(|h| h.r)
                         .collect();
-                    let wide = w >= 980.0;
                     assert_eq!(
                         block.len(),
-                        if wide { phones.min(2) + 1 } else { 0 },
+                        phones.min(2) + 1,
                         "{at}: two phones and Pair a phone at most"
                     );
                     let nav: Vec<RectF> = f.nav.iter().map(|(r, _)| *r).collect();
@@ -3129,10 +3356,13 @@ mod tests {
                             );
                         }
                     }
-                    let first = block.first().unwrap_or(&pages[0]);
+                    // The fold button is on top, the phones right under it.
+                    let fold = f.fold.expect("a fold button");
+                    assert!(near(fold.top - bar.top, 8.0 * s), "{at}: a hole at the top");
+                    let first = block.first().expect("Pair a phone at least");
                     assert!(
-                        near(first.top - bar.top, 8.0 * s),
-                        "{at}: a hole at the top"
+                        near(first.top - fold.bottom, 4.0 * s),
+                        "{at}: a hole under the button"
                     );
                     if let Some(pair) = block.last() {
                         // 8 px, the rule, 8 px.
@@ -3241,6 +3471,7 @@ mod tests {
     ) -> Vec<u8> {
         let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
         let snap = Snapshot {
+            side: Default::default(),
             look: crate::look::Look::Native,
             page,
             model: Model::default(),
@@ -3419,6 +3650,7 @@ mod tests {
                 |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
                 |c, area, shot| {
                     let snap = Snapshot {
+                        side: Default::default(),
                         look: shot.look,
                         page,
                         model: {
@@ -3426,6 +3658,63 @@ mod tests {
                             m.set_relay(shot.look == crate::look::Look::Relay);
                             m
                         },
+                        active: true,
+                        maximized: false,
+                        cap_hover: None,
+                        cap_pressed: None,
+                        nav_t: [0.0; 5],
+                        focus: None,
+                        scroll: Scroll::new(0.0, 0.0),
+                        bar_t: 0.0,
+                        bar_look: Look::Idle,
+                        hover: None,
+                        pressed: None,
+                        undo: 0,
+                        search: None,
+                    };
+                    draw(c, area, &snap);
+                },
+            );
+        }
+    }
+
+    /// The side bar folded, and open over a narrow page: `side-*.png`.
+    /// `cargo test -p pb-tray -- --ignored write_side_bar_pngs`.
+    #[test]
+    #[ignore]
+    fn write_side_bar_pngs() {
+        for (name, w, side) in [
+            ("open", 1000.0, SideBar::default()),
+            (
+                "folded",
+                1000.0,
+                SideBar {
+                    folded: true,
+                    over: false,
+                },
+            ),
+            ("narrow", 640.0, SideBar::default()),
+            (
+                "over",
+                640.0,
+                SideBar {
+                    folded: false,
+                    over: true,
+                },
+            ),
+        ] {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::MainWindow,
+                &format!("side-{name}"),
+                |s| ((w * s) as u32, (560.0 * s) as u32),
+                |c, area, shot| {
+                    let mut model = crate::review_samples::main_model();
+                    model.set_relay(shot.look == crate::look::Look::Relay);
+                    let snap = Snapshot {
+                        side,
+                        look: shot.look,
+                        page: Page::Transfers,
+                        model,
                         active: true,
                         maximized: false,
                         cap_hover: None,
@@ -3549,6 +3838,7 @@ mod tests {
                                 c,
                                 area,
                                 &Snapshot {
+                                    side: Default::default(),
                                     look: crate::look::Look::Relay,
                                     page,
                                     model: model.clone(),
@@ -3865,6 +4155,7 @@ mod tests {
             let t1 = Instant::now();
             let (w, h) = client_size(hwnd);
             let snap = Snapshot {
+                side: Default::default(),
                 look: crate::look::Look::Native,
                 page: Page::Home,
                 model: Model::default(),
@@ -3912,6 +4203,7 @@ mod tests {
         sc.offset = 700.0;
         for (t, look) in [(0.0, Look::Idle), (1.0, Look::Hover), (1.0, Look::Pressed)] {
             let snap = Snapshot {
+                side: Default::default(),
                 look: crate::look::Look::Native,
                 page: Page::Timeline,
                 model: Model::default(),
