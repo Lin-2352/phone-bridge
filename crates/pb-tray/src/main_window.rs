@@ -686,6 +686,7 @@ fn note_page(hwnd: HWND) {
     }) else {
         return;
     };
+    fit_scroll(hwnd);
     // Someone looks at a phone's state: check it (at most every 30 s; ruling P3).
     if matches!(page, Page::Home | Page::Settings | Page::Devices) {
         if let Some(host) = HOST.get() {
@@ -830,12 +831,12 @@ fn fit_scroll(hwnd: HWND) {
             f.content.right - f.content.left,
             f.content.bottom - f.content.top,
         );
-        for p in Page::ALL {
-            let sc = &mut st.scroll[p.index()];
-            sc.view = ch / st.scale;
-            sc.content = pages::content_height(p, cw, st.scale, &st.model);
-            sc.clamp();
-        }
+        // Only the page on screen: the others are measured when they are opened (`note_page`).
+        let p = st.page;
+        let sc = &mut st.scroll[p.index()];
+        sc.view = ch / st.scale;
+        sc.content = pages::content_height(p, cw, st.scale, &st.model);
+        sc.clamp();
     });
 }
 
