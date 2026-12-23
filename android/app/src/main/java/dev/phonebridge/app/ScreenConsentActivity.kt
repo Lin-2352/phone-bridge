@@ -63,11 +63,13 @@ class ScreenConsentActivity : FragmentActivity() {
         fun withdrawn(id: ULong) {
             val a = showing ?: return
             a.main.post {
-                if (a.ask?.id == id && !a.answered) {
+                // Settled, not answered: the person may have said yes here and stand before Android's own prompt.
+                if (a.ask?.id == id && !a.settled) {
                     a.answered = true
                     a.settled = true
                     a.asking = false
                     android.widget.Toast.makeText(a, "${a.ask?.peer ?: "Your PC"} cancelled the request", android.widget.Toast.LENGTH_SHORT).show()
+                    a.finishActivity(REQ_CAPTURE)
                     a.finish()
                 }
             }
@@ -128,6 +130,7 @@ class ScreenConsentActivity : FragmentActivity() {
                 if (asking) {
                     ConsentDialog(
                         title = "Let ${a.peer} see this screen?",
+                        icon = dev.phonebridge.app.ui.home.SessionKind.Screen.icon,
                         body = screenConsentBody(screenTouchUsable(Prefs(this@ScreenConsentActivity).pcAllow(peerId, ConsentKind.Control), ControlService.instance != null)),
                         onAllow = { gated(Guarded.AllowDecision, "Allow screen sharing") { allow(always = false) } },
                         onDeny = { if (!answered) decline() },
@@ -182,7 +185,7 @@ class ScreenConsentActivity : FragmentActivity() {
     @Deprecated("Activity result API is not used in this app")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode != REQ_CAPTURE) return
+        if (requestCode != REQ_CAPTURE || settled) return
         val a = ask ?: return finish()
         Log.i(TAG, "SCREEN capture prompt answered after ${SystemClock.elapsedRealtime() - promptAt} ms")
         if (resultCode != RESULT_OK || data == null) {

@@ -1,10 +1,5 @@
 package dev.phonebridge.app
 
-import dev.phonebridge.app.ui.RelayTheme
-import dev.phonebridge.app.ui.ThemeChoice
-import dev.phonebridge.app.ui.loadFrom
-import dev.phonebridge.app.security.SwitchKey
-import dev.phonebridge.app.security.flipSwitch
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipDescription
@@ -17,29 +12,24 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.util.Log
 import android.view.WindowManager
-import androidx.fragment.app.FragmentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +40,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.fragment.app.FragmentActivity
+import dev.phonebridge.app.security.SwitchKey
+import dev.phonebridge.app.security.flipSwitch
+import dev.phonebridge.app.ui.RelayTheme
+import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.loadFrom
 import kotlinx.coroutines.launch
 
 private const val TAG = "PhoneBridge"
@@ -210,8 +206,8 @@ class StarterActivity : Activity() {
 }
 /**
  * Tile detail panel, laid out like the system's own (DND, Bluetooth): blurred
- * shade behind, a card with close, title and master switch, the options, and
- * MORE. Reading the clipboard requires a tap on Send clipboard now, even
+ * shade behind, a card with the master switch, the options, *Open Relay* and
+ * *Done*. Reading the clipboard requires a tap on Send clipboard now, even
  * though the panel has focus.
  */
 class QuickPanelActivity : FragmentActivity() {
@@ -252,7 +248,6 @@ class QuickPanelActivity : FragmentActivity() {
         var sens by remember { mutableStateOf(prefs.sendSensitive) }
         var auto by remember { mutableStateOf(prefs.autoAcceptAll) }
         val clipboard = clipboardPanel(on, prefs.clipboardSync, clip)
-        val itemColors = ListItemDefaults.colors(containerColor = Color.Transparent)
         Column(
             Modifier
                 .padding(horizontal = 14.dp)
@@ -263,21 +258,15 @@ class QuickPanelActivity : FragmentActivity() {
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = Spacing.lg),
         ) {
-            Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = 20.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { finish() }) { Icon(Icons.Filled.Close, "Close") }
-                Text("$APP_NAME", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f).padding(start = Spacing.sm))
+            // What Relay says and its switch are one row, on the same lines as those below it.
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = APP_NAME,
+                supporting = if (on) Bridge.status(this@QuickPanelActivity, serviceUp = on).line else "Off. Your PC cannot reach this phone",
+                checked = on,
                 // With the keys lost nothing starts (Relay opens on the reset): the switch must not read on.
-                dev.phonebridge.app.ui.components.RelaySwitch(on, { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) })
-            }
-            Text(
-                when {
-                    !on -> "Off. Your PC cannot reach this phone"
-                    else -> Bridge.status(this@QuickPanelActivity, serviceUp = on).line
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 72.dp, bottom = Spacing.sm),
+                onChecked = { on = startsOnOpen(it, Prefs(this@QuickPanelActivity).identityLost); setBridgeEnabled(this@QuickPanelActivity, it) },
             )
+            dev.phonebridge.app.ui.components.RowDivider()
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Share clipboard",
                 supporting = "Copy on one device, paste on the other",
@@ -288,10 +277,11 @@ class QuickPanelActivity : FragmentActivity() {
                 },
                 switchEnabled = on,
             )
-            ListItem(
-                headlineContent = { Text("Send clipboard now") },
-                supportingContent = { Text("Send copied text to every PC with Share clipboard on. For pictures, use the Send clipboard tile") },
-                modifier = Modifier.clickable(enabled = clipboard.canSend) { shareClipboardIfChanged(this@QuickPanelActivity, prefs, manual = true) },
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = "Send clipboard now",
+                supporting = "Text only. For a picture, use the Send clipboard tile",
+                onClick = { shareClipboardIfChanged(this@QuickPanelActivity, prefs, manual = true) },
+                enabled = clipboard.canSend,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Passwords and codes",
@@ -307,22 +297,22 @@ class QuickPanelActivity : FragmentActivity() {
                 onChecked = { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } },
                 switchEnabled = on,
             )
-            ListItem(
-                colors = itemColors,
-                headlineContent = { Text("Touchpad and keyboard") },
-                supportingContent = { Text("Control your PC from this phone") },
-                modifier = Modifier.clickable(enabled = on && Bridge.linked.value != null) {
+            dev.phonebridge.app.ui.components.RelayRow(
+                title = "Touchpad and keyboard",
+                supporting = "Control your PC from this phone",
+                onClick = {
                     startActivity(Intent(this@QuickPanelActivity, TouchpadActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 },
+                enabled = on && Bridge.linked.value != null,
             )
-            TextButton(
-                onClick = {
+            Row(Modifier.fillMaxWidth().padding(start = Spacing.xs, end = Spacing.lg, top = Spacing.sm), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                TextButton(onClick = {
                     startActivity(Intent(this@QuickPanelActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
-                },
-                modifier = Modifier.align(Alignment.CenterHorizontally).padding(top = Spacing.sm),
-            ) { Text("MORE", style = MaterialTheme.typography.titleMedium) }
+                }) { Text("Open $APP_NAME") }
+                FilledTonalButton(onClick = { finish() }) { Text("Done") }
+            }
         }
     }
 }

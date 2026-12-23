@@ -51,7 +51,8 @@ class CameraConsentActivity : FragmentActivity() {
         fun withdrawn(id: ULong) {
             val a = showing ?: return
             a.main.post {
-                if (a.ask?.id == id && !a.answered) {
+                // Settled, not answered: the person may have said yes here and stand before Android's own prompt.
+                if (a.ask?.id == id && !a.settled) {
                     a.answered = true
                     a.settled = true
                     a.asking = false
@@ -113,7 +114,8 @@ class CameraConsentActivity : FragmentActivity() {
                 if (asking) {
                     ConsentDialog(
                         title = "Let ${a.peer} use your camera?",
-                        body = "Your camera becomes a webcam on the PC while it is on. Android shows its camera indicator, and Stop is in the notification.",
+                        body = "It is the PC's webcam until you tap Stop in the notification.",
+                        icon = dev.phonebridge.app.ui.home.SessionKind.Camera.icon,
                         onAllow = { gated(Guarded.AllowDecision, "Allow the camera") { allow(always = false) } },
                         onDeny = { if (!answered) decline() },
                         // Without a known id "Always allow" could not be remembered.
@@ -154,7 +156,7 @@ class CameraConsentActivity : FragmentActivity() {
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode != REQ_CAMERA) return
+        if (requestCode != REQ_CAMERA || settled) return
         if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             begin()
         } else {

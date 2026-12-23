@@ -120,14 +120,11 @@ class AudioConsentActivity : FragmentActivity() {
                 if (asking) {
                     ConsentDialog(
                         title = if (mic) "Let ${a.peer} hear your microphone?" else "Let ${a.peer} hear this phone's audio?",
-                        body = if (mic) {
-                            "Your microphone is recorded and played on the PC for as long as sharing runs. $APP_NAME asks every time. Stop any time from the notification."
-                        } else {
-                            if (useHelper) {
-                                "Whatever this phone plays is sent to the PC and plays there, and this phone stays silent. Stop any time from the notification."
-                            } else {
-                                "Whatever this phone plays is sent to the PC and plays there. Android asks once more before it starts. Stop any time from the notification."
-                            }
+                        icon = (if (mic) dev.phonebridge.app.ui.home.SessionKind.Microphone else dev.phonebridge.app.ui.home.SessionKind.PhoneAudio).icon,
+                        body = when {
+                            mic -> "The PC plays what it hears until you tap Stop in the notification."
+                            useHelper -> "What this phone plays is heard on the PC instead of here, until you tap Stop in the notification."
+                            else -> "What this phone plays is heard on the PC until you tap Stop in the notification. Android asks once more first."
                         },
                         onAllow = { gated(Guarded.AllowDecision, "Allow audio sharing") { allow(always = false) } },
                         onDeny = { if (!finished) refuse(AudioReason.DECLINED) },

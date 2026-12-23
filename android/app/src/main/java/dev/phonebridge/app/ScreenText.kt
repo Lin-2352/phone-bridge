@@ -16,8 +16,8 @@ fun screenShareTitle(peer: String, reconnecting: Boolean): String =
 
 /** The consent question's body, true to what the PC will be able to do. */
 fun screenConsentBody(controlOn: Boolean): String =
-    if (controlOn) "Your screen appears in a window on the PC, which can also tap and type here. Stop any time from $APP_NAME or the notification."
-    else "Your screen appears in a window on the PC, view only: touch and typing need $APP_NAME control (Accessibility). Stop any time from $APP_NAME or the notification."
+    if (controlOn) "It shows in a window on the PC, which can also tap and type here, until you tap Stop in the notification."
+    else "It shows in a window on the PC, view only, until you tap Stop in the notification."
 
 /** Said to the PC window (once per session) when its input reaches nothing. */
 fun controlOffNotice(): String = "Touch and typing are off. Turn on $APP_NAME control on the phone"

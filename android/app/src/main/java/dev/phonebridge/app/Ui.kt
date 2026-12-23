@@ -1,12 +1,13 @@
 package dev.phonebridge.app
 
-import dev.phonebridge.app.ui.Tokens
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -21,12 +22,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.window.DialogWindowProvider
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogWindowProvider
+import dev.phonebridge.app.ui.Tokens
 
 /** The spacing scale of `design/tokens.toml`, by name. */
 object Spacing {
@@ -114,36 +117,41 @@ fun RelayDialog(
 }
 
 /**
- * The consent prompt shared by camera, screen, control and phone audio: heading, one line
- * on what is shared with which PC, then Deny and Allow once, both plainly tappable
- * (Deny is tonal, not a bare text button). [onAlways] adds "Always allow", stored for that PC;
- * "Allow once" answers only this request and is never stored (ruling P5).
+ * The consent prompt shared by camera, screen, control and phone audio: the kind's mark, what is asked for which PC,
+ * one line on what that means, then the answers under each other, each as wide and as plain to tap as the next.
+ * [onAlways] adds "Always allow", stored for that PC; "Allow once" answers only this request and is never stored (ruling P5).
  */
 @Composable
 fun ConsentDialog(
     title: String,
     body: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
     onAllow: () -> Unit,
     onDeny: () -> Unit,
     onAlways: (() -> Unit)? = null,
 ) {
     val answers = dev.phonebridge.app.devices.consentAnswers(alwaysOffered = onAlways != null)
+    val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDeny,
+        modifier = Modifier.widthIn(max = 320.dp),
         // These windows open on their own, sometimes under a finger: a stray tap beside one must not answer it.
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = false),
         shape = RoundedCornerShape(Radius.hero),
-        title = { Text(title, style = MaterialTheme.typography.headlineSmall) },
+        icon = { dev.phonebridge.app.ui.components.Mark(icon) },
+        title = { Text(title, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                IgnoreObscuredTouches()
-                Text(body, style = MaterialTheme.typography.bodyMedium)
-                if (onAlways != null) TextButton(onClick = onAlways) { Text(answers[2]) }
+            IgnoreObscuredTouches()
+            Text(body, Modifier.fillMaxWidth().verticalScroll(rememberScrollState()), style = MaterialTheme.typography.bodyMedium, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.sm)) {
+                Button(onClick = onAllow, modifier = wide) { Text(answers[1]) }
+                if (onAlways != null) FilledTonalButton(onClick = onAlways, modifier = wide) { Text(answers[2]) }
+                // Deny is the one answer a covered tap may still give below Android 12 ([honoursCoveredTap]).
+                FilledTonalButton(onClick = onDeny, modifier = safeTapArea().then(wide)) { Text(answers[0]) }
             }
         },
-        // Deny is the one answer a covered tap may still give below Android 12 ([honoursCoveredTap]).
-        dismissButton = { FilledTonalButton(onClick = onDeny, modifier = safeTapArea()) { Text(answers[0]) } },
-        confirmButton = { Button(onClick = onAllow) { Text(answers[1]) } },
     )
 }
 

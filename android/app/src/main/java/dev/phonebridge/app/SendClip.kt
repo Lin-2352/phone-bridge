@@ -103,6 +103,7 @@ class ChoosePcActivity : FragmentActivity() {
                         }
                     },
                     onDismiss = { finish() },
+                    title = "PC to send to by default",
                 )
             }
         }

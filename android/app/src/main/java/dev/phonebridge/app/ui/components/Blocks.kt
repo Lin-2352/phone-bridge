@@ -1,17 +1,15 @@
 package dev.phonebridge.app.ui.components
 
-import dev.phonebridge.app.Spacing
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import dev.phonebridge.app.ui.Look
-import dev.phonebridge.app.ui.tokensFor
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -23,40 +21,39 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
-import androidx.compose.foundation.layout.RowScope
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.Look
 import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.isDark
 import dev.phonebridge.app.ui.lookOf
 import dev.phonebridge.app.ui.tokensFor
-import dev.phonebridge.app.ui.isDark
 
 /** Android's animation duration scale (Developer options, or "Remove animations"); 1 when it cannot be read. */
 fun animatorScale(ctx: Context): Float =
@@ -202,10 +199,11 @@ fun IconBadge(icon: ImageVector, tint: Color, modifier: Modifier = Modifier) {
 }
 
 /**
- * One row inside a [RelayCard]. With [checked] set it is a switch row: the whole row toggles (unless
+ * One row inside a [RelayCard]: an optional [leading] mark, the title with a line under it, and what stands at its end,
+ * all on one middle line. With [checked] set it is a switch row: the whole row toggles (unless
  * [onClick] is given, then only the Switch does) and TalkBack reads label, text and state as one switch.
  * [danger] paints the label in the error colour. [titleMaxLines] cuts a title that must stay one line (a PC's name)
- * with an ellipsis; others wrap.
+ * with an ellipsis; others wrap. A row that is not [enabled] is dimmed and does nothing.
  */
 @Composable
 fun RelayRow(
@@ -220,39 +218,36 @@ fun RelayRow(
     trailing: (@Composable () -> Unit)? = null,
     titleColor: Color = Color.Unspecified,
     titleMaxLines: Int = Int.MAX_VALUE,
+    leading: (@Composable () -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
+    val colors = MaterialTheme.colorScheme
     val rowToggles = checked != null && onClick == null && onChecked != null
-    var m = modifier.heightIn(min = 56.dp)
-    m = when {
-        rowToggles -> m.toggleable(value = checked!!, enabled = switchEnabled, role = Role.Switch, onValueChange = onChecked!!)
-        onClick != null -> m.clickable(role = Role.Button, onClick = onClick)
-        else -> m
+    val action = when {
+        rowToggles -> Modifier.toggleable(value = checked!!, enabled = switchEnabled, role = Role.Switch, onValueChange = onChecked!!)
+        onClick != null -> Modifier.clickable(enabled = enabled, role = Role.Button, onClick = onClick).semantics(mergeDescendants = true) {}
+        else -> Modifier.semantics(mergeDescendants = true) {}
     }
-    ListItem(
-        headlineContent = {
-            Text(
-                title,
-                color = when {
-                    danger -> MaterialTheme.colorScheme.error
-                    titleColor != Color.Unspecified -> titleColor
-                    else -> MaterialTheme.colorScheme.onSurface
-                },
-                maxLines = titleMaxLines,
-                overflow = TextOverflow.Ellipsis,
-            )
-        },
-        supportingContent = supporting?.let { { Text(it) } },
-        trailingContent = if (trailing != null || checked != null) {
-            {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    trailing?.invoke()
-                    if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
-                }
+    val quiet = colors.onSurfaceVariant
+    Row(
+        modifier.then(action).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.lg, vertical = Spacing.md),
+        Arrangement.spacedBy(Spacing.lg),
+        Alignment.CenterVertically,
+    ) {
+        leading?.invoke()
+        Column(Modifier.weight(1f)) {
+            val ink = when {
+                !enabled -> quiet
+                danger -> colors.error
+                titleColor != Color.Unspecified -> titleColor
+                else -> colors.onSurface
             }
-        } else null,
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = if (rowToggles) m else m.semantics(mergeDescendants = true) {},
-    )
+            Text(title, color = ink, style = MaterialTheme.typography.bodyLarge, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
+            if (supporting != null) Text(supporting, color = quiet, style = MaterialTheme.typography.bodyMedium)
+        }
+        trailing?.invoke()
+        if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
+    }
 }
 
 /** The colours of one switch state. */

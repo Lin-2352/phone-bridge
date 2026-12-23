@@ -53,7 +53,8 @@ class ControlRequestActivity : FragmentActivity() {
                 shown?.takeIf { !answered }?.let { r ->
                     ConsentDialog(
                         title = "Let ${r.name} control this phone?",
-                        body = "Its mouse and keyboard will work here. Stop any time from $APP_NAME or with Ctrl+Alt+P on the PC.",
+                        body = "Its mouse and keyboard work here until you tap Stop in $APP_NAME, or press Ctrl+Alt+P on the PC.",
+                        icon = dev.phonebridge.app.ui.home.SessionKind.Control.icon,
                         onAllow = { gated(Guarded.AllowDecision, "Allow PC control") { answer(r, true, always = false) } },
                         onDeny = { answer(r, false, always = false) },
                         onAlways = if (r.peerId.isNotEmpty()) ({ gated(Guarded.AlwaysAllow, "Always allow PC control") { answer(r, true, always = true) } }) else null,

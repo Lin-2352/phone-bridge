@@ -1,22 +1,19 @@
 package dev.phonebridge.app.ui
 
-import dev.phonebridge.app.Spacing
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.IgnoreObscuredTouches
+import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.components.Mark
+import dev.phonebridge.app.ui.components.RelayRow
 import uniffi.pb_ffi.PbPeer
 
 /** One PC in the picker: its label (a fingerprint suffix when names repeat), its status line and its flags. */
@@ -101,40 +98,26 @@ fun DevicePickerSheet(
     rows: List<PickerRow>,
     onPick: (String) -> Unit,
     onDismiss: () -> Unit,
+    title: String = "Send to",
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         IgnoreObscuredTouches()
         Column(Modifier.fillMaxWidth().padding(bottom = Spacing.xl)) {
             Text(
-                "Send to",
+                title,
                 style = MaterialTheme.typography.titleLarge,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(start = Spacing.xl, end = Spacing.xl, bottom = Spacing.sm),
             )
             rows.forEach { row ->
-                Column(
-                    Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .clickable(role = Role.Button) { onPick(row.id) }
-                        .semantics(mergeDescendants = true) {}
-                        .padding(horizontal = Spacing.xl, vertical = Spacing.md),
-                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
-                    horizontalAlignment = Alignment.Start,
-                ) {
-                    Text(
-                        if (row.isDefault) "${row.label} (default)" else row.label,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        row.status,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                RelayRow(
+                    title = row.label,
+                    supporting = if (row.isDefault) "${row.status} \u00b7 default" else row.status,
+                    onClick = { onPick(row.id) },
+                    titleMaxLines = 1,
+                    leading = { Mark(Icons.Filled.Computer) },
+                    modifier = Modifier.padding(horizontal = Spacing.sm),
+                )
             }
         }
     }
