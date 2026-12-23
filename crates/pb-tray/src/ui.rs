@@ -150,16 +150,25 @@ static LAST_NETWORK_NOTE: Mutex<Option<String>> = Mutex::new(None);
 /// rule is for Private networks only). Said again whenever the network changes to such a one, not only at
 /// start: asked from the same looks as the peer check.
 fn network_note(hwnd: HWND) {
-    let text = crate::netprofile::news(
-        &mut LAST_NETWORK_NOTE.lock().unwrap_or_else(|p| p.into_inner()),
-        crate::netprofile::guidance(&crate::netprofile::connected()),
-    );
-    if let Some(text) = text {
-        crate::status::show(&text, 15);
-        // Also in the notification panel (where it can be expanded and read later), not only in the pill
-        // that goes away.
-        balloon(hwnd, "Relay", &text);
-    }
+    network_note_with(hwnd, crate::netprofile::connected);
+}
+
+fn network_note_with(hwnd: HWND, connected: fn() -> Vec<crate::netprofile::Category>) {
+    let raw = hwnd.0 as isize;
+    // On a thread of its own: Windows can take seconds to list its networks.
+    std::thread::spawn(move || {
+        let hwnd = HWND(raw as *mut _);
+        let text = crate::netprofile::news(
+            &mut LAST_NETWORK_NOTE.lock().unwrap_or_else(|p| p.into_inner()),
+            crate::netprofile::guidance(&connected()),
+        );
+        if let Some(text) = text {
+            crate::status::show(&text, 15);
+            // Also in the notification panel (where it can be expanded and read later), not only in the pill
+            // that goes away.
+            balloon(hwnd, "Relay", &text);
+        }
+    });
 }
 
 /// Asks which devices still answer as the paired one (Settings and Devices
@@ -4100,6 +4109,18 @@ pub fn message_loop() {
 
 #[cfg(test)]
 mod tests {
+    /// Windows can take a while to list its networks; the thread that draws does not wait for it.
+    #[test]
+    fn asking_for_the_network_type_does_not_hold_up_the_window() {
+        let slow = || {
+            std::thread::sleep(std::time::Duration::from_millis(500));
+            Vec::new()
+        };
+        let start = std::time::Instant::now();
+        super::network_note_with(super::HWND::default(), slow);
+        assert!(start.elapsed() < std::time::Duration::from_millis(100));
+    }
+
     #[test]
     fn a_send_to_choice_is_the_phone_the_menu_named() {
         let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
