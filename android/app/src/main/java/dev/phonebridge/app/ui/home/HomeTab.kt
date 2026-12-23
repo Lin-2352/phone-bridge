@@ -25,6 +25,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PriorityHigh
 import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
@@ -244,19 +245,20 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val highContrast = dev.phonebridge.app.ui.components.LocalModes.current.highContrast
     val combined = dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost
     val barInset = dev.phonebridge.app.ui.LocalBarInset.current
+    val sessions = buildList {
+        controller?.let { add(LiveSession(SessionKind.Control, it, waiting = false) { Bridge.node?.stopControl() }) }
+        screenTo?.let { add(LiveSession(SessionKind.Screen, it, ScreenShare.waiting.value) { ScreenShare.stop(userStopped = true) }) }
+        cameraTo?.let { add(LiveSession(SessionKind.Camera, it, CameraShare.waiting.value) { CameraShare.stop(userStopped = true) }) }
+        val out = if (AudioShare.sharingSource.value == dev.phonebridge.app.audio.AudioSource.MICROPHONE) SessionKind.Microphone else SessionKind.PhoneAudio
+        // Held: the link died and the phone waits for the PC's retry.
+        (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+        audioIn?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
+    }
     if (combined) {
-        val sessions = buildList {
-            controller?.let { add(LiveSession("$it is controlling this phone", "Its mouse and keyboard work here") { Bridge.node?.stopControl() }) }
-            screenTo?.let { add(LiveSession("Sharing your screen with $it", "Everything on this screen shows on your PC") { ScreenShare.stop(userStopped = true) }) }
-            cameraTo?.let { add(LiveSession("$it is using the camera", "This phone is your PC's webcam") { CameraShare.stop(userStopped = true) }) }
-            audioOut?.let { val card = dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it); add(LiveSession(card.first, card.second) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
-            AudioShare.heldFor.value?.let { add(LiveSession("Waiting for $it", "The connection was lost. Phone audio goes on by itself when it is back; Stop ends it") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
-            audioIn?.let { add(LiveSession("Playing audio from $it", "Your PC's sound plays on this phone") { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
-        }
-        // Read where it is drawn: each step of a file redraws the drawn PC, not Home.
-        val passing: () -> Float? = {
+        // Read where it is drawn: each step of a file redraws the head's line and drawing, not Home.
+        val passing: () -> Passing? = {
             dev.phonebridge.app.ui.Transfers.items.firstOrNull { it.state == dev.phonebridge.app.ui.TransferState.Running }
-                ?.let { if (it.size > 0) it.done.toFloat() / it.size else 0f }
+                ?.let { Passing(it.outgoing, if (it.size > 0) it.done.toFloat() / it.size else null) }
         }
         val moving by remember { derivedStateOf { passing() != null } }
         val mood = when {
@@ -269,27 +271,18 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 status = when {
                     !running -> "$APP_NAME is off"
                     !ready -> "Starting…"
-                    shown.name == null -> "Pair it to begin"
+                    shown.name == null -> "On your PC, open $APP_NAME and choose Pair a phone"
                     else -> status
                 },
                 mood = mood,
-                outOfReach = running && ready && homeLink?.state in setOf(dev.phonebridge.app.LinkState.Away, dev.phonebridge.app.LinkState.CantReach),
                 passing = passing,
                 keyed = keyed,
                 historyOn = historyOn,
                 today = today,
                 handler = handler,
                 sessions = sessions,
-                actions = DockActions(
-                    sendFiles = { pickFiles.launch(arrayOf("*/*")) },
-                    sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
-                    touchpad = { ctx.startActivity(Intent(ctx, TouchpadActivity::class.java)) },
-                    stopAudio = when {
-                        audioOut != null -> ({ AudioShare.stop(AudioDirection.PHONE_TO_PC) })
-                        audioIn != null -> ({ AudioShare.stop(AudioDirection.PC_TO_PHONE) })
-                        else -> null
-                    },
-                ),
+                sendFiles = { pickFiles.launch(arrayOf("*/*")) },
+                sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
                 // The old tiles' rule: nothing to send to until Relay runs with a PC.
                 canSend = running && pc != null,
                 turnOn = { setBridgeEnabled(ctx, true) },
@@ -335,12 +328,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 }
             }
             if (pc != null) item(key = "start-from-pc") { StartFromPcCard() }
-            controller?.let { item(key = "session-control") { SessionCard("$it is controlling this phone", "Its mouse and keyboard work here", Modifier.animateItem()) { Bridge.node?.stopControl() } } }
-            screenTo?.let { item(key = "session-screen") { SessionCard("Sharing your screen with $it", "Everything on this screen shows on your PC", Modifier.animateItem()) { ScreenShare.stop(userStopped = true) } } }
-            cameraTo?.let { item(key = "session-camera") { SessionCard("$it is using the camera", "This phone is your PC's webcam", Modifier.animateItem()) { CameraShare.stop(userStopped = true) } } }
-            audioOut?.let { item(key = "session-audio-out") { SessionCard(dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it).first, dev.phonebridge.app.audio.audioShareCard(AudioShare.sharingSource.value, it).second, Modifier.animateItem()) { AudioShare.stop(AudioDirection.PHONE_TO_PC) } } }
-            AudioShare.heldFor.value?.let { item(key = "session-audio-held") { SessionCard("Waiting for $it", "The connection was lost. Phone audio goes on by itself when it is back; Stop ends it", Modifier.animateItem()) { AudioShare.stop(AudioDirection.PHONE_TO_PC) } } }
-            audioIn?.let { item(key = "session-audio-in") { SessionCard("Playing audio from $it", "Your PC's sound plays on this phone", Modifier.animateItem()) { AudioShare.stop(AudioDirection.PC_TO_PHONE) } } }
+            items(sessions, key = { "session-${it.kind}" }) { SessionCard(it.title, it.body, Modifier.animateItem(), it.onStop) }
             item(key = "recent-head") {
                 Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                     Text("Recent", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = Spacing.lg))
@@ -418,8 +406,9 @@ internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> U
         else CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
         modifier = modifier.fillMaxWidth().then(if (plain) Modifier.glass(Radius.card) else Modifier).animateContentSize(),
     ) {
-        Column(Modifier.padding(vertical = Spacing.md)) {
-            Text("Needs attention", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = Spacing.lg))
+        Column(Modifier.padding(vertical = if (dev.phonebridge.app.ui.components.LocalLit.current) Spacing.sm else Spacing.md)) {
+            // In the Relay look each row says it with its mark.
+            if (!dev.phonebridge.app.ui.components.LocalLit.current) Text("Needs attention", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = Spacing.lg))
             needs.forEach { need ->
                 val (title, body, fix) = needText(need)
                 NeedRow(title, body, fix) { onFix(need) }
@@ -471,6 +460,17 @@ private fun needText(need: Need): Triple<String, String, String> = when (need) {
 
 @Composable
 private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit) {
+    if (dev.phonebridge.app.ui.components.LocalLit.current) {
+        Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
+            dev.phonebridge.app.ui.components.Mark(Icons.Filled.PriorityHigh)
+            Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
+                Text(title, style = MaterialTheme.typography.titleSmall)
+                Text(body, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.8f))
+            }
+            TextButton(onClick = onFix, modifier = Modifier.semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+        }
+        return
+    }
     Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(body, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))

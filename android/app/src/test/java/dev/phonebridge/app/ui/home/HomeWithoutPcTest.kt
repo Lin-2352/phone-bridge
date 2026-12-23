@@ -1,7 +1,6 @@
 package dev.phonebridge.app.ui.home
 
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -15,6 +14,9 @@ import dev.phonebridge.app.ui.RelayNavHost
 import dev.phonebridge.app.ui.RelayTheme
 import dev.phonebridge.app.ui.Tab
 import dev.phonebridge.app.ui.ThemeChoice
+import dev.phonebridge.app.ui.TransferItem
+import dev.phonebridge.app.ui.TransferState
+import dev.phonebridge.app.ui.Transfers
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -48,12 +50,14 @@ class HomeWithoutPcTest {
         ThemeChoice.look.intValue = 0
         Bridge.running.value = false
         Bridge.nodeReady.value = false
+        Transfers.items.clear()
     }
 
     @Test
     fun without_a_pc_the_same_screen_offers_to_pair_one() {
         open(running = true, ready = true)
-        for (label in listOf("Send files", "Send clipboard", "Touchpad")) compose.onNodeWithText(label).assertIsNotEnabled()
+        // One thing to do, so one button: nothing that looks alive and does nothing.
+        for (label in listOf("Send files", "Send clipboard", "Touchpad", "Phone audio")) compose.onAllNodesWithText(label).assertCountEquals(0)
         compose.onNode(hasText("Pair a PC") and hasClickAction()).performClick()
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         assertEquals(ScanActivity::class.java.name, shadowOf(app).nextStartedActivity.component?.className)
@@ -62,6 +66,8 @@ class HomeWithoutPcTest {
     /** Until the node has read its pairings nobody knows whether there is a PC, so none is denied or offered. */
     @Test
     fun while_it_starts_nothing_is_said_about_pairing() {
+        // One left over from before: it is not moving, so it must not be said to.
+        Transfers.items.add(TransferItem(1, "", "Studio PC", "a.mp4", 100, 41, true, TransferState.Running))
         open(running = true, ready = false)
         compose.onNodeWithText("Starting…").assertExists()
         compose.onAllNodesWithText("Pair a PC").assertCountEquals(0)
@@ -71,7 +77,7 @@ class HomeWithoutPcTest {
     @Test
     fun switched_off_it_offers_to_turn_on_first() {
         open(running = false, ready = false)
-        compose.onNode(hasText("Turn on") and hasClickAction()).assertExists()
-        compose.onAllNodesWithText("Pair a PC").assertCountEquals(0)
+        compose.onNode(hasText("Turn on Relay") and hasClickAction()).assertExists()
+        for (label in listOf("Pair a PC", "Send files")) compose.onAllNodesWithText(label).assertCountEquals(0)
     }
 }

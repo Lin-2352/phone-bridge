@@ -1,8 +1,16 @@
 package dev.phonebridge.app.ui
 
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import dev.phonebridge.app.ui.components.LocalModes
 
 /**
  * The animation for a token spring: the spring itself normally, and a fast tween when reduced motion or lite
@@ -14,5 +22,25 @@ fun <T> tokenSpec(s: TokenSpring, modes: Modes): FiniteAnimationSpec<T> {
         tween(durationMillis = Tokens.Motion.FAST_MS)
     } else {
         spring(dampingRatio = spring.dampingRatio, stiffness = spring.stiffness)
+    }
+}
+
+/** [tokenSpec] for the modes in effect here. */
+@Composable
+fun <T> motion(s: TokenSpring): FiniteAnimationSpec<T> = tokenSpec(s, LocalModes.current)
+
+/** Whether things may travel: not with animations off, and not in lite mode. */
+@Composable
+fun moves(): Boolean = LocalModes.current.let { !it.reducedMotion && !it.lite }
+
+/** A button that settles slightly under the finger and comes back, at any moment. */
+@Composable
+fun Modifier.settles(source: InteractionSource): Modifier {
+    if (!moves()) return this
+    val pressed by source.collectIsPressedAsState()
+    val scale = animateFloatAsState(if (pressed) 0.97f else 1f, motion(Tokens.Springs.Quick), label = "press")
+    return graphicsLayer {
+        scaleX = scale.value
+        scaleY = scale.value
     }
 }

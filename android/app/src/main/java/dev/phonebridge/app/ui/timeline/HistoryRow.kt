@@ -211,7 +211,7 @@ fun EntryDetails(handler: EntryHandler, rows: List<Pair<String, TlEntry>>, zone:
     }
 }
 
-private fun kindIcon(k: TlKind) = when (k) {
+internal fun kindIcon(k: TlKind) = when (k) {
     TlKind.File -> Icons.AutoMirrored.Filled.InsertDriveFile
     TlKind.ClipText -> Icons.Filled.ContentPaste
     TlKind.ClipImage -> Icons.Filled.Image

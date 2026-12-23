@@ -135,7 +135,7 @@ class ShotTest {
         change { scene.value++ }
         change { choice.mode.intValue = 1 }
         compose.mainClock.advanceTimeBy(2_000)
-        compose.onNodeWithText("photo-2.jpg, 1.0 MB").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 330f), 400); up() }
+        compose.onNodeWithText("photo-2.jpg").performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, 330f), 400); up() }
         compose.mainClock.advanceTimeBy(2_000)
         compose.onRoot().captureRoboImage("$dir/combined-scrolled-light.png")
         change { choice.mode.intValue = 2 }

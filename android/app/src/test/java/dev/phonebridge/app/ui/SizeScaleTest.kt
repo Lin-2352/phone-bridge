@@ -19,7 +19,7 @@ class SizeScaleTest {
     /** Off the scale when this test was written, and approved in the pictures. Take one out when it goes; add none. */
     private val known = mapOf(
         "Blocks.kt" to listOf(72),
-        "CombinedHome.kt" to listOf(2, 6, 6, 8, 10, 14, 14),
+        
         "HomeTab.kt" to listOf(2, 14, 20),
         "LinkIndicator.kt" to listOf(6, 14),
         "Quick.kt" to listOf(14, 20, 32, 72),

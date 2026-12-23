@@ -123,30 +123,26 @@ fun prune(list: List<TlEntry>, nowMs: Long): List<TlEntry> {
     return list.filter { it.at >= oldest }.sortedByDescending { it.at }.take(TL_MAX_ENTRIES)
 }
 
-private fun count(label: String, n: Int?) = when (n) {
-    null -> label
-    1 -> "$label, 1 character"
-    else -> "$label, $n characters"
+private fun chars(n: Int?) = when (n) {
+    null -> null
+    1 -> "1 character"
+    else -> "$n characters"
 }
 
 /** One line for a timeline row, worded as on the PC. Links (the PC has none) read "Link, N characters". */
-fun summary(e: TlEntry): String = when (e.kind) {
-    TlKind.File -> {
-        val name = e.name ?: "File"
-        e.size?.let { "$name, ${sizeText(it)}" } ?: name
-    }
-    TlKind.ClipText -> count("Text", e.chars)
-    TlKind.Link -> count("Link", e.chars)
-    TlKind.ClipImage -> buildString {
-        append("Picture")
-        if (e.width != null && e.height != null) append(", ${e.width} × ${e.height}")
-        e.size?.let { append(", ${sizeText(it)}") }
-    }
-    TlKind.Notification -> "${e.app ?: "App"} notification"
-    TlKind.Audio -> {
-        val title = e.name ?: "Audio"
-        e.chars?.let { "$title, ${durationText(it.toLong())}" } ?: title
-    }
+fun summary(e: TlEntry): String = headline(e).let { (what, more) -> if (more == null) what else "$what, $more" }
+
+/** [summary] in its two parts: what it is, and its size or length if known. */
+fun headline(e: TlEntry): Pair<String, String?> = when (e.kind) {
+    TlKind.File -> (e.name ?: "File") to e.size?.let(::sizeText)
+    TlKind.ClipText -> "Text" to chars(e.chars)
+    TlKind.Link -> "Link" to chars(e.chars)
+    TlKind.ClipImage -> "Picture" to listOfNotNull(
+        if (e.width != null && e.height != null) "${e.width} × ${e.height}" else null,
+        e.size?.let(::sizeText),
+    ).joinToString().ifEmpty { null }
+    TlKind.Notification -> "${e.app ?: "App"} notification" to null
+    TlKind.Audio -> (e.name ?: "Audio") to e.chars?.let { durationText(it.toLong()) }
 }
 
 /** `{"v":1,"e":[...]}`, newest first; absent fields are left out. */
