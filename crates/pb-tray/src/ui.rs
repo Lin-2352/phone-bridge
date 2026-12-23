@@ -3305,8 +3305,11 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         ID_OPEN_FOLDER => {
             // Copy the path out: no disk access while holding the settings lock.
             if let Some(dir) = st.settings.lock().ok().map(|s| s.save_dir.clone()) {
-                let _ = std::fs::create_dir_all(&dir);
-                let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                // Off this thread: the folder can be on a drive that takes long to answer.
+                std::thread::spawn(move || {
+                    let _ = std::fs::create_dir_all(&dir);
+                    let _ = std::process::Command::new("explorer").arg(&dir).spawn();
+                });
             }
         }
         ID_TOGGLE_CLIP => {

@@ -1027,6 +1027,20 @@ fn keep_saved(
     false
 }
 
+/// Removes the half-received files in `dir` that were last written before `before`.
+fn sweep_partials(dir: &std::path::Path, before: std::time::SystemTime) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = e.file_name().to_string_lossy().into_owned();
+        let older = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .is_ok_and(|t| t < before);
+        if name.starts_with('.') && name.contains(".partial-") && older {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
 fn globals_of(s: &crate::settings::Settings) -> crate::devices::Globals {
     crate::devices::Globals {
         allow_control: s.allow_control,
@@ -1503,14 +1517,11 @@ pub async fn run(
             crate::camera::clear_frames();
         });
     }
-    // Partial files left by a tray that was killed mid-transfer.
+    // Partial files left by a tray that was killed mid-transfer. On a thread of its own: the save folder
+    // can be on a drive that takes long to answer, and the start must not wait for it.
     if let Ok(dir) = settings.lock().map(|s| s.save_dir.clone()) {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') && name.contains(".partial-") {
-                let _ = std::fs::remove_file(e.path());
-            }
-        }
+        let started = std::time::SystemTime::now();
+        std::thread::spawn(move || sweep_partials(&dir, started));
     }
     // Toast images of a previous run are dropped here.
     let images = Arc::new(ToastImages::new(opts.dir.join("toast-images")));
@@ -3993,6 +4004,35 @@ fn pb_platform_win_wrapper() -> pb_platform_win::Dpapi {
 
 #[cfg(test)]
 mod tests {
+    /// The sweep runs beside the start, so a file being received by then must be left alone.
+    #[test]
+    fn the_sweep_of_half_received_files_spares_the_ones_written_since_the_start() {
+        let dir = std::env::temp_dir().join(format!("pb-sweep-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for name in [".a.partial-1", "keep.txt", ".b.partial-2"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        for name in [".a.partial-1", "keep.txt"] {
+            let f = std::fs::File::options()
+                .write(true)
+                .open(dir.join(name))
+                .unwrap();
+            f.set_modified(old).unwrap();
+        }
+        super::sweep_partials(
+            &dir,
+            std::time::SystemTime::now() - std::time::Duration::from_secs(30),
+        );
+        assert!(!dir.join(".a.partial-1").exists());
+        assert!(dir.join("keep.txt").exists());
+        assert!(
+            dir.join(".b.partial-2").exists(),
+            "a transfer's own file was removed"
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// A permission the person turned off must reach the disk, or it comes back at the next start.
     #[test]
     fn a_permission_that_failed_to_save_is_written_once_it_can_be() {
