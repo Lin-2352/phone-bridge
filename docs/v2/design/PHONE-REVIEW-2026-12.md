@@ -47,3 +47,10 @@ new renders; what only a phone can show is in `docs/v2/DEVICE-CHECKS.md`.
 | Switches looked on before the first pairing and were off after it | "Pair a PC first", off and not pressable | Done |
 | A search hit opened a page and left you looking for the row | The row comes into view and glows once | Done |
 | A new PC shared nothing, and only a notification said so | One sheet after pairing asks what to share; closing it leaves everything off | Done |
+
+## The light
+
+| What was wrong | Fix | State |
+|---|---|---|
+| Round spots with a white middle showed behind the lists | They keep their own colour and fade softly | Done |
+| Sending in the dark reads as brown | A dusky rose looked better, but both apps share these colours, so phone and PC must change together | Next PC round |

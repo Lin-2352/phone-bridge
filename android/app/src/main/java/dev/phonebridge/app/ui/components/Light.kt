@@ -377,11 +377,10 @@ fun Modifier.relayLight(mood: Mood, dark: Boolean): Modifier {
         val shown = LightColors(base, c1, c2, c3)
         for (o in orbs(mood, shown)) {
             val fade = if (dark) 0.55f else 1f
-            val shine = lerp(o.c, Color.White, if (dark) 0.15f else 0.35f)
             val centre = Offset(size.width * o.x, size.height * o.y)
             val r = size.width * o.r * 1.35f
             drawCircle(
-                Brush.radialGradient(0f to shine.copy(alpha = 0.6f * fade), 0.5f to o.c.copy(alpha = 0.28f * fade), 1f to o.c.copy(alpha = 0f), center = centre, radius = r),
+                Brush.radialGradient(0f to o.c.copy(alpha = 0.6f * fade), 0.5f to o.c.copy(alpha = 0.22f * fade), 1f to o.c.copy(alpha = 0f), center = centre, radius = r),
                 r, centre,
             )
         }
