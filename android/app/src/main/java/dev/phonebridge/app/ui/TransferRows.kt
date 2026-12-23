@@ -1,6 +1,7 @@
 package dev.phonebridge.app.ui
 
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.snapshots.Snapshot
 
 /** Where a transfer is. */
 enum class TransferState { Waiting, Running, Done, Failed, Cancelled }
@@ -34,8 +35,11 @@ object Transfers {
     @Synchronized
     fun feed(signal: TransferSignal) {
         val next = applyTransferSignal(items.toList(), signal)
-        items.clear()
-        items.addAll(next)
+        // In one step: a screen drawing meanwhile must never see the list empty.
+        Snapshot.withMutableSnapshot {
+            items.clear()
+            items.addAll(next)
+        }
     }
 }
 
@@ -50,16 +54,12 @@ fun transferRows(items: List<TransferItem>): List<TransferListRow> {
     }
     return items
         .sortedWith(compareBy<TransferItem>({ rank(it.state) }, { if (rank(it.state) == 2) -it.id else it.id }))
-        .map { t ->
-            val pct = if (t.size <= 0L) 0 else Math.round(t.done * 100.0 / t.size).toInt()
-            TransferListRow(
-                id = t.id,
-                title = t.name,
-                status = statusText(t),
-                state = t.state,
-                percentText = "$pct%",
-            )
-        }
+        .map(::transferRow)
+}
+
+fun transferRow(t: TransferItem): TransferListRow {
+    val pct = if (t.size <= 0L) 0 else Math.round(t.done * 100.0 / t.size).toInt()
+    return TransferListRow(id = t.id, title = t.name, status = statusText(t), state = t.state, percentText = "$pct%")
 }
 
 private fun statusText(t: TransferItem): String {

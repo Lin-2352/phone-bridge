@@ -870,6 +870,13 @@ class ControlService : AccessibilityService(), InputListener {
     companion object {
         /** The running service, so a node started later can register it. */
         @Volatile var instance: ControlService? = null
+            private set(value) {
+                field = value
+                running.value = value != null
+            }
+
+        /** Whether it runs, for the screens that show it: it switches itself off after a session, with the app still open. */
+        val running = androidx.compose.runtime.mutableStateOf(false)
 
         /** Turned on in Accessibility settings (it may still not be running:
          *  after its process is killed Android can leave it stopped). */

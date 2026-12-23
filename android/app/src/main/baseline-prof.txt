@@ -1,0 +1,4 @@
+# Relay's own screens, for Android to compile before they are first shown; Compose brings its own list.
+HSPLdev/phonebridge/app/MainActivity;->**(**)**
+HSPLdev/phonebridge/app/ui/**->**(**)**
+Ldev/phonebridge/app/ui/**;

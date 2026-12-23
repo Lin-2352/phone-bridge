@@ -53,10 +53,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
-import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.remember
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -159,26 +156,6 @@ private fun LiveBanner(text: String, onStop: () -> Unit) {
 }
 
 /**
- * Whether the accessibility service is running, re-read every second: it switches itself off after each control
- * session without the app leaving the screen, so a read on resume alone would keep saying "On".
- */
-@Composable
-private fun rememberControlServiceOn(): Boolean {
-    val resumed = LocalResumeCount.current
-    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    val on by produceState(ControlService.instance != null, resumed, owner) {
-        // Only while on screen: in the background nobody reads it, and the next start reads it again at once.
-        owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
-            while (true) {
-                value = ControlService.instance != null
-                delay(1000)
-            }
-        }
-    }
-    return on
-}
-
-/**
  * "Let my PC control this phone": on = the PC takes over without asking;
  * off = each request asks on the phone, and turning it off during a
  * session ends control. Shows who is in control, with a Stop button.
@@ -187,7 +164,7 @@ private fun rememberControlServiceOn(): Boolean {
 private fun ControlFromPc() {
     val ctx = LocalContext.current
     val resumed = LocalResumeCount.current
-    val serviceOn = rememberControlServiceOn()
+    val serviceOn = ControlService.running.value
     val serviceStuck = remember(resumed, serviceOn) { !serviceOn && ControlService.enabledInSettings(ctx) }
     val restricted = remember(resumed, serviceOn) { needsRestrictedSettingsHelp(Build.VERSION.SDK_INT, packageSource(ctx), serviceOn) }
     val apBlocks = remember(resumed) { advancedProtectionBlocksControl(Build.VERSION.SDK_INT, advancedProtectionOn(ctx)) }
@@ -774,7 +751,7 @@ fun SettingsTab(onDone: () -> Unit) {
             tree = uri
         }
     }
-    val controlServiceOn = rememberControlServiceOn()
+    val controlServiceOn = ControlService.running.value
     // Live status lines; re-read on resume and whenever a page is left, so they follow what was changed there.
     val status = remember(resumed, nav.page, peers, tree, Bridge.allowControl.value, controlServiceOn) {
         StatusInput(
@@ -1335,7 +1312,7 @@ private fun BankingAppsRow(onSwitchedOff: () -> Unit) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val resumed = LocalResumeCount.current
-    val control = rememberControlServiceOn()
+    val control = ControlService.running.value
     var tapped by remember { mutableStateOf(0) }
     val relay = remember(control, resumed, tapped) {
         dev.phonebridge.app.relayThingsOn(control, prefs.keepControlOn, prefs.audioKeysViaControl, prefs.clipboardTouchPush)

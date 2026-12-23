@@ -351,14 +351,16 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         feedback(CLIP_TOO_LONG)
         return
     }
-    // Only when it changed since the last sync in either direction.
-    if (!manual && ClipFingerprints.unchanged(ctx, text)) return
-    if (!Bridge.shownOn()) {
-        feedback("$APP_NAME is off. Turn it on first")
-        return
-    }
-    feedback("Sending copied text to your enabled PCs")
+    // Taken together with the text: a text that arrives from the PC meanwhile must not make this one look new.
+    val last = ClipFingerprints.last(app)
     Bridge.scope.launch {
+        // Only when it changed since the last sync in either direction.
+        if (!manual && ClipFingerprints.unchanged(app, text, last)) return@launch
+        if (!Bridge.shownOn()) {
+            feedback("$APP_NAME is off. Turn it on first")
+            return@launch
+        }
+        feedback("Sending copied text to your enabled PCs")
         // Opened cold: the node may still be starting.
         val node = Bridge.awaitNode() ?: run {
             feedback("$APP_NAME did not start. Try again")
@@ -367,7 +369,7 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         runCatching { node.syncClipboard(text, sensitive) }
             .onSuccess {
                 // Only an actual delivery counts; skipped/failed sends are retried next focus.
-                ClipFingerprints.remember(ctx, text)
+                ClipFingerprints.remember(app, text)
                 Log.i(TAG, if (sensitive) "CLIPSYNC sent (marked sensitive)" else "CLIPSYNC sent ${text.length} chars")
                 feedback("Copied text sent to your enabled PCs")
             }

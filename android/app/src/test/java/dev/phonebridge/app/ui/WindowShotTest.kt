@@ -146,8 +146,14 @@ class WindowShotTest {
     private fun main(tab: String = "home") = Intent(app, MainActivity::class.java).putExtra(TAB_EXTRA, tab)
     private fun shows(text: String) = compose.onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
     private fun tap(text: String) { await { shows(text) }; compose.onNodeWithText(text).performClick() }
-    private fun tapNamed(description: String) = compose.onAllNodesWithContentDescription(description, substring = true).onFirst().performClick()
-    private fun openGroup(g: Group) = compose.onNode(hasContentDescription("${groupTitle(g)}. ", substring = true)).performClick()
+    private fun tapNamed(description: String) {
+        await { compose.onAllNodesWithContentDescription(description, substring = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.onAllNodesWithContentDescription(description, substring = true).onFirst().performClick()
+    }
+    private fun openGroup(g: Group) {
+        compose.onNode(hasContentDescription("${groupTitle(g)}. ", substring = true)).performClick()
+        await { !shows("Search settings") }
+    }
 
     private fun asks(cls: Class<out Activity>) = Intent(app, cls)
         .putExtra("id", 7L).putExtra("peer", "Studio PC").putExtra("peerId", PC)
@@ -169,7 +175,7 @@ class WindowShotTest {
     fun settings_search_and_dialogs() {
         shot("settings-search", MainActivity::class.java, main("settings")) { compose.onNodeWithText("Search settings").performTextInput("clip") }
         shot("pc-menu", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Studio PC") }
-        shot("pc-permissions", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tap("Studio PC") }
+        shot("pc-permissions", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tap("Studio PC"); await { shows("Done") } }
         shot("pc-rename", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Laptop"); settle(); tap("Rename") }
         shot("pc-remove", MainActivity::class.java, main("settings")) { openGroup(Group.Connection); settle(); tapNamed("Actions for Laptop"); settle(); tap("Remove") }
     }

@@ -103,10 +103,13 @@ object ClipFingerprints {
 
     private val mac: (ByteArray) -> ByteArray = { data -> safe.mac(data) }
 
-    fun unchanged(ctx: Context, text: String): Boolean {
+    /** The fingerprint kept now: quick to read, unlike [unchanged]. */
+    fun last(ctx: Context): String? = if (stored) Prefs(ctx).lastClipMac else inMemory
+
+    /** Asks the Keystore, which takes a moment: not on the drawing thread. */
+    fun unchanged(ctx: Context, text: String, last: String? = last(ctx)): Boolean {
         key()
-        val prefs = Prefs(ctx)
-        return clipUnchanged(text, if (stored) prefs.lastClipMac else inMemory, mac)
+        return clipUnchanged(text, last, mac)
     }
 
     fun remember(ctx: Context, text: String) {

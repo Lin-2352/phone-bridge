@@ -22,6 +22,9 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -36,8 +39,8 @@ import dev.phonebridge.app.ui.components.glass
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun TransfersScreen(onBack: () -> Unit) {
-    val rows = transferRows(Transfers.items.toList())
-    val sizes = Transfers.items.associate { it.id to (it.done to it.size) }
+    // Only the order here: a step of one file's progress redraws that row, not the screen.
+    val rows by remember { derivedStateOf { transferRows(Transfers.items).map { it.id } } }
     Scaffold(
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         topBar = {
@@ -66,17 +69,18 @@ fun TransfersScreen(onBack: () -> Unit) {
             return@Scaffold
         }
         LazyColumn(Modifier.padding(pad).fillMaxSize().padding(horizontal = Spacing.lg)) {
-            items(rows, key = { it.id }) { r ->
-                val (done, total) = sizes[r.id] ?: (0L to 0L)
+            items(rows, key = { it }) { id ->
+                val item = remember(id) { derivedStateOf { Transfers.items.firstOrNull { it.id == id } } }.value ?: return@items
+                val r = transferRow(item)
                 Column(
                     (if (lit) Modifier.padding(vertical = Spacing.xs).glass(Radius.card).fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.md) else Modifier.fillMaxWidth().padding(vertical = Spacing.sm))
                         .semantics(mergeDescendants = true) { contentDescription = "${r.title}, ${r.status}, ${r.percentText}" },
                 ) {
                     Text(r.title, style = MaterialTheme.typography.bodyLarge, color = if (lit) MaterialTheme.colorScheme.onSurface else androidx.compose.ui.graphics.Color.Unspecified)
                     Text(r.status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (r.state == TransferState.Running && total > 0) {
+                    if (r.state == TransferState.Running && item.size > 0) {
                         Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(progress = { done.toFloat() / total.toFloat() }, modifier = Modifier.fillMaxWidth())
+                        LinearProgressIndicator(progress = { item.done.toFloat() / item.size.toFloat() }, modifier = Modifier.fillMaxWidth())
                     }
                 }
             }

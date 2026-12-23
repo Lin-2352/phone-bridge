@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.runtime.snapshots.Snapshot
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -57,5 +58,27 @@ class TransferFeedTest {
         assertEquals(MAX_TRANSFERS, list.size)
         assertEquals(true, list.any { it.name == "live" && it.state == TransferState.Running })
         assertEquals(false, list.any { it.name == "f1" })
+    }
+
+    /** The screen may draw between any two writes: a step of the progress must never show it an empty list. */
+    @Test
+    fun a_screen_never_sees_the_list_half_written() {
+        Transfers.items.clear()
+        Transfers.feed(progress(1))
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        var fewest = Int.MAX_VALUE
+        // As Compose reads while it builds a screen: from a snapshot of all state.
+        val screen = Thread {
+            while (!done.get()) {
+                val shot = Snapshot.takeSnapshot()
+                shot.enter { fewest = minOf(fewest, Transfers.items.size) }
+                shot.dispose()
+            }
+        }.apply { start() }
+        repeat(20_000) { Transfers.feed(progress(2L + it, total = 1_000_000)) }
+        done.set(true)
+        screen.join()
+        Transfers.items.clear()
+        assertEquals(1, fewest)
     }
 }

@@ -110,7 +110,10 @@ class MainActivity : FragmentActivity() {
         honourUserStop(this)
         // A stop from the system's active-apps list can land mid-share, and with Relay now off no service
         // starts to put the volume back. A live share is left alone.
-        if (!AudioShare.sessions.isActive(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)) PhoneSpeaker.restore(this)
+        if (!AudioShare.sessions.isActive(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)) {
+            val app = applicationContext
+            dev.phonebridge.app.audio.VolumeJobs.shared.submit { PhoneSpeaker.restore(app) }
+        }
         // With the identity lost, Home shows the reset card; a start would only fail and notify again.
         if (startsOnOpen(prefs.enabled, prefs.identityLost)) startForegroundService(Intent(this, PbService::class.java))
         setContent {
