@@ -1417,11 +1417,13 @@ fn save_days(hwnd: HWND) {
     let Some(text) = with(hwnd, |st| st.model.timeline.exp.encode(&st.tl_base.days())) else {
         return;
     };
-    if let Ok(mut s) = host.settings.lock() {
-        if s.timeline_days != text {
-            s.timeline_days = text;
-            let _ = s.save(&host.settings_path);
-        }
+    let changed = host.settings.lock().is_ok_and(|mut s| {
+        let changed = s.timeline_days != text;
+        s.timeline_days = text;
+        changed
+    });
+    if changed {
+        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
     }
 }
 
@@ -1473,8 +1475,8 @@ fn toggle_side(hwnd: HWND) {
     if let (Some(folded), Some(host)) = (kept, HOST.get()) {
         if let Ok(mut s) = host.settings.lock() {
             s.side_folded = folded;
-            let _ = s.save(&host.settings_path);
         }
+        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
     }
     fit_scroll(hwnd);
     sync_search(hwnd);
@@ -1952,11 +1954,13 @@ fn save_rect(hwnd: HWND) {
     let (Some(Some(rect)), Some(host)) = (with(hwnd, |st| st.normal), HOST.get()) else {
         return;
     };
-    if let Ok(mut s) = host.settings.lock() {
-        if s.main_window_rect != Some(rect) {
-            s.main_window_rect = Some(rect);
-            let _ = s.save(&host.settings_path);
-        }
+    let moved = host.settings.lock().is_ok_and(|mut s| {
+        let moved = s.main_window_rect != Some(rect);
+        s.main_window_rect = Some(rect);
+        moved
+    });
+    if moved {
+        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
     }
 }
 

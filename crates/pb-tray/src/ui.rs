@@ -1164,9 +1164,7 @@ fn apply_note_expiry(st: &State) {
 }
 
 fn save_settings(st: &State) {
-    let Ok(s) = st.settings.lock() else { return };
-    let res = s.save(&st.settings_path);
-    drop(s);
+    let res = crate::settings::save_shared(&st.settings, &st.settings_path);
     if let Err(e) = &res {
         st.log.line(&format!("SETTINGS save failed: {e}"));
     }

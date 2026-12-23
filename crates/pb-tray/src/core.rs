@@ -1839,17 +1839,20 @@ pub async fn run(
                                 .lock()
                                 .map(|g| g.iter().map(|(i, n)| (i.to_string(), n.clone())).collect())
                                 .unwrap_or_default();
-                            if let Ok(mut s) = settings.lock() {
+                            let moved = settings.lock().is_ok_and(|mut s| {
                                 let next = crate::devices::default_after_removal(
                                     &rest,
                                     &id.to_string(),
                                     &s.default_device,
                                 );
-                                if next != s.default_device {
-                                    s.default_device = next;
-                                    if let Err(e) = s.save(&opts.dir.join("settings.txt")) {
-                                        log.line(&format!("SETTINGS default phone not saved: {e}"));
-                                    }
+                                let moved = next != s.default_device;
+                                s.default_device = next;
+                                moved
+                            });
+                            if moved {
+                                let path = opts.dir.join("settings.txt");
+                                if let Err(e) = crate::settings::save_shared(&settings, &path) {
+                                    log.line(&format!("SETTINGS default phone not saved: {e}"));
                                 }
                             }
                             // Its toasts go with it.

@@ -439,6 +439,11 @@ impl Settings {
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
+        crate::timeline::write_atomic(path, self.text(path)?.as_bytes())
+    }
+
+    /// The content of the file at `path`.
+    fn text(&self, path: &Path) -> std::io::Result<String> {
         if self.save_blocked {
             return Err(std::io::Error::other(
                 "settings.txt couldn't be read at start, so it is not overwritten",
@@ -530,12 +535,45 @@ gate_control={}
         for (k, v) in &self.extra {
             text += &format!("{}={}\n", clean(k), clean(v));
         }
-        crate::timeline::write_atomic(path, text.as_bytes())
+        Ok(text)
     }
+}
+
+/// Saves the shared settings without holding them while the file is written, so no other thread waits for
+/// the disk. One save at a time, and each takes its copy inside its turn, so an older one never lands last.
+pub fn save_shared(shared: &std::sync::Mutex<Settings>, path: &Path) -> std::io::Result<()> {
+    save_shared_with(shared, path, |text| {
+        crate::timeline::write_atomic(path, text)
+    })
+}
+
+fn save_shared_with(
+    shared: &std::sync::Mutex<Settings>,
+    path: &Path,
+    write: impl FnOnce(&[u8]) -> std::io::Result<()>,
+) -> std::io::Result<()> {
+    static TURN: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _turn = TURN.lock().unwrap_or_else(|p| p.into_inner());
+    let text = shared
+        .lock()
+        .map_err(|_| std::io::Error::other("the settings are unusable"))?
+        .text(path)?;
+    write(text.as_bytes())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_settings_are_free_while_they_are_written() {
+        let shared = std::sync::Mutex::new(Settings::default());
+        super::save_shared_with(&shared, Path::new("settings.txt"), |text| {
+            assert!(shared.try_lock().is_ok(), "held during the write");
+            assert!(text.starts_with(b"version="));
+            Ok(())
+        })
+        .unwrap();
+    }
+
     #[test]
     fn always_allow_off_clears_every_switch() {
         let mut s = Settings {
