@@ -143,7 +143,7 @@ class BridgeTileService : TileService() {
                     running = Bridge.running.value,
                     starting = on && !Bridge.running.value,
                     linked = Bridge.linked.value,
-                    link = Bridge.defaultLink(this@BridgeTileService),
+                    link = Bridge.defaultLink(),
                     nodeReady = Bridge.nodeReady.value,
                     identityLost = Prefs(this@BridgeTileService).identityLost,
                 )

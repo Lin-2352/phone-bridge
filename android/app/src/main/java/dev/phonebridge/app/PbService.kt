@@ -287,6 +287,7 @@ class PbService : Service() {
             }
         }
         Bridge.nodeReady.value = false
+        Bridge.pcs.value = Pcs()
         // Late Links events of the stopped node are dropped from here on; a PC Connected until now was seen now.
         Bridge.resetLinks(this, begin = false)
         Bridge.liveSessions.intValue = 0
@@ -440,7 +441,7 @@ class PbService : Service() {
         if (!NotifyListener.live.any { it.category == android.app.Notification.CATEGORY_CALL }) {
             restoreRinger(this)
         }
-        Bridge.linked.value = Bridge.defaultLabel(this)
+        Bridge.pcsChanged(this)
         publishShareTargets(this)
         Bridge.nodeReady.value = true
         // No snapshot of the links here (M16): it ran on this thread and could overwrite a newer Links event handled on

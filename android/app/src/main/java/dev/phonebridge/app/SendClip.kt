@@ -97,7 +97,7 @@ class ChoosePcActivity : FragmentActivity() {
                         if (!picked) {
                             picked = true
                             prefs.defaultPc = id
-                            Bridge.linked.value = Bridge.defaultLabel(this)
+                            Bridge.pcsChanged(this)
                             PbService.refresh(this)
                             finish()
                         }

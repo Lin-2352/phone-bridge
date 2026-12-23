@@ -123,12 +123,11 @@ fun RelayNavHost(start: Tab, startKey: Int = 0) {
     // The Relay look sits on its light; the Native look is as before.
     val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
     val dark = isDark()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
     // Derived: every progress step rewrites the list, and only "is anything moving" matters here.
     val passing by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Running } } }
     val mood = moodFor(
         running = dev.phonebridge.app.Bridge.running.value,
-        link = dev.phonebridge.app.Bridge.links.value[dev.phonebridge.app.Bridge.defaultPeer(ctx)?.id ?: ""]?.state,
+        link = dev.phonebridge.app.Bridge.defaultLink(),
         passing = passing,
     )
     val light = if (lit) Modifier.relayLight(mood, dark) else Modifier

@@ -18,7 +18,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -27,9 +26,6 @@ import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.ScanActivity
 import dev.phonebridge.app.setBridgeEnabled
-import androidx.compose.runtime.produceState
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 enum class RemoteState { Off, Starting, NeedsPairing, Ready }
 
@@ -47,9 +43,8 @@ fun RemoteTab() {
     val ctx = LocalContext.current
     val running = Bridge.running.value
     val ready = Bridge.nodeReady.value
-    val linked = Bridge.linked.value
-    // null until read: the tab says Starting, never a flash of "No PC paired".
-    val peers by produceState<Int?>(null, ready, linked) { value = if (ready) withContext(Dispatchers.IO) { Bridge.node?.peers()?.size ?: 0 } else null }
+    // null until the node is up: the tab says Starting, never a flash of "No PC paired".
+    val peers = if (ready) Bridge.pcs.value.peers.size else null
     val state = remoteState(running, ready, peers)
     Scaffold(containerColor = dev.phonebridge.app.ui.components.pageColor(), topBar = { RelayTopBar("Remote", "Use this phone as your PC's touchpad and keyboard.") }) { pad ->
     Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {

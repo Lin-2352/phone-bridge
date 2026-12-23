@@ -1,6 +1,28 @@
 package dev.phonebridge.app.ui.home
 
+import android.app.NotificationManager
+import android.content.Context
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.ClipImages
+import dev.phonebridge.app.ControlService
+import dev.phonebridge.app.Prefs
+import dev.phonebridge.app.hasNotifyAccess
+import dev.phonebridge.app.notifyAccessMissing
 import dev.phonebridge.app.screenshotAccessMissing
+import dev.phonebridge.app.ui.NOW_TICK_MS
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** One problem the Home "Needs attention" card lists, each with its own fix. */
 enum class Need { IdentityLost, NotificationAccess, PhotosPermission, ControlOff, PcForgotPhone, AppNotificationsOff, VpnOn }
@@ -42,6 +64,47 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
         "A VPN on this phone is sending Relay's traffic away from your Wi-Fi. Reconnect the VPN now that you are on " +
             "Wi-Fi, allow LAN connections (or exclude Relay) in the VPN app, or turn the VPN off."
     } else null
+
+/**
+ * What Home asks the person to fix, read again every few seconds while Home shows. The node and Android are asked off
+ * the drawing thread, and an unchanged answer redraws nothing.
+ */
+@Composable
+internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): List<Need> {
+    val ctx = LocalContext.current
+    var list by remember { mutableStateOf(readNeeds(ctx, paired, connected)) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(lifecycle, resumed, paired, connected) {
+        lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                list = withContext(Dispatchers.IO) { readNeeds(ctx, paired, connected) }
+                delay(NOW_TICK_MS)
+            }
+        }
+    }
+    return list
+}
+
+private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean): List<Need> {
+    val prefs = Prefs(ctx)
+    val node = Bridge.node
+    // Running, not only turned on: Android can leave it enabled but stopped.
+    val controlOn = ControlService.instance != null
+    // A node shut down meanwhile throws: then nothing is waiting or forgotten.
+    val refusedAt = node?.let { runCatching { it.controlRefusedAt().toLong() }.getOrNull() } ?: 0L
+    val forgot = node?.let { n -> runCatching { n.peers().any { n.peerChanged(it.id) } }.getOrNull() } == true
+    return needs(
+        notifyAccess = !notifyAccessMissing(prefs.notifyToPc, hasNotifyAccess(ctx)),
+        screenshotsOn = prefs.shareScreenshots,
+        photosGranted = ClipImages.hasImageAccess(ctx),
+        controlOn = controlOn,
+        controlWaiting = controlWaiting(refusedAt, System.currentTimeMillis(), controlOn),
+        pcForgot = forgot,
+        appNotificationsOn = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
+        identityLost = prefs.identityLost,
+        vpnOn = vpnHint(dev.phonebridge.app.LanRoute.fact == dev.phonebridge.app.LanFact.VpnBlocked, paired, connected) != null,
+    )
+}
 
 /**
  * The hero card's status line under the PC's name. The link is worded only by LinkText.kt (C9.5), as on the

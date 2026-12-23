@@ -80,7 +80,8 @@ class ShotTest {
         bridge.running.value = true
         bridge.nodeReady.value = true
         bridge.linked.value = "Studio PC"
-        val link = { s: dev.phonebridge.app.LinkState -> bridge.links.value = mapOf("" to dev.phonebridge.app.PcLink(s)) }
+        bridge.pcs.value = dev.phonebridge.app.Pcs(listOf(uniffi.pb_ffi.PbPeer("pc", "Studio PC", "4f2a 91c0")), mapOf("pc" to "Studio PC"), "pc")
+        val link = { s: dev.phonebridge.app.LinkState -> bridge.links.value = mapOf("pc" to dev.phonebridge.app.PcLink(s)) }
         link(dev.phonebridge.app.LinkState.Connected)
         // Yesterday at noon, so that a picture reads the same whenever it is taken.
         val at = java.time.LocalDate.now().minusDays(1).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
@@ -148,10 +149,10 @@ class ShotTest {
         change { fontScale.value = 1.3f }
         shot("large")
         change { fontScale.value = 1f }
-        change { bridge.linked.value = null; bridge.links.value = emptyMap(); dev.phonebridge.app.Timeline.clear() }
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        change { bridge.pcsChanged(app); bridge.links.value = emptyMap(); dev.phonebridge.app.Timeline.clear() }
         shot("no-pc")
         bridge.running.value = false
-        bridge.linked.value = null
         bridge.links.value = emptyMap()
         dev.phonebridge.app.Timeline.clear()
     }

@@ -51,6 +51,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
@@ -75,7 +76,6 @@ import dev.phonebridge.app.notifyInfo
 import dev.phonebridge.app.heroPc
 import dev.phonebridge.app.CameraShare
 import dev.phonebridge.app.ClipImages
-import dev.phonebridge.app.ControlService
 import dev.phonebridge.app.PbService
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.Quick
@@ -89,8 +89,6 @@ import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.Timeline
 import dev.phonebridge.app.TouchpadActivity
-import dev.phonebridge.app.hasNotifyAccess
-import dev.phonebridge.app.notifyAccessMissing
 import dev.phonebridge.app.pruneAllowed
 import dev.phonebridge.app.quickTiles
 import dev.phonebridge.app.START_FROM_PC_TITLE
@@ -116,7 +114,6 @@ import dev.phonebridge.app.ui.timeline.rememberEntryHandler
 import java.time.ZoneId
 import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.widget.sendPickedFiles
-import dev.phonebridge.app.widget.widgetConnected
 import kotlinx.coroutines.launch
 
 /**
@@ -144,38 +141,22 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val cameraTo = CameraShare.usedBy.value
     val audioOut = AudioShare.sharingWith.value
     val audioIn = AudioShare.playingFrom.value
-    // Live, as on the PC: only while the PC really has a session open with this phone.
-    val live = widgetConnected(running, pc, Bridge.liveSessions.intValue, controller, dev.phonebridge.app.widget.inContact(screenTo, ScreenShare.waiting.value), dev.phonebridge.app.widget.inContact(cameraTo, CameraShare.waiting.value), audioOut ?: audioIn)
-    val storedSeen = remember(resumed) { prefs.lastSeenMs }
     // That PC's own last contact (audit d5), and its own link (audit d1/d4): another PC's never reads as this one.
-    val defaultId = Bridge.defaultPeer(ctx)?.id
+    val defaultId = Bridge.pcs.value.defaultId
     val homeLink = Bridge.links.value[defaultId ?: ""]
-    val lastSeen = dev.phonebridge.app.lastSeenFor(homeLink, defaultId?.let { prefs.pcLastSeenMs(it) } ?: 0L, maxOf(Bridge.lastSeen.longValue, storedSeen))
     val linkUp = homeLink?.state == dev.phonebridge.app.LinkState.Connected
-    // "Last seen 5 min ago" moves on, and the node-side needs are re-read, while Home is on screen
-    // (stopped with the activity: no polling in the background).
     // The clock History uses too, so both move on together (midnight included).
-    val now by dev.phonebridge.app.ui.rememberNow()
-
-    val list = remember(resumed, now) {
-        val node = Bridge.node
-        // Running, not only turned on: Android can leave it enabled but stopped.
-        val controlOn = ControlService.instance != null
-        // A node shut down meanwhile throws: then nothing is waiting or forgotten.
-        val refusedAt = node?.let { runCatching { it.controlRefusedAt().toLong() }.getOrNull() } ?: 0L
-        val forgot = node?.let { n -> runCatching { n.peers().any { n.peerChanged(it.id) } }.getOrNull() } == true
-        needs(
-            notifyAccess = !notifyAccessMissing(prefs.notifyToPc, hasNotifyAccess(ctx)),
-            screenshotsOn = prefs.shareScreenshots,
-            photosGranted = ClipImages.hasImageAccess(ctx),
-            controlOn = controlOn,
-            controlWaiting = controlWaiting(refusedAt, now, controlOn),
-            pcForgot = forgot,
-            appNotificationsOn = ctx.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled(),
-            identityLost = prefs.identityLost,
-            vpnOn = vpnHint(dev.phonebridge.app.LanRoute.fact == dev.phonebridge.app.LanFact.VpnBlocked, paired = pc != null, connected = linkUp) != null,
-        )
+    val clock = dev.phonebridge.app.ui.rememberNow()
+    val zone = ZoneId.systemDefault()
+    val today by dev.phonebridge.app.ui.rememberToday(clock, zone)
+    // Derived: "last seen 5 min ago" moves on with the clock, and Home is drawn again only when these words change.
+    val status by remember(resumed, defaultId, homeLink) {
+        derivedStateOf {
+            val seen = dev.phonebridge.app.lastSeenFor(homeLink, defaultId?.let { prefs.pcLastSeenMs(it) } ?: 0L, maxOf(Bridge.lastSeen.longValue, prefs.lastSeenMs))
+            pcStatus(homeLink?.state, seen, clock.value, dev.phonebridge.app.LanRoute.fact)
+        }
     }
+    val list = rememberNeeds(resumed, paired = pc != null, connected = linkUp)
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     if (confirmReset) {
         val prompt = identityResetPrompt()
@@ -245,7 +226,6 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val keyed = remember(timeline) { keyedEntries(timeline) }
     val recent = keyed.take(3)
     val handler = rememberEntryHandler(snack)
-    val zone = ZoneId.systemDefault()
     val fix: (Need) -> Unit = { need ->
         when (need) {
             Need.IdentityLost -> confirmReset = true
@@ -273,11 +253,15 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             AudioShare.heldFor.value?.let { add(LiveSession("Waiting for $it", "The connection was lost. Phone audio goes on by itself when it is back; Stop ends it") { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
             audioIn?.let { add(LiveSession("Playing audio from $it", "Your PC's sound plays on this phone") { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
         }
-        val moving = dev.phonebridge.app.ui.Transfers.items.firstOrNull { it.state == dev.phonebridge.app.ui.TransferState.Running }
-        val passing = moving?.let { if (it.size > 0) it.done.toFloat() / it.size else 0f }
+        // Read where it is drawn: each step of a file redraws the drawn PC, not Home.
+        val passing: () -> Float? = {
+            dev.phonebridge.app.ui.Transfers.items.firstOrNull { it.state == dev.phonebridge.app.ui.TransferState.Running }
+                ?.let { if (it.size > 0) it.done.toFloat() / it.size else 0f }
+        }
+        val moving by remember { derivedStateOf { passing() != null } }
         val mood = when {
             running && !ready -> dev.phonebridge.app.ui.components.Mood.Connecting
-            else -> dev.phonebridge.app.ui.components.moodFor(running, homeLink?.state, passing != null)
+            else -> dev.phonebridge.app.ui.components.moodFor(running, homeLink?.state, moving)
         }
         Box(Modifier.fillMaxSize()) {
             CombinedHome(
@@ -286,14 +270,14 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                     !running -> "$APP_NAME is off"
                     !ready -> "Starting…"
                     shown.name == null -> "Pair it to begin"
-                    else -> pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)
+                    else -> status
                 },
                 mood = mood,
                 outOfReach = running && ready && homeLink?.state in setOf(dev.phonebridge.app.LinkState.Away, dev.phonebridge.app.LinkState.CantReach),
                 passing = passing,
                 keyed = keyed,
                 historyOn = historyOn,
-                now = now,
+                today = today,
                 handler = handler,
                 sessions = sessions,
                 actions = DockActions(
@@ -333,7 +317,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = pcStatus(homeLink?.state, lastSeen, now, dev.phonebridge.app.LanRoute.fact)) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = status) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem(), fix)
@@ -372,7 +356,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             // The History row and tap rule (COMPONENTS C5.1, C5.2); Home's list already has the side inset.
             items(recent, key = { it.first }) { (key, e) ->
                 // No day headings here, so the time says the day too (C8.2).
-                EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, now = now)
+                EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, now = today)
             }
         }
     }

@@ -154,7 +154,7 @@ object PairingFlow {
             // The node and the touch window follow the new list (each PC's own clipboard, notification and accept switches).
             Bridge.applyPeerSwitches(ctx, n)
             // The default PC's name (a second pairing does not change which PC the surfaces describe).
-            Bridge.linked.value = Bridge.defaultLabel(ctx) ?: name
+            Bridge.pcsChanged(ctx)
             dev.phonebridge.app.publishShareTargets(ctx)
             // Pairing is contact too: Home says "Last seen just now", not "Not seen yet".
             Bridge.stampSeen(ctx)

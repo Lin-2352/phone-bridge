@@ -16,11 +16,18 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import uniffi.pb_ffi.PbEvent
 import uniffi.pb_ffi.PbNode
+import uniffi.pb_ffi.PbPeer
 
 private const val TAG = "PhoneBridge"
 
 /** How long a requested start reads as "Starting" before the service is up ([Bridge.shownOn]). */
 const val STARTING_SHOWN_MS = 10_000L
+
+/** The paired PCs as the screens show them, with the one that sends go to when none is chosen. */
+data class Pcs(val peers: List<PbPeer> = emptyList(), private val names: Map<String, String> = emptyMap(), val defaultId: String? = null) {
+    /** What to call PC [id]: its nickname, with a suffix when two share a name. Null when it is not paired. */
+    fun name(id: String?): String? = names[id]
+}
 
 /** Process-wide handle to the running node, shared by the service and the UI. */
 object Bridge {
@@ -68,8 +75,21 @@ object Bridge {
     /** Every paired PC's link, from the node's `Links` events (never saved: a new process starts empty). */
     val links = mutableStateOf<Map<String, PcLink>>(emptyMap())
 
+    /** The paired PCs, kept for the screens: asking the node while drawing costs a frame. [pcsChanged] refreshes it. */
+    val pcs = mutableStateOf(Pcs())
+    private val pcsLock = Any()
+
+    /** The list of PCs, a name or the default changed. The node is read inside the lock, so the newest list stays. */
+    fun pcsChanged(ctx: Context) = synchronized(pcsLock) {
+        val peers = node?.peers().orEmpty()
+        val prefs = Prefs(ctx)
+        val now = Pcs(peers, dev.phonebridge.app.devices.labels(peers, peers.associate { it.id to prefs.pcNickname(it.id) }), defaultOf(peers, prefs)?.id)
+        pcs.value = now
+        linked.value = now.name(now.defaultId)
+    }
+
     /** The default PC's link (what the notification, tile and widget describe). */
-    fun defaultLink(ctx: Context): LinkState? = links.value.stateOf(defaultPeer(ctx)?.id)
+    fun defaultLink(): LinkState? = links.value.stateOf(pcs.value.defaultId)
 
     /** Which node's `Links` events count: the one started last, until it stops (see [NodeGeneration]). */
     val nodeGen = NodeGeneration()
@@ -95,6 +115,8 @@ object Bridge {
         for ((id, l) in after) {
             if (before[id]?.state != l.state) Log.i(TAG, "LINK ${id.take(8)} ${l.state}")
         }
+        // The event names every paired PC, so a list that changed without [pcsChanged] is caught here.
+        if (node != null && after.keys != pcs.value.peers.mapTo(HashSet()) { it.id }) pcsChanged(ctx)
         val svc = PbService.instance
         if (svc != null) svc.updateStatus() else { refreshTile(ctx); RelayWidget.update(ctx) }
     }
@@ -154,7 +176,7 @@ object Bridge {
         val up = running.value || serviceUp
         return relayStatus(
             // That PC's own link: every share is a connection of its own PC, so another PC's never reads as this one.
-            up, nodeReady.value, linked.value, defaultLink(ctx), controlledBy.value,
+            up, nodeReady.value, linked.value, defaultLink(), controlledBy.value,
             discoveryOff = node?.let { !it.discoveryActive() } ?: false,
             identityLost = Prefs(ctx).identityLost,
             audioHeld = AudioShare.heldFor.value,
@@ -215,8 +237,11 @@ object Bridge {
 
     /** The paired PC that sends go to when none is chosen: the saved default while it is paired, else the first. */
     fun defaultPeer(ctx: android.content.Context): uniffi.pb_ffi.PbPeer? {
-        val peers = node?.peers().orEmpty()
-        val saved = Prefs(ctx).defaultPc
+        return defaultOf(node?.peers().orEmpty(), Prefs(ctx))
+    }
+
+    private fun defaultOf(peers: List<PbPeer>, prefs: Prefs): PbPeer? {
+        val saved = prefs.defaultPc
         return peers.firstOrNull { it.id == saved } ?: peers.firstOrNull()
     }
 

@@ -56,7 +56,7 @@ fun afterPcRemoved(ctx: Context, id: String, from: String) {
     if (left.any { it.id == id }) return
     Prefs(ctx).dropAllowancesExcept(left.map { it.id })
     Prefs(ctx).forgetPc(id, left)
-    Bridge.linked.value = Bridge.defaultLabel(ctx)
+    Bridge.pcsChanged(ctx)
     publishShareTargets(ctx)
     PbService.refresh(ctx)
 }

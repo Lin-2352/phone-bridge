@@ -610,7 +610,7 @@ fun SettingsTab(onDone: () -> Unit) {
     var auto by remember(resumed, answers) { mutableStateOf(prefs.autoAcceptAll) }
     var tree by remember(resumed) { mutableStateOf(prefs.saveTree) }
     var sendNow by remember(resumed) { mutableStateOf(prefs.sendWithoutConfirm) }
-    val peers = remember(resumed, Bridge.linked.value, Bridge.links.value.keys, Bridge.nodeReady.value) { Bridge.node?.peers().orEmpty() }
+    val peers = Bridge.pcs.value.peers
     // Which PC a dialog is open for, by id so it survives rotation (AND-11); the PC itself is looked up in the list.
     var removingId by rememberSaveable { mutableStateOf<String?>(null) }
     var renamingId by rememberSaveable { mutableStateOf<String?>(null) }
@@ -715,7 +715,7 @@ fun SettingsTab(onDone: () -> Unit) {
                 prefs.setPcNickname(p.id, text)
                 renamingId = null
                 pcPrefsTick++
-                Bridge.linked.value = Bridge.defaultLabel(ctx)
+                Bridge.pcsChanged(ctx)
                 dev.phonebridge.app.publishShareTargets(ctx)
                 dev.phonebridge.app.PbService.refresh(ctx)
             },
@@ -882,7 +882,7 @@ fun SettingsTab(onDone: () -> Unit) {
                                                                     prefs.defaultPc = p.id
                                                                     pcPrefsTick++
                                                                     // Every surface names the default PC with its own state.
-                                                                    Bridge.linked.value = Bridge.defaultLabel(ctx)
+                                                                    Bridge.pcsChanged(ctx)
                                                                     dev.phonebridge.app.PbService.refresh(ctx)
                                                                 },
                                                             )

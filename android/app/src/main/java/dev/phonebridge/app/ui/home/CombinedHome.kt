@@ -128,10 +128,12 @@ fun CombinedHome(
     status: String,
     mood: Mood,
     outOfReach: Boolean,
-    passing: Float?,
+    /** How far the file on its way is, read only where it is drawn. */
+    passing: () -> Float?,
     keyed: List<Pair<String, TlEntry>>,
     historyOn: Boolean,
-    now: Long,
+    /** The start of the day it is now. */
+    today: Long,
     handler: EntryHandler,
     sessions: List<LiveSession>,
     actions: DockActions,
@@ -198,7 +200,7 @@ fun CombinedHome(
                 val shown = keyed.take(ROWS)
                 // By instance: two entries that read the same are still two rows.
                 val keys = IdentityHashMap<TlEntry, String>().apply { shown.forEach { put(it.second, it.first) } }
-                for ((day, entries) in groupByDay(shown.map { it.second }, now, zone)) {
+                for ((day, entries) in groupByDay(shown.map { it.second }, today, zone)) {
                     items(entries, key = { keys.getValue(it) }) { e -> Message(keys.getValue(e), e, zone, handler) }
                     item(key = "day-$day") {
                         Text(day, Modifier.fillMaxWidth(), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
@@ -243,7 +245,8 @@ fun CombinedHome(
  * a slab, so it never outweighs the conversation, and the wire between the two crosses nothing.
  */
 @Composable
-private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Boolean, passing: Float?, session: String?) {
+private fun DrawnPc(pc: String?, unpaired: Boolean, mood: Mood, outOfReach: Boolean, moving: () -> Float?, session: String?) {
+    val passing = moving()
     val colors = MaterialTheme.colorScheme
     val connected = mood == Mood.On || mood == Mood.Sending
     val edge = colors.onSurface.copy(alpha = 0.35f)

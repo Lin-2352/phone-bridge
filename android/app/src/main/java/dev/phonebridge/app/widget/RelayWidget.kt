@@ -75,11 +75,11 @@ class RelayWidget : GlanceAppWidget() {
         // The same answer as the status notification, tile and Home (relayStatus): "Starting" until the node is up.
         val pc = Bridge.linked.value
         // The text names the default PC: the colour follows that PC's own link only (M8), never another PC's session.
-        val connected = widgetHighlighted(Bridge.running.value, Bridge.defaultLink(ctx))
+        val connected = widgetHighlighted(Bridge.running.value, Bridge.defaultLink())
         val now = System.currentTimeMillis()
-        val label = relayStatus(Bridge.running.value, Bridge.nodeReady.value, pc, Bridge.defaultLink(ctx), identityLost = Prefs(ctx).identityLost, audioHeld = AudioShare.heldFor.value, net = dev.phonebridge.app.LanRoute.fact).line
+        val label = relayStatus(Bridge.running.value, Bridge.nodeReady.value, pc, Bridge.defaultLink(), identityLost = Prefs(ctx).identityLost, audioHeld = AudioShare.heldFor.value, net = dev.phonebridge.app.LanRoute.fact).line
         // "As of": a Connected drawn by a process that was killed later cannot be told from a live one otherwise.
-        val asOf = if (Bridge.defaultLink(ctx) == dev.phonebridge.app.LinkState.Connected) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) else null
+        val asOf = if (Bridge.defaultLink() == dev.phonebridge.app.LinkState.Connected) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) else null
         // Compact: 2 + 14 + 2 + 22 = 40 dp; roomy: 4 + 17 + 4 + 30 + 4 = 59 dp.
         val compact = LocalSize.current.height < ROOMY.height
         val pad = if (compact) 2.dp else 4.dp
