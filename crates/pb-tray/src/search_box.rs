@@ -20,21 +20,25 @@ use windows::{
         },
         UI::{
             Controls::{EM_GETSEL, EM_REPLACESEL, EM_SETLIMITTEXT, EM_SETSEL},
-            Input::KeyboardAndMouse::{GetFocus, SetFocus, VK_ESCAPE, VK_RETURN, VK_TAB},
+            Input::KeyboardAndMouse::{
+                GetFocus, GetKeyState, SetFocus, VK_ESCAPE, VK_RETURN, VK_SHIFT, VK_TAB,
+            },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                CreateWindowExW, DestroyWindow, GetCaretBlinkTime, GetParent, GetWindowLongW,
-                GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow, SendMessageW,
-                SetTimer, SetWindowLongW, SetWindowTextW, ShowWindow, SystemParametersInfoW,
-                ES_AUTOHSCROLL, GWL_STYLE, HMENU, SPI_GETCARETWIDTH, SW_HIDE, SW_SHOWNA,
-                SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE, WINDOW_STYLE, WM_CHAR,
-                WM_CLEAR, WM_CONTEXTMENU, WM_COPY, WM_CUT, WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY,
-                WM_PASTE, WM_SETFOCUS, WM_SETFONT, WM_SETTEXT, WM_TIMER, WM_UNDO, WS_CHILD,
-                WS_CLIPCHILDREN, WS_TABSTOP, WS_VISIBLE,
+                CreateWindowExW, DestroyWindow, GetCaretBlinkTime, GetDlgCtrlID, GetParent,
+                GetWindowLongW, GetWindowTextLengthW, GetWindowTextW, KillTimer, MoveWindow,
+                SendMessageW, SetTimer, SetWindowLongW, SetWindowTextW, ShowWindow,
+                SystemParametersInfoW, ES_AUTOHSCROLL, GWL_STYLE, HMENU, SPI_GETCARETWIDTH,
+                SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE,
+                WINDOW_STYLE, WM_CHAR, WM_CLEAR, WM_COMMAND, WM_CONTEXTMENU, WM_COPY, WM_CUT,
+                WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_PASTE, WM_SETFOCUS, WM_SETFONT,
+                WM_SETTEXT, WM_TIMER, WM_UNDO, WS_CHILD, WS_CLIPCHILDREN, WS_TABSTOP, WS_VISIBLE,
             },
         },
     },
 };
+
+use pb_platform_win::clipboard::{self, ClipText};
 
 use crate::{
     d2d::color,
@@ -68,7 +72,12 @@ struct Field {
     outer: Cell<RectF>,
     scale: Cell<f32>,
     cue: RefCell<String>,
+    /// A message is typed here, not a search: see `SearchBox::set_message`.
+    message: Cell<bool>,
 }
+
+/// The `EN_` code the parent gets when Enter sends a typed message.
+pub const EN_SUBMIT: u32 = 0x5000;
 
 /// The field as one frame draws it.
 #[derive(Clone, Debug, PartialEq)]
@@ -145,6 +154,43 @@ const SUBCLASS_ID: usize = 1;
 thread_local! {
     /// Repaints asked for by the subclass (hidden test windows keep no update region to read).
     static REPAINTS: Cell<u32> = const { Cell::new(0) };
+    /// Messages the subclass asked to send.
+    static SUBMITS: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Puts `t` where the selection is, as typing would (Ctrl+Z takes it back), line breaks and all.
+fn replace_selection(edit: HWND, t: &str) {
+    let wide: Vec<u16> = t.encode_utf16().chain([0]).collect();
+    // SAFETY: our edit reads the NUL-terminated text before the call returns.
+    unsafe {
+        SendMessageW(
+            edit,
+            EM_REPLACESEL,
+            Some(WPARAM(1)),
+            Some(LPARAM(wide.as_ptr() as isize)),
+        );
+    }
+}
+
+/// Enter in a message box sends; with Shift it starts a new line.
+fn enter(hwnd: HWND) {
+    // SAFETY: a key state query and a notification to our own parent.
+    unsafe {
+        if GetKeyState(VK_SHIFT.0 as i32) < 0 {
+            return replace_selection(hwnd, "\r\n");
+        }
+        #[cfg(test)]
+        SUBMITS.with(|c| c.set(c.get() + 1));
+        if let Ok(parent) = GetParent(hwnd) {
+            let id = GetDlgCtrlID(hwnd) as u16 as usize;
+            SendMessageW(
+                parent,
+                WM_COMMAND,
+                Some(WPARAM(id | (EN_SUBMIT as usize) << 16)),
+                Some(LPARAM(hwnd.0 as isize)),
+            );
+        }
+    }
 }
 
 /// The caret is drawn again and the parent repaints the field.
@@ -187,13 +233,34 @@ unsafe extern "system" fn subclass(
                 }
                 LRESULT(0)
             }
+            // A draft is not thrown away by a key: Esc only leaves the box.
+            WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize && field.message.get() => {
+                if let Ok(parent) = GetParent(hwnd) {
+                    let _ = SetFocus(Some(parent));
+                }
+                LRESULT(0)
+            }
             WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize => {
                 if GetWindowTextLengthW(hwnd) > 0 {
                     let _ = SetWindowTextW(hwnd, w!(""));
                 }
                 LRESULT(0)
             }
-            WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize => LRESULT(0),
+            WM_KEYDOWN if wparam.0 == VK_RETURN.0 as usize => {
+                if field.message.get() {
+                    enter(hwnd);
+                }
+                LRESULT(0)
+            }
+            // A one-line edit keeps only the first line of a paste; a message keeps them all.
+            WM_PASTE if field.message.get() => match clipboard::get_text(Some(hwnd)) {
+                Ok(ClipText::Text(t)) => {
+                    replace_selection(hwnd, &t);
+                    LRESULT(0)
+                }
+                // Marked private or not text: the edit's own paste decides.
+                _ => DefSubclassProc(hwnd, msg, wparam, lparam),
+            },
             // Ctrl+A: the plain edit beeps; select everything.
             WM_CHAR if wparam.0 == 0x01 => {
                 SendMessageW(hwnd, EM_SETSEL, Some(WPARAM(0)), Some(LPARAM(-1)));
@@ -309,6 +376,7 @@ impl SearchBox {
             outer: Cell::new(rectf(0.0, 0.0, 0.0, 0.0)),
             scale: Cell::new(1.0),
             cue: RefCell::new(String::new()),
+            message: Cell::new(false),
         });
         // SAFETY: the region is handed to the system (it owns and frees it); the subclass is removed on
         // WM_NCDESTROY, and its data (the boxed field) lives until after the edit is destroyed.
@@ -362,7 +430,13 @@ impl SearchBox {
 
     /// The field's state for drawing: the text, the selection and its moving end, the focus and the blink.
     pub fn view(&self) -> SearchView {
-        let text = self.text();
+        let mut text = self.text();
+        if self.field.message.get() {
+            // One line is drawn: each break shows as a mark, as long as what it stands for.
+            text = text
+                .replace("\r\n", "\u{23ce} ")
+                .replace(['\r', '\n'], "\u{23ce}");
+        }
         let (mut a, mut b) = (0u32, 0u32);
         // SAFETY: EM_GETSEL writes the two positions through the pointers, which outlive the call.
         unsafe {
@@ -511,6 +585,17 @@ impl SearchBox {
             *self.field.cue.borrow_mut() = t.to_owned();
             name_for_screen_readers(self.edit, t);
         }
+    }
+
+    /// A box for typing a message: Enter sends (`EN_SUBMIT`), Shift+Enter starts a line, a paste keeps
+    /// its lines and Esc keeps the draft.
+    pub fn set_message(&self, on: bool) {
+        self.field.message.set(on);
+    }
+
+    #[cfg(test)]
+    fn insert(&self, t: &str) {
+        replace_selection(self.edit, t);
     }
 
     pub fn focus(&self) {
@@ -796,6 +881,67 @@ mod tests {
                 "its rect stays real for UIA and the IME"
             );
         }
+        drop(sb);
+        // SAFETY: our own test window.
+        unsafe {
+            let _ = DestroyWindow(parent);
+        }
+    }
+
+    /// A key as the edit gets it, with Shift held or not.
+    fn key(sb: &SearchBox, vk: u16, shift: bool) {
+        use windows::Win32::UI::Input::KeyboardAndMouse::SetKeyboardState;
+        let mut state = [0u8; 256];
+        state[0x10] = if shift { 0x80 } else { 0 };
+        // SAFETY: this thread's key state and a message to our own edit.
+        unsafe {
+            let _ = SetKeyboardState(&state);
+            SendMessageW(
+                sb.edit,
+                WM_KEYDOWN,
+                Some(WPARAM(vk as usize)),
+                Some(LPARAM(0)),
+            );
+            let _ = SetKeyboardState(&[0u8; 256]);
+        }
+    }
+
+    #[test]
+    fn in_a_message_box_enter_sends_shift_enter_breaks_the_line_and_esc_keeps_the_draft() {
+        let parent = crate::d2d::test_window();
+        let sb = SearchBox::new(parent, 101).expect("box");
+        sb.set_message(true);
+        sb.set_text("hi");
+        // SAFETY: a message to our own edit: the caret to the end.
+        unsafe { SendMessageW(sb.edit, EM_SETSEL, Some(WPARAM(2)), Some(LPARAM(2))) };
+        let before = SUBMITS.with(Cell::get);
+        key(&sb, VK_RETURN.0, true);
+        assert_eq!(sb.text(), "hi\r\n", "Shift+Enter starts a line");
+        assert_eq!(SUBMITS.with(Cell::get), before);
+        sb.insert("there\r\nfriend");
+        assert_eq!(
+            sb.text(),
+            "hi\r\nthere\r\nfriend",
+            "every line of a paste stays"
+        );
+        assert_eq!(
+            sb.view().text,
+            "hi\u{23ce} there\u{23ce} friend",
+            "drawn on one line, a mark for each break, same length"
+        );
+        key(&sb, VK_ESCAPE.0, false);
+        assert!(sb.text().ends_with("friend"), "Esc keeps what was typed");
+        key(&sb, VK_RETURN.0, false);
+        assert_eq!(SUBMITS.with(Cell::get), before + 1);
+        sb.set_message(false);
+        key(&sb, VK_RETURN.0, false);
+        assert_eq!(
+            SUBMITS.with(Cell::get),
+            before + 1,
+            "a search box has nothing to send"
+        );
+        key(&sb, VK_ESCAPE.0, false);
+        assert_eq!(sb.text(), "");
         drop(sb);
         // SAFETY: our own test window.
         unsafe {
