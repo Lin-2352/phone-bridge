@@ -844,8 +844,12 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel) {
     };
     device(c, d.pc, '\u{E7F8}');
     if d.tall {
-        // Outline only, so the drawing never outweighs the actions.
-        fluent::outline(c, &d.phone, PHONE_ROUND * s, pal.text, 0.35, 1.5 * s);
+        // Glass like every pane; without it an outline, so the drawing never outweighs the actions.
+        if pal.frost.is_some() {
+            fluent::pane(c, &d.phone, PHONE_ROUND * s);
+        } else {
+            fluent::outline(c, &d.phone, PHONE_ROUND * s, pal.text, 0.35, 1.5 * s);
+        }
     } else {
         device(c, d.phone, fluent::glyph::PHONE);
     }

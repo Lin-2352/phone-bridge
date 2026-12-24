@@ -61,7 +61,7 @@ fn many_days_start_with_only_today_open_and_show_counts() {
     assert!(h[1..].iter().all(|(_, n, open)| *n == 3 && !open));
     assert_eq!(m.items.len(), 5 + 3);
     assert_eq!(m.cards.len(), 1);
-    assert_eq!(m.height, 5 * HEAD_H + 3 * ROW_H);
+    assert_eq!(m.height, 5 * day_h(false).0 + 3 * ROW_H);
 }
 
 #[test]
@@ -88,7 +88,7 @@ fn toggling_a_day_recomputes_rows_height_and_cards() {
     assert_eq!(m2.tops.len(), m2.items.len());
     assert!(m2.tops.windows(2).all(|w| w[0] < w[1]));
     let last = m2.items.len() - 1;
-    assert_eq!(m2.tops[last] + item_h(&m2.items[last]), m2.height);
+    assert_eq!(m2.tops[last] + item_h(&m2.items[last], false), m2.height);
     assert!(content_height(800.0, 1.0, &m2) > content_height(800.0, 1.0, &m));
     // Collapsing again restores the first model exactly.
     exp.toggle(&m.days(), day);
@@ -113,7 +113,35 @@ fn collapse_all_and_expand_all_change_the_visible_rows() {
     let shut = m.with_expansion(&exp);
     assert_eq!(shut.items.len(), 5);
     assert!(shut.cards.is_empty());
-    assert_eq!(shut.height, 5 * HEAD_H);
+    assert_eq!(shut.height, 5 * day_h(false).0);
+}
+
+#[test]
+fn in_relays_look_a_day_is_one_card_from_its_header_to_its_last_row() {
+    let now = DAY + 8 * H;
+    let mut m = build(&days_of_entries(5, now), true, now, 0);
+    m.relay = true;
+    let mut exp = m.exp.clone();
+    exp.set_all(&m.days(), false);
+    exp.toggle(&m.days(), m.groups[1].day);
+    let m = m.with_expansion(&exp);
+    // Every day has its card, open or closed, with one gap between two of them.
+    assert_eq!(m.cards.len(), 5);
+    for (k, &(top, bottom)) in m.cards.iter().enumerate() {
+        let rows = if k == 1 { 3 } else { 0 };
+        assert_eq!(bottom - top, 40 + rows * ROW_H, "day {k}");
+    }
+    assert!(m.cards.windows(2).all(|w| w[1].0 - w[0].1 == 12));
+    assert_eq!(m.height, m.cards[4].1);
+    // A header is the first line of its card, and what is in view is still found by its place.
+    let heads = m.items.iter().zip(&m.tops);
+    let tops: Vec<u32> = heads
+        .filter(|(i, _)| matches!(i, Item::Day(_)))
+        .map(|(_, t)| *t)
+        .collect();
+    assert_eq!(tops, m.cards.iter().map(|c| c.0).collect::<Vec<_>>());
+    let (r, view) = page();
+    assert_eq!(visible(r, view, 1.0, &m), 0..m.items.len());
 }
 
 #[test]

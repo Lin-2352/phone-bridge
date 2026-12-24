@@ -390,6 +390,8 @@ pub fn bulk_actions(m: &TransfersModel, b: Bulk) -> Vec<Action> {
 const QUEUE_BUTTON: u32 = 5;
 const CANCEL_ALL: u32 = 6;
 const SELECT_ALL: u32 = 7;
+/// The ones in the title's line.
+pub const HEAD_IDS: std::ops::RangeInclusive<u32> = QUEUE_BUTTON..=SELECT_ALL;
 /// One per bulk button, in [`BULK`] order.
 const BULK_BASE: u32 = 20;
 /// One checkbox per row, by position.
@@ -399,7 +401,6 @@ const ROW_BASE: u32 = 0x2000_0000;
 const SLOTS: u32 = 4;
 
 /// Sizes in logical px.
-const PAD: f32 = 24.0;
 const BAR_ROW_H: f32 = 44.0;
 const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 76.0;
@@ -430,33 +431,36 @@ struct Parts {
     bottom: f32,
 }
 
-fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
+/// Select all, Pause or Resume queue and Cancel all, ending with the title's line.
+fn head_buttons(line: RectF, s: f32, m: &TransfersModel) -> [Option<RectF>; 3] {
+    let count = m.count();
+    let mid = (line.top + line.bottom) / 2.0;
+    let mut x = line.right;
+    let mut next = |w: f32| {
+        let l = (x - w * s).max(line.left);
+        let rect = rectf(l, mid - BUTTON_H * s / 2.0, x, mid + BUTTON_H * s / 2.0);
+        x = (l - widgets::grid(m.relay).buttons * s).max(line.left);
+        rect
+    };
+    let cancel_all = (count > 0).then(|| next(HEAD_BTN_W));
+    let queue = (count > 0 || m.paused).then(|| next(HEAD_BTN_W));
+    [(count > 0).then(|| next(HEAD_BTN_W)), queue, cancel_all]
+}
+
+fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
     let g = widgets::grid(m.relay);
-    let (left, right) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
-    let top = r.top + PAD * s;
-    let title = rectf(left, top, right, top + g.title_h * s);
+    let left = r.left + g.side * s;
+    let right = (r.right - g.side * s).max(left);
+    let title = widgets::title_line(r, view, s, m.relay);
     let count = m.count();
     let gap = g.buttons * s;
-    let (mut select_all, mut queue, mut cancel_all) = (None, None, None);
-    if count > 0 || m.paused {
-        let y0 = title.top + (g.title_h - BUTTON_H) * s / 2.0;
-        let y1 = title.top + (g.title_h + BUTTON_H) * s / 2.0;
-        let mut x = right;
-        let mut next = |w: f32| {
-            let l = (x - w * s).max(left);
-            let rect = rectf(l, y0, x, y1);
-            x = (l - gap).max(left);
-            rect
-        };
-        cancel_all = (count > 0).then(|| next(HEAD_BTN_W));
-        queue = Some(next(HEAD_BTN_W));
-        select_all = (count > 0).then(|| next(HEAD_BTN_W));
-    }
-    let mut y = top + g.list * s;
+    let [select_all, queue, cancel_all] = head_buttons(title, s, m);
+    let mut y = r.top + g.first * s;
     let (mut bar, mut bulk) = (None, Vec::new());
     if !m.selected.is_empty() && count > 0 {
         let b = rectf(left, y, right, y + BAR_ROW_H * s);
-        let mut x = right;
+        // Relay's is a pane: its buttons keep the same distance to all three of its edges.
+        let mut x = right - bar_pad(m.relay).1 * s;
         for kind in BULK.iter().rev() {
             if bulk_actions(m, *kind).is_empty() {
                 continue;
@@ -475,13 +479,13 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
         }
         bulk.reverse();
         bar = Some(b);
-        y = b.bottom;
+        y = b.bottom + if m.relay { g.first * s } else { 0.0 };
     }
     if count == 0 {
         let mut card = rectf(left, y, right, y + EMPTY_H * s);
         if m.relay {
             // The words sit in the middle of the page, as on every empty page.
-            card.bottom = card.bottom.max(r.bottom - PAD * s);
+            card.bottom = card.bottom.max(r.bottom - g.foot * s);
         }
         return Parts {
             title,
@@ -492,7 +496,7 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
             bulk,
             card,
             rows: Vec::new(),
-            bottom: card.bottom + PAD * s,
+            bottom: card.bottom + g.foot * s,
         };
     }
     let card = rectf(left, y, right, y + count as f32 * ROW_H * s);
@@ -534,12 +538,21 @@ fn parts(r: RectF, s: f32, m: &TransfersModel) -> Parts {
         bulk,
         card,
         rows,
-        bottom: card.bottom + PAD * s,
+        bottom: card.bottom + g.foot * s,
     }
 }
 
-pub fn layout(r: RectF, s: f32, m: &TransfersModel) -> Vec<Hit> {
-    let p = parts(r, s, m);
+/// The insets of the line over the ticked rows: its words at the left, its buttons at the right.
+const fn bar_pad(relay: bool) -> (f32, f32) {
+    if relay {
+        (SPACE[3], (BAR_ROW_H - BUTTON_H) / 2.0)
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+pub fn layout(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Vec<Hit> {
+    let p = parts(r, view, s, m);
     let mut hits = Vec::new();
     for (k, rp) in p.rows.iter().enumerate() {
         hits.push(Hit {
@@ -575,7 +588,8 @@ pub fn layout(r: RectF, s: f32, m: &TransfersModel) -> Vec<Hit> {
 
 /// `width` in pixels; the height in logical px.
 pub fn content_height(width: f32, s: f32, m: &TransfersModel) -> f32 {
-    parts(rectf(0.0, 0.0, width, 0.0), s, m).bottom / s
+    let page = rectf(0.0, 0.0, width, 0.0);
+    parts(page, page, s, m).bottom / s
 }
 
 fn checkbox(c: &Canvas, r: RectF, on: bool) {
@@ -602,28 +616,39 @@ fn checkbox(c: &Canvas, r: RectF, on: bool) {
     }
 }
 
-pub fn draw(c: &mut Canvas, r: RectF, m: &TransfersModel) {
+/// The title and the buttons for the whole list.
+pub fn draw_head(c: &mut Canvas, line: RectF, m: &TransfersModel) {
+    text(c, Font::Title, "Transfers", line, c.p.text, Align::Left);
+    let select = if m.all_selected() {
+        "Clear selection"
+    } else {
+        "Select all"
+    };
+    let labels = [
+        (select, false),
+        (queue_label(m), m.paused),
+        ("Cancel all", false),
+    ];
+    for (r, (label, accent)) in head_buttons(line, c.s, m).into_iter().zip(labels) {
+        if let Some(r) = r {
+            fluent::button(c, r, label, accent);
+        }
+    }
+}
+
+pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel) {
     let (s, pal) = (c.s, c.p);
-    let p = parts(r, s, m);
-    text(c, Font::Title, "Transfers", p.title, pal.text, Align::Left);
-    if let Some(b) = p.select_all {
-        let label = if m.all_selected() {
-            "Clear selection"
-        } else {
-            "Select all"
-        };
-        fluent::button(c, b, label, false);
-    }
-    if let Some(q) = p.queue {
-        fluent::button(c, q, queue_label(m), m.paused);
-    }
-    if let Some(b) = p.cancel_all {
-        fluent::button(c, b, "Cancel all", false);
+    let p = parts(r, view, s, m);
+    if !m.relay {
+        draw_head(c, p.title, m);
     }
     if let Some(bar) = p.bar {
+        if m.relay {
+            widgets::card(c, bar);
+        }
         let label = format!("{} selected", m.selected.len());
         let t = rectf(
-            bar.left,
+            bar.left + bar_pad(m.relay).0 * s,
             bar.top,
             p.bulk.first().map_or(bar.right, |(_, b)| b.left),
             bar.bottom,
@@ -842,7 +867,7 @@ mod tests {
             ..Default::default()
         };
         let mut ids = std::collections::HashSet::new();
-        for h in layout(rectf(0.0, 0.0, 900.0, 200_000.0), 1.0, &m) {
+        for h in layout(rectf(0.0, 0.0, 900.0, 200_000.0), page(), 1.0, &m) {
             assert!(ids.insert(h.id), "id {} names two controls", h.id);
         }
     }
@@ -882,7 +907,7 @@ mod tests {
     }
 
     fn hit_for(m: &TransfersModel, name: &str) -> Hit {
-        layout(page(), 1.0, m)
+        layout(page(), page(), 1.0, m)
             .into_iter()
             .find(|h| describe(h, m).is_some_and(|d| d.name == name))
             .unwrap_or_else(|| panic!("no control named {name}"))
@@ -933,7 +958,7 @@ mod tests {
         let (title, hint) = empty_text();
         assert_eq!(title, crate::strings::TRANSFERS_EMPTY);
         assert!(!hint.is_empty());
-        assert!(layout(page(), 1.0, &TransfersModel::default()).is_empty());
+        assert!(layout(page(), page(), 1.0, &TransfersModel::default()).is_empty());
     }
 
     #[test]
@@ -954,7 +979,7 @@ mod tests {
             selected: vec![SelKey::Transfer(1)],
             ..Default::default()
         };
-        let hits = layout(page(), 1.0, &m);
+        let hits = layout(page(), page(), 1.0, &m);
         assert!(hits.len() > 10);
         for h in &hits {
             let d = describe(h, &m).expect("described");
@@ -1056,7 +1081,7 @@ mod tests {
             Some(Action::QueueResume)
         );
         assert!(
-            layout(page(), 1.0, &TransfersModel::default()).is_empty(),
+            layout(page(), page(), 1.0, &TransfersModel::default()).is_empty(),
             "nothing to pause, no buttons"
         );
     }
@@ -1069,7 +1094,7 @@ mod tests {
             ..Default::default()
         };
         assert!(content_height(800.0, 1.0, &m) > 0.0);
-        for x in layout(page(), 1.0, &m) {
+        for x in layout(page(), page(), 1.0, &m) {
             assert!(x.r.bottom <= content_height(page().right, 1.0, &m) + 0.5);
         }
         hit_for(&m, "Resume queued1.bin");
@@ -1087,7 +1112,7 @@ mod tests {
             queued: vec![queued(5, "Waiting"), queued(6, "Paused")],
             ..Default::default()
         };
-        let no_bar = layout(page(), 1.0, &m);
+        let no_bar = layout(page(), page(), 1.0, &m);
         assert!(
             !no_bar
                 .iter()
@@ -1188,7 +1213,7 @@ mod tests {
             ..Default::default()
         };
         let h = content_height(800.0, 1.5, &m);
-        for x in layout(rectf(0.0, 0.0, 800.0, 10.0), 1.5, &m) {
+        for x in layout(rectf(0.0, 0.0, 800.0, 10.0), page(), 1.5, &m) {
             assert!(x.r.bottom <= h * 1.5 + 0.5);
         }
     }

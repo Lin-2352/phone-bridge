@@ -3,10 +3,11 @@
 
 #![allow(unsafe_code)] // Direct2D calls only; each block says why it is sound
 
-use windows::core::{Interface, Result};
+use crate::still::{blur, gather, set};
+use windows::core::Result;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_BORDER_MODE_HARD, D2D1_COLOR_F, D2D1_GRADIENT_STOP,
-    D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_PIXEL_FORMAT, D2D_RECT_F, D2D_RECT_U,
+    D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -63,95 +64,29 @@ pub(crate) struct Glass {
     pub tint: (u32, f32),
 }
 
-/// How much of the card colour a bar lays on its lens: bare words need more than words on their own buttons.
-pub(crate) const fn tint_bare(dark: bool) -> f32 {
-    // A dark tint needs more: a bright thing behind it would wash the light words out.
-    if dark {
-        0.72
-    } else {
-        0.55
-    }
-}
-
-/// A bar in glass over the window's light. False where there is no glass (Native, high contrast, transparency off)
-/// or the effect failed: the caller then paints its frost. No clip may be pushed.
-pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tint: f32) -> bool {
+/// A bar in glass over the window's wallpaper. False where there is no glass (Native, high contrast, transparency off)
+/// or the effect failed: the caller then paints a plain pane. No clip may be pushed.
+pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32) -> bool {
     let Some(dark) = c.p.frost else {
         return false;
     };
     let s = c.s;
     let glass = Glass {
         radius: radius * s,
-        sigma: 8.0 * s,
+        sigma: 14.0 * s,
         band: 24.0 * s,
         bend: 26.0 * s,
-        tint: (c.p.card, tint),
+        tint: crate::frost::bar_tint(dark),
     };
-    match crate::still::bar(c.dc, r, glass, dark) {
+    match crate::still::bar(c.dc, r, glass) {
         Ok(()) => true,
         Err(e) => {
             // Once: this runs on every frame.
             static SAID: std::sync::Once = std::sync::Once::new();
-            SAID.call_once(|| eprintln!("lens: no glass, the frost is painted instead: {e}"));
+            SAID.call_once(|| eprintln!("lens: no glass, a plain pane is painted instead: {e}"));
             false
         }
     }
-}
-
-/// The edge of a floating bar: the hairline all round and a faint highlight along the top that is gone by 45 % of
-/// the height. Nothing brighter (`tokens::surface`).
-///
-/// # Safety
-/// Drawing calls inside the surface's BeginDraw/EndDraw.
-pub(crate) unsafe fn edge(
-    dc: &ID2D1DeviceContext,
-    r: D2D_RECT_F,
-    radius: f32,
-    dark: bool,
-) -> Result<()> {
-    use crate::tokens::surface::{HAIRLINE_ALPHA, HAIRLINE_RGB, HIGHLIGHT_ALPHA};
-    let d = usize::from(dark);
-    let line = D2D1_ROUNDED_RECT {
-        rect: D2D_RECT_F {
-            left: r.left + 0.5,
-            top: r.top + 0.5,
-            right: r.right - 0.5,
-            bottom: r.bottom - 0.5,
-        },
-        radiusX: radius - 0.5,
-        radiusY: radius - 0.5,
-    };
-    // SAFETY: as the caller's.
-    unsafe {
-        let hair =
-            dc.CreateSolidColorBrush(&crate::d2d::color(HAIRLINE_RGB[d], HAIRLINE_ALPHA[d]), None)?;
-        dc.DrawRoundedRectangle(&line, &hair, 1.0, None);
-        let white = |position: f32, a: f32| D2D1_GRADIENT_STOP {
-            position,
-            color: crate::d2d::color(0xFFFFFF, a),
-        };
-        let stops = dc.CreateGradientStopCollection(
-            &[white(0.0, HIGHLIGHT_ALPHA[d]), white(0.45, 0.0)],
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_COLOR_SPACE_SRGB,
-            D2D1_BUFFER_PRECISION_8BPC_UNORM,
-            D2D1_EXTEND_MODE_CLAMP,
-            D2D1_COLOR_INTERPOLATION_MODE_PREMULTIPLIED,
-        )?;
-        let ends = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-            startPoint: windows_numerics::Vector2 {
-                X: r.left,
-                Y: r.top,
-            },
-            endPoint: windows_numerics::Vector2 {
-                X: r.left,
-                Y: r.bottom,
-            },
-        };
-        let lit = dc.CreateLinearGradientBrush(&ends, None, &stops)?;
-        dc.DrawRoundedRectangle(&line, &lit, 1.0, None);
-    }
-    Ok(())
 }
 
 /// Draws the lens over `r` of `behind`, a picture of the whole window. No clip or layer may be pushed when this is
@@ -206,45 +141,28 @@ pub(crate) fn draw(
         let map = bend_map(size.width, size.height, shape, g.radius, g.band);
         let map = dc.CreateBitmap(size, Some(map.as_ptr().cast()), size.width * 4, &props)?;
 
-        let blur = dc.CreateEffect(&CLSID_D2D1GaussianBlur)?;
-        blur.SetInput(0, &under, true);
-        let set = |e: &ID2D1Effect, index: i32, kind: D2D1_PROPERTY_TYPE, bytes: [u8; 4]| {
-            e.cast::<ID2D1Properties>()?
-                .SetValue(index as u32, kind, &bytes)
-        };
-        set(
-            &blur,
-            D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0,
-            D2D1_PROPERTY_TYPE_FLOAT,
-            g.sigma.to_le_bytes(),
-        )?;
-        set(
-            &blur,
-            D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0,
-            D2D1_PROPERTY_TYPE_ENUM,
-            D2D1_BORDER_MODE_HARD.0.to_le_bytes(),
-        )?;
-
+        let blur = blur(dc, &under, g.sigma)?;
+        let gathered = gather(dc, &blur.GetOutput()?)?;
         let bend = dc.CreateEffect(&CLSID_D2D1DisplacementMap)?;
-        bend.SetInput(0, &blur.GetOutput()?, true);
+        bend.SetInput(0, &gathered.GetOutput()?, true);
         bend.SetInput(1, &map, true);
         set(
             &bend,
             D2D1_DISPLACEMENTMAP_PROP_SCALE.0,
             D2D1_PROPERTY_TYPE_FLOAT,
-            (2.0 * g.bend).to_le_bytes(),
+            &(2.0 * g.bend).to_le_bytes(),
         )?;
         set(
             &bend,
             D2D1_DISPLACEMENTMAP_PROP_X_CHANNEL_SELECT.0,
             D2D1_PROPERTY_TYPE_ENUM,
-            D2D1_CHANNEL_SELECTOR_R.0.to_le_bytes(),
+            &D2D1_CHANNEL_SELECTOR_R.0.to_le_bytes(),
         )?;
         set(
             &bend,
             D2D1_DISPLACEMENTMAP_PROP_Y_CHANNEL_SELECT.0,
             D2D1_PROPERTY_TYPE_ENUM,
-            D2D1_CHANNEL_SELECTOR_G.0.to_le_bytes(),
+            &D2D1_CHANNEL_SELECTOR_G.0.to_le_bytes(),
         )?;
 
         // The output is painted with an image brush into the rounded shape, so no layer is needed.
@@ -539,33 +457,6 @@ mod tests {
         crate::d2d::write_png(&crate::d2d::eyes_dir().join("lens-probe.png"), w, h, &px);
     }
 
-    /// The side panel's words sit bare on the glass: they hold over anything behind it.
-    #[test]
-    fn bare_words_hold_on_the_tint() {
-        let lum = |rgb: u32| {
-            let lin = |sh: u32| {
-                let v = ((rgb >> sh) & 0xFF) as f32 / 255.0;
-                if v <= 0.04045 {
-                    v / 12.92
-                } else {
-                    ((v + 0.055) / 1.055).powf(2.4)
-                }
-            };
-            0.2126 * lin(16) + 0.7152 * lin(8) + 0.0722 * lin(0)
-        };
-        for dark in [false, true] {
-            let p = crate::fluent::palette_for(crate::look::Look::Relay, dark);
-            for under in [0x000000, 0xFFFFFF] {
-                let (a, b) = (
-                    lum(p.text),
-                    lum(crate::fluent::mix(under, p.card, super::tint_bare(dark))),
-                );
-                let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
-                assert!(ratio >= 4.5, "dark={dark} under={under:06X}: {ratio}");
-            }
-        }
-    }
-
     #[test]
     fn a_bar_takes_the_lens_in_relay_and_not_in_native() {
         for (look, want) in [
@@ -585,7 +476,7 @@ mod tests {
                 200,
                 100,
                 |c, _| {
-                    took = super::bar(c, crate::fluent::rectf(20.0, 20.0, 180.0, 80.0), 16.0, 0.5);
+                    took = super::bar(c, crate::fluent::rectf(20.0, 20.0, 180.0, 80.0), 16.0);
                 },
             );
             assert_eq!(took, want, "{look:?}");
@@ -609,7 +500,7 @@ mod tests {
             400,
             200,
             |c, _| {
-                super::bar(c, bar, 32.0, super::tint_bare(true));
+                super::bar(c, bar, 32.0);
             },
         );
         let at = |x: usize, y: usize| {

@@ -159,15 +159,25 @@ pub struct TimelineModel {
 }
 
 /// Sizes in logical px.
-const PAD: f32 = 24.0;
-const HEAD_H: u32 = 32;
 const ROW_H: u32 = 56;
 const OPEN_W: f32 = 72.0;
 const SHOW_W: f32 = 120.0;
 const BUTTON_H: f32 = 32.0;
+/// The search box in the Relay look, beside the page's buttons.
+const SEARCH_W: f32 = 320.0;
 /// Top of the list in the page, logical px.
 const fn list_off(relay: bool) -> f32 {
-    PAD + widgets::grid(relay).list
+    widgets::grid(relay).first
+}
+
+/// A day header's height, and the gap above every day but the first. In the Relay look a day is one card that starts
+/// with its header; elsewhere only its rows are.
+const fn day_h(relay: bool) -> (u32, u32) {
+    if relay {
+        (40, 12)
+    } else {
+        (32, 0)
+    }
 }
 const ALL_W: f32 = 112.0;
 const MORE_W: f32 = 36.0;
@@ -175,7 +185,7 @@ const MORE_W: f32 = 36.0;
 /// Hit ids: file buttons use 2 key + 1 and 2 key + 2 (below 2^31 + 3);
 /// day headers `DAY_BASE + day`; the collapse / expand all control `ALL_ID`.
 const DAY_BASE: u32 = 0xC000_0000;
-const ALL_ID: u32 = 0xFFFF_0000;
+pub const ALL_ID: u32 = 0xFFFF_0000;
 /// A whole row (below the day ids, above the 2 key + n button ids).
 const ROW_BASE: u32 = 0x8000_1000;
 
@@ -271,9 +281,9 @@ fn day_id(day: i64) -> u32 {
     DAY_BASE + day.clamp(0, 0x3FFE_0000) as u32
 }
 
-fn item_h(i: &Item) -> u32 {
+fn item_h(i: &Item, relay: bool) -> u32 {
     match i {
-        Item::Day(_) => HEAD_H,
+        Item::Day(_) => day_h(relay).0,
         Item::Row(_) => ROW_H,
     }
 }
@@ -410,27 +420,31 @@ impl TimelineModel {
             ..Default::default()
         };
         let days = self.days();
+        let (head, gap) = day_h(self.relay);
         let mut y = 0;
         for (i, g) in self.groups.iter().enumerate() {
             let open = exp.is_open(&days, i);
+            if i > 0 {
+                y += gap;
+            }
+            let day = y;
             m.tops.push(y);
-            y += HEAD_H;
+            y += head;
             m.items.push(Item::Day(DayHead {
                 day: g.day,
                 label: g.label.clone(),
                 count: g.rows.len(),
                 open,
             }));
-            if !open {
-                continue;
-            }
-            let top = y;
-            for r in &g.rows {
+            let top = if self.relay { day } else { y };
+            for r in g.rows.iter().filter(|_| open) {
                 m.tops.push(y);
                 y += ROW_H;
                 m.items.push(Item::Row(r.clone()));
             }
-            m.cards.push((top, y));
+            if y > top {
+                m.cards.push((top, y));
+            }
         }
         m.height = y;
         m
@@ -520,27 +534,27 @@ pub fn visible(r: RectF, view: RectF, s: f32, m: &TimelineModel) -> Range<usize>
     start..(end + 1).min(n).max(start)
 }
 
-/// The search box between the title and the Collapse / Expand all control.
-pub fn search_rect(r: RectF, s: f32, relay: bool) -> RectF {
-    let all = all_rect(r, s, relay);
-    let left = (r.left + (PAD + 150.0) * s).min(all.left);
-    rectf(
-        left,
-        all.top,
-        (all.left - SPACE[2] * s).max(left),
-        all.bottom,
-    )
+/// The search box left of the Collapse / Expand all control, in the title's line `line`.
+pub fn search_rect(line: RectF, s: f32, relay: bool) -> RectF {
+    let all = all_rect(line, s);
+    let right = all.left - SPACE[2] * s;
+    let after = line.left + if relay { 100.0 } else { 150.0 } * s;
+    let left = if relay {
+        after.max(right - SEARCH_W * s)
+    } else {
+        after
+    };
+    let left = left.min(all.left);
+    rectf(left, all.top, right.max(left), all.bottom)
 }
 
-/// The Collapse all / Expand all control, right of the title.
-fn all_rect(r: RectF, s: f32, relay: bool) -> RectF {
-    let right = r.right - PAD * s;
-    let left = (right - ALL_W * s).max(r.left + PAD * s);
-    let mid = r.top + (PAD + widgets::grid(relay).title_h / 2.0) * s;
+/// The Collapse all / Expand all control, at the end of the title's line.
+fn all_rect(line: RectF, s: f32) -> RectF {
+    let mid = (line.top + line.bottom) / 2.0;
     rectf(
-        left,
+        (line.right - ALL_W * s).max(line.left),
         mid - BUTTON_H * s / 2.0,
-        right,
+        line.right,
         mid + BUTTON_H * s / 2.0,
     )
 }
@@ -548,9 +562,10 @@ fn all_rect(r: RectF, s: f32, relay: bool) -> RectF {
 /// Item `k`'s rect in pixels.
 fn item_rect(r: RectF, s: f32, m: &TimelineModel, k: usize) -> RectF {
     let top = list_top(r, s, m.relay) + m.tops[k] as f32 * s;
-    let h = item_h(&m.items[k]) as f32 * s;
-    let left = r.left + PAD * s;
-    rectf(left, top, (r.right - PAD * s).max(left), top + h)
+    let h = item_h(&m.items[k], m.relay) as f32 * s;
+    let side = widgets::grid(m.relay).side * s;
+    let left = r.left + side;
+    rectf(left, top, (r.right - side).max(left), top + h)
 }
 
 /// The "..." button at the right end of a row.
@@ -598,8 +613,8 @@ pub fn layout_with(
     state: &dyn Fn(&str) -> FileState,
 ) -> Vec<Hit> {
     let mut hits = Vec::new();
-    let all = all_rect(r, s, m.relay);
-    if !m.items.is_empty() && all.bottom > view.top && all.top < view.bottom {
+    let all = all_rect(widgets::title_line(r, view, s, m.relay), s);
+    if !m.items.is_empty() && (m.relay || (all.bottom > view.top && all.top < view.bottom)) {
         hits.push(Hit { id: ALL_ID, r: all });
     }
     // Every item has hits, in view or not: Tab can walk the whole list (the
@@ -652,7 +667,7 @@ pub fn content_height(width: f32, s: f32, m: &TimelineModel) -> f32 {
     if m.items.is_empty() {
         0.0
     } else {
-        list_off(m.relay) + m.height as f32 + PAD
+        list_off(m.relay) + m.height as f32 + widgets::grid(m.relay).foot
     }
 }
 
@@ -718,44 +733,37 @@ fn more_button(c: &Canvas, r: RectF) {
     }
 }
 
+/// The title and, once there are rows, the control that opens or closes every day.
+pub fn draw_head(c: &mut Canvas, line: RectF, m: &TimelineModel) {
+    text(c, Font::Title, "History", line, c.p.text, Align::Left);
+    if !m.items.is_empty() {
+        let all = if m.all_open() {
+            "Collapse all"
+        } else {
+            "Expand all"
+        };
+        fluent::button(c, all_rect(line, c.s), all, false);
+    }
+}
+
 /// `hits` is this frame's `layout`: a file row without its hits is drawn
 /// as missing, so the picture always matches what takes clicks.
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hit]) {
-    let (s, pal) = (c.s, c.p);
+    let (s, g) = (c.s, widgets::grid(m.relay));
+    // Relay's stands on the head, where the window draws it.
+    if !m.relay && (!m.items.is_empty() || (m.history_on && !m.query.is_empty())) {
+        draw_head(c, widgets::title_line(r, view, s, false), m);
+    }
     if m.items.is_empty() {
         let (title, body) = empty_text(m);
+        let mut area = r;
         if m.relay || (m.history_on && !m.query.is_empty()) {
-            // The search box stays: keep the page's title above the message.
-            let t = rectf(
-                r.left + PAD * s,
-                r.top + PAD * s,
-                r.right - PAD * s,
-                r.top + (PAD + widgets::grid(m.relay).title_h) * s,
-            );
-            text(c, Font::Title, "History", t, pal.text, Align::Left);
-            let body_r = rectf(
-                r.left,
-                list_top(r, s, m.relay),
-                r.right,
-                (r.bottom - if m.relay { PAD * s } else { 0.0 }).max(list_top(r, s, m.relay)),
-            );
-            return widgets::empty_state(c, body_r, '\u{E81C}', title, body);
+            area.top = list_top(r, s, m.relay);
+            let foot = if m.relay { g.foot * s } else { 0.0 };
+            area.bottom = (r.bottom - foot).max(area.top);
         }
-        return widgets::empty_state(c, r, '\u{E81C}', title, body);
+        return widgets::empty_state(c, area, '\u{E81C}', title, body);
     }
-    let title = rectf(
-        r.left + PAD * s,
-        r.top + PAD * s,
-        r.right - PAD * s,
-        r.top + (PAD + widgets::grid(m.relay).title_h) * s,
-    );
-    text(c, Font::Title, "History", title, pal.text, Align::Left);
-    let all = if m.all_open() {
-        "Collapse all"
-    } else {
-        "Expand all"
-    };
-    fluent::button(c, all_rect(r, s, m.relay), all, false);
     let range = visible(r, view, s, m);
     if range.is_empty() {
         return;
@@ -764,18 +772,19 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
     let top = list_top(r, s, m.relay);
     let (from, to) = (m.tops[range.start], m.tops[range.end - 1] + ROW_H);
     for &(a, b) in m.cards.iter().filter(|(a, b)| *b > from && *a < to) {
-        let left = r.left + PAD * s;
+        let left = r.left + g.side * s;
         let card = rectf(
             left,
             top + a as f32 * s,
-            (r.right - PAD * s).max(left),
+            (r.right - g.side * s).max(left),
             top + b as f32 * s,
         );
         widgets::card(c, card);
     }
     for k in range {
         let ir = item_rect(r, s, m, k);
-        if k > 0 && matches!((&m.items[k - 1], &m.items[k]), (Item::Row(_), Item::Row(_))) {
+        // Only Relay draws these, and there a day's header is the first line of its card.
+        if matches!(m.items[k], Item::Row(_)) {
             widgets::row_divider(c, ir, ir.top);
         }
         match &m.items[k] {
@@ -1402,8 +1411,8 @@ mod tests {
                     default: Some(0),
                     relay: false,
                 };
-                devices::draw(&mut c, view, &d);
-                devices::draw(&mut c, view, &devices::DevicesModel::default());
+                devices::draw(&mut c, view, view, &d);
+                devices::draw(&mut c, view, view, &devices::DevicesModel::default());
             })
             .expect("draw");
         drop(surface);

@@ -123,33 +123,34 @@ pub fn shorten_path(path: &str, fits: impl Fn(&str) -> bool) -> String {
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
 const COL_W: f32 = 168.0;
-const COL_GAP: f32 = 16.0;
-const LINK_H: f32 = 40.0;
 const LINK_GAP: f32 = 4.0;
-/// The page links start here under the title line's top.
-const fn links_top(relay: bool) -> f32 {
-    if relay {
-        44.0
-    } else {
-        48.0
-    }
-}
 const SEARCH_H: f32 = crate::search_box::HEIGHT;
+/// The search box in the Relay look, at the end of the title's line.
+const SEARCH_W: f32 = 320.0;
 /// From the search box to the first row.
 const LIST_GAP: f32 = 12.0;
+/// Native's page links start here under the title's top, and its search box sits a little down in the title's line.
+const LINKS_TOP: f32 = 48.0;
+const SEARCH_TOP: f32 = 2.0;
+/// Around the page links in Relay's panel.
+const PANEL_PAD: f32 = SPACE[1];
 
-/// Native's search box sits 2 px down in the title's line; Relay's fills the line.
-const fn search_top(relay: bool) -> f32 {
+/// A page link is as high as a row of the side bar beside it.
+const fn link_h(relay: bool) -> f32 {
     if relay {
-        0.0
+        super::combined::SIDE_ROW
     } else {
-        2.0
+        40.0
     }
 }
 
-/// From the title line's top to the first row.
-const fn head_h(relay: bool) -> f32 {
-    search_top(relay) + SEARCH_H + LIST_GAP
+/// From the page's top to the first row.
+const fn first_row(relay: bool) -> f32 {
+    if relay {
+        widgets::grid(true).first
+    } else {
+        PAD + SEARCH_TOP + SEARCH_H + LIST_GAP
+    }
 }
 
 const ITEM_GAP: f32 = 4.0;
@@ -238,38 +239,58 @@ fn fixed_top(r: RectF, view: RectF, s: f32) -> f32 {
 }
 
 /// (links left, links right, rows left, rows right) in pixels.
-fn columns(r: RectF, s: f32) -> (f32, f32, f32, f32) {
-    let col_l = r.left + PAD * s;
+fn columns(r: RectF, s: f32, relay: bool) -> (f32, f32, f32, f32) {
+    let side = widgets::grid(relay).side;
+    let (pad, gap) = if relay {
+        (PANEL_PAD, PANEL_PAD + widgets::grid(true).first)
+    } else {
+        (side, SPACE[3])
+    };
+    let col_l = r.left + pad * s;
     let col_r = col_l + COL_W * s;
-    let list_l = col_r + COL_GAP * s;
-    let list_r = (r.right - PAD * s).max(list_l);
-    (col_l, col_r, list_l, list_r)
+    let list_l = col_r + gap * s;
+    (col_l, col_r, list_l, (r.right - side * s).max(list_l))
 }
 
-/// The search box's frame in client pixels: above the rows, in the title's
-/// line. `r` is the content rect (scrolled or not: only its sides count).
+/// The search box's frame in client pixels, in the title's line. `r` is the content rect (scrolled or not: only its
+/// sides count).
 pub fn search_rect(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
-    let (_, _, l, rr) = columns(r, s);
-    let top = fixed_top(r, view, s) + search_top(relay) * s;
+    let (_, _, l, rr) = columns(r, s, relay);
+    if relay {
+        let line = widgets::title_line(r, view, s, true);
+        let left = l.max(line.right - SEARCH_W * s).min(line.right);
+        return rectf(left, line.top, line.right, line.bottom);
+    }
+    let top = fixed_top(r, view, s) + SEARCH_TOP * s;
     rectf(l, top, rr, top + SEARCH_H * s)
 }
 
-/// What the rows show through: below the search box, to the pane's bottom.
+/// What the rows show through: below the search box, or in the Relay look all the page beside the links' panel, so a
+/// card's shadow is not cut; to the pane's bottom.
 fn list_area(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
+    if relay {
+        let beside = columns(r, s, true).2 - widgets::grid(true).first * s;
+        return rectf(beside, view.top, view.right, view.bottom);
+    }
     let sb = search_rect(r, view, s, relay);
     rectf(sb.left, sb.bottom + LIST_GAP * s, sb.right, view.bottom)
 }
 
 fn link_rect(r: RectF, view: RectF, s: f32, k: usize, relay: bool) -> RectF {
-    let (l, rr, _, _) = columns(r, s);
-    let top = fixed_top(r, view, s) + (links_top(relay) + k as f32 * (LINK_H + LINK_GAP)) * s;
-    rectf(l, top, rr, top + LINK_H * s)
+    let (l, rr, _, _) = columns(r, s, relay);
+    let first = if relay {
+        view.top + (widgets::grid(true).first + PANEL_PAD) * s
+    } else {
+        fixed_top(r, view, s) + LINKS_TOP * s
+    };
+    let top = first + k as f32 * (link_h(relay) + LINK_GAP) * s;
+    rectf(l, top, rr, top + link_h(relay) * s)
 }
 
 /// The list's items with their cards, scrolled with `r`.
 fn placed(r: RectF, s: f32, m: &SettingsModel) -> Vec<(Item, RectF)> {
-    let (_, _, l, rr) = columns(r, s);
-    let mut y = r.top + (PAD + head_h(m.rows.relay)) * s;
+    let (_, _, l, rr) = columns(r, s, m.rows.relay);
+    let mut y = r.top + first_row(m.rows.relay) * s;
     items(&m.rows, m.sub, &m.query)
         .into_iter()
         .map(|i| {
@@ -288,7 +309,7 @@ pub fn content_height(width: f32, s: f32, m: &SettingsModel) -> f32 {
         .iter()
         .map(|i| item_height(i) + ITEM_GAP)
         .sum();
-    PAD + head_h(m.rows.relay) + list + PAD
+    first_row(m.rows.relay) + list + widgets::grid(m.rows.relay).foot
 }
 
 /// Inside a card: (left, right) of its contents.
@@ -807,22 +828,33 @@ fn card_runs(items: &[(Item, RectF)]) -> Vec<(usize, usize)> {
     out
 }
 
+pub fn draw_head(c: &Canvas, line: RectF) {
+    text(c, Font::Title, "Settings", line, c.p.text, Align::Left);
+}
+
 /// The title, the page links and the rows in view. The window draws the
 /// search box's frame (it knows the focus) and owns the edit inside it.
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[Hit]) {
     let (s, p) = (c.s, c.p);
-    let (col_l, col_r, _, _) = columns(r, s);
-    let top = fixed_top(r, view, s);
-    let title = rectf(
-        col_l,
-        top,
-        col_r,
-        top + widgets::grid(m.rows.relay).title_h * s,
-    );
-    text(c, Font::Title, "Settings", title, p.text, Align::Left);
+    let link = |k| link_rect(r, view, s, k, m.rows.relay);
+    if m.rows.relay {
+        let (first, last) = (link(0), link(pages().len() - 1));
+        let pad = PANEL_PAD * s;
+        let panel = rectf(
+            first.left - pad,
+            first.top - pad,
+            first.right + pad,
+            last.bottom + pad,
+        );
+        widgets::card(c, panel);
+    } else {
+        let (l, rr, _, _) = columns(r, s, false);
+        let top = fixed_top(r, view, s);
+        draw_head(c, rectf(l, top, rr, top + 40.0 * s));
+    }
     let searching = !m.query.trim().is_empty();
     for (k, (page, name)) in pages().iter().enumerate() {
-        let lr = link_rect(r, view, s, k, m.rows.relay);
+        let lr = link(k);
         let on = *page == m.sub && !searching;
         let (fill, ink) = crate::widgets::selected_style(&p);
         if on {

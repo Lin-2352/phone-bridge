@@ -1,6 +1,6 @@
-//! The Relay look's light and frost (docs/v2/design/REDESIGN-COMBINED.md): every window paints a soft light whose
-//! colour is the connection's state, and panes are a translucent tint over it. Nothing is blurred: only this light
-//! sits behind a pane, and the light is soft already. Native and high contrast paint none of it.
+//! The Relay look's wallpaper and glass (docs/v2/design/THEME-FINAL.md, "Glass"): behind every window two ripples,
+//! one from the PC and one from the phone, whose colours are the connection's state. Panes are frosted glass: the
+//! wallpaper blurred (`still.rs`) under a tint that keeps every word readable. Native and high contrast paint none.
 
 use crate::look::Look;
 use pb_transport::presence::Link;
@@ -24,88 +24,137 @@ pub const MOODS: [Mood; 5] = [
     Mood::Off,
 ];
 
-/// One drop of light: its colour and where it is, in fractions of the window. `r` is a fraction of the longer side.
+/// One round sheet of the wallpaper: its colour and where it lies, in fractions of the window (`r` of the longer
+/// side).
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Blob {
+pub struct Disc {
     pub rgb: u32,
     pub x: f32,
     pub y: f32,
     pub r: f32,
 }
 
+/// Sheets in one ripple.
+const RINGS: usize = 5;
+
+/// The wallpaper of one state: the ground, and the sheets lying on it from the lowest to the highest.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Light {
     pub base: u32,
-    pub blobs: [Blob; 4],
-    /// The drops of light behind the glass: `x`, `y` the centre and `r` the radius, as fractions of the
-    /// window (the radius of its width).
-    pub orbs: [Blob; 4],
+    pub discs: [Disc; 2 * RINGS + 1],
 }
 
-/// The base and the three colours of the approved mockup, per state: (base, c1, c2, c3).
+/// The ground, the PC's ripple, the phone's ripple and the ball between them, per state.
 const fn colours(mood: Mood, dark: bool) -> (u32, u32, u32, u32) {
     match (mood, dark) {
-        (Mood::On, false) => (0xDCE3F8, 0x6F8DFF, 0x43CFD0, 0xA78BFA),
-        (Mood::On, true) => (0x090D22, 0x2A46C6, 0x0D6A74, 0x4A2F9C),
-        (Mood::Sending, false) => (0xF1E2D8, 0xFFAE4D, 0x7F9CFF, 0xFF8F8F),
-        (Mood::Sending, true) => (0x160F0B, 0x8A5210, 0x2440B0, 0x7C2F3D),
-        (Mood::Connecting, false) => (0xDCE1F4, 0x7F9CFF, 0x9AB4D8, 0xB0A4EC),
-        (Mood::Connecting, true) => (0x090C1E, 0x263C9C, 0x1F3A56, 0x392C78),
-        (Mood::Paused, false) => (0xDDE0EA, 0x8F9AC4, 0x8BBCC4, 0xA79FC4),
-        (Mood::Paused, true) => (0x0B0D18, 0x333D68, 0x1D4048, 0x3A3358),
-        (Mood::Off, false) => (0xE1E3EA, 0xAAB2C6, 0xC3C8D4, 0xB6BCCB),
-        (Mood::Off, true) => (0x0B0C12, 0x2C3142, 0x1D212C, 0x262A38),
+        (Mood::On, false) => (0xF1F4FF, 0x7E98FF, 0x1FB3C1, 0xFF9072),
+        (Mood::On, true) => (0x080B1A, 0x2A46C6, 0x0C6975, 0x863823),
+        // While something moves only the phone's ripple turns warm: the window must not change colour for a file.
+        (Mood::Sending, false) => (0xF1F4FF, 0x7E98FF, 0xFFB25A, 0xFF9072),
+        (Mood::Sending, true) => (0x080B1A, 0x2A46C6, 0x7E4A10, 0x863823),
+        (Mood::Connecting, false) => (0xEEF1FB, 0x8FA6F5, 0x9DB4D6, 0xB9AEEC),
+        (Mood::Connecting, true) => (0x080B1A, 0x263C9C, 0x23405F, 0x3E3182),
+        (Mood::Paused, false) => (0xEDEFF5, 0xA3ACCB, 0x9CC2C9, 0xB4AECB),
+        (Mood::Paused, true) => (0x0A0C16, 0x333D68, 0x1F444C, 0x3D365C),
+        (Mood::Off, false) => (0xEFF0F4, 0xB4BBCB, 0xC3C8D4, 0xC0C5D2),
+        (Mood::Off, true) => (0x0B0C12, 0x2E3344, 0x20242F, 0x2A2E3D),
     }
 }
 
 pub fn light(mood: Mood, dark: bool) -> Light {
-    let (base, c1, c2, c3) = colours(mood, dark);
-    // Calm: each drop keeps its hue but only 25 % of its distance from the base, so a page never turns from
-    // violet to cyan under its rows (the colour says the state, it does not recolour the page).
-    let (c1, c2, c3) = (calm(base, c1), calm(base, c2), calm(base, c3));
-    // Away and paused: the drops sink and shrink, as in the mockup.
-    let (sink, size) = match mood {
-        Mood::Off | Mood::Paused => (0.07, 0.86),
-        _ => (0.0, 1.0),
-    };
-    let shift = match mood {
-        Mood::Sending => 0.07,
-        Mood::Connecting => -0.04,
-        _ => 0.0,
-    };
-    let blob = |rgb, x: f32, y: f32, r: f32| Blob {
-        rgb,
-        x: x + shift,
-        y: y + sink,
-        r: r * size,
-    };
-    Light {
-        base,
-        orbs: orbs(mood, (c1, c2, c3)),
-        blobs: [
-            blob(c1, 0.10, 0.04, 0.52),
-            blob(c2, 0.94, 0.94, 0.50),
-            blob(c3, 0.70, 0.12, 0.34),
-            blob(c1, 0.34, 0.84, 0.28),
-        ],
-    }
-}
-
-/// `rgb` pulled 75 % back toward `base`.
-const fn calm(base: u32, rgb: u32) -> u32 {
-    const fn ch(base: u32, rgb: u32, sh: u32) -> u32 {
-        let (b, c) = ((base >> sh) & 0xFF, (rgb >> sh) & 0xFF);
-        (b * 75 + c * 25 + 50) / 100
-    }
-    ch(base, rgb, 16) << 16 | ch(base, rgb, 8) << 8 | ch(base, rgb, 0)
-}
-
-/// The fill of a content surface: colour and alpha.
-pub const fn content_fill(dark: bool) -> (u32, f32) {
-    if dark {
-        (0x171B2E, 0.92)
+    let (base, pc, phone, ball) = colours(mood, dark);
+    // From the outer sheet to the inner one each has more of the ripple's colour.
+    let strength = if dark {
+        [0.16, 0.33, 0.50, 0.66, 0.80]
     } else {
-        (0xFFFFFF, 0.88)
+        [0.16, 0.34, 0.54, 0.72, 0.88]
+    };
+    // Each sheet lies a little off its neighbour, as if thrown.
+    let ring = |rgb, k: usize, at: (f32, f32), off: (f32, f32), r: [f32; RINGS]| Disc {
+        rgb: crate::fluent::mix(base, rgb, strength[k]),
+        x: at.0 + off.0 * k as f32,
+        y: at.1 + off.1 * k as f32,
+        r: r[k],
+    };
+    let from_pc = |k| {
+        let r = [0.60, 0.48, 0.365, 0.255, 0.155];
+        ring(pc, k, (0.12, -0.10), (0.010, 0.008), r)
+    };
+    let from_phone = |k| {
+        let r = [0.56, 0.445, 0.335, 0.23, 0.135];
+        ring(phone, k, (0.93, 1.05), (-0.012, -0.005), r)
+    };
+    // The ball lies behind the header bar of every page, half under a sheet: sharp beside the glass, soft under it.
+    let ball = Disc {
+        rgb: ball,
+        x: 0.625,
+        y: 0.125,
+        r: 0.072,
+    };
+    let mut discs = [ball; 2 * RINGS + 1];
+    let order = (0..RINGS).flat_map(|k| [from_phone(k), from_pc(k)]);
+    for (k, disc) in order.enumerate() {
+        discs[if k < 2 { k } else { k + 1 }] = disc;
+    }
+    Light { base, discs }
+}
+
+/// The light a sheet's edge catches: white at this strength at the rim, none from `RIM_FROM` of the radius inward.
+pub const fn rim_light(dark: bool) -> f32 {
+    if dark {
+        0.10
+    } else {
+        0.34
+    }
+}
+
+pub const RIM_FROM: f32 = 0.78;
+
+/// The shadow a sheet throws on the one below: colour, and alpha at its edge.
+pub const fn sheet_shadow(dark: bool) -> (u32, f32) {
+    if dark {
+        (0x000000, 0.50)
+    } else {
+        (0x3A50B0, 0.16)
+    }
+}
+
+/// How much more colour the blurred wallpaper under a pane has: glass gathers it.
+pub const GATHER: f32 = 1.7;
+
+/// The tint over the blurred wallpaper of a pane that holds text: colour and alpha.
+pub const fn glass_tint(dark: bool) -> (u32, f32) {
+    if dark {
+        (0x161C38, 0.58)
+    } else {
+        (0xFFFFFF, 0.70)
+    }
+}
+
+/// The tint of the bars that stand still (the side bar, the message bar): clearer than a pane, their words are few.
+pub const fn bar_tint(dark: bool) -> (u32, f32) {
+    if dark {
+        (0x161C38, 0.52)
+    } else {
+        (0xFFFFFF, 0.63)
+    }
+}
+
+/// White on the edge of a pane, at its two lit corners and between them.
+pub const fn edge_light(dark: bool) -> (f32, f32) {
+    if dark {
+        (0.34, 0.08)
+    } else {
+        (0.95, 0.40)
+    }
+}
+
+/// White along the top of a pane, gone a little further down.
+pub const fn gloss(dark: bool) -> f32 {
+    if dark {
+        0.07
+    } else {
+        0.16
     }
 }
 
@@ -123,61 +172,6 @@ pub const fn hairline(dark: bool) -> (u32, f32) {
     use crate::tokens::surface::{HAIRLINE_ALPHA, HAIRLINE_RGB};
     let d = if dark { 1 } else { 0 };
     (HAIRLINE_RGB[d], HAIRLINE_ALPHA[d])
-}
-
-/// The mockup's four orbs on its 1000 by 700 page: where each rests, and how it moves with the state.
-fn orbs(mood: Mood, (c1, c2, c3): (u32, u32, u32)) -> [Blob; 4] {
-    let rest = [
-        (c1, 285.0, 75.0, 165.0),
-        (c3, 490.0, 452.0, 130.0),
-        (c2, 900.0, 630.0, 180.0),
-        (c1, 35.0, 549.0, 95.0),
-    ];
-    std::array::from_fn(|k| {
-        let (rgb, x, y, r): (u32, f32, f32, f32) = rest[k];
-        let (dx, dy, size) = match (mood, k) {
-            (Mood::Off | Mood::Paused, _) => (0.0, 46.0, 0.86),
-            (Mood::Sending, 0) => (70.0, 40.0, 1.08),
-            (Mood::Sending, 1) => (60.0, -50.0, 1.0),
-            (Mood::Sending, 2) => (-80.0, -30.0, 1.1),
-            (Mood::Connecting, 0) => (-40.0, 30.0, 1.0),
-            (Mood::Connecting, 1) => (-30.0, 30.0, 0.9),
-            _ => (0.0, 0.0, 1.0),
-        };
-        Blob {
-            rgb,
-            x: (x + dx) / 1000.0,
-            y: (y + dy) / 700.0,
-            r: r * size / 1000.0,
-        }
-    })
-}
-
-/// A white (light theme) or black (dark theme) wash over the light, so text that sits straight on it stays readable.
-pub const fn wash(dark: bool) -> (u32, f32) {
-    if dark {
-        (0x000000, 0.14)
-    } else {
-        (0xFFFFFF, 0.26)
-    }
-}
-
-/// How much of a pane's own colour covers the light behind it.
-pub const fn pane_alpha(dark: bool) -> f32 {
-    if dark {
-        0.72
-    } else {
-        0.62
-    }
-}
-
-/// The lit rim of a frosted pane: colour and alpha.
-pub const fn rim(dark: bool) -> (u32, f32) {
-    if dark {
-        (0xC4D8FF, 0.24)
-    } else {
-        (0xFFFFFF, 0.90)
-    }
 }
 
 /// Whether a frame paints the light at all: Relay's own look only, never over the system's high-contrast colours.
@@ -270,32 +264,95 @@ mod tests {
         }
     }
 
+    /// Every colour the wallpaper can show: the ground and the sheets, each also at its lit rim and in a shadow.
+    fn shown(l: &Light, dark: bool) -> Vec<u32> {
+        let (shade, a) = sheet_shadow(dark);
+        let rim = l
+            .discs
+            .iter()
+            .map(|d| over(0xFFFFFF, rim_light(dark), d.rgb));
+        let flat: Vec<u32> = l.discs.iter().map(|d| d.rgb).chain([l.base]).collect();
+        let shaded = flat.iter().map(|&c| over(shade, a, c));
+        flat.iter().copied().chain(rim).chain(shaded).collect()
+    }
+
+    /// `rgb` with its colour gathered as the blurred picture has it (the same weights as `still.rs`).
+    fn gathered(rgb: u32) -> u32 {
+        let ch = |s: u32| ((rgb >> s) & 0xFF) as f32;
+        let grey = 0.213 * ch(16) + 0.715 * ch(8) + 0.072 * ch(0);
+        let one = |s: u32| ((grey + (ch(s) - grey) * GATHER).round().clamp(0.0, 255.0) as u32) << s;
+        one(16) | one(8) | one(0)
+    }
+
     #[test]
-    fn text_and_icons_stay_readable_on_the_light_and_on_the_frost() {
+    fn words_stay_readable_on_the_wallpaper_and_on_glass() {
         for dark in [false, true] {
             let p = palette_for(Look::Relay, dark);
-            let (wc, wa) = wash(dark);
+            let on_glass = [
+                ("text", p.text),
+                ("muted", p.text2),
+                ("accent", p.primary),
+                ("danger", p.danger),
+                ("warning", p.warning),
+                ("success", p.success),
+                ("attention", p.attention),
+            ];
             for m in MOODS {
-                let l = light(m, dark);
-                for rgb in l.blobs.iter().map(|b| b.rgb).chain([l.base]) {
-                    let bare = over(wc, wa, rgb);
-                    let pane = over(p.card, pane_alpha(dark), bare);
-                    for (what, bg) in [("light", bare), ("pane", pane)] {
-                        let say = format!("{m:?} dark {dark} on the {what} {bg:06X}");
-                        assert!(ratio(p.text, bg) >= 4.5, "text {say}");
-                        assert!(
-                            ratio(p.text2, bg) >= 4.5,
-                            "muted text {say}: {}",
-                            ratio(p.text2, bg)
-                        );
-                        assert!(
-                            ratio(p.primary, bg) >= 3.0,
-                            "accent {say}: {}",
-                            ratio(p.primary, bg)
-                        );
+                for rgb in shown(&light(m, dark), dark) {
+                    for (what, ink) in &on_glass[..2] {
+                        let r = ratio(*ink, rgb);
+                        assert!(r >= 4.5, "{what} {m:?} dark {dark} on {rgb:06X}: {r}");
+                    }
+                    for (name, (tint, a)) in [("pane", glass_tint(dark)), ("bar", bar_tint(dark))] {
+                        let glass = over(tint, a, gathered(rgb));
+                        for (what, ink) in on_glass {
+                            let r = ratio(ink, glass);
+                            assert!(
+                                r >= 4.5,
+                                "{what} {m:?} dark {dark} on a {name} {glass:06X}: {r}"
+                            );
+                        }
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_wallpaper_is_a_pattern_not_a_wash() {
+        let apart = |a: u32, b: u32| {
+            [16, 8, 0]
+                .iter()
+                .map(|s| ((a >> s) & 0xFF).abs_diff((b >> s) & 0xFF))
+                .max()
+                .unwrap()
+        };
+        for dark in [false, true] {
+            let l = light(Mood::On, dark);
+            // The two innermost sheets of each ripple and the ball stand far off the ground, and no two steps are one.
+            for d in l.discs[7..].iter().chain(&l.discs[2..3]) {
+                assert!(apart(d.rgb, l.base) >= 60, "dark {dark}: {:06X}", d.rgb);
+            }
+            let rings: Vec<u32> = l.discs.iter().map(|d| d.rgb).collect();
+            for (k, a) in rings.iter().enumerate() {
+                for b in &rings[k + 1..] {
+                    assert!(apart(*a, *b) >= 8, "dark {dark}: {a:06X} {b:06X}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_file_on_its_way_warms_one_ripple_only() {
+        for dark in [false, true] {
+            let (on, sending) = (light(Mood::On, dark), light(Mood::Sending, dark));
+            let same = on
+                .discs
+                .iter()
+                .zip(&sending.discs)
+                .filter(|(a, b)| a == b)
+                .count();
+            assert_eq!((on.base == sending.base, same), (true, RINGS + 1));
         }
     }
 
@@ -338,46 +395,6 @@ mod tests {
         assert!(!set_mood(Mood::Paused));
         assert_eq!(mood(), Mood::Paused);
         set_mood(Mood::On);
-    }
-
-    #[test]
-    fn text_on_a_content_row_holds_4_5_to_1_over_the_worst_light() {
-        for dark in [false, true] {
-            let p = palette_for(Look::Relay, dark);
-            let (wc, wa) = wash(dark);
-            let (fc, fa) = content_fill(dark);
-            for m in MOODS {
-                let l = light(m, dark);
-                for rgb in l.blobs.iter().map(|b| b.rgb).chain([l.base]) {
-                    let row = over(fc, fa, over(wc, wa, rgb));
-                    assert!(
-                        ratio(p.text, row) >= 4.5,
-                        "text {m:?} dark {dark} {row:06X}"
-                    );
-                    assert!(
-                        ratio(p.text2, row) >= 4.5,
-                        "muted {m:?} dark {dark} {row:06X}: {}",
-                        ratio(p.text2, row)
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn the_calm_light_keeps_each_states_hue_but_not_its_full_saturation() {
-        let sat = |rgb: u32| {
-            let ch = |s: u32| ((rgb >> s) & 0xFF) as f32;
-            ch(16).max(ch(8)).max(ch(0)) - ch(16).min(ch(8)).min(ch(0))
-        };
-        for dark in [false, true] {
-            for m in MOODS {
-                let (base, c1, _, _) = colours(m, dark);
-                let b = light(m, dark).blobs[0].rgb;
-                assert!(sat(b) < sat(c1) || sat(c1) == 0.0, "{m:?} dark {dark}");
-                assert!(sat(b) >= sat(base), "{m:?} dark {dark} lost its colour");
-            }
-        }
     }
 
     #[test]

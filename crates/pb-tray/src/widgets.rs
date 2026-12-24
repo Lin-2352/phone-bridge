@@ -285,10 +285,10 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
 
 /// Where a list page and its rows put things, in logical px. In the Relay look every list page shares one grid.
 pub struct Grid {
-    /// The title line's height; the page's buttons are centred in it.
-    pub title_h: f32,
-    /// From the top of the title line to the first card.
-    pub list: f32,
+    /// From the page's sides to its cards, from its top to the first card, and from the last card to its foot.
+    pub side: f32,
+    pub first: f32,
+    pub foot: f32,
     /// A row's leading 20 px glyph box, from the row's left edge (Relay's 28 px square stands 4 px out of it).
     pub icon: f32,
     /// From the glyph box to the words.
@@ -302,8 +302,9 @@ pub struct Grid {
 pub const fn grid(relay: bool) -> Grid {
     if relay {
         Grid {
-            title_h: 32.0,
-            list: 44.0,
+            side: 0.0,
+            first: 12.0,
+            foot: 12.0,
             icon: 20.0,
             words: 16.0,
             end: 16.0,
@@ -311,14 +312,31 @@ pub const fn grid(relay: bool) -> Grid {
         }
     } else {
         Grid {
-            title_h: 40.0,
-            list: 40.0,
+            side: 24.0,
+            first: 64.0,
+            foot: 24.0,
             icon: 12.0,
             words: 12.0,
             end: 12.0,
             buttons: 12.0,
         }
     }
+}
+
+/// The glass head over Relay's list pages, as high as Home's: it stays while the rows pass under it.
+pub const HEAD_H: f32 = 64.0;
+
+/// A list page's title, with the page's buttons at its right end and as high as they are in the Relay look: on the
+/// head over `view`. Elsewhere the first line of the scrolled page `r`.
+pub fn title_line(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
+    let (left, top, right, h) = if relay {
+        let top = view.top - (HEAD_H + 32.0) / 2.0 * s;
+        (r.left + SPACE[3] * s, top, r.right - SPACE[3] * s, 32.0)
+    } else {
+        let pad = SPACE[4] * s;
+        (r.left + pad, r.top + pad, r.right - pad, 40.0)
+    };
+    rectf(left, top, right.max(left), top + h * s)
 }
 
 /// The hairline between two rows of one card, Relay look only. `y`: where the rows meet.
@@ -413,9 +431,9 @@ pub fn lead_icon(c: &Canvas, glyph: char, g: RectF, tone: u32, plain: u32) {
     icon(c, glyph, g, tone);
 }
 
-/// Card surface: token card fill, 1 px stroke, 8 px corners.
+/// Card surface: token card fill and 1 px stroke; in the Relay look a pane with the corners of every other pane.
 pub fn card(c: &Canvas, r: RectF) {
-    let radius = tokens::RADIUS[1] * c.s;
+    let radius = tokens::RADIUS[if c.p.relay { 2 } else { 1 }] * c.s;
     round_rect(
         c,
         &r,

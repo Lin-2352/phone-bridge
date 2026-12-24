@@ -41,7 +41,9 @@ impl Model {
         self.settings.rows.relay = on;
         // Shared with the cache it came from: copied only when it was built for the other look.
         if self.timeline.relay != on {
-            std::sync::Arc::make_mut(&mut self.timeline).relay = on;
+            let t = Arc::make_mut(&mut self.timeline);
+            t.relay = on;
+            *t = t.with_expansion(&t.exp);
         }
     }
 }
@@ -189,6 +191,27 @@ pub fn describe(page: Page, hit: &Hit, m: &Model) -> Option<Desc> {
     }
 }
 
+/// Whether `id` is a button on the head over Relay's list pages, which rows pass under.
+pub fn on_head(page: Page, id: u32) -> bool {
+    match page {
+        Page::Timeline => id == timeline::ALL_ID,
+        Page::Devices => id == devices::PAIR_HEAD,
+        Page::Transfers => transfers::HEAD_IDS.contains(&id),
+        Page::Home | Page::Settings => false,
+    }
+}
+
+/// Draws the title and the buttons of a list page in `line` (`widgets::title_line`).
+pub fn draw_head(page: Page, c: &mut Canvas, line: RectF, m: &Model) {
+    match page {
+        Page::Home => {}
+        Page::Timeline => timeline::draw_head(c, line, &m.timeline),
+        Page::Devices => devices::draw_head(c, line, &m.devices),
+        Page::Transfers => transfers::draw_head(c, line, &m.transfers),
+        Page::Settings => settings::draw_head(c, line),
+    }
+}
+
 /// Where `hit` really is when its rect is empty (a Settings control out of
 /// view), so keyboard focus can scroll to it.
 pub fn full_rect(page: Page, id: u32, r: RectF, s: f32, m: &Model) -> Option<RectF> {
@@ -205,8 +228,8 @@ pub fn layout(page: Page, r: RectF, view: RectF, s: f32, m: &Model) -> Vec<Hit> 
     match page {
         Page::Home => home::layout(r, s, &m.home),
         Page::Timeline => timeline::layout(r, view, s, &m.timeline),
-        Page::Devices => devices::layout(r, s, &m.devices),
-        Page::Transfers => transfers::layout(r, s, &m.transfers),
+        Page::Devices => devices::layout(r, view, s, &m.devices),
+        Page::Transfers => transfers::layout(r, view, s, &m.transfers),
         Page::Settings => settings::layout(r, view, s, &m.settings),
     }
 }
@@ -230,8 +253,8 @@ pub fn draw(page: Page, c: &mut Canvas, r: RectF, view: RectF, m: &Model, hits: 
     match page {
         Page::Home => home::draw(c, r, &m.home, hits),
         Page::Timeline => timeline::draw(c, r, view, &m.timeline, hits),
-        Page::Devices => devices::draw(c, r, &m.devices),
-        Page::Transfers => transfers::draw(c, r, &m.transfers),
+        Page::Devices => devices::draw(c, r, view, &m.devices),
+        Page::Transfers => transfers::draw(c, r, view, &m.transfers),
         Page::Settings => settings::draw(c, r, view, &m.settings, hits),
     }
 }
@@ -262,14 +285,16 @@ mod tests {
         m.set_relay(true);
         for s in [1.0f32, 1.25, 1.5] {
             let near = |a: f32, b: f32| (a - b).abs() <= 1.0;
-            let r = crate::main_window::relay_page(1000.0, 700.0, s);
+            let (head, r, view) = crate::main_window::relay_list(1000.0, 700.0, s);
             for page in [Page::Timeline, Page::Devices, Page::Transfers] {
-                let hits = layout(page, r, r, s, &m);
+                let hits = layout(page, r, view, s, &m);
+                let (top, rows): (Vec<Hit>, Vec<Hit>) =
+                    hits.into_iter().partition(|h| on_head(page, h.id));
                 // Of the 32 px buttons none passes the inset; the rows' last buttons end on it.
-                let edge = r.right - (24.0 + 16.0) * s;
-                let buttons: Vec<_> = hits
+                let edge = r.right - 16.0 * s;
+                let buttons: Vec<_> = rows
                     .iter()
-                    .filter(|h| near(h.r.bottom - h.r.top, 32.0 * s) && h.r.top > r.top + 68.0 * s)
+                    .filter(|h| near(h.r.bottom - h.r.top, 32.0 * s))
                     .filter(|h| h.r.right - h.r.left < 200.0 * s)
                     .collect();
                 assert!(!buttons.is_empty(), "{page:?}@{s}");
@@ -281,15 +306,20 @@ mod tests {
                     buttons.iter().any(|h| near(h.r.right, edge)),
                     "{page:?}@{s}"
                 );
-                // The title line's buttons.
-                for h in hits.iter().filter(|h| h.r.top < r.top + 60.0 * s) {
-                    assert!(near(h.r.top, r.top + 24.0 * s), "{page:?}@{s}: {:?}", h.r);
+                // No row starts closer to the head than one gap.
+                let first = rows.iter().map(|h| h.r.top).fold(f32::MAX, f32::min);
+                assert!(first >= view.top + 12.0 * s - 1.0, "{page:?}@{s}: {first}");
+                // The head's buttons sit in its middle and end on the rows' line.
+                assert!(!top.is_empty(), "{page:?}@{s}");
+                for h in &top {
                     assert!(
-                        near(h.r.bottom, r.top + 56.0 * s),
+                        near(h.r.top - head.top, 16.0 * s),
                         "{page:?}@{s}: {:?}",
                         h.r
                     );
+                    assert!(near(head.bottom - h.r.bottom, 16.0 * s), "{page:?}@{s}");
                 }
+                assert!(top.iter().any(|h| near(h.r.right, edge)), "{page:?}@{s}");
             }
         }
     }
@@ -304,7 +334,8 @@ mod tests {
         entries[2].path = Some("C:\\Relay\\gone.pdf".into());
         base.home.recent = entries.clone();
         let days = timeline::build(&entries, true, crate::review_samples::NOW, 0);
-        base.timeline = Arc::new(timeline::TimelineModel { relay, ..days });
+        base.timeline = Arc::new(days);
+        base.set_relay(relay);
         let mut out = vec![("two phones".to_owned(), base.clone())];
         let mut add = |name: &str, change: &dyn Fn(&mut Model)| {
             let mut m = base.clone();

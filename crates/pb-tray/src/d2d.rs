@@ -47,8 +47,8 @@ use windows::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
                 },
-                IDXGIAdapter, IDXGIDevice, IDXGIFactory2, IDXGISurface, IDXGISwapChain1,
-                DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT,
+                IDXGIAdapter, IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISurface,
+                IDXGISwapChain1, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
@@ -57,7 +57,8 @@ use windows::{
         UI::{
             Controls::MARGINS,
             WindowsAndMessaging::{
-                DestroyWindow, GetClientRect, WINDOW_EX_STYLE, WS_EX_NOREDIRECTIONBITMAP,
+                DestroyWindow, GetClientRect, KillTimer, SetTimer, WINDOW_EX_STYLE,
+                WS_EX_NOREDIRECTIONBITMAP,
             },
         },
     },
@@ -331,6 +332,38 @@ pub fn release_if_unused() -> Release {
     }
 }
 
+/// As many bytes of pictures as a resize may leave behind before they are handed back.
+const LEFT_BEHIND: usize = 64 << 20;
+/// How long a window has kept the pictures it has before its device lets go of everything else, in ms.
+const AT_REST_MS: u32 = 1000;
+/// This timer has a callback of its own, so no window sees it.
+const REST_TIMER: usize = 0x5245_5354;
+
+/// The graphics driver keeps the memory of pictures that are gone until it is told to let go. That takes 0.5 to 2 ms,
+/// so it is done every few steps of a resize, and once when the window has come to rest.
+fn let_go() {
+    SHARED.with(|c| {
+        if let Some(s) = c.borrow().as_ref() {
+            // SAFETY: calls on the live device of this thread between two frames; they free what no frame of the last
+            // half second used, and change no state.
+            unsafe {
+                // Direct2D keeps up to 128 MB of old textures for itself, and the driver those that Direct2D let go.
+                s.d2d.ClearResources(500);
+                if let Ok(d) = s.dxgi.cast::<IDXGIDevice3>() {
+                    d.Trim();
+                }
+            }
+        }
+    });
+    crate::still::let_go();
+}
+
+unsafe extern "system" fn at_rest(hwnd: HWND, _: u32, id: usize, _: u32) {
+    // SAFETY: the timer of our own window that called this.
+    let _ = unsafe { KillTimer(Some(hwnd), id) };
+    let_go();
+}
+
 /// Forgets the shared device if the GPU removed or reset it, so the next
 /// surface (re)build makes a new one; other windows follow on their own
 /// next device-loss error.
@@ -572,6 +605,13 @@ impl Surface {
             let drawn = std::time::Instant::now();
             // DXGI_STATUS_OCCLUDED (hidden window) is a success code.
             let shown = gfx.swap.Present(1, DXGI_PRESENT(0)).ok();
+            match crate::still::made() {
+                0 => {}
+                LEFT_BEHIND.. => let_go(),
+                _ => {
+                    SetTimer(Some(self.hwnd), REST_TIMER, AT_REST_MS, Some(at_rest));
+                }
+            }
             #[cfg(test)]
             COST.with(|c| c.borrow_mut().push((drawn - start, drawn.elapsed())));
             shown
@@ -888,6 +928,54 @@ mod tests {
         drop(s);
         assert_eq!(release_if_unused(), Release::Released);
         assert!(!grain_cached(), "released with the device");
+        // SAFETY: our own test window, made above on this thread.
+        unsafe {
+            let _ = DestroyWindow(hwnd);
+        }
+    }
+
+    /// The graphics driver keeps the memory of every picture that is gone until it is told to let go: a window's edge
+    /// dragged over 70 sizes left 285 MB.
+    #[cfg(windows)]
+    #[test]
+    fn a_resize_hands_back_the_pictures_of_the_sizes_it_went_through() {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
+        };
+        let hwnd = test_window();
+        let mut s = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut most = 0;
+        for w in 1000..1040 {
+            s.resize(w, 800);
+            s.draw(|dc| {
+                let ground = crate::still::Ground {
+                    size: (w, 800),
+                    light: crate::frost::light(crate::frost::Mood::On, false),
+                    dark: false,
+                    s: 1.0,
+                    soft: false,
+                };
+                crate::still::light(dc, ground, |_| {}).expect("ground");
+            })
+            .expect("frame");
+            most = most.max(crate::still::made());
+        }
+        assert!(most < 72 << 20, "{} MB were never handed back", most >> 20);
+        // At rest nothing is left, and no timer goes on running.
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while crate::still::made() > 0 && std::time::Instant::now() < end {
+            let mut m = MSG::default();
+            // SAFETY: this thread's own message queue.
+            unsafe {
+                while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                    DispatchMessageW(&m);
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(crate::still::made(), 0, "the last sizes stay for good");
+        drop(s);
+        assert_eq!(release_if_unused(), Release::Released);
         // SAFETY: our own test window, made above on this thread.
         unsafe {
             let _ = DestroyWindow(hwnd);
@@ -1263,6 +1351,8 @@ pub(crate) fn render_surface(
         bg: p.bg,
         glass: &glass,
         light,
+        s: shot.s,
+        soft: kind != crate::look::SurfaceKind::MainWindow,
     };
     let mut off = Offscreen::new(w, h).expect("offscreen");
     let mut px = off

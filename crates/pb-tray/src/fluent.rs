@@ -241,6 +241,7 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         (Look::Relay, true) => &tokens::RELAY_DARK_COLORS,
     };
     let hover = mix(t.surface_variant, t.text, HOVER_ALPHA);
+    let relay = look == Look::Relay;
     Palette {
         bg: t.surface,
         card: t.surface_variant,
@@ -249,19 +250,20 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         outline_strong: t.outline_strong,
         text: t.text,
         text2: t.text_muted,
-        control: if look == Look::Relay {
+        control: if relay {
             crate::frost::control_fill(dark)
         } else {
             t.surface_variant
         },
         primary: t.primary,
         on_primary: t.on_primary,
-        danger: t.danger,
-        success: t.success,
-        warning: t.warning,
-        attention: t.attention,
+        // Relay writes them on glass, where they need the darker tones made for words.
+        danger: if relay { t.danger_text } else { t.danger },
+        success: if relay { t.success_text } else { t.success },
+        warning: if relay { t.warning_text } else { t.warning },
+        attention: if relay { t.warning_text } else { t.attention },
         frost: None,
-        relay: look == Look::Relay,
+        relay,
     }
 }
 
@@ -1129,22 +1131,35 @@ pub fn round_rect(
         let frost =
             c.p.frost
                 .filter(|_| fill.is_some_and(|(rgb, _)| rgb == c.p.card));
-        if let (Some(dark), Some(_)) = (frost, fill) {
+        if let Some(dark) = frost {
             if w.min(h) >= 28.0 * c.s && !dashed {
-                if let Some((light, _)) = FRAME_LIGHT.with(|l| l.get()) {
-                    glass_pane(c, r, radius, dark, &rounded, &light);
-                    return;
+                // A small one is a secondary control (Remove, Make default): one opaque tonal fill, whatever it lies on.
+                let small = w.min(h) < 56.0 * c.s && !(w.min(h) >= 36.0 * c.s && w > 120.0 * c.s);
+                if !small {
+                    return pane(c, r, radius);
                 }
+                let (hair, a) = crate::frost::hairline(dark);
+                let (tone, edge) = (
+                    color(crate::frost::control_fill(dark), 1.0),
+                    color(hair, a * 1.5),
+                );
+                if let Ok(brush) = c.dc.CreateSolidColorBrush(&tone, None) {
+                    c.dc.FillRoundedRectangle(&rounded(0.0), &brush);
+                }
+                if let Ok(brush) = c.dc.CreateSolidColorBrush(&edge, None) {
+                    c.dc.DrawRoundedRectangle(&rounded(0.5), &brush, 1.0, None);
+                }
+                return;
             }
         }
         if let Some((rgb, alpha)) = fill {
-            let alpha = frost.map_or(alpha, |dark| alpha * crate::frost::pane_alpha(dark));
+            let alpha = frost.map_or(alpha, |dark| alpha * crate::frost::glass_tint(dark).1);
             if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) {
                 c.dc.FillRoundedRectangle(&rounded(0.0), &brush);
             }
         }
         if let Some(dark) = frost.filter(|_| stroke.is_none()) {
-            let (rgb, a) = crate::frost::rim(dark);
+            let (rgb, a) = crate::frost::hairline(dark);
             if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, a), None) {
                 c.dc.DrawRoundedRectangle(&rounded(0.5), &brush, 1.0, None);
             }
@@ -1159,181 +1174,29 @@ pub fn round_rect(
     }
 }
 
-/// A linear gradient from `a` to `b` through `stops` (position, colour, alpha).
-fn linear(
-    dc: &ID2D1DeviceContext,
-    a: (f32, f32),
-    b: (f32, f32),
-    stops: &[(f32, u32, f32)],
-) -> Option<windows::Win32::Graphics::Direct2D::ID2D1LinearGradientBrush> {
-    use windows::Win32::Graphics::Direct2D::{
-        Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+/// A pane of frosted glass: its shadow, the wallpaper blurred behind it, the tint its words need, and the light on it.
+/// Inside the surface's BeginDraw/EndDraw.
+pub fn pane(c: &Canvas, r: &RectF, radius: f32) {
+    let radius = radius.min(pill(r));
+    let shape = D2D1_ROUNDED_RECT {
+        rect: *r,
+        radiusX: radius,
+        radiusY: radius,
     };
-    let rt: &ID2D1RenderTarget = dc;
-    let stops: Vec<D2D1_GRADIENT_STOP> = stops
-        .iter()
-        .map(|&(position, rgb, alpha)| D2D1_GRADIENT_STOP {
-            position,
-            color: color(rgb, alpha),
-        })
-        .collect();
-
-    let mut props = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default();
-    props.startPoint.X = a.0;
-    props.startPoint.Y = a.1;
-    props.endPoint.X = b.0;
-    props.endPoint.Y = b.1; // SAFETY: brush objects made and used inside the frame.
+    let kit = crate::still::kit();
+    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw, with brushes of the same device.
     unsafe {
-        let stops = rt
-            .CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-            .ok()?;
-        rt.CreateLinearGradientBrush(&props, None, &stops).ok()
-    }
-}
-
-/// The two ends of a CSS-style gradient line at `deg` across `r`.
-fn css_line(r: &RectF, deg: f32) -> ((f32, f32), (f32, f32)) {
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    let (sn, cs) = deg.to_radians().sin_cos();
-    let half = (w * sn.abs() + h * cs.abs()) / 2.0;
-    let (cx, cy) = (r.left + w / 2.0, r.top + h / 2.0);
-    let (dx, dy) = (sn, -cs);
-    (
-        (cx - dx * half, cy - dy * half),
-        (cx + dx * half, cy + dy * half),
-    )
-}
-
-/// One pane of the Relay look: a content surface, a small control, or the big page pane (frost, tint and grain),
-/// each with the one hairline. Inside the surface's BeginDraw/EndDraw.
-fn glass_pane(
-    c: &Canvas,
-    r: &RectF,
-    radius: f32,
-    dark: bool,
-    rounded: &dyn Fn(f32) -> D2D1_ROUNDED_RECT,
-    light: &crate::frost::Light,
-) {
-    use windows::Win32::Graphics::Direct2D::{
-        Common::D2D1_GRADIENT_STOP, ID2D1Brush, ID2D1RenderTarget, D2D1_BITMAP_BRUSH_PROPERTIES1,
-        D2D1_EXTEND_MODE_CLAMP, D2D1_EXTEND_MODE_WRAP, D2D1_GAMMA_2_2,
-        D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    };
-    let (dc, s) = (c.dc, c.s);
-    let (w, h) = (r.right - r.left, r.bottom - r.top);
-    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
-    unsafe {
-        let size = dc.GetSize();
-        let (win_w, win_h) = (size.width, size.height);
-        // Three levels: the page pane is frost, a content surface and a small control are flat.
-        let main = w * h > 0.50 * win_w * win_h;
-        let ctrl = w.min(h) < 56.0 * s && !(w.min(h) >= 36.0 * s && w > 120.0 * s);
-        let full = !main && !ctrl;
-        let fill = |brush: &ID2D1Brush, inset: f32| {
-            dc.FillRoundedRectangle(&rounded(inset), brush);
-        };
-        let solid = |rgb: u32, a: f32| dc.CreateSolidColorBrush(&color(rgb, a), None).ok();
-        // A content surface (a group, a row, a bubble): a near-opaque tonal fill and a hairline, no shadow, sheen,
-        // glow or grain. Glass is for the chrome (the window, the side bar, the dock), not for what is read.
-        if full {
-            let (fc, fa) = crate::frost::content_fill(dark);
-            if let Some(b) = solid(fc, fa) {
-                fill(&b, 0.0);
-            }
-            let (hc, ha) = crate::frost::hairline(dark);
-            if let Some(b) = solid(hc, ha) {
-                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
+        let Some(kit) = kit else {
+            // No picture of the wallpaper: a solid pane keeps the words readable.
+            if let Ok(brush) = c.dc.CreateSolidColorBrush(&color(c.p.card, 1.0), None) {
+                c.dc.FillRoundedRectangle(&shape, &brush);
             }
             return;
-        }
-        // A secondary control (Remove, Make default, a chip): one opaque tonal fill and a hairline, whatever page it is on.
-        if ctrl {
-            if let Some(b) = solid(crate::frost::control_fill(dark), 1.0) {
-                fill(&b, 0.0);
-            }
-            let (hc, ha) = crate::frost::hairline(dark);
-            if let Some(b) = solid(hc, ha * 1.5) {
-                dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
-            }
-            return;
-        }
-        // The window's own light again, wider. No colour is added: a page must not be louder than Home.
-        if let Some(b) = solid(light.base, 1.0) {
-            fill(&b, 0.0);
-        }
-        for blob in &light.blobs {
-            let rgb = blob.rgb;
-            let stops =
-                [(0.0, 1.0), (0.60, 0.88), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP {
-                    position,
-                    color: color(rgb, a),
-                });
-            let rad = blob.r * win_w.max(win_h) * 1.1;
-            let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
-            props.center.X = blob.x * win_w;
-            props.center.Y = blob.y * win_h;
-            props.radiusX = rad;
-            props.radiusY = rad;
-            let rt: &ID2D1RenderTarget = dc;
-            if let Ok(coll) =
-                rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-            {
-                if let Ok(b) = rt.CreateRadialGradientBrush(&props, None, &coll) {
-                    fill(&b, 0.0);
-                }
-            }
-        }
-        // 2b. The orbs behind the window, blurred: a wider, softer falloff.
-        for o in &light.orbs {
-            let rgb = o.rgb;
-            // As strong as the orb itself in `paint_light`: a copy may not be louder than what it copies.
-            let alpha = if dark { 0.33 } else { 0.60 };
-            let pane = D2D1_ROUNDED_RECT {
-                rect: *r,
-                radiusX: radius,
-                radiusY: radius,
-            };
-            orb(
-                dc,
-                (o.x * win_w, o.y * win_h),
-                o.r * win_w * 1.35,
-                // No flat middle, so no ball shows its outline through a pane.
-                [
-                    (0.0, rgb, alpha),
-                    (0.48, rgb, alpha * 0.47),
-                    (1.0, rgb, 0.0),
-                ],
-                0.0,
-                &pane,
-            );
-        }
-        let tk = 0.55;
-        let (t0, t1) = css_line(r, 158.0);
-        let tint: [(f32, u32, f32); 2] = if dark {
-            [(0.0, 0x1A2248, 0.66 * tk), (1.0, 0x0B1022, 0.60 * tk)]
-        } else {
-            [(0.0, 0xFFFFFF, 0.62 * tk), (1.0, 0xFFFFFF, 0.46 * tk)]
         };
-        if let Some(b) = linear(dc, t0, t1, &tint) {
-            fill(&b, 0.0);
-        }
-        if let Some(bmp) = d2d::grain_bitmap(dc) {
-            let props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
-                extendModeX: D2D1_EXTEND_MODE_WRAP,
-                extendModeY: D2D1_EXTEND_MODE_WRAP,
-                interpolationMode: D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
-            };
-            if let Ok(b) = dc.CreateBitmapBrush(&bmp, Some(&props), None) {
-                // As much as the window around it has.
-                b.SetOpacity(tokens::RELAY_DARK.grain);
-                fill(&b, 0.0);
-            }
-        }
-        let (hc, ha) = crate::frost::hairline(dark);
-        if let Some(b) = solid(hc, ha) {
-            dc.DrawRoundedRectangle(&rounded(0.5), &b, 1.0, None);
-        }
+        crate::still::shadow(c.dc, r, radius);
+        c.dc.FillRoundedRectangle(&shape, &kit.back);
+        c.dc.FillRoundedRectangle(&shape, &kit.tint);
+        crate::still::shine(c.dc, &kit, r, radius, c.s);
     }
 }
 
@@ -1465,6 +1328,8 @@ pub fn paint_with(surface: &mut Surface, hwnd: HWND, draw: impl FnOnce(&mut Canv
         bg: p.bg,
         glass: &glass,
         light: light_for(look(), sys, crate::frost::mood()),
+        s,
+        soft: surface.kind() != crate::look::SurfaceKind::MainWindow,
     };
     let _ = surface.draw(|dc| {
         begin_frame(dc, &start);
@@ -1499,13 +1364,15 @@ pub(crate) struct FrameStart<'a> {
     pub glass: &'a tokens::Material,
     /// Relay's light (and whether the theme is dark). It replaces the backdrop and the glass wash.
     pub light: Option<(crate::frost::Light, bool)>,
+    pub s: f32,
+    /// The wallpaper is frosted all over (`still::Ground`).
+    pub soft: bool,
 }
 
 /// The start of every frame, on a window and in an offscreen review render alike: the clear (transparent over
 /// a backdrop; otherwise the palette's background, which is the look's page colour or the system's in high
 /// contrast), the antialiasing modes and the Relay glass wash. Inside the surface's BeginDraw/EndDraw.
 pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
-    FRAME_LIGHT.with(|l| l.set(f.light));
     // SAFETY: state calls inside the caller's BeginDraw/EndDraw.
     unsafe {
         if let Some((light, _)) = &f.light {
@@ -1523,8 +1390,15 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
             D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
         });
         if let Some((light, dark)) = f.light {
+            let ground = crate::still::Ground {
+                size: (f.w as u32, f.h as u32),
+                light,
+                dark,
+                s: f.s,
+                soft: f.soft,
+            };
             let paint = |dc: &ID2D1DeviceContext| {
-                paint_light(dc, f.w, f.h, &light, dark);
+                paint_wallpaper(dc, &ground);
                 // The grain and the top highlight stay; the flat tint would wash the light out.
                 let grain = tokens::Material {
                     opacity: 0.0,
@@ -1532,18 +1406,13 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
                 };
                 glass_extras(dc, f.w, f.h, &grain);
             };
-            if crate::still::light(dc, (f.w as u32, f.h as u32), (light, dark), paint).is_err() {
+            if crate::still::light(dc, ground, paint).is_err() {
                 paint(dc);
             }
         } else if f.relay_glass {
             glass_extras(dc, f.w, f.h, f.glass);
         }
     }
-}
-
-thread_local! {
-    /// The light this frame paints, so a glass pane can repaint it inside itself.
-    static FRAME_LIGHT: std::cell::Cell<Option<(crate::frost::Light, bool)>> = const { std::cell::Cell::new(None) };
 }
 
 /// The alpha the Relay glass tint is drawn with. Text sits on it, so it must meet the text-bearing glass
@@ -1595,101 +1464,46 @@ fn glass_extras(dc: &ID2D1DeviceContext, w: f32, h: f32, g: &tokens::Material) {
     }
 }
 
-/// The four drops of light, each a soft radial fade, and the wash over them. Inside the surface's
-/// BeginDraw/EndDraw.
-fn paint_light(dc: &ID2D1DeviceContext, w: f32, h: f32, light: &crate::frost::Light, dark: bool) {
+/// The sheets of the wallpaper, lowest first: each throws a soft shadow on the ones below, and its edge catches the
+/// light. Inside the surface's BeginDraw/EndDraw.
+fn paint_wallpaper(dc: &ID2D1DeviceContext, g: &crate::still::Ground) {
     use windows::Win32::Graphics::Direct2D::{
         Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-        D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
     };
-    let whole = rectf(0.0, 0.0, w, h);
+    use windows_numerics::Vector2;
+    let (w, h) = (g.size.0 as f32, g.size.1 as f32);
     let rt: &ID2D1RenderTarget = dc;
-    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; brushes are created and dropped here.
-    unsafe {
-        for b in &light.blobs {
-            let stops =
-                [(0.0, 1.0), (0.55, 0.72), (1.0, 0.0)].map(|(position, a)| D2D1_GRADIENT_STOP {
+    // The ground is part of the picture: where it were clear, a pane's frosted copy would be too.
+    // SAFETY: inside the surface's BeginDraw/EndDraw.
+    unsafe { dc.Clear(Some(&color(g.light.base, 1.0))) };
+    for d in &g.light.discs {
+        let (mid, r) = (
+            Vector2 {
+                X: d.x * w,
+                Y: d.y * h,
+            },
+            d.r * w.max(h),
+        );
+        let below = Vector2 {
+            Y: mid.Y + 5.0 * g.s,
+            ..mid
+        };
+        let lit = mix(d.rgb, 0xFFFFFF, crate::frost::rim_light(g.dark));
+        let stops =
+            [(0.0, d.rgb), (crate::frost::RIM_FROM, d.rgb), (1.0, lit)].map(|(position, rgb)| {
+                D2D1_GRADIENT_STOP {
                     position,
-                    color: color(b.rgb, a),
-                });
-            let r = b.r * w.max(h);
-            let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
-            props.center.X = b.x * w;
-            props.center.Y = b.y * h;
-            props.radiusX = r;
-            props.radiusY = r;
-            let Ok(stops) =
+                    color: color(rgb, 1.0),
+                }
+            });
+        let shade = crate::frost::sheet_shadow(g.dark);
+        let _ = crate::still::halo(dc, below, r, r + 26.0 * g.s, shade);
+        // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; the brush is created and dropped here.
+        unsafe {
+            if let Ok(stops) =
                 rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-            else {
-                continue;
-            };
-            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &stops) {
-                dc.FillRectangle(&whole, &brush);
-            }
-        }
-        let (rgb, a) = crate::frost::wash(dark);
-        if let Ok(brush) = dc.CreateSolidColorBrush(&color(rgb, a), None) {
-            dc.FillRectangle(&whole, &brush);
-        }
-        // The orbs: lit from the top left and fading all the way out, so none shows an edge beside a pane.
-        for o in &light.orbs {
-            let at = (o.x * w, o.y * h);
-            let fade = if dark { 0.55 } else { 1.0 };
-            let shine = mix(o.rgb, 0xFFFFFF, if dark { 0.15 } else { 0.35 });
-            let stops = [
-                (0.0, shine, 0.6 * fade),
-                (0.5, o.rgb, 0.28 * fade),
-                (1.0, o.rgb, 0.0),
-            ];
-            orb(
-                dc,
-                at,
-                o.r * w * 1.35,
-                stops,
-                0.0,
-                &D2D1_ROUNDED_RECT {
-                    rect: whole,
-                    radiusX: 0.0,
-                    radiusY: 0.0,
-                },
-            );
-        }
-    }
-}
-
-/// One drop of light: a round gradient of `radius` at `center` painted into `area`; `shine` moves its brightest
-/// point toward the top left (a fraction of the radius).
-fn orb<const N: usize>(
-    dc: &ID2D1DeviceContext,
-    center: (f32, f32),
-    radius: f32,
-    stops: [(f32, u32, f32); N],
-    shine: f32,
-    area: &D2D1_ROUNDED_RECT,
-) {
-    use windows::Win32::Graphics::Direct2D::{
-        Common::D2D1_GRADIENT_STOP, ID2D1RenderTarget, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-        D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES,
-    };
-    let stops = stops.map(|(position, rgb, a)| D2D1_GRADIENT_STOP {
-        position,
-        color: color(rgb, a),
-    });
-    let mut props = D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES::default();
-    props.center.X = center.0;
-    props.center.Y = center.1;
-    props.gradientOriginOffset.X = -radius * shine;
-    props.gradientOriginOffset.Y = -radius * shine * 1.2;
-    props.radiusX = radius;
-    props.radiusY = radius;
-    let rt: &ID2D1RenderTarget = dc;
-    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw; brushes are created and dropped here.
-    unsafe {
-        if let Ok(coll) =
-            rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
-        {
-            if let Ok(brush) = rt.CreateRadialGradientBrush(&props, None, &coll) {
-                dc.FillRoundedRectangle(area, &brush);
+            {
+                let _ = crate::still::disc(dc, mid, r, &stops);
             }
         }
     }

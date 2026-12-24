@@ -37,12 +37,13 @@ pub fn note(d: &(String, String, bool)) -> (String, bool) {
 
 /// Hit ids.
 const PAIR: u32 = 1;
+/// The same on Relay's head, once a phone is paired.
+pub const PAIR_HEAD: u32 = 2;
 const REMOVE: u32 = 10;
 const MAKE_DEFAULT: u32 = 1000;
 const RENAME: u32 = 500;
 
 /// Sizes in logical px.
-const PAD: f32 = 24.0;
 const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 64.0;
 const REMOVE_W: f32 = 88.0;
@@ -89,23 +90,23 @@ fn note_line(m: &DevicesModel, k: usize) -> String {
     }
 }
 
-fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
+fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
     let g = widgets::grid(m.relay);
-    let (left, right) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
-    let top = r.top + PAD * s;
-    let title = rectf(left, top, right, top + g.title_h * s);
-    let first = top + g.list * s;
+    let left = r.left + g.side * s;
+    let right = (r.right - g.side * s).max(left);
+    let title = widgets::title_line(r, view, s, m.relay);
+    let first = r.top + g.first * s;
     if m.devices.is_empty() {
         let card = rectf(left, first, right, first + EMPTY_H * s);
         if m.relay {
-            let area = rectf(left, first, right, (r.bottom - PAD * s).max(card.bottom));
+            let area = rectf(left, first, right, (r.bottom - g.foot * s).max(card.bottom));
             let e = widgets::empty_page(area, s, EMPTY_BODY, PAIR_W);
             return Parts {
                 title,
                 card,
                 rows: Vec::new(),
                 pair: e.button,
-                bottom: card.bottom.max(e.button.bottom) + PAD * s,
+                bottom: card.bottom.max(e.button.bottom) + g.foot * s,
                 empty: Some(e),
             };
         }
@@ -122,7 +123,7 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
             rows: Vec::new(),
             pair,
             empty: None,
-            bottom: card.bottom + PAD * s,
+            bottom: card.bottom + g.foot * s,
         };
     }
     let mut y = first;
@@ -175,19 +176,33 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
         .collect();
     let card = rectf(left, first, right, y);
     let pt = card.bottom + SPACE[3] * s;
-    let pair = rectf(left, pt, left + PAIR_W * s, pt + BUTTON_H * s);
+    let pair = if m.relay {
+        head_pair(title, s)
+    } else {
+        rectf(left, pt, left + PAIR_W * s, pt + BUTTON_H * s)
+    };
     Parts {
         title,
         card,
         rows,
         pair,
         empty: None,
-        bottom: pair.bottom + PAD * s,
+        bottom: if m.relay { card } else { pair }.bottom + g.foot * s,
     }
 }
 
-pub fn layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
-    let p = parts(r, s, m);
+/// Pair a phone at the end of the title's line.
+fn head_pair(line: RectF, s: f32) -> RectF {
+    rectf(
+        (line.right - PAIR_W * s).max(line.left),
+        line.top,
+        line.right,
+        line.bottom,
+    )
+}
+
+pub fn layout(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
+    let p = parts(r, view, s, m);
     let mut hits: Vec<Hit> = Vec::new();
     for (k, row) in p.rows.iter().enumerate() {
         hits.push(Hit {
@@ -208,7 +223,11 @@ pub fn layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
         });
     }
     hits.push(Hit {
-        id: PAIR,
+        id: if m.relay && !m.devices.is_empty() {
+            PAIR_HEAD
+        } else {
+            PAIR
+        },
         r: p.pair,
     });
     hits
@@ -216,7 +235,7 @@ pub fn layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
 
 /// Where row `k`'s name is typed: over its two lines.
 pub fn field(r: RectF, s: f32, m: &DevicesModel, k: usize) -> Option<RectF> {
-    let p = parts(r, s, m);
+    let p = parts(r, r, s, m);
     let row = p.rows.get(k)?;
     let mid = (row.row.top + row.row.bottom) / 2.0;
     let half = crate::search_box::HEIGHT * s / 2.0;
@@ -225,13 +244,25 @@ pub fn field(r: RectF, s: f32, m: &DevicesModel, k: usize) -> Option<RectF> {
 
 /// `width` in pixels; the height in logical px.
 pub fn content_height(width: f32, s: f32, m: &DevicesModel) -> f32 {
-    parts(rectf(0.0, 0.0, width, 0.0), s, m).bottom / s
+    let page = rectf(0.0, 0.0, width, 0.0);
+    parts(page, page, s, m).bottom / s
 }
 
-pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
+/// The title, and on Relay's head Pair a phone once there is one.
+pub fn draw_head(c: &mut Canvas, line: RectF, m: &DevicesModel) {
+    text(c, Font::Title, "Devices", line, c.p.text, Align::Left);
+    if m.relay && !m.devices.is_empty() {
+        let pair = head_pair(line, c.s);
+        fluent::button(c, pair, crate::strings::PAIR_DEVICE, true);
+    }
+}
+
+pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
     let (s, pal) = (c.s, c.p);
-    let p = parts(r, s, m);
-    text(c, Font::Title, "Devices", p.title, pal.text, Align::Left);
+    let p = parts(r, view, s, m);
+    if !m.relay {
+        draw_head(c, p.title, m);
+    }
     let words = match &p.empty {
         Some(e) => e.words,
         None => {
@@ -273,14 +304,16 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
         fluent::icon(c, fluent::glyph::RENAME, row.rename, pal.text);
         fluent::button(c, row.remove, "Remove", false);
     }
-    fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
+    if !m.relay || m.devices.is_empty() {
+        fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
+    }
 }
 
 fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
     let at = |base: u32| (id - base) as usize;
     let name = |i: usize| Some(&m.devices.get(i)?.0);
     let (name, action) = match id {
-        PAIR => (
+        PAIR | PAIR_HEAD => (
             crate::strings::PAIR_DEVICE.to_owned(),
             Action::Flyout(flyout::Action::Pair),
         ),
@@ -317,7 +350,7 @@ mod tests {
     #[test]
     fn every_hit_has_a_name() {
         for m in [model(), DevicesModel::default()] {
-            for h in layout(page(), 1.0, &m) {
+            for h in layout(page(), page(), 1.0, &m) {
                 let d = describe(&h, &m).expect("described");
                 assert!(!d.name.is_empty());
             }
@@ -341,7 +374,7 @@ mod tests {
             let m = DevicesModel { relay, ..model() };
             for s in [1.0, 1.25, 1.5] {
                 let high = |w: f32| {
-                    let p = parts(rectf(0.0, 0.0, w * s, 0.0), s, &m);
+                    let p = parts(rectf(0.0, 0.0, w * s, 0.0), page(), s, &m);
                     for (d, row) in m.devices.iter().zip(&p.rows) {
                         let room = row.note.right - row.note.left;
                         let (need, _) = fluent::wrapped_height(Font::Caption, s, &note(d).0, room);
@@ -357,11 +390,9 @@ mod tests {
                 };
                 assert_eq!(high(772.0), [64.0, 64.0], "wide enough for one line");
                 // Three since Rename joined the buttons.
-                assert_eq!(
-                    high(524.0),
-                    [64.0, 96.0],
-                    "the warning takes three, none cut"
-                );
+                // Relay's cards have no padding beside them, so one line less does there.
+                let tall = if relay { 80.0 } else { 96.0 };
+                assert_eq!(high(524.0), [64.0, tall], "no line of the warning is cut");
             }
         }
     }
@@ -373,12 +404,12 @@ mod tests {
             ..Default::default()
         };
         for (w, h) in [(640.0, 480.0), (1000.0, 700.0), (1920.0, 1040.0)] {
-            let r = crate::main_window::relay_page(w, h, 1.0);
-            let (first, p) = (r.top + 68.0, parts(r, 1.0, &m));
+            let (_, r, view) = crate::main_window::relay_list(w, h, 1.0);
+            let (first, p) = (r.top + 12.0, parts(r, view, 1.0, &m));
             let block = p.empty.expect("the empty page");
             assert_eq!(block.button, p.pair);
             assert!(((p.pair.left + p.pair.right) - (r.left + r.right)).abs() <= 1.0);
-            let (above, below) = (block.square.top - first, r.bottom - 24.0 - p.pair.bottom);
+            let (above, below) = (block.square.top - first, r.bottom - 12.0 - p.pair.bottom);
             assert!(
                 (above - below).abs() <= 1.0,
                 "{w}x{h}: {above} above, {below} below"
@@ -406,7 +437,7 @@ mod tests {
     #[test]
     fn remove_and_pair_use_the_tray_actions() {
         let m = model();
-        let hits = layout(page(), 1.0, &m);
+        let hits = layout(page(), page(), 1.0, &m);
         // Remove per device, Make default for the one that is not the default, Rename per device, then Pair a phone.
         assert_eq!(hits.len(), 6);
         assert_eq!(click(&hits[0], &m), Some(Action::Unpair(0)));
@@ -419,7 +450,7 @@ mod tests {
             Some(Action::Flyout(flyout::Action::Pair))
         );
         let h = content_height(800.0, 1.5, &m);
-        for x in layout(rectf(0.0, 0.0, 800.0, 10.0), 1.5, &m) {
+        for x in layout(rectf(0.0, 0.0, 800.0, 10.0), page(), 1.5, &m) {
             assert!(x.r.bottom <= h * 1.5 + 0.5);
         }
     }
@@ -428,7 +459,7 @@ mod tests {
     fn the_default_device_offers_no_make_default() {
         let mut m = model();
         m.default = Some(1);
-        let ids: Vec<Action> = layout(page(), 1.0, &m)
+        let ids: Vec<Action> = layout(page(), page(), 1.0, &m)
             .iter()
             .filter_map(|h| click(h, &m))
             .collect();
@@ -439,7 +470,7 @@ mod tests {
             default: Some(0),
             relay: false,
         };
-        assert!(!layout(page(), 1.0, &one)
+        assert!(!layout(page(), page(), 1.0, &one)
             .iter()
             .any(|h| h.id >= MAKE_DEFAULT));
     }
@@ -447,7 +478,7 @@ mod tests {
     #[test]
     fn nothing_paired_offers_pair() {
         let m = DevicesModel::default();
-        let hits = layout(page(), 1.0, &m);
+        let hits = layout(page(), page(), 1.0, &m);
         assert_eq!(hits.len(), 1);
         assert_eq!(
             click(&hits[0], &m),

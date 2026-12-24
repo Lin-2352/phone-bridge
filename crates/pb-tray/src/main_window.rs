@@ -226,6 +226,10 @@ fn tab(order: &[u32], focus: Option<u32>, in_search: bool, back: bool) -> Option
 /// The window's regions in client pixels.
 struct Frame {
     cap: Caption,
+    page: Page,
+    /// Relay's list pages: the glass bar with the title and the page's buttons. It stays while the rows pass under it.
+    head: Option<RectF>,
+    /// What a page shows through.
     pane: RectF,
     /// The pane minus its padding: what a page lays out into.
     content: RectF,
@@ -252,7 +256,7 @@ struct SideBar {
 /// window has to say.
 #[cfg(test)]
 fn frame_for(look: crate::look::Look, w: f32, h: f32, s: f32, phones: usize) -> Frame {
-    frame_with(look, w, h, s, phones, SideBar::default())
+    frame_with(look, w, h, s, phones, SideBar::default(), Page::Home)
 }
 
 fn frame_with(
@@ -262,10 +266,25 @@ fn frame_with(
     s: f32,
     phones: usize,
     side: SideBar,
+    page: Page,
 ) -> Frame {
     let cap = titlebar::layout(w, s);
     if look == crate::look::Look::Relay {
-        return relay_frame(cap, w, h, s, phones, side);
+        let mut f = relay_frame(cap, w, h, s, phones, side);
+        f.page = page;
+        if page != Page::Home {
+            // Home has a head of its own. The rows run on to the window's edges, so the scroll bar stands beside them.
+            let head = rectf(
+                f.pane.left,
+                f.pane.top,
+                f.pane.right,
+                f.pane.top + widgets::HEAD_H * s,
+            );
+            f.head = Some(head);
+            f.content = rectf(head.left, head.bottom, head.right, h.max(head.bottom));
+            f.pane = rectf(head.left, head.bottom, w.max(head.left), f.content.bottom);
+        }
+        return f;
     }
     let top = cap.close.bottom;
     let rail = rectf(0.0, top, RAIL_W * s, h);
@@ -284,6 +303,8 @@ fn frame_with(
         .collect();
     Frame {
         cap,
+        page,
+        head: None,
         pane,
         content,
         nav,
@@ -294,10 +315,18 @@ fn frame_with(
     }
 }
 
-/// The page of a Relay window `w` by `h` (logical px) with one phone, for tests that measure a page.
+/// Home's page in a Relay window `w` by `h` (logical px) with one phone, for tests that measure it.
 #[cfg(test)]
 pub fn relay_page(w: f32, h: f32, s: f32) -> RectF {
     frame_for(crate::look::Look::Relay, w * s, h * s, s, 1).content
+}
+
+/// The same for a list page: its head, its content and what it shows through.
+#[cfg(test)]
+pub fn relay_list(w: f32, h: f32, s: f32) -> (RectF, RectF, RectF) {
+    let (look, side) = (crate::look::Look::Relay, SideBar::default());
+    let f = frame_with(look, w * s, h * s, s, 1, side, Page::Timeline);
+    (f.head.expect("a head"), f.content, f.pane)
 }
 
 /// The pages the Relay side bar lists. With a phone paired its row is the way to Home, and Home's own button the
@@ -356,6 +385,8 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: Side
         .collect();
     Frame {
         cap,
+        page: Page::Home,
+        head: None,
         pane,
         content: pane,
         nav,
@@ -376,6 +407,17 @@ impl Frame {
         };
         let (top, bottom) = (self.content.top + clear, self.content.bottom - clear);
         (top, (bottom - top).max(0.0))
+    }
+}
+
+impl Frame {
+    /// Whether (x, y) is on the page or on its head.
+    fn on_page(&self, x: f32, y: f32) -> bool {
+        within(&self.pane, x, y) || self.on_head(x, y)
+    }
+
+    fn on_head(&self, x: f32, y: f32) -> bool {
+        self.head.is_some_and(|r| within(&r, x, y))
     }
 }
 
@@ -408,19 +450,22 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
         return Some(Target::Nav(*p));
     }
     let on_side = f.side.is_some_and(|r| within(&r, x, y));
-    if !(within(&f.pane, x, y) || on_side) || search.is_some_and(|r| within(&r, x, y)) {
+    if !(f.on_page(x, y) || on_side) || search.is_some_and(|r| within(&r, x, y)) {
         return None;
     }
+    // Rows go on under the head, where only its own buttons take a click.
+    let mine = |h: &&Hit| f.head.is_none() || pages::on_head(f.page, h.id) == f.on_head(x, y);
     // Under an opened side bar the page takes nothing.
     let covered = f.over && f.bar.is_some_and(|r| within(&r, x, y));
     hits.iter()
         .filter(|h| !covered || pages::combined::is_side(h))
+        .filter(mine)
         .find(|h| within(&h.r, x, y))
         .map(|h| Target::Hit(h.id))
 }
 
 /// Where the search field is, if the page shows one: on Settings fixed above the rows; on History in
-/// the title row, scrolling with the page like the title beside it (COMPONENTS C4.5). `tsearch`: History
+/// the title row, which scrolls with the page in the Native look (COMPONENTS C4.5). `tsearch`: History
 /// has rows or a query.
 fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
     // The field is a child window and would show through an opened side bar.
@@ -431,7 +476,8 @@ fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Op
     match page {
         Page::Settings => Some(settings::search_rect(f.content, f.pane, s, relay)),
         Page::Timeline if tsearch => {
-            Some(timeline::search_rect(scrolled(f.content, s, sc), s, relay))
+            let line = widgets::title_line(scrolled(f.content, s, sc), f.pane, s, relay);
+            Some(timeline::search_rect(line, s, relay))
         }
         _ => None,
     }
@@ -618,7 +664,15 @@ impl State {
     /// The window's regions for a client area of `w` by `h` pixels.
     fn frame(&self, w: f32, h: f32) -> Frame {
         let phones = self.model.devices.devices.len();
-        frame_with(fluent::look(), w, h, self.scale, phones, self.side)
+        frame_with(
+            fluent::look(),
+            w,
+            h,
+            self.scale,
+            phones,
+            self.side,
+            self.page,
+        )
     }
 
     fn bar(&self, f: &Frame) -> Bar {
@@ -1087,6 +1141,9 @@ fn reveal_focus(hwnd: HWND, st: &mut State, now: Instant) {
         return;
     };
     let mut h = *h;
+    if f.head.is_some() && pages::on_head(f.page, h.id) {
+        return;
+    }
     if h.r.bottom <= h.r.top {
         // Out of view: its hit is empty; ask the page where it really is.
         let sc = &st.scroll[st.page.index()];
@@ -1840,9 +1897,8 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
     // The Relay side bar is a glass panel with the devices above the pages.
     if let Some(panel) = f.bar {
-        let tint = crate::lens::tint_bare(crate::fluent::dark());
         // Over the page it is solid: the glass would show the page's words through.
-        if f.over || !crate::lens::bar(c, panel, RADIUS[2], tint) {
+        if f.over || !crate::lens::bar(c, panel, RADIUS[2]) {
             round_rect(
                 c,
                 &panel,
@@ -1904,6 +1960,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         s,
         snap.model.devices.devices.len(),
         snap.side,
+        snap.page,
     );
 
     // Content layer: a rounded top-left corner and a hairline edge; its right
@@ -1924,7 +1981,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // every page's text sits on a solid card.
     // The combined Home lays its own glass cards straight on the light.
     let combined = snap.page == Page::Home && pages::combined::applies(&snap.model.home);
-    if !combined {
+    // In Relay's look every page lays its panes on the wallpaper; a pane over the whole page would hide it.
+    if !combined && !p.relay {
         round_rect(
             c,
             &layer,
@@ -1965,17 +2023,25 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let hits = pages::layout(snap.page, pr, f.pane, s, &snap.model);
     // The combined Home does not scroll, and its dock's lens does not run inside a clip.
     let clipped = !(snap.page == Page::Home && pages::combined::applies(&snap.model.home));
+    // Relay's cards reach the page's side: their shadows go on to the side bar.
+    let beside = if f.head.is_some() { MARGIN * s } else { 0.0 };
+    let clip = rectf(
+        f.pane.left - beside,
+        f.pane.top,
+        f.pane.right,
+        f.pane.bottom,
+    );
     // SAFETY: clip push/pop pair inside the surface's BeginDraw/EndDraw.
     unsafe {
         if clipped {
-            c.dc.PushAxisAlignedClip(&f.pane, D2D1_ANTIALIAS_MODE_ALIASED)
+            c.dc.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_ALIASED)
         }
     };
     // Fading in goes through a layer; the combined Home's lens reads the target, so it only slides.
     let fading = clipped && snap.enter.alpha < 1.0;
     if fading {
         let layer = D2D1_LAYER_PARAMETERS1 {
-            contentBounds: f.pane,
+            contentBounds: clip,
             maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
             maskTransform: windows_numerics::Matrix3x2::identity(),
             opacity: snap.enter.alpha,
@@ -1989,23 +2055,54 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         // SAFETY: pops the layer pushed above.
         unsafe { c.dc.PopLayer() };
     }
+    // What is on the head is marked after it is drawn.
+    let on_head = |h: &Hit| f.head.is_some() && pages::on_head(f.page, h.id);
     // Hover and pressed fill for any clickable row or button: a tint of the
     // text colour, so it reads on cards, buttons and the page alike.
-    if let Some(Target::Hit(id)) = snap.hover {
-        if let Some(h) = hits.iter().find(|h| h.id == id) {
-            let a = if snap.pressed == snap.hover {
-                0.12
-            } else {
-                0.06
-            };
-            // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's.
-            let tall = p.relay && h.r.bottom - h.r.top > 40.0 * s;
-            let radius = RADIUS[usize::from(tall)];
-            round_rect(c, &h.r, Some((p.text, a)), None, radius * s, false);
+    let hover = |c: &Canvas, head: bool| {
+        let Some(Target::Hit(id)) = snap.hover else {
+            return;
+        };
+        let Some(h) = hits.iter().find(|h| h.id == id && on_head(h) == head) else {
+            return;
+        };
+        let a = if snap.pressed == snap.hover {
+            0.12
+        } else {
+            0.06
+        };
+        // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's. A row of a card stays
+        // clear of the card's round corners.
+        let tall = p.relay && h.r.bottom - h.r.top >= 40.0 * s;
+        let d = if tall && f.head.is_some() {
+            SPACE[0] * s
+        } else {
+            0.0
+        };
+        let r = rectf(h.r.left + d, h.r.top + d, h.r.right - d, h.r.bottom - d);
+        let radius = RADIUS[usize::from(tall)];
+        round_rect(c, &r, Some((p.text, a)), None, radius * s, false);
+    };
+    let focus = |c: &Canvas, head: bool| {
+        if let Some(id) = snap.focus.filter(|&id| id >= HIT_BASE) {
+            let mut on = hits.iter().filter(|h| on_head(h) == head);
+            if let Some(h) = on.find(|h| focus_id(Target::Hit(h.id)) == id) {
+                focus_ring(c, h.r);
+            }
         }
-    }
-    if let Some(field) = &snap.search {
+    };
+    hover(c, false);
+    // The search of a list page is on its head; a name is typed in its row.
+    let field_on_head = f.head.is_some() && f.page != Page::Devices;
+    if let Some(field) = snap.search.as_ref().filter(|_| !field_on_head) {
         search_box::draw_field(c, field);
+    }
+    if let Some(head) = f.head.filter(|_| p.frost.is_some()) {
+        let gap = widgets::grid(true).first * s;
+        crate::still::fade(
+            c.dc,
+            &rectf(clip.left, head.bottom, clip.right, head.bottom + gap),
+        );
     }
     if snap.undo > 0 {
         let (bar, button) = undo_rects(&f, s);
@@ -2026,11 +2123,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         text(c, Font::Body, &msg, t, p.text, Align::Left);
         fluent::button(c, button, "Undo", true);
     }
-    if let Some(id) = snap.focus.filter(|&id| id >= HIT_BASE) {
-        if let Some(h) = hits.iter().find(|h| focus_id(Target::Hit(h.id)) == id) {
-            focus_ring(c, h.r);
-        }
-    }
+    focus(c, false);
     draw_scrollbar(c, &f, snap);
     // SAFETY: pops the clip pushed above.
     unsafe {
@@ -2038,6 +2131,18 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             c.dc.PopAxisAlignedClip()
         }
     };
+    if let Some(head) = f.head {
+        if !crate::lens::bar(c, head, RADIUS[2]) {
+            widgets::card(c, head);
+        }
+        let line = widgets::title_line(f.content, f.pane, s, true);
+        pages::draw_head(f.page, c, line, &snap.model);
+        hover(c, true);
+        if let Some(field) = snap.search.as_ref().filter(|_| field_on_head) {
+            search_box::draw_field(c, field);
+        }
+        focus(c, true);
+    }
     // Over the page: last, outside the page's clip.
     if f.over {
         draw_side_bar(c, &f, snap);
@@ -2203,9 +2308,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     unsafe {
                         let _ = ScreenToClient(hwnd, &mut p);
                     }
-                    if !(within(&r, p.x as f32, p.y as f32)
-                        && within(&f.pane, p.x as f32, p.y as f32))
-                    {
+                    if !(within(&r, p.x as f32, p.y as f32) && f.on_page(p.x as f32, p.y as f32)) {
                         return None;
                     }
                 }
@@ -2659,7 +2762,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 st.pressed = target_at(&f, &hits, sr, x, y);
                 // The pointer took over: hide the keyboard focus ring.
                 st.focus = None;
-                let r = sr.filter(|r| within(r, x, y) && within(&f.pane, x, y))?;
+                let r = sr.filter(|r| within(r, x, y) && f.on_page(x, y))?;
                 // A second press soon at the same spot is a double click (the class has no CS_DBLCLKS).
                 let double = st.box_click.is_some_and(|(t, px, py)| {
                     now.duration_since(t) <= dbl && (px - x).abs() <= 4.0 && (py - y).abs() <= 4.0
@@ -2754,7 +2857,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let (w, h) = client_size(hwnd);
                     let f = st.frame(w, h);
                     search_now(st, &f).is_some_and(|r| {
-                        within(&f.pane, x, y) && within(&search_box::edit_rect(r, st.scale), x, y)
+                        f.on_page(x, y) && within(&search_box::edit_rect(r, st.scale), x, y)
                     })
                 });
                 (st.hover.is_some(), ibeam)
@@ -3486,7 +3589,15 @@ mod tests {
     fn the_side_bar_folds_and_opens_over_a_narrow_page() {
         let side = |w: f32, folded, over| {
             let chosen = SideBar { folded, over };
-            frame_with(crate::look::Look::Relay, w, 480.0, 1.0, 2, chosen)
+            frame_with(
+                crate::look::Look::Relay,
+                w,
+                480.0,
+                1.0,
+                2,
+                chosen,
+                Page::Home,
+            )
         };
         let width = |f: &Frame| f.bar.map(|b| b.right - b.left).unwrap();
         // Wide: open unless folded by hand, and the page follows.
@@ -3607,18 +3718,84 @@ mod tests {
     }
 
     /// The search box and the page list of Settings do not scroll, so they work out their own top: it must be where the
-    /// first row starts from, in both looks.
+    /// first row starts from. In the Relay look the search stands on the head.
     #[test]
     fn the_fixed_part_of_settings_starts_at_the_page_padding() {
-        for look in [crate::look::Look::Native, crate::look::Look::Relay] {
-            for s in [1.0, 1.25, 1.5] {
-                let f = frame_for(look, 1000.0 * s, 700.0 * s, s, 1);
-                let search = settings::search_rect(f.content, f.pane, s, f.bar.is_some());
-                let top = search.top - f.content.top;
-                let want = if f.bar.is_some() { 24.0 } else { 26.0 };
-                assert!(near(top, want * s), "{look:?}@{s}: {top}");
+        for s in [1.0, 1.25, 1.5] {
+            let native = crate::look::Look::Native;
+            let f = frame_for(native, 1000.0 * s, 700.0 * s, s, 1);
+            let search = settings::search_rect(f.content, f.pane, s, false);
+            let top = search.top - f.content.top;
+            assert!(near(top, 26.0 * s), "Native@{s}: {top}");
+            let (head, content, pane) = relay_list(1000.0, 700.0, s);
+            let search = settings::search_rect(content, pane, s, true);
+            assert!(near(search.top - head.top, 16.0 * s), "Relay@{s}");
+            assert!(near(head.bottom - search.bottom, 16.0 * s), "Relay@{s}");
+            assert!(near(head.right - search.right, 16.0 * s), "Relay@{s}");
+        }
+    }
+
+    #[test]
+    fn a_list_pages_head_lines_up_with_homes_and_its_rows_run_to_the_windows_edge() {
+        for s in [1.0, 1.25, 1.5] {
+            for (w, h) in [(640.0, 480.0), (1000.0, 700.0), (1920.0, 1040.0)] {
+                let home = relay(w, h, s, 1).pane;
+                let (head, content, pane) = relay_list(w, h, s);
+                let at = format!("{w}x{h}@{s}");
+                assert_eq!(
+                    (head.left, head.top, head.right),
+                    (home.left, home.top, home.right),
+                    "{at}"
+                );
+                assert!(near(head.bottom - head.top, 64.0 * s), "{at}");
+                // The cards are as wide as the head; what they show through goes on to the window's edges.
+                assert_eq!(
+                    (content.left, content.right),
+                    (head.left, head.right),
+                    "{at}"
+                );
+                assert_eq!((content.top, pane.top), (head.bottom, head.bottom), "{at}");
+                assert_eq!((pane.right, pane.bottom), (w * s, h * s), "{at}");
             }
         }
+    }
+
+    #[test]
+    fn a_row_under_the_head_takes_no_click_and_the_heads_button_does() {
+        let mut m = crate::review_samples::main_model();
+        m.set_relay(true);
+        let side = SideBar::default();
+        let relay = crate::look::Look::Relay;
+        let f = frame_with(relay, 1000.0, 700.0, 1.0, 1, side, Page::Timeline);
+        // Scrolled so far that the first rows lie under the head.
+        let mut r = f.content;
+        r.top -= 90.0;
+        let hits = pages::layout(Page::Timeline, r, f.pane, 1.0, &m);
+        let head = f.head.expect("a head");
+        let under = |h: &&Hit| h.r.top < head.bottom && h.r.bottom > head.top + 4.0;
+        let row = hits
+            .iter()
+            .filter(|h| !pages::on_head(Page::Timeline, h.id))
+            .find(under)
+            .expect("a row under the head");
+        let y = (row.r.top.max(head.top) + row.r.bottom.min(head.bottom)) / 2.0;
+        assert_eq!(target_at(&f, &hits, None, row.r.left + 4.0, y), None);
+        let all = hits
+            .iter()
+            .find(|h| pages::on_head(Page::Timeline, h.id))
+            .expect("Collapse all");
+        let (x, y) = (
+            (all.r.left + all.r.right) / 2.0,
+            (all.r.top + all.r.bottom) / 2.0,
+        );
+        assert_eq!(target_at(&f, &hits, None, x, y), Some(Target::Hit(all.id)));
+        // In the open a row takes its click.
+        let row = hits.iter().find(|h| h.r.top > f.pane.top).expect("a row");
+        let at = (row.r.left + 4.0, row.r.top + 4.0);
+        assert_eq!(
+            target_at(&f, &hits, None, at.0, at.1),
+            Some(Target::Hit(row.id))
+        );
     }
 
     #[test]
@@ -3741,8 +3918,9 @@ mod tests {
         assert!(start != still, "the page was there before it arrived");
     }
 
+    /// Light falls on every pane from the same side: its edge is brightest at two corners, equally on each.
     #[test]
-    fn the_big_pane_has_the_same_edge_as_a_small_one() {
+    fn a_big_pane_is_lit_at_its_corner_like_a_small_one() {
         for dark in [false, true] {
             let shot = crate::d2d::Shot {
                 look: crate::look::Look::Relay,
@@ -3761,20 +3939,24 @@ mod tests {
                     round_rect(c, &r, fill, Some(c.p.stroke), 12.0, false);
                 }
             });
-            // How far the left edge stands out from the pane behind it, over 200 rows (one row is grain).
-            let step = |x: usize| {
+            // How far the left edge stands out from the pane behind it, over 20 rows (one row is grain).
+            let step = |x: usize, from: usize| {
                 let sum = |x: usize| -> i32 {
-                    (100..300)
+                    (from..from + 20)
                         .map(|y| i32::from(px[(y * 1000 + x) * 4 + 1]))
                         .sum()
                 };
-                (sum(x) - sum(x + 3)).abs() / 200
+                (sum(x) - sum(x + 3)) / 20
             };
-            let (b, s) = (step(300), step(20));
+            let (b, s) = (step(300, 34), step(20, 34));
             assert!(
-                (b - s).abs() <= 8,
-                "dark={dark}: the big pane's edge {b}, a small one's {s}"
+                (b - s).abs() <= 8 && b > 0,
+                "dark={dark}: the big pane's corner {b}, a small one's {s}"
             );
+            for (x, corner) in [(300, b), (20, s)] {
+                let middle = step(x, 340);
+                assert!(middle < corner, "dark={dark}: {middle} against {corner}");
+            }
         }
     }
 
@@ -3885,40 +4067,94 @@ mod tests {
     #[test]
     #[ignore]
     fn write_main_review_pngs() {
+        let kind = crate::look::SurfaceKind::MainWindow;
+        let size = |s: f32| ((1000.0 * s) as u32, (700.0 * s) as u32);
         for page in Page::ALL {
             let stem = format!("main-{}", format!("{page:?}").to_lowercase());
-            crate::d2d::write_review(
-                crate::look::SurfaceKind::MainWindow,
-                &stem,
-                |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
-                |c, area, shot| {
-                    let snap = Snapshot {
-                        enter: crate::ease::Fx::REST,
-                        side: Default::default(),
-                        look: shot.look,
-                        page,
-                        model: {
-                            let mut m = crate::review_samples::main_model();
-                            m.set_relay(shot.look == crate::look::Look::Relay);
-                            m
-                        },
-                        active: true,
-                        maximized: false,
-                        cap_hover: None,
-                        cap_pressed: None,
-                        nav_t: [0.0; 5],
-                        focus: None,
-                        scroll: Scroll::new(0.0, 0.0),
-                        bar_t: 0.0,
-                        bar_look: Look::Idle,
-                        hover: None,
-                        pressed: None,
-                        undo: 0,
-                        search: None,
-                    };
-                    draw(c, area, &snap);
-                },
+            crate::d2d::write_review(kind, &stem, size, |c, area, shot| {
+                draw(c, area, &review_snapshot(page, shot.look));
+            });
+        }
+        // Many rows, scrolled under the head, with the pointer on one and a search typed.
+        let now = crate::review_samples::NOW;
+        let many: Vec<_> = (0..40u64)
+            .map(|k| {
+                let mut e = crate::review_samples::history_entries()[(k % 3) as usize].clone();
+                e.at = now - k * 9_000;
+                e
+            })
+            .collect();
+        crate::d2d::write_review(kind, "main-scrolled", size, |c, area, shot| {
+            let (s, relay) = (shot.s, shot.look == crate::look::Look::Relay);
+            let mut snap = review_snapshot(Page::Timeline, shot.look);
+            let mut t = timeline::build(&many, true, now, 0);
+            t.exp.set_all(&t.days(), true);
+            snap.model.timeline = Arc::new(t.with_expansion(&t.exp));
+            snap.model.set_relay(relay);
+            let f = frame_with(
+                shot.look,
+                area.right,
+                area.bottom,
+                s,
+                2,
+                snap.side,
+                snap.page,
             );
+            snap.scroll.view = (f.content.bottom - f.content.top) / s;
+            snap.scroll.content = pages::content_height(Page::Timeline, 0.0, s, &snap.model);
+            snap.scroll.jump(131.0);
+            let r = search_frame(snap.page, &f, s, &snap.scroll, true).expect("a search box");
+            snap.search = Some(field_with(r, "img", (3, 3), true));
+            let page = scrolled(f.content, s, &snap.scroll);
+            let hits = pages::layout(snap.page, page, f.pane, s, &snap.model);
+            let row = hits
+                .iter()
+                .filter(|h| h.r.right - h.r.left > 400.0 * s)
+                .find(|h| h.r.top > f.pane.top + 150.0 * s);
+            snap.hover = row.map(|h| Target::Hit(h.id));
+            draw(c, area, &snap);
+        });
+        // Relay's look with Windows' transparency off: solid panes on a plain ground.
+        let dir = crate::d2d::eyes_dir();
+        for dark in [false, true] {
+            let shot = crate::d2d::Shot {
+                look: crate::look::Look::Relay,
+                dark,
+                high_contrast: true,
+                s: 1.0,
+            };
+            let px = crate::d2d::render_surface(kind, shot, 1000, 700, |c, area| {
+                draw(c, area, &review_snapshot(Page::Settings, shot.look));
+            });
+            let mode = if dark { "dark" } else { "light" };
+            let name = format!("main-solid-relay-{mode}.png");
+            crate::d2d::write_png(&dir.join(name), 1000, 700, &px);
+        }
+    }
+
+    /// The main window on `page` with the review samples, at rest.
+    fn review_snapshot(page: Page, look: crate::look::Look) -> Snapshot {
+        let mut model = crate::review_samples::main_model();
+        model.set_relay(look == crate::look::Look::Relay);
+        Snapshot {
+            enter: crate::ease::Fx::REST,
+            side: Default::default(),
+            look,
+            page,
+            model,
+            active: true,
+            maximized: false,
+            cap_hover: None,
+            cap_pressed: None,
+            nav_t: [0.0; 5],
+            focus: None,
+            scroll: Scroll::new(0.0, 0.0),
+            bar_t: 0.0,
+            bar_look: Look::Idle,
+            hover: None,
+            pressed: None,
+            undo: 0,
+            search: None,
         }
     }
 
@@ -3966,18 +4202,26 @@ mod tests {
                     bg: p.bg,
                     glass: &glass,
                     light: fluent::light_for(look, sys, crate::frost::Mood::On),
+                    s,
+                    soft: false,
                 };
                 let mut model = crate::review_samples::main_model();
                 model.timeline = std::sync::Arc::new(timeline::build(&many, true, now, 0));
                 model.set_relay(relay);
                 let mut off =
                     crate::d2d::Offscreen::on(D3D_DRIVER_TYPE_HARDWARE, w, h).expect("gpu");
-                let mut run = |name: &str, f: &dyn Fn(&mut Canvas, f32)| {
+                // `slimmer`: how many pixels narrower each frame is than the one before.
+                let mut run = |name: &str, slimmer: f32, f: &dyn Fn(&mut Canvas, f32)| {
                     let mut t: Vec<(f64, f64)> = (0..70)
                         .map(|k| {
+                            let k = k as f32;
+                            let start = fluent::FrameStart {
+                                w: start.w - k * slimmer,
+                                ..start
+                            };
                             let (cpu, all) = off.time(|dc| {
                                 fluent::begin_frame(dc, &start);
-                                f(&mut Canvas { dc, s, p }, k as f32 * 7.0);
+                                f(&mut Canvas { dc, s, p }, k * 7.0);
                             });
                             (cpu.as_secs_f64() * 1e3, all.as_secs_f64() * 1e3)
                         })
@@ -3991,47 +4235,111 @@ mod tests {
                         cpu.0, cpu.1, t[30].1, t[57].1
                     );
                 };
-                run("background only", &|_, _| {});
-                run("side bar's glass", &|c, _| {
-                    crate::lens::bar(
-                        c,
-                        rectf(10.0, 50.0, 320.0, h as f32 - 10.0),
-                        RADIUS[2],
-                        0.55,
-                    );
+                run("background only", 0.0, &|_, _| {});
+                run("side bar's glass", 0.0, &|c, _| {
+                    crate::lens::bar(c, rectf(10.0, 50.0, 320.0, h as f32 - 10.0), RADIUS[2]);
                 });
                 for page in [Page::Home, Page::Timeline, Page::Settings] {
                     let snap = |at: f32| {
-                        let mut scroll = Scroll::new(0.0, 0.0);
-                        scroll.view = 600.0;
-                        scroll.content = 40_000.0;
-                        scroll.jump(at);
-                        Snapshot {
-                            enter: crate::ease::Fx::REST,
-                            side: Default::default(),
-                            look,
-                            page,
-                            model: model.clone(),
-                            active: true,
-                            maximized: false,
-                            cap_hover: None,
-                            cap_pressed: None,
-                            nav_t: [0.0; 5],
-                            focus: None,
-                            scroll,
-                            bar_t: 0.0,
-                            bar_look: Look::Idle,
-                            hover: None,
-                            pressed: None,
-                            undo: 0,
-                            search: None,
-                        }
+                        let mut snap = review_snapshot(page, look);
+                        snap.model = model.clone();
+                        (snap.scroll.view, snap.scroll.content) = (600.0, 40_000.0);
+                        snap.scroll.jump(at);
+                        snap
                     };
                     let area = rectf(0.0, 0.0, w as f32, h as f32);
-                    run(&format!("{page:?}"), &|c, at| draw(c, area, &snap(at)));
+                    run(&format!("{page:?}"), 0.0, &|c, at| draw(c, area, &snap(at)));
                 }
+                run("a new width in every frame", 1.0, &|_, _| {});
             }
         }
+    }
+
+    /// The private memory of a window of our own, never shown: at the default size, while its edge is dragged and
+    /// maximised on the owner's screen. `cargo test -p pb-tray --profile spike -- --ignored window_memory --nocapture`.
+    #[test]
+    #[ignore]
+    fn window_memory() {
+        let s = 1.25f32;
+        for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+            let hwnd = crate::d2d::test_window();
+            let mut surface =
+                crate::d2d::Surface::new(hwnd, crate::d2d::Backdrop::Opaque).expect("surface");
+            let mut p = fluent::palette_for(look, false);
+            let relay = look == crate::look::Look::Relay;
+            p.frost = relay.then_some(false);
+            let sys = crate::look::SysState {
+                dark: false,
+                transparency_on: true,
+                high_contrast: false,
+                animations_on: true,
+                dwm_backdrop_ok: true,
+            };
+            let glass = crate::look::surface_glass(crate::look::SurfaceKind::MainWindow, look, sys);
+            let mut frames = |sizes: &mut dyn Iterator<Item = (u32, u32)>| {
+                let mut most = 0.0f64;
+                for (k, (w, h)) in sizes.enumerate() {
+                    surface.resize(w, h);
+                    let start = fluent::FrameStart {
+                        w: w as f32,
+                        h: h as f32,
+                        translucent: false,
+                        cleartype: relay,
+                        relay_glass: false,
+                        bg: p.bg,
+                        glass: &glass,
+                        light: fluent::light_for(look, sys, crate::frost::Mood::On),
+                        s,
+                        soft: false,
+                    };
+                    let page = Page::ALL[k % Page::ALL.len()];
+                    surface
+                        .draw(|dc| {
+                            fluent::begin_frame(dc, &start);
+                            let area = rectf(0.0, 0.0, start.w, start.h);
+                            draw(&mut Canvas { dc, s, p }, area, &review_snapshot(page, look));
+                        })
+                        .expect("frame");
+                    most = most.max(private_mb());
+                }
+                // A second and a half at rest.
+                let end = Instant::now() + Duration::from_millis(1500);
+                while Instant::now() < end {
+                    let mut m = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+                    // SAFETY: this thread's own message queue.
+                    unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::*;
+                        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                            DispatchMessageW(&m);
+                        }
+                    }
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                format!("{most:.1} at most, {:.1} at rest", private_mb())
+            };
+            let before = private_mb();
+            let first = frames(&mut (0..60).map(|_| (1250, 875)));
+            let drag = frames(&mut (0..120).map(|k| (1250 + 10 * k, 875 + 4 * k)));
+            let large = frames(&mut (0..60).map(|_| (2560, 1528)));
+            let back = frames(&mut (0..60).map(|_| (1250, 875)));
+            println!("MEMORY {look:?}, MB: {before:.1} before; default size {first}; drag {drag}; maximised {large}; back {back}");
+            drop(surface);
+            crate::d2d::release_if_unused();
+            // SAFETY: our own test window, made above on this thread.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+            }
+        }
+    }
+
+    /// This process's private memory, as Task Manager and `scripts/pc-budget.ps1` count it.
+    fn private_mb() -> f64 {
+        use windows::Win32::System::{ProcessStatus::*, Threading::GetCurrentProcess};
+        let mut c = PROCESS_MEMORY_COUNTERS::default();
+        // SAFETY: `c` is a valid out-struct of the size given.
+        unsafe { GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size_of_val(&c) as u32) }
+            .expect("memory");
+        c.PagefileUsage as f64 / 1_048_576.0
     }
 
     /// The side bar folded, and open over a narrow page: `side-*.png`.
