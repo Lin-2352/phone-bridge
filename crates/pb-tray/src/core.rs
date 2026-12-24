@@ -2398,7 +2398,7 @@ pub async fn run(
                                 if !link {
                                     record(
                                         &settings,
-                                        crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false),
+                                        crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false).saying(&text),
                                     );
                                 }
                                 log.line(&format!("SHARE sent {} to \"{name}\"", if link { "link" } else { "text" }));
@@ -2448,7 +2448,7 @@ pub async fn run(
                                 seen(&node, &id);
                                 record(
                                     &settings,
-                                    crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false),
+                                    crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false).saying(&text),
                                 );
                                 log.line(&format!("SENT {} bytes to \"{name}\"", text.len()));
                                 ui(UiEvent::Info(format!("Sent to {name}")));
@@ -3479,7 +3479,8 @@ async fn pump_session(
                                 crate::timeline::Dir::ToPc,
                                 &t,
                                 false,
-                            ),
+                            )
+                            .saying(&t),
                         );
                         ui(UiEvent::SharedText { from, text: t })
                     }

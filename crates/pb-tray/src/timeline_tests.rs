@@ -129,6 +129,29 @@ fn png_dimensions_come_from_the_header() {
 }
 
 #[test]
+fn what_was_said_is_read_until_relay_closes_and_never_written() {
+    let d = tmpdir("said");
+    let mut s = Store::open(&d, Box::new(Plain));
+    let say = |t: &str| clip_text_entry("p", Dir::ToPhone, t, false).saying(t);
+    s.add(say("meet at five"));
+    assert_eq!(s.entries()[0].said.as_deref(), Some("meet at five"));
+    s.flush();
+    let file = std::fs::read(d.join(FILE)).unwrap();
+    assert!(
+        !file.windows(4).any(|w| w == b"meet"),
+        "the text reached the disk"
+    );
+    for _ in 0..SAID_MAX {
+        s.add(say("x"));
+    }
+    let kept = |s: &Store| s.entries().iter().filter(|e| e.said.is_some()).count();
+    assert_eq!(kept(&s), SAID_MAX, "the oldest is let go");
+    let long = "y".repeat(SAID_BYTES);
+    s.add(say(&long));
+    assert_eq!(kept(&s), 1, "and by size too");
+}
+
+#[test]
 fn corrupt_file_is_replaced_but_a_missing_one_is_just_empty() {
     let d = tmpdir("corrupt");
     let mut s = Store::open(&d, Box::new(Plain));

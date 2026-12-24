@@ -47,6 +47,7 @@ const DOCK: u32 = 70;
 /// change which file a click means.
 const OPEN: u32 = 0x4000_0000;
 const FOLDER: u32 = 0x5000_0000;
+const COPY: u32 = 0x6000_0000;
 const KEY: u32 = 0x0FFF_FFFF;
 
 /// The start actions, in the dock's order.
@@ -215,8 +216,8 @@ fn conversation(card: RectF, s: f32, m: &HomeModel) -> Vec<(RectF, Row, Option<[
                 } else {
                     (inner.left, inner.left + width)
                 };
-                let file = e.path.is_some();
-                (if file { 100.0 } else { 60.0 }, left, right, file)
+                let buttons = e.path.is_some() || e.said.is_some();
+                (if buttons { 100.0 } else { 60.0 }, left, right, buttons)
             }
         };
         let top = bottom - h * s;
@@ -323,7 +324,15 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
     }
     for (_, row, acts) in &p.rows {
         if let (Row::Entry(k), Some([open, folder])) = (row, acts) {
-            let key = super::timeline::entry_key(&m.recent[*k]) & KEY;
+            let e = &m.recent[*k];
+            let key = super::timeline::entry_key(e) & KEY;
+            if e.path.is_none() {
+                hits.push(Hit {
+                    id: COPY | key,
+                    r: *open,
+                });
+                continue;
+            }
             hits.push(Hit {
                 id: OPEN | key,
                 r: *open,
@@ -372,6 +381,13 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         id if (DOCK..DOCK + 5).contains(&id) => {
             let (q, label) = STARTS[(id - DOCK) as usize];
             (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
+        }
+        id if id & !KEY == COPY => {
+            let said = entry(m, id)?.said.as_deref()?;
+            (
+                "Copy the text".to_owned(),
+                Action::CopyText(said.to_owned()),
+            )
         }
         id => {
             let e = entry(m, id)?;
@@ -859,7 +875,14 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
     round_rect(c, &r, fill, stroke, RADIUS[1] * s, false);
     let (left, right) = (r.left + SPACE[2] * s, r.right - SPACE[2] * s);
     let title = rectf(left, r.top + 12.0 * s, right, r.top + 32.0 * s);
-    let name = timeline::summary(e);
+    // A kept text is its own title, on one line; else what passed, in words.
+    let name = e.said.as_deref().map_or_else(
+        || timeline::summary(e),
+        |t| {
+            let words: Vec<&str> = t.split_whitespace().take(40).collect();
+            words.join(" ")
+        },
+    );
     text(c, Font::BodyStrong, &name, title, pal.text, Align::Left);
     let word = if mine { "Sent" } else { "Received" };
     let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
@@ -870,8 +893,12 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
         if mine {
             c.p.control = fluent::mix(pal.control, 0xFFFFFF, 0.10);
         }
-        fluent::button(c, open, "Open", false);
-        fluent::button(c, folder, "Show in folder", false);
+        if e.path.is_none() {
+            fluent::button(c, open, "Copy", false);
+        } else {
+            fluent::button(c, open, "Open", false);
+            fluent::button(c, folder, "Show in folder", false);
+        }
         c.p = pal;
     }
 }
@@ -1174,6 +1201,25 @@ mod tests {
                 Some(crate::strings::PAIR_DEVICE.to_owned())
             );
         }
+    }
+
+    #[test]
+    fn a_kept_text_shows_itself_with_a_copy_button() {
+        let mut m = states()[0].1.clone();
+        m.recent = vec![crate::timeline::clip_text_entry(
+            "Pixel 8",
+            timeline::Dir::ToPhone,
+            "meet at five",
+            false,
+        )
+        .saying("meet at five")];
+        let r = content(1000.0, 700.0, 1.0);
+        let done: Vec<Action> = layout(r, 1.0, &m)
+            .iter()
+            .filter(|h| h.id >= OPEN)
+            .filter_map(|h| click(h, &m))
+            .collect();
+        assert_eq!(done, [Action::CopyText("meet at five".into())]);
     }
 
     #[test]

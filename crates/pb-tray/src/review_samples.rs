@@ -32,6 +32,7 @@ fn entry(kind: timeline::Kind, dir: Dir, name: Option<&str>, size: Option<u64>, 
         chars: None,
         dims: None,
         app: None,
+        said: None,
     }
 }
 
@@ -46,6 +47,7 @@ pub(crate) fn history_entries() -> Vec<Entry> {
         ),
         Entry {
             chars: Some(142),
+            said: Some("The train gets in at 5:40, I'll be at the north exit".into()),
             ..entry(
                 timeline::Kind::ClipText,
                 Dir::ToPhone,

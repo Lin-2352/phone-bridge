@@ -63,6 +63,8 @@ pub struct Entry {
     pub chars: Option<u32>,
     pub dims: Option<(u32, u32)>,
     pub app: Option<String>,
+    /// A text sent on purpose, readable until Relay closes: in memory only, never written.
+    pub said: Option<std::sync::Arc<str>>,
 }
 
 pub fn now_unix() -> u64 {
@@ -84,6 +86,19 @@ fn blank(kind: Kind, dir: Dir, peer: &str) -> Entry {
         chars: None,
         dims: None,
         app: None,
+        said: None,
+    }
+}
+
+/// How much of what was said is kept: this many texts and this many bytes of them.
+pub const SAID_MAX: usize = 200;
+pub const SAID_BYTES: usize = 1 << 20;
+
+impl Entry {
+    /// This entry with the text itself, for one that was sent on purpose.
+    pub fn saying(mut self, text: &str) -> Self {
+        self.said = Some(text.into());
+        self
     }
 }
 
@@ -306,6 +321,7 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         chars: parse_opt_n(f[7])?,
         dims,
         app: parse_opt_s(f[10])?,
+        said: None,
     })
 }
 
@@ -558,6 +574,16 @@ impl Store {
         }
         self.entries.insert(0, e);
         prune(&mut self.entries, now_unix());
+        let (mut texts, mut bytes) = (0, 0);
+        for e in &mut self.entries {
+            if let Some(t) = &e.said {
+                texts += 1;
+                bytes += t.len();
+                if texts > SAID_MAX || bytes > SAID_BYTES {
+                    e.said = None;
+                }
+            }
+        }
         self.dirty = true;
         self.version += 1;
     }
