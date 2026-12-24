@@ -139,7 +139,8 @@ class Passing(val outgoing: Boolean, val done: Float?)
 val HOME_MARGIN = Spacing.lg
 
 /** The corner the head and the bar at the bottom share. */
-val HOME_CORNER = Radius.hero
+// The head and the bottom panel hold capsules 8 dp in, so they are round enough to run beside them.
+val HOME_CORNER = Radius.hero + Spacing.sm
 
 /** The most history rows the conversation holds; History has the rest. */
 private const val ROWS = 30
@@ -410,7 +411,8 @@ private fun Composer(
             placeholder = { Text("Message $pc", maxLines = 1, overflow = TextOverflow.Ellipsis) },
             maxLines = 5,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
-            shape = RoundedCornerShape(HOME_CORNER - Spacing.sm),
+            // A capsule at one line, like every button; the corners stay as the message grows.
+            shape = RoundedCornerShape(HOME_CORNER),
             colors = TextFieldDefaults.colors(
                 focusedContainerColor = fieldColor(),
                 unfocusedContainerColor = fieldColor(),
@@ -429,7 +431,7 @@ private fun Composer(
 @Composable
 private fun DockButton(label: String, icon: ImageVector, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), shape = RoundedCornerShape(HOME_CORNER - Spacing.sm), interactionSource = press) {
+    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), interactionSource = press) {
         Icon(icon, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(start = Spacing.sm), style = MaterialTheme.typography.titleSmall)
     }
