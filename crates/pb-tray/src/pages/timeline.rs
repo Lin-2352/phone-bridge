@@ -700,7 +700,7 @@ fn glyph(k: Kind) -> char {
 
 /// A day header row: chevron (down when open, right when closed), the day
 /// and how many entries it holds.
-fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool) {
+fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool, turn: f32) {
     let (s, pal) = (c.s, c.p);
     // The chevron stands over the rows' icons and the day over their words.
     let (at, gap, pad) = if relay {
@@ -711,7 +711,10 @@ fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool) {
     };
     let chev = rectf(r.left + at, r.top, r.left + at + 20.0 * s, r.bottom);
     let g = if d.open { '\u{E70D}' } else { '\u{E76C}' };
-    fluent::icon(c, g, chev, pal.text2);
+    {
+        let _turned = (turn != 0.0).then(|| fluent::turned(c, &chev, turn));
+        fluent::icon(c, g, chev, pal.text2);
+    }
     let label = rectf(chev.right + gap, r.top, r.right - 96.0 * s, r.bottom);
     text(c, Font::BodyStrong, &d.label, label, pal.text, Align::Left);
     let n = if d.count == 1 {
@@ -757,6 +760,45 @@ fn same_item(a: &Item, b: &Item) -> bool {
     }
 }
 
+fn draw_item(
+    c: &mut Canvas,
+    ir: RectF,
+    item: &Item,
+    relay: bool,
+    turn: f32,
+    present: &dyn Fn(&RowModel) -> bool,
+) {
+    let s = c.s;
+    // Only Relay draws these, and there a day's header is the first line of its card.
+    if matches!(item, Item::Row(_)) {
+        widgets::row_divider(c, ir, ir.top);
+    }
+    match item {
+        Item::Day(d) => day_header(c, ir, d, relay, turn),
+        Item::Row(x) if x.file.is_none() => {
+            let more = more_rect(ir, s, relay);
+            let text_r = rectf(ir.left, ir.top, more.left, ir.bottom);
+            widgets::row(c, text_r, glyph(x.kind), &x.title, &x.meta, "", relay);
+            more_button(c, more);
+        }
+        Item::Row(x) => {
+            let present = present(x);
+            let (open, show) = buttons(ir, s, relay);
+            more_button(c, more_rect(ir, s, relay));
+            let text_r = rectf(ir.left, ir.top, open.left, ir.bottom);
+            let meta = shown_meta(x, present);
+            widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", relay);
+            if present {
+                fluent::button(c, open, "Open", false);
+                fluent::button(c, show, "Show in folder", false);
+            } else {
+                fluent::button_of(c, open, None, "Open", fluent::ButtonKind::Off);
+                fluent::button_of(c, show, None, "Show in folder", fluent::ButtonKind::Off);
+            }
+        }
+    }
+}
+
 pub fn draw(
     c: &mut Canvas,
     r: RectF,
@@ -796,6 +838,8 @@ pub fn draw(
         let (then, now) = (o.tops[i] as f32 * s, m.tops[k] as f32 * s);
         Some(super::left_to_go(then, now, w.shift, w.t, reach))
     };
+    // Where each card ends in this frame, by the top of its day.
+    let mut card_ends = Vec::new();
     for &(a, b) in m.cards.iter().filter(|(a, b)| *b > from && *a < to) {
         let left = r.left + g.side * s;
         // A card goes with its day's header, and grows or closes to its new end.
@@ -819,6 +863,7 @@ pub fn draw(
             top + b as f32 * s + dy + grow,
         );
         widgets::card(c, card);
+        card_ends.push((a, card.bottom));
     }
     for k in range {
         let mut ir = item_rect(r, s, m, k);
@@ -833,6 +878,12 @@ pub fn draw(
                 None => {
                     cut = (k + 1..m.items.len())
                         .find_map(|j| left_of(j).map(|dy| item_rect(r, s, m, j).top + dy));
+                    // And never outside its day's card, which is still growing to take it.
+                    let day = m.items[..k].iter().rposition(|i| matches!(i, Item::Day(_)));
+                    if let Some(end) = day.and_then(|d| card_ends.iter().find(|c| c.0 == m.tops[d]))
+                    {
+                        cut = Some(cut.map_or(end.1, |at: f32| at.min(end.1)));
+                    }
                 }
             }
         }
@@ -840,34 +891,57 @@ pub fn draw(
             continue;
         }
         let _cut = cut.map(|end| fluent::cut(c, rectf(ir.left, ir.top, ir.right, end)));
-        // Only Relay draws these, and there a day's header is the first line of its card.
-        if matches!(m.items[k], Item::Row(_)) {
-            widgets::row_divider(c, ir, ir.top);
-        }
-        match &m.items[k] {
-            Item::Day(d) => day_header(c, ir, d, m.relay),
-            Item::Row(x) if x.file.is_none() => {
-                let more = more_rect(ir, s, m.relay);
-                let text_r = rectf(ir.left, ir.top, more.left, ir.bottom);
-                widgets::row(c, text_r, glyph(x.kind), &x.title, &x.meta, "", m.relay);
-                more_button(c, more);
+        let present = |x: &RowModel| hits.iter().any(|h| h.id == open_id(x.key));
+        // A day that just opened or closed turns its arrow to where it now points.
+        let turn = match (&m.items[k], old) {
+            (Item::Day(d), Some((o, w)))
+                if o.items
+                    .iter()
+                    .any(|i| matches!(i, Item::Day(x) if x.day == d.day && x.open != d.open)) =>
+            {
+                (1.0 - w.t) * if d.open { -90.0 } else { 90.0 }
             }
-            Item::Row(x) => {
-                let present = hits.iter().any(|h| h.id == open_id(x.key));
-                let (open, show) = buttons(ir, s, m.relay);
-                more_button(c, more_rect(ir, s, m.relay));
-                let text_r = rectf(ir.left, ir.top, open.left, ir.bottom);
-                let meta = shown_meta(x, present);
-                widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", m.relay);
-                if present {
-                    fluent::button(c, open, "Open", false);
-                    fluent::button(c, show, "Show in folder", false);
-                } else {
-                    fluent::button_of(c, open, None, "Open", fluent::ButtonKind::Off);
-                    fluent::button_of(c, show, None, "Show in folder", fluent::ButtonKind::Off);
-                }
-            }
+            _ => 0.0,
+        };
+        draw_item(c, ir, &m.items[k], m.relay, turn, &present);
+    }
+    // Rows on their way out stay where their day takes them until the rows after have closed over them.
+    let Some((o, w)) = old else { return };
+    let now_at = |item: &Item| m.items.iter().position(|i| same_item(i, item));
+    let mut day = None;
+    for (i, item) in o.items.iter().enumerate() {
+        if matches!(item, Item::Day(_)) {
+            day = Some(i);
         }
+        let mut ir = item_rect(r, s, o, i);
+        // Where it stood, moved along with its day if the day stays.
+        let header = day.and_then(|h| now_at(&o.items[h]).map(|now| (h, now)));
+        let dy = match header {
+            Some((then, now)) => {
+                let moved = (m.tops[now] as f32 - o.tops[then] as f32) * s;
+                moved + left_of(now).unwrap_or(0.0)
+            }
+            None => w.shift * (1.0 - w.t),
+        };
+        ir.top += dy;
+        ir.bottom += dy;
+        if ir.bottom <= view.top || ir.top >= view.bottom || now_at(item).is_some() {
+            continue;
+        }
+        // Covered from below by the next one that stays, or by its card closing.
+        let next = o.items[i + 1..].iter().find_map(now_at);
+        let end = match next {
+            Some(k) => item_rect(r, s, m, k).top + left_of(k).unwrap_or(0.0),
+            None => ir.top + (ir.bottom - ir.top) * (1.0 - w.t),
+        };
+        // Never outside its day's card, which is closing over it.
+        let card = header.and_then(|(_, now)| card_ends.iter().find(|c| c.0 == m.tops[now]));
+        let end = card.map_or(end, |c| end.min(c.1));
+        if end <= ir.top {
+            continue;
+        }
+        let _cut = fluent::cut(c, rectf(ir.left, ir.top, ir.right, end.min(ir.bottom)));
+        draw_item(c, ir, item, m.relay, 0.0, &|_| true);
     }
 }
 

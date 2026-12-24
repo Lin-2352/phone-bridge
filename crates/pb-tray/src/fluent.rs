@@ -1320,6 +1320,24 @@ impl Drop for Moved {
     }
 }
 
+/// Draws turned `degrees` clockwise about the middle of `r` until dropped.
+pub fn turned(c: &Canvas, r: &RectF, degrees: f32) -> Moved {
+    let guard = moved(c, 0.0);
+    let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    let about = windows_numerics::Matrix3x2 {
+        M11: cos,
+        M12: sin,
+        M21: -sin,
+        M22: cos,
+        M31: x - x * cos + y * sin,
+        M32: y - x * sin - y * cos,
+    };
+    // SAFETY: as in `moved`; the guard puts the transform back.
+    unsafe { c.dc.SetTransform(&(about * guard.1)) };
+    guard
+}
+
 /// Cuts off everything outside `r` until dropped.
 pub struct Cut(ID2D1DeviceContext);
 

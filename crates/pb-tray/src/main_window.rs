@@ -256,14 +256,24 @@ enum Motion {
     Mark(RectF),
     /// The Settings mark, on its way from this place in the list, and the new page's rows coming in.
     Sub(f32),
-    /// A list's rows, on their way from where they stood.
-    List,
+    /// A list's rows, on their way from where they stood. `back`: to where a glide still running set off from.
+    List { back: bool },
     /// The undo bar coming up, or going down again with the count it last showed.
     Undo { count: usize, leaving: bool },
 }
 
 impl Motion {
     /// Whether starting `self` ends `other`: there is one mark of each kind, and one knob per switch.
+    fn turns_back(&self, running: &Motion) -> bool {
+        match (self, running) {
+            // A switch is only ever moved by being turned the other way, and a list is told apart by `cross`.
+            (Motion::Knob(_) | Motion::App(_), _) => self.replaces(running),
+            (Motion::Undo { leaving: a, .. }, Motion::Undo { leaving: b, .. }) => a != b,
+            (Motion::List { back: true }, Motion::List { .. }) => true,
+            _ => false,
+        }
+    }
+
     fn replaces(&self, other: &Motion) -> bool {
         match (self, other) {
             (Motion::Knob(a), Motion::Knob(b)) => a == b,
@@ -275,11 +285,10 @@ impl Motion {
 
 /// Sets `what` moving; under reduced motion it is simply there.
 fn start_moving(moving: &mut Vec<(Motion, Anim)>, what: Motion, reduced: bool, now: Instant) {
-    // A switch turned back on its way goes back from where its knob is.
-    let knob = matches!(what, Motion::Knob(_) | Motion::App(_));
+    // Something turned back on its way goes back from where it has got to.
     let from = moving
         .iter()
-        .find(|m| knob && what.replaces(&m.0))
+        .find(|m| what.turns_back(&m.0))
         .map_or(0.0, |m| 1.0 - m.1.value(now));
     moving.retain(|m| !what.replaces(&m.0));
     let a = Anim::new_with(reduced, from, 1.0, now, motion::NORMAL_MS);
@@ -296,7 +305,7 @@ fn settings_motion(moving: &[(Motion, f32)]) -> settings::Moving {
             Motion::Knob(k) => out.knobs.push((k, t)),
             Motion::App(i) => out.apps.push((i, t)),
             Motion::Sub(from) => out.from = Some((from, t)),
-            Motion::Mark(_) | Motion::List | Motion::Undo { .. } => {}
+            Motion::Mark(_) | Motion::List { .. } | Motion::Undo { .. } => {}
         }
     }
     out
@@ -362,6 +371,14 @@ fn flips(
     out
 }
 
+/// Whether the list `now` shows is the one `was` set off from: a day closed and opened again, say.
+fn returns_to(was: &pages::Was, now: &pages::Model) -> bool {
+    let history = was.timeline.as_deref();
+    let files = was.transfers.as_deref();
+    history.is_some_and(|h| h.items == now.timeline.items)
+        || files.is_some_and(|f| f.keys() == now.transfers.keys())
+}
+
 /// Sets the undo bar coming or going when it appears or leaves; a second delete while it shows moves nothing.
 fn follow_undo(
     was: &mut usize,
@@ -404,7 +421,16 @@ fn cross_history(hwnd: HWND, before: Option<(std::sync::Arc<timeline::TimelineMo
 
 fn cross(st: &mut State, was: pages::Was) {
     let reduced = fluent::reduced_motion();
-    start_moving(&mut st.moving, Motion::List, reduced, Instant::now());
+    let back = st
+        .was
+        .as_ref()
+        .is_some_and(|prev| returns_to(prev, &st.model));
+    start_moving(
+        &mut st.moving,
+        Motion::List { back },
+        reduced,
+        Instant::now(),
+    );
     st.was = Some(was);
 }
 
@@ -2102,7 +2128,10 @@ fn paint(hwnd: HWND) {
         page: st.page,
         model: {
             let mut model = st.model.clone();
-            let t = st.moving.iter().find(|m| m.0 == Motion::List);
+            let t = st
+                .moving
+                .iter()
+                .find(|m| matches!(m.0, Motion::List { .. }));
             model.was = t.and_then(|(_, a)| {
                 let t = a.value(now);
                 st.was.clone().map(|w| pages::Was { t, ..w })
@@ -4924,6 +4953,14 @@ mod tests {
                 snap.model.transfers.rows.remove(0);
             }
             let rest = picture(&snap);
+            // The list as it stood: what the first frame of the glide has to look like, below the page's title.
+            let mut old = review_snapshot(Page::Timeline, look);
+            if let Some(was) = was_history {
+                old.model.timeline = was.clone();
+            } else {
+                old = review_snapshot(Page::Transfers, look);
+            }
+            let old = picture(&old);
             let mut at = |t| {
                 snap.model.was = Some(pages::Was {
                     timeline: was_history.cloned(),
@@ -4937,12 +4974,68 @@ mod tests {
             };
             let (start, mid, end) = (at(0.0), at(0.5), at(1.0));
             assert_eq!(changed_box(&rest, &end, 1000), None, "{name} arrives");
+            // Not the title's button, which says what it will do next, nor the arrow, which turns.
+            let list_only = |p: &[u8]| {
+                let mut p = p.to_vec();
+                for (i, px) in p.chunks_mut(4).enumerate() {
+                    if i / 1000 < 100 || (232..268).contains(&(i % 1000)) {
+                        px.fill(0);
+                    }
+                }
+                p
+            };
+            let off = changed_box(&list_only(&old), &list_only(&start), 1000);
+            assert_eq!(off, None, "{name} sets off from the list as it was");
             assert!(changed_box(&start, &mid, 1000).is_some(), "{name} left");
             assert!(
                 changed_box(&mid, &end, 1000).is_some(),
                 "{name} is on its way"
             );
         }
+    }
+
+    #[test]
+    fn a_list_or_the_undo_bar_turned_back_on_its_way_does_not_jump() {
+        let (now, later) = (
+            Instant::now(),
+            Duration::from_millis(u64::from(motion::NORMAL_MS) / 4),
+        );
+        for (first, then) in [
+            (Motion::List { back: false }, Motion::List { back: true }),
+            (
+                Motion::Undo {
+                    count: 1,
+                    leaving: false,
+                },
+                Motion::Undo {
+                    count: 1,
+                    leaving: true,
+                },
+            ),
+        ] {
+            let mut moving = Vec::new();
+            start_moving(&mut moving, first, false, now);
+            let got_to = moving[0].1.value(now + later);
+            start_moving(&mut moving, then, false, now + later);
+            let from = moving[0].1.value(now + later);
+            assert!(
+                (from - (1.0 - got_to)).abs() < 0.01,
+                "{then:?}: {from} after {got_to}"
+            );
+        }
+        let look = crate::look::Look::Relay;
+        let model = review_snapshot(Page::Timeline, look).model;
+        let was = |timeline| pages::Was {
+            timeline: Some(timeline),
+            transfers: None,
+            shift: 0.0,
+            t: 0.0,
+        };
+        assert!(returns_to(&was(model.timeline.clone()), &model));
+        let mut exp = model.timeline.exp.clone();
+        exp.toggle(&model.timeline.days(), model.timeline.groups[0].day);
+        let closed = std::sync::Arc::new(model.timeline.with_expansion(&exp));
+        assert!(!returns_to(&was(closed), &model));
     }
 
     #[test]
@@ -5011,19 +5104,36 @@ mod tests {
     #[test]
     #[ignore]
     fn write_list_motion_pngs() {
-        for t in [0.25_f32, 0.5, 0.75, 1.0] {
+        for (what, t) in ["open", "close", "remove"]
+            .into_iter()
+            .flat_map(|w| [0.25_f32, 0.5, 0.75].map(|t| (w, t)))
+        {
             crate::d2d::write_review(
                 crate::look::SurfaceKind::MainWindow,
-                &format!("list-{:03}", (t * 100.0) as u32),
+                &format!("list-{what}-{:03}", (t * 100.0) as u32),
                 |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
                 |c, area, shot| {
                     let mut snap = review_snapshot(Page::Timeline, shot.look);
                     let open = snap.model.timeline.clone();
                     let mut exp = open.exp.clone();
                     exp.toggle(&open.days(), open.groups[0].day);
+                    let closed = std::sync::Arc::new(open.with_expansion(&exp));
+                    let (mut was_history, mut was_files) = (None, None);
+                    match what {
+                        "open" => was_history = Some(closed),
+                        "close" => {
+                            snap.model.timeline = closed;
+                            was_history = Some(open);
+                        }
+                        _ => {
+                            snap = review_snapshot(Page::Transfers, shot.look);
+                            was_files = Some(std::sync::Arc::new(snap.model.transfers.clone()));
+                            snap.model.transfers.rows.remove(0);
+                        }
+                    }
                     snap.model.was = Some(pages::Was {
-                        timeline: Some(std::sync::Arc::new(open.with_expansion(&exp))),
-                        transfers: None,
+                        timeline: was_history,
+                        transfers: was_files,
                         shift: 0.0,
                         t,
                     });

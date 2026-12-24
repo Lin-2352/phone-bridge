@@ -673,106 +673,145 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel, was: Opti
     }
     let keys = m.keys();
     for (k, rp) in p.rows.iter().enumerate() {
-        let dy = old.as_ref().and_then(|(o, was_keys, _)| {
+        let was_at = old.as_ref().and_then(|(o, was_keys, w)| {
             let i = was_keys.iter().position(|key| Some(key) == keys.get(k))?;
-            Some(to_go(o.rows.get(i)?.check.top, rp.check.top))
+            Some((i, to_go(o.rows.get(i)?.check.top, rp.check.top), w.t))
         });
-        let _moved = dy.map(|dy| fluent::moved(c, dy));
-        let selected = keys.get(k).is_some_and(|key| m.selected.contains(key));
-        checkbox(c, rp.check, selected);
-        let (name, line, outgoing, bad, progress) = match m.rows.get(k) {
-            Some(t) => (
-                t.name.clone(),
-                if t.kind == Kind::Running {
-                    progress_text(t)
-                } else {
-                    t.status.clone()
-                },
-                t.outgoing,
-                t.kind == Kind::Failed,
-                matches!(t.kind, Kind::Running | Kind::Waiting).then_some(t.percent),
-            ),
-            None => match m.queued.get(k - m.rows.len()) {
-                Some(q) => (q.name.clone(), q.status.clone(), true, false, None),
-                None => continue,
-            },
-        };
-        let row = rp.row;
-        if k > 0 {
-            widgets::row_divider(c, p.card, row.top);
+        let _moved = was_at.map(|(_, dy, _)| fluent::moved(c, dy));
+        // A row on its way to the top keeps its line until it is there.
+        if k > 0 || was_at.is_some_and(|(i, _, t)| i > 0 && t < 1.0) {
+            widgets::row_divider(c, p.card, rp.row.top);
         }
-        let gap = widgets::grid(m.relay).words * s;
-        let cy = (row.top + row.bottom) / 2.0;
-        let g = rectf(
-            rp.check.right + gap,
-            cy - 10.0 * s,
-            rp.check.right + gap + 20.0 * s,
-            cy + 10.0 * s,
+        let selected = keys.get(k).is_some_and(|key| m.selected.contains(key));
+        draw_row(c, k, rp, m, selected);
+    }
+    // Rows on their way out stay where the card takes them until the rows after have closed over them.
+    let Some((o, was_keys, w)) = &old else { return };
+    let Some(was) = w.transfers.as_deref() else {
+        return;
+    };
+    let card_dy = p.card.top - o.card.top + to_go(o.card.top, p.card.top);
+    let now_at = |key: &SelKey| keys.iter().position(|k| k == key);
+    for (i, (key, rp)) in was_keys.iter().zip(&o.rows).enumerate() {
+        if now_at(key).is_some() {
+            continue;
+        }
+        let top = rp.row.top + card_dy;
+        let next = was_keys[i + 1..].iter().find_map(now_at);
+        let end = match next.and_then(|k| Some((k, p.rows.get(k)?))) {
+            Some((k, n)) => {
+                let j = was_keys.iter().position(|key| Some(key) == keys.get(k));
+                let dy = j.and_then(|j| Some(to_go(o.rows.get(j)?.check.top, n.check.top)));
+                n.row.top + dy.unwrap_or(0.0)
+            }
+            None => top + (rp.row.bottom - rp.row.top) * (1.0 - w.t),
+        };
+        let end = end.min(rp.row.bottom + card_dy);
+        if end <= top {
+            continue;
+        }
+        let _cut = fluent::cut(c, rectf(rp.row.left, top, rp.row.right, end));
+        let _moved = fluent::moved(c, card_dy);
+        if i > 0 {
+            widgets::row_divider(c, o.card, rp.row.top);
+        }
+        draw_row(c, i, rp, was, was.selected.contains(key));
+    }
+}
+
+/// Row `k` of `m`: its box, icon, words, progress and buttons.
+fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selected: bool) {
+    let (s, pal) = (c.s, c.p);
+    checkbox(c, rp.check, selected);
+    let (name, line, outgoing, bad, progress) = match m.rows.get(k) {
+        Some(t) => (
+            t.name.clone(),
+            if t.kind == Kind::Running {
+                progress_text(t)
+            } else {
+                t.status.clone()
+            },
+            t.outgoing,
+            t.kind == Kind::Failed,
+            matches!(t.kind, Kind::Running | Kind::Waiting).then_some(t.percent),
+        ),
+        None => match m.queued.get(k - m.rows.len()) {
+            Some(q) => (q.name.clone(), q.status.clone(), true, false, None),
+            None => return,
+        },
+    };
+    let row = rp.row;
+    let gap = widgets::grid(m.relay).words * s;
+    let cy = (row.top + row.bottom) / 2.0;
+    let g = rectf(
+        rp.check.right + gap,
+        cy - 10.0 * s,
+        rp.check.right + gap + 20.0 * s,
+        cy + 10.0 * s,
+    );
+    let glyph = if outgoing {
+        fluent::glyph::UPLOAD
+    } else if m.relay {
+        // Download: an arrow into the tray, the mirror of the one that sends.
+        '\u{E896}'
+    } else {
+        fluent::glyph::SEND
+    };
+    let (tone, plain) = if bad {
+        (pal.danger, pal.danger)
+    } else {
+        (pal.primary, pal.text2)
+    };
+    widgets::lead_icon(c, glyph, g, tone, plain);
+    let tx = g.right + gap;
+    let tr = (rp.btns.first().map_or(row.right, |b| b.left) - SPACE[2] * s).max(tx);
+    let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
+    text(c, Font::Body, &name, name_r, pal.text, Align::Left);
+    let meta = rectf(tx, name_r.bottom, tr, name_r.bottom + 18.0 * s);
+    // A live counter in the Relay look: tabular figures, so "44% · 62 MB" does not jitter as it counts.
+    let caption = if pal.relay {
+        fluent::text_figures
+    } else {
+        text
+    };
+    caption(
+        c,
+        Font::Caption,
+        &line,
+        meta,
+        if bad { pal.danger } else { pal.text2 },
+        Align::Left,
+    );
+    if let Some(percent) = progress {
+        let bar = rectf(
+            tx,
+            meta.bottom + 6.0 * s,
+            tr,
+            meta.bottom + (6.0 + BAR_H) * s,
         );
-        let glyph = if outgoing {
-            fluent::glyph::UPLOAD
-        } else if m.relay {
-            // Download: an arrow into the tray, the mirror of the one that sends.
-            '\u{E896}'
-        } else {
-            fluent::glyph::SEND
-        };
-        let (tone, plain) = if bad {
-            (pal.danger, pal.danger)
-        } else {
-            (pal.primary, pal.text2)
-        };
-        widgets::lead_icon(c, glyph, g, tone, plain);
-        let tx = g.right + gap;
-        let tr = (rp.btns.first().map_or(row.right, |b| b.left) - SPACE[2] * s).max(tx);
-        let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
-        text(c, Font::Body, &name, name_r, pal.text, Align::Left);
-        let meta = rectf(tx, name_r.bottom, tr, name_r.bottom + 18.0 * s);
-        // A live counter in the Relay look: tabular figures, so "44% · 62 MB" does not jitter as it counts.
-        let caption = if pal.relay {
-            fluent::text_figures
-        } else {
-            text
-        };
-        caption(
+        round_rect(
             c,
-            Font::Caption,
-            &line,
-            meta,
-            if bad { pal.danger } else { pal.text2 },
-            Align::Left,
+            &bar,
+            Some((pal.stroke, 1.0)),
+            None,
+            BAR_H * s / 2.0,
+            false,
         );
-        if let Some(percent) = progress {
-            let bar = rectf(
-                tx,
-                meta.bottom + 6.0 * s,
-                tr,
-                meta.bottom + (6.0 + BAR_H) * s,
-            );
+        let w = (bar.right - bar.left) * percent.min(100) as f32 / 100.0;
+        if w > 0.0 {
+            let fill = rectf(bar.left, bar.top, bar.left + w, bar.bottom);
             round_rect(
                 c,
-                &bar,
-                Some((pal.stroke, 1.0)),
+                &fill,
+                Some((pal.primary, 1.0)),
                 None,
                 BAR_H * s / 2.0,
                 false,
             );
-            let w = (bar.right - bar.left) * percent.min(100) as f32 / 100.0;
-            if w > 0.0 {
-                let fill = rectf(bar.left, bar.top, bar.left + w, bar.bottom);
-                round_rect(
-                    c,
-                    &fill,
-                    Some((pal.primary, 1.0)),
-                    None,
-                    BAR_H * s / 2.0,
-                    false,
-                );
-            }
         }
-        for (b, rect) in buttons_at(m, k).iter().zip(&rp.btns) {
-            fluent::button(c, *rect, b.label(), *b == RowBtn::Retry);
-        }
+    }
+    for (b, rect) in buttons_at(m, k).iter().zip(&rp.btns) {
+        fluent::button(c, *rect, b.label(), *b == RowBtn::Retry);
     }
 }
 
