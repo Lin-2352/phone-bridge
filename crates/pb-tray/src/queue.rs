@@ -311,8 +311,12 @@ impl Queues {
         }
     }
 
+    /// Whether the switch reads "Resume": the person paused, or what is left is held (a phone that
+    /// could not be reached) while nothing else is sending or waiting to.
     pub fn any_paused(&self) -> bool {
-        self.paused_all || self.by_peer.values().any(|q| q.paused)
+        let active = |q: &SendQueue| !q.paused && q.pending() > 0;
+        self.paused_all
+            || (self.by_peer.values().any(|q| q.paused) && !self.by_peer.values().any(active))
     }
 
     /// Every queue's rows (paused shown as such), with the phone's queue key, in a stable order.
@@ -683,6 +687,19 @@ mod tests {
         qs.set_all_paused(false);
         assert!(qs.of("b").next().is_some());
         assert!(!qs.any_paused());
+    }
+
+    #[test]
+    fn one_held_phone_does_not_turn_pause_into_resume() {
+        let mut qs = Queues::default();
+        add(qs.of("away"), "1");
+        add(qs.of("here"), "2");
+        qs.of("away").pause();
+        assert!(!qs.any_paused(), "the other phone can still be paused");
+        // With nothing else left to send, Resume is what brings the held phone's files back.
+        let id = qs.of("here").next().unwrap().id;
+        qs.of("here").finish(id);
+        assert!(qs.any_paused());
     }
 
     #[test]
