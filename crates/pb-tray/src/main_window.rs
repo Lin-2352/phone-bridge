@@ -2304,7 +2304,7 @@ fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // While the side bar slides, its glass and the page's change size in every frame.
     crate::still::moving(snap.side.width.is_some());
-    fluent::forget_filled();
+    let _fills = fluent::RecordFills::start();
     let (s, p) = (c.s, c.p);
     let f = frame_with(
         snap.look,

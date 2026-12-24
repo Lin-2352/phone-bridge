@@ -1178,13 +1178,24 @@ pub fn outline(c: &Canvas, r: &RectF, radius: f32, rgb: u32, alpha: f32, width: 
 }
 
 thread_local! {
-    /// What this frame filled with the accent, for [`is_filled`].
-    static FILLED: std::cell::RefCell<Vec<RectF>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// What the frame being recorded filled with the accent, for [`is_filled`]. Nothing is kept between frames.
+    static FILLED: std::cell::RefCell<Option<Vec<RectF>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// A new frame: nothing is filled yet.
-pub fn forget_filled() {
-    FILLED.with(|f| f.borrow_mut().clear());
+/// Records one frame's accent fills, for as long as it lives.
+pub struct RecordFills;
+
+impl RecordFills {
+    pub fn start() -> Self {
+        FILLED.with(|f| *f.borrow_mut() = Some(Vec::new()));
+        Self
+    }
+}
+
+impl Drop for RecordFills {
+    fn drop(&mut self) {
+        FILLED.with(|f| *f.borrow_mut() = None);
+    }
 }
 
 /// Whether `r` is an accent-filled control of this frame. What the pointer lays on one has to be the control's own
@@ -1192,7 +1203,7 @@ pub fn forget_filled() {
 pub fn is_filled(r: &RectF) -> bool {
     let area = |x: &RectF| (x.right - x.left) * (x.bottom - x.top);
     FILLED.with(|f| {
-        f.borrow().iter().any(|a| {
+        f.borrow().iter().flatten().any(|a| {
             let w = (a.right.min(r.right) - a.left.max(r.left)).max(0.0);
             let h = (a.bottom.min(r.bottom) - a.top.max(r.top)).max(0.0);
             w * h >= 0.8 * area(r) && area(a) <= 1.25 * area(r)
@@ -1216,7 +1227,11 @@ pub fn round_rect(
         return;
     }
     if fill.is_some_and(|(rgb, alpha)| rgb == c.p.primary && alpha >= 1.0) {
-        FILLED.with(|f| f.borrow_mut().push(*r));
+        FILLED.with(|f| {
+            if let Some(kept) = f.borrow_mut().as_mut() {
+                kept.push(*r);
+            }
+        });
     }
     let rounded = |inset: f32| {
         let rad = radius
@@ -2064,6 +2079,24 @@ mod tests {
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
         }
+    }
+
+    /// Every window fills with the accent; only the main window reads what was filled. Kept anywhere else, the list
+    /// grew for as long as Relay ran.
+    #[cfg(windows)]
+    #[test]
+    fn a_fill_outside_the_main_window_s_frame_is_not_kept() {
+        let shot = crate::d2d::Shot {
+            look: crate::look::Look::Relay,
+            dark: true,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let r = rectf(10.0, 10.0, 60.0, 40.0);
+        crate::d2d::render_surface(crate::look::SurfaceKind::Flyout, shot, 80, 60, |c, _| {
+            round_rect(c, &r, Some((c.p.primary, 1.0)), None, 8.0, false);
+        });
+        assert!(!is_filled(&r));
     }
 
     #[cfg(windows)]
