@@ -18,11 +18,31 @@ use crate::fluent::{Canvas, RectF};
 use crate::main_window::Page;
 use crate::{settings_groups, settings_rows};
 
+/// A list as it was before the change it is crossing from: its rows glide from where they stood, so that a day
+/// closes over its rows and the rows below a removed one move up instead of jumping.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Was {
+    pub timeline: Option<Arc<timeline::TimelineModel>>,
+    pub transfers: Option<Arc<transfers::TransfersModel>>,
+    /// How much further the page is scrolled now than it was then, in pixels.
+    pub shift: f32,
+    /// How far the rows have come (0 to 1).
+    pub t: f32,
+}
+
+/// How far from its place a row still is, `t` of the way there: `old` and `new` are its place in the list then
+/// and now (pixels), never further off than the view is tall.
+pub(crate) fn left_to_go(old: f32, new: f32, shift: f32, t: f32, reach: f32) -> f32 {
+    (old - new + shift).clamp(-reach, reach) * (1.0 - t)
+}
+
 /// What the pages show, rebuilt by the UI thread on every model change
 /// (`main_window::refresh`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Model {
     pub home: home::HomeModel,
+    /// Set for a frame while a list's rows are on their way.
+    pub was: Option<Was>,
     /// Shared: the paint snapshot clones the model every frame.
     pub timeline: Arc<timeline::TimelineModel>,
     pub devices: devices::DevicesModel,
@@ -251,9 +271,9 @@ pub fn content_height(page: Page, width: f32, s: f32, m: &Model) -> f32 {
 pub fn draw(page: Page, c: &mut Canvas, r: RectF, view: RectF, m: &Model, hits: &[Hit]) {
     match page {
         Page::Home => home::draw(c, r, &m.home, hits),
-        Page::Timeline => timeline::draw(c, r, view, &m.timeline, hits),
+        Page::Timeline => timeline::draw(c, r, view, &m.timeline, hits, m.was.as_ref()),
         Page::Devices => devices::draw(c, r, view, &m.devices),
-        Page::Transfers => transfers::draw(c, r, view, &m.transfers),
+        Page::Transfers => transfers::draw(c, r, view, &m.transfers, m.was.as_ref()),
         Page::Settings => settings::draw(c, r, view, &m.settings, hits),
     }
 }

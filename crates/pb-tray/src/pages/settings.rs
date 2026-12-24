@@ -45,8 +45,9 @@ pub struct Moving {
     pub knobs: Vec<(Key, f32)>,
     /// Switches of the app list that just changed, by place.
     pub apps: Vec<(usize, f32)>,
-    /// The page just left: the mark glides from it and the new rows come in.
-    pub from: Option<(Page, f32)>,
+    /// A new page coming in: where the mark set off from (a place in the list, which may lie between two
+    /// entries) and how far it has come. The mark glides and the new rows rise into view.
+    pub from: Option<(f32, f32)>,
 }
 
 impl Default for SettingsModel {
@@ -594,6 +595,11 @@ fn knob(on: bool, t: Option<f32>) -> f32 {
     }
 }
 
+/// Where `page` stands in the list of pages.
+pub(crate) fn place_of(page: Page) -> Option<usize> {
+    pages().iter().position(|(p, _)| *p == page)
+}
+
 /// The rectangle `t` of the way from `a` to `b`.
 pub(crate) fn between(a: RectF, b: RectF, t: f32) -> RectF {
     let at = |a: f32, b: f32| a + (b - a) * t;
@@ -891,12 +897,12 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     }
     let searching = !m.query.trim().is_empty();
     // The mark: under the page shown, or on its way there from the one just left.
-    let at = |of: Page| pages().iter().position(|(page, _)| *page == of).map(link);
     let moving = m.motion.from.filter(|_| !searching);
-    let mark = match moving {
-        Some((from, t)) => at(from).zip(at(m.sub)).map(|(a, b)| between(a, b, t)),
-        None => at(m.sub).filter(|_| !searching),
-    };
+    let mark = place_of(m.sub).filter(|_| !searching).map(|to| {
+        let at = moving.map_or(to as f32, |(from, t)| from + (to as f32 - from) * t);
+        let (lo, hi) = (at.floor(), at.ceil());
+        between(link(lo as usize), link(hi as usize), at - lo)
+    });
     if let Some(mark) = mark {
         crate::widgets::draw_selection(c, mark);
     }
@@ -919,6 +925,10 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
         )
     };
+    let fading = moving.is_some_and(|(_, t)| t < 1.0);
+    if let Some((_, t)) = moving.filter(|_| fading) {
+        crate::fluent::push_faded(c, area, t);
+    }
     // The new page's rows rise the last few pixels into place.
     let mut body = r;
     let rise = moving.map_or(0.0, |(_, t)| (1.0 - t) * 8.0 * s);
@@ -961,6 +971,9 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
                 }
             }
         }
+    }
+    if fading {
+        crate::fluent::pop_faded(c);
     }
     // SAFETY: pops the clip pushed above.
     unsafe { c.dc.PopAxisAlignedClip() };

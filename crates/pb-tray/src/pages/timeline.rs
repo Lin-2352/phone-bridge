@@ -748,7 +748,23 @@ pub fn draw_head(c: &mut Canvas, line: RectF, m: &TimelineModel) {
 
 /// `hits` is this frame's `layout`: a file row without its hits is drawn
 /// as missing, so the picture always matches what takes clicks.
-pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hit]) {
+/// The same row or day in another build of the list.
+fn same_item(a: &Item, b: &Item) -> bool {
+    match (a, b) {
+        (Item::Day(a), Item::Day(b)) => a.day == b.day,
+        (Item::Row(a), Item::Row(b)) => a.key == b.key,
+        _ => false,
+    }
+}
+
+pub fn draw(
+    c: &mut Canvas,
+    r: RectF,
+    view: RectF,
+    m: &TimelineModel,
+    hits: &[Hit],
+    was: Option<&super::Was>,
+) {
     let (s, g) = (c.s, widgets::grid(m.relay));
     // Relay's stands on the head, where the window draws it.
     if !m.relay && (!m.items.is_empty() || (m.history_on && !m.query.is_empty())) {
@@ -771,18 +787,59 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TimelineModel, hits: &[Hi
     // The cards of the days in view (one per day, so at most about 30).
     let top = list_top(r, s, m.relay);
     let (from, to) = (m.tops[range.start], m.tops[range.end - 1] + ROW_H);
+    // While the rows are on their way: where each stood before, as what is left to go.
+    let old = was.and_then(|w| w.timeline.as_deref().map(|o| (o, w)));
+    let reach = view.bottom - view.top;
+    let left_of = |k: usize| -> Option<f32> {
+        let (o, w) = old?;
+        let i = o.items.iter().position(|i| same_item(i, &m.items[k]))?;
+        let (then, now) = (o.tops[i] as f32 * s, m.tops[k] as f32 * s);
+        Some(super::left_to_go(then, now, w.shift, w.t, reach))
+    };
     for &(a, b) in m.cards.iter().filter(|(a, b)| *b > from && *a < to) {
         let left = r.left + g.side * s;
+        // A card goes with its day's header, and grows or closes to its new end.
+        let head = m.tops.binary_search(&a).ok();
+        let (mut dy, mut grow) = (head.and_then(left_of).unwrap_or(0.0), 0.0);
+        if let Some(((o, w), head)) = old.zip(head) {
+            let then = o.items.iter().position(|i| same_item(i, &m.items[head]));
+            let then = then.and_then(|i| o.cards.iter().find(|c| c.0 == o.tops[i]));
+            if let Some(&(_, then)) = then {
+                let (then, now) = (then as f32 * s, b as f32 * s);
+                let end = super::left_to_go(then, now, w.shift, w.t, reach);
+                grow = end - dy;
+            } else {
+                dy = 0.0;
+            }
+        }
         let card = rectf(
             left,
-            top + a as f32 * s,
+            top + a as f32 * s + dy,
             (r.right - g.side * s).max(left),
-            top + b as f32 * s,
+            top + b as f32 * s + dy + grow,
         );
         widgets::card(c, card);
     }
     for k in range {
-        let ir = item_rect(r, s, m, k);
+        let mut ir = item_rect(r, s, m, k);
+        let mut cut = None;
+        if old.is_some() {
+            match left_of(k) {
+                Some(dy) => {
+                    ir.top += dy;
+                    ir.bottom += dy;
+                }
+                // A row that was not there is uncovered as the rows after it move off.
+                None => {
+                    cut = (k + 1..m.items.len())
+                        .find_map(|j| left_of(j).map(|dy| item_rect(r, s, m, j).top + dy));
+                }
+            }
+        }
+        if cut.is_some_and(|end| end <= ir.top) {
+            continue;
+        }
+        let _cut = cut.map(|end| fluent::cut(c, rectf(ir.left, ir.top, ir.right, end)));
         // Only Relay draws these, and there a day's header is the first line of its card.
         if matches!(m.items[k], Item::Row(_)) {
             widgets::row_divider(c, ir, ir.top);
@@ -1403,9 +1460,9 @@ mod tests {
                 for offset in [0.0, 5_000.0, full.height as f32] {
                     let r = rectf(0.0, -offset, 600.0, 20_000.0);
                     let hits = layout_with(r, view, 1.0, &full, &file_state);
-                    draw(&mut c, r, view, &full, &hits);
+                    draw(&mut c, r, view, &full, &hits, None);
                 }
-                draw(&mut c, view, view, &empty, &[]);
+                draw(&mut c, view, view, &empty, &[], None);
                 let d = devices::DevicesModel {
                     devices: vec![("Galaxy".into(), "AB12-CD34".into(), true)],
                     default: Some(0),

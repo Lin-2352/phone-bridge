@@ -227,12 +227,10 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
 pub fn draw_selection(c: &Canvas, r: RectF) {
     let p = c.p;
     let (fill, _) = selected_style(&p);
-    // Relay's rows are shorter and lie on a glass panel: a bar of one size.
-    let bar_gap = if p.relay {
-        ((r.bottom - r.top) / c.s - 16.0) / 2.0
-    } else {
-        16.0
-    };
+    // One 16 px bar on the glass panel's rows; else 16 px clear above and below on a tall item, and never a stub.
+    let h = (r.bottom - r.top) / c.s;
+    let bar = if p.relay { 16.0 } else { (h - 32.0).max(16.0) };
+    let bar_gap = (h - bar) / 2.0;
     round_rect(c, &r, Some(fill), None, fluent::row_radius(c), false);
     let bar = rectf(
         r.left,

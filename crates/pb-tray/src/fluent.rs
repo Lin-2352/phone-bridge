@@ -12,7 +12,7 @@ use std::{
     },
 };
 
-use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
+use windows::Win32::Graphics::Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, D2D1_LAYER_PARAMETERS1};
 use windows::{
     core::{w, Interface, PCWSTR},
     Win32::{
@@ -1282,6 +1282,60 @@ pub fn toggle(c: &Canvas, right: f32, cy: f32, on: bool, enabled: bool) -> RectF
     toggle_at(c, right, cy, f32::from(u8::from(on)), enabled)
 }
 
+/// Fades what is drawn inside `area` to `opacity` until `pop_faded`.
+pub fn push_faded(c: &Canvas, area: RectF, opacity: f32) {
+    let layer = D2D1_LAYER_PARAMETERS1 {
+        contentBounds: area,
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+        maskTransform: windows_numerics::Matrix3x2::identity(),
+        opacity,
+        ..Default::default()
+    };
+    // SAFETY: inside the surface's BeginDraw/EndDraw; the caller pops it.
+    unsafe { c.dc.PushLayer(&layer, None) };
+}
+
+pub fn pop_faded(c: &Canvas) {
+    // SAFETY: pops the layer `push_faded` pushed.
+    unsafe { c.dc.PopLayer() };
+}
+
+/// Draws moved `dy` pixels down until dropped.
+pub struct Moved(ID2D1DeviceContext, windows_numerics::Matrix3x2);
+
+pub fn moved(c: &Canvas, dy: f32) -> Moved {
+    let mut was = windows_numerics::Matrix3x2::identity();
+    // SAFETY: the transform is read and changed inside the surface's BeginDraw/EndDraw; `drop` puts it back.
+    unsafe {
+        c.dc.GetTransform(&mut was);
+        c.dc.SetTransform(&(windows_numerics::Matrix3x2::translation(0.0, dy) * was));
+    }
+    Moved(c.dc.clone(), was)
+}
+
+impl Drop for Moved {
+    fn drop(&mut self) {
+        // SAFETY: as in `moved`.
+        unsafe { self.0.SetTransform(&self.1) };
+    }
+}
+
+/// Cuts off everything outside `r` until dropped.
+pub struct Cut(ID2D1DeviceContext);
+
+pub fn cut(c: &Canvas, r: RectF) -> Cut {
+    // SAFETY: a clip inside the surface's BeginDraw/EndDraw; `drop` pops it.
+    unsafe { c.dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED) };
+    Cut(c.dc.clone())
+}
+
+impl Drop for Cut {
+    fn drop(&mut self) {
+        // SAFETY: pops the clip `cut` pushed.
+        unsafe { self.0.PopAxisAlignedClip() };
+    }
+}
+
 /// A toggle whose knob is `at` of the way from off (0) to on (1): the track's colour follows it.
 pub fn toggle_at(c: &Canvas, right: f32, cy: f32, at: f32, enabled: bool) -> RectF {
     let (w, h) = (40.0 * c.s, 20.0 * c.s);
@@ -1302,7 +1356,8 @@ pub fn toggle_at(c: &Canvas, right: f32, cy: f32, at: f32, enabled: bool) -> Rec
     let from = r.left + inset;
     let kx = from + (r.right - inset - knob - from) * at;
     let k = rectf(kx, r.top + inset, kx + knob, r.top + inset + knob);
-    let dot = mix(off_dot, on_dot, at);
+    // Changed over at once, not blended: half way, a blend of knob and track hides the knob.
+    let dot = if at < 0.5 { off_dot } else { on_dot };
     round_rect(c, &k, Some((dot, 1.0)), None, knob / 2.0, false);
     r
 }

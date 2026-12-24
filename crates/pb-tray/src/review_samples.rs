@@ -162,6 +162,7 @@ pub(crate) fn main_model() -> Model {
         ("Galaxy".into(), "AB12-CD34".into(), true),
     ];
     Model {
+        was: None,
         home,
         timeline: Arc::new(tl_page::build(&entries, true, NOW, 0)),
         devices: DevicesModel {

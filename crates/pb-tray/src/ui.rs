@@ -1168,6 +1168,7 @@ fn page_model(st: &State) -> crate::pages::Model {
         state: crate::contact_line::PassState::Moving,
     });
     let mut m = crate::pages::Model {
+        was: None,
         home: home_model,
         timeline,
         devices: crate::pages::devices::DevicesModel {

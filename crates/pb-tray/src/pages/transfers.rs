@@ -624,7 +624,7 @@ pub fn draw_head(c: &mut Canvas, line: RectF, m: &TransfersModel) {
     }
 }
 
-pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel) {
+pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel, was: Option<&super::Was>) {
     let (s, pal) = (c.s, c.p);
     let p = parts(r, view, s, m);
     if !m.relay {
@@ -646,8 +646,25 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel) {
             fluent::button(c, *rect, kind.label(), false);
         }
     }
+    // While the rows are on their way: the list as it stood before.
+    let old = was.and_then(|w| {
+        let o = w.transfers.as_deref()?;
+        Some((parts(r, view, s, o), o.keys(), w))
+    });
+    let reach = view.bottom - view.top;
+    let to_go = |then: f32, now: f32| {
+        old.as_ref().map_or(0.0, |o| {
+            super::left_to_go(then, now, o.2.shift, o.2.t, reach)
+        })
+    };
     if !(m.relay && m.count() == 0) {
-        widgets::card(c, p.card);
+        // The card grows or closes with its rows.
+        let mut card = p.card;
+        if let Some((o, _, _)) = &old {
+            card.top += to_go(o.card.top, p.card.top);
+            card.bottom += to_go(o.card.bottom, p.card.bottom);
+        }
+        widgets::card(c, card);
     }
     if m.count() == 0 {
         let (title, hint) = empty_text();
@@ -656,6 +673,11 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel) {
     }
     let keys = m.keys();
     for (k, rp) in p.rows.iter().enumerate() {
+        let dy = old.as_ref().and_then(|(o, was_keys, _)| {
+            let i = was_keys.iter().position(|key| Some(key) == keys.get(k))?;
+            Some(to_go(o.rows.get(i)?.check.top, rp.check.top))
+        });
+        let _moved = dy.map(|dy| fluent::moved(c, dy));
         let selected = keys.get(k).is_some_and(|key| m.selected.contains(key));
         checkbox(c, rp.check, selected);
         let (name, line, outgoing, bad, progress) = match m.rows.get(k) {
