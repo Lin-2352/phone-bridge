@@ -1522,14 +1522,19 @@ pub(crate) fn begin_frame(dc: &ID2D1DeviceContext, f: &FrameStart) {
         } else {
             D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
         });
-        if let Some((light, dark)) = &f.light {
-            paint_light(dc, f.w, f.h, light, *dark);
-            // The grain and the top highlight stay; the flat tint would wash the light out.
-            let grain = tokens::Material {
-                opacity: 0.0,
-                ..*f.glass
+        if let Some((light, dark)) = f.light {
+            let paint = |dc: &ID2D1DeviceContext| {
+                paint_light(dc, f.w, f.h, &light, dark);
+                // The grain and the top highlight stay; the flat tint would wash the light out.
+                let grain = tokens::Material {
+                    opacity: 0.0,
+                    ..*f.glass
+                };
+                glass_extras(dc, f.w, f.h, &grain);
             };
-            glass_extras(dc, f.w, f.h, &grain);
+            if crate::still::light(dc, (f.w as u32, f.h as u32), (light, dark), paint).is_err() {
+                paint(dc);
+            }
         } else if f.relay_glass {
             glass_extras(dc, f.w, f.h, f.glass);
         }

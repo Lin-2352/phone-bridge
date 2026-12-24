@@ -3,29 +3,49 @@
 //! (testable); the draw parts run over a Direct2D `Canvas`.
 pub mod scrollbar;
 
-use std::{ops::Range, sync::OnceLock, time::Instant};
+use std::{
+    ops::Range,
+    sync::OnceLock,
+    time::{Duration, Instant},
+};
 
 use crate::{
-    ease::Anim,
     fluent::{
         self, icon, icon_sized, rectf, round_rect, text, text_width, Align, Canvas, Font, RectF,
     },
-    tokens::{self, motion, SPACE},
+    tokens::{self, SPACE},
 };
 
-/// One line of Windows' "lines to scroll" setting, in logical px (its default of 3 is 48 px a notch).
-const WHEEL_LINE: f32 = 16.0;
+/// One line of Windows' "lines to scroll" setting, in logical px: 100 px a notch at its default of 3, as in browsers.
+const WHEEL_LINE: f32 = 100.0 / 3.0;
+/// The same line for a touchpad, whose steps Windows measures in lines of text.
+const TOUCH_LINE: f32 = 16.0;
+/// A page follows its target: 63 % of the way is done after this long. Under two fingers it stays closer.
+const WHEEL_FOLLOW_MS: f32 = 45.0;
+const TOUCH_FOLLOW_MS: f32 = 18.0;
+/// A whole notch this soon after a part of one belongs to the same touchpad swipe.
+const SWIPE: Duration = Duration::from_millis(400);
 /// The scrollbar thumb never gets shorter than this.
 const MIN_THUMB: f32 = scrollbar::MIN_THUMB;
 
+/// A scroll on its way: where to, how closely it follows and how far in time it has come.
+#[derive(Debug, Clone, Copy)]
+struct Glide {
+    to: f32,
+    follow_ms: f32,
+    at: Instant,
+}
+
 /// Scroll state of a list or page. Lengths share one unit chosen by the
-/// caller; the wheel step of 48 is in logical px, so use logical px.
+/// caller; the wheel steps are in logical px, so use logical px.
 #[derive(Debug, Clone)]
 pub struct Scroll {
     pub offset: f32,
     pub content: f32,
     pub view: f32,
-    anim: Option<Anim>,
+    glide: Option<Glide>,
+    /// The last part of a notch: only a precise device (a touchpad) sends those.
+    touched: Option<Instant>,
 }
 
 impl Scroll {
@@ -35,7 +55,8 @@ impl Scroll {
             offset: 0.0,
             content,
             view,
-            anim: None,
+            glide: None,
+            touched: None,
         }
     }
 
@@ -48,9 +69,8 @@ impl Scroll {
         self.offset = self.offset.clamp(0.0, self.max_offset());
     }
 
-    /// A wheel event (120 = one notch, positive = up). A whole notch eases to the new target, adding to
-    /// any scroll still in flight. A part of one comes from a precise device (a touchpad) and moves at
-    /// once, so the page stays under the fingers.
+    /// A wheel event (120 = one notch, positive = up). It moves the target; `tick` moves the page after it, a
+    /// little in every frame, however often or seldom the device reports.
     pub fn wheel(&mut self, delta: i32, now: Instant) {
         let (reduced, lines) = (
             crate::fluent::reduced_motion(),
@@ -61,72 +81,79 @@ impl Scroll {
 
     /// `wheel`, with reduced motion and Windows' lines per notch given (`u32::MAX`: a page per notch).
     fn wheel_with(&mut self, reduced: bool, lines: u32, delta: i32, now: Instant) {
+        let swiping = |t| now.saturating_duration_since(t) < SWIPE;
+        let touch = delta % 120 != 0 || self.touched.is_some_and(swiping);
+        let (line, follow_ms) = if touch {
+            self.touched = Some(now);
+            (TOUCH_LINE, TOUCH_FOLLOW_MS)
+        } else {
+            (WHEEL_LINE, WHEEL_FOLLOW_MS)
+        };
         let step = if lines == u32::MAX {
             self.view * 0.9
         } else {
-            lines as f32 * WHEEL_LINE
+            lines as f32 * line
         };
-        let by = delta as f32 / 120.0 * step;
-        if delta % 120 != 0 {
-            self.jump(self.offset - by);
-            return;
-        }
-        let base = self.anim.map_or(self.offset, |a| a.to);
-        let target = (base - by).clamp(0.0, self.max_offset());
-        if target == self.offset {
-            // At a limit: nothing to ease, so no frame timer is needed.
-            self.anim = None;
-            return;
-        }
-        self.anim = Some(Anim::new_with(
-            reduced,
-            self.offset,
-            target,
-            now,
-            motion::FAST_MS,
-        ));
+        let to = self.target() - delta as f32 / 120.0 * step;
+        self.follow(reduced, to, follow_ms, now);
     }
 
-    /// Where the offset is heading: the end of the ease in flight, else the
+    fn follow(&mut self, reduced: bool, to: f32, follow_ms: f32, now: Instant) {
+        let to = to.clamp(0.0, self.max_offset());
+        // At a limit there is nothing to move, so no frame is asked for.
+        if reduced || to == self.offset {
+            return self.jump(to);
+        }
+        let at = self.glide.map_or(now, |g| g.at);
+        self.glide = Some(Glide { to, follow_ms, at });
+    }
+
+    /// Where the offset is heading: the target of the scroll on its way, else the
     /// offset itself.
     pub fn target(&self) -> f32 {
-        self.anim.map_or(self.offset, |a| a.to)
+        self.glide.map_or(self.offset, |g| g.to)
     }
 
-    /// Eases to `target` (clamped), like a wheel step of any size: paging
+    /// Glides to `target` (clamped), like a wheel step of any size: paging
     /// keys and track clicks.
     pub fn ease_to(&mut self, target: f32, now: Instant) {
-        let target = target.clamp(0.0, self.max_offset());
-        if target == self.target() {
-            return;
-        }
-        self.anim = Some(Anim::new(self.offset, target, now, motion::FAST_MS));
+        self.follow(
+            crate::fluent::reduced_motion(),
+            target,
+            WHEEL_FOLLOW_MS,
+            now,
+        );
     }
 
     /// Jumps to `offset` (clamped) with no animation: dragging the thumb,
     /// or keeping the view still while the content changes.
     pub fn jump(&mut self, offset: f32) {
-        self.anim = None;
+        self.glide = None;
         self.offset = offset;
         self.clamp();
     }
 
-    /// True while a wheel ease still runs at `now` (read-only; `tick` advances).
-    pub fn animating(&self, now: Instant) -> bool {
-        self.anim.is_some_and(|a| a.running(now))
+    /// True while a scroll is on its way (read-only; `tick` advances it).
+    pub fn animating(&self) -> bool {
+        self.glide.is_some()
     }
 
-    /// Advances the ease to `now`; true while it still runs (keep the timer).
+    /// Advances the scroll to `now`; true while it is still on its way (ask for another frame).
     pub fn tick(&mut self, now: Instant) -> bool {
-        let Some(a) = self.anim else {
+        let Some(g) = self.glide else {
             return false;
         };
-        self.offset = a.value(now);
-        if !a.running(now) {
-            self.anim = None;
+        // The page may have become shorter since.
+        let to = g.to.min(self.max_offset());
+        let ms = now.saturating_duration_since(g.at).as_secs_f32() * 1000.0;
+        let left = (to - self.offset) * (-ms / g.follow_ms).exp();
+        self.offset = to - left;
+        self.glide = (left.abs() >= 0.25).then_some(Glide { to, at: now, ..g });
+        if self.glide.is_none() {
+            self.offset = to;
         }
         self.clamp();
-        self.anim.is_some()
+        self.glide.is_some()
     }
 
     /// Scrollbar thumb as (top, height) in the view; None when all fits.
@@ -663,27 +690,105 @@ mod tests {
         assert!(r[0].0.top < r[1].0.top);
     }
 
+    /// Where the page is after each frame of a 240 Hz screen, while wheel steps (at ms, delta) come in.
+    fn frames(s: &mut Scroll, steps: &[(u64, i32)], count: u32) -> Vec<f32> {
+        let t0 = Instant::now();
+        let mut steps = steps.iter().peekable();
+        (1..=count)
+            .map(|k| {
+                let now = t0 + Duration::from_micros(u64::from(k) * 4_167);
+                while let Some((ms, delta)) =
+                    steps.next_if(|(ms, _)| t0 + Duration::from_millis(*ms) <= now)
+                {
+                    s.wheel_with(false, 3, *delta, t0 + Duration::from_millis(*ms));
+                }
+                s.tick(now);
+                s.offset
+            })
+            .collect()
+    }
+
     #[test]
-    fn a_touchpad_step_moves_at_once_and_a_notch_follows_windows_line_setting() {
+    fn two_fingers_move_the_page_a_little_in_every_frame() {
+        // A touchpad reports every 7 ms, the screen shows a frame every 4.2 ms.
+        let steps: Vec<_> = (0..100).map(|k| (k * 7, -17)).collect();
+        let mut s = Scroll::new(20_000.0, 400.0);
+        let at = frames(&mut s, &steps, 200);
+        let moved: Vec<f32> = at[24..160].windows(2).map(|w| w[1] - w[0]).collect();
+        let mean = moved.iter().sum::<f32>() / moved.len() as f32;
+        for m in &moved {
+            assert!(
+                (0.6 * mean..1.4 * mean).contains(m),
+                "a frame moved {m} px, the average is {mean}"
+            );
+        }
+        // Lifted: it comes to rest soon, exactly where the fingers left it.
+        assert!((s.offset - 100.0 * 17.0 / 120.0 * 48.0).abs() < 0.01);
+        assert!(!s.animating());
+    }
+
+    #[test]
+    fn a_whole_notch_inside_a_touchpad_swipe_is_one_more_step_of_it() {
+        // A fast swipe can report exactly 120: it goes as far as its neighbours, and nothing before it is lost.
+        let mut s = Scroll::new(20_000.0, 400.0);
+        frames(&mut s, &[(0, -110), (7, -120), (14, -130)], 200);
+        assert!(
+            (s.offset - 360.0 / 120.0 * 48.0).abs() < 0.01,
+            "{}",
+            s.offset
+        );
+    }
+
+    #[test]
+    fn another_notch_never_slows_the_page() {
+        let mut s = Scroll::new(20_000.0, 400.0);
+        let at = frames(&mut s, &[(0, -120), (50, -120), (100, -120)], 40);
+        let speed: Vec<f32> = at.windows(2).map(|w| w[1] - w[0]).collect();
+        // The notches of 50 and 100 ms reach the frames that end at 50.0 and 100.0 ms.
+        for k in [10, 22] {
+            assert!(
+                speed[k] >= speed[k - 1],
+                "frame {k}: {} px after {}",
+                speed[k],
+                speed[k - 1]
+            );
+        }
+    }
+
+    #[test]
+    fn a_step_counts_by_device_and_a_notch_follows_windows_line_setting() {
         let t0 = Instant::now();
         let mut s = Scroll::new(2000.0, 400.0);
-        // A precise device sends parts of a notch: the page stays under the fingers.
+        // A precise device sends parts of a notch.
         s.wheel_with(false, 3, -30, t0);
-        assert_eq!(s.offset, 12.0);
-        assert!(!s.animating(t0));
+        assert_eq!(s.target(), 12.0);
         s.wheel_with(false, 3, 10, t0);
-        assert_eq!(s.offset, 8.0);
-        // A whole notch glides: six lines go twice as far as three, "a page" goes most of the view.
-        s.jump(0.0);
-        s.wheel_with(false, 6, -120, t0);
-        assert_eq!(s.target(), 96.0);
-        s.jump(0.0);
-        s.wheel_with(false, u32::MAX, -120, t0);
-        assert_eq!(s.target(), 360.0);
-        // Set to scroll nothing: it does.
-        s.jump(0.0);
-        s.wheel_with(false, 0, -120, t0);
-        assert_eq!(s.target(), 0.0);
+        assert_eq!(s.target(), 8.0);
+        // A mouse: three lines go 100 px as in a browser, six twice as far, "a page" most of the view.
+        for (lines, to) in [(3, 100.0), (6, 200.0), (u32::MAX, 360.0), (0, 0.0)] {
+            let mut s = Scroll::new(2000.0, 400.0);
+            s.wheel_with(false, lines, -120, t0);
+            assert_eq!(s.target(), to, "{lines} lines");
+        }
+        // Animations off in Windows: it is there at once.
+        let mut s = Scroll::new(2000.0, 400.0);
+        s.wheel_with(true, 3, -120, t0);
+        assert_eq!(s.offset, 100.0);
+        assert!(!s.animating());
+    }
+
+    #[test]
+    fn a_scroll_ends_when_its_page_gets_shorter() {
+        let t0 = Instant::now();
+        let mut s = Scroll::new(2000.0, 400.0);
+        s.ease_to(1600.0, t0);
+        s.tick(t0 + Duration::from_millis(20));
+        s.content = 900.0;
+        assert!(
+            !s.tick(t0 + Duration::from_secs(1)),
+            "no frame is asked for"
+        );
+        assert_eq!(s.offset, 500.0);
     }
 
     #[test]
@@ -692,9 +797,9 @@ mod tests {
         let mut s = Scroll::new(2000.0, 400.0);
         s.wheel_with(false, 3, -120, t0);
         assert!(s.tick(t0 + Duration::from_millis(10)));
-        assert!(s.offset > 0.0 && s.offset < 48.0);
+        assert!(s.offset > 0.0 && s.offset < 100.0);
         assert!(!s.tick(t0 + Duration::from_millis(500)));
-        assert_eq!(s.offset, 48.0);
+        assert_eq!(s.offset, 100.0);
         s.wheel_with(false, 3, 120 * 5, t0 + Duration::from_millis(600));
         s.tick(t0 + Duration::from_millis(1200));
         assert_eq!(s.offset, 0.0);
@@ -719,7 +824,7 @@ mod tests {
         assert_eq!(s.offset, 1600.0);
         s.ease_to(0.0, t0);
         s.jump(300.0);
-        assert!(!s.animating(t0), "a jump ends the ease");
+        assert!(!s.animating(), "a jump ends the ease");
         assert_eq!((s.offset, s.target()), (300.0, 300.0));
         s.jump(-10.0);
         assert_eq!(s.offset, 0.0);
@@ -759,15 +864,16 @@ mod tests {
         let t0 = Instant::now();
         let mut s = Scroll::new(2000.0, 400.0);
         s.wheel_with(false, 3, 120, t0); // up at the top: nothing to ease
-        assert!(!s.animating(t0));
+        assert!(!s.animating());
         s.wheel_with(false, 3, -120, t0);
-        assert!(s.animating(t0 + Duration::from_millis(10)));
+        assert!(s.animating());
         assert_eq!(s.offset, 0.0, "animating() does not advance the ease");
-        assert!(!s.animating(t0 + Duration::from_millis(500)));
+        s.tick(t0 + Duration::from_millis(500));
+        assert!(!s.animating());
         let mut end = Scroll::new(2000.0, 400.0);
         end.offset = 1600.0;
         end.wheel_with(false, 3, -120, t0); // down at the bottom
-        assert!(!end.animating(t0));
+        assert!(!end.animating());
     }
 
     #[test]

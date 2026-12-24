@@ -4,7 +4,10 @@
 //! after it has drawn, so a frame is never queued behind another.
 // Win32 calls only, each with its reason.
 #![allow(unsafe_code)]
-use std::sync::{Condvar, Mutex};
+use std::{
+    sync::{Condvar, Mutex},
+    time::Instant,
+};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     Graphics::Dwm::DwmFlush,
@@ -70,6 +73,51 @@ pub fn request(hwnd: HWND) {
     CLOCK.request(hwnd.0 as isize);
 }
 
+/// How evenly a page scrolled, for the log: real use on a real screen, which no test window shows.
+#[derive(Default)]
+pub struct Pace {
+    gaps: Vec<f32>,
+    last: Option<Instant>,
+}
+
+impl Pace {
+    /// Notes a frame that moved the page. The first of a new scroll returns the line about the one before it.
+    pub fn frame(&mut self, now: Instant) -> Option<String> {
+        let gap = self
+            .last
+            .replace(now)
+            .map(|last| now.saturating_duration_since(last).as_secs_f32() * 1000.0);
+        match gap {
+            Some(ms) if ms < 200.0 => {
+                if self.gaps.len() < 4096 {
+                    self.gaps.push(ms);
+                }
+                None
+            }
+            _ => self.end(),
+        }
+    }
+
+    /// Ends the scroll in progress: its line, or none for one too short to tell anything.
+    pub fn end(&mut self) -> Option<String> {
+        let mut gaps = std::mem::take(&mut self.gaps);
+        if gaps.len() < 50 {
+            return None;
+        }
+        let all: f32 = gaps.iter().sum();
+        gaps.sort_by(f32::total_cmp);
+        let at = |q: f32| gaps[((gaps.len() - 1) as f32 * q) as usize];
+        Some(format!(
+            "UI scroll: {} frames in {:.1} s, gap p50 {:.1} p95 {:.1} worst {:.1} ms",
+            gaps.len(),
+            all / 1000.0,
+            at(0.5),
+            at(0.95),
+            at(1.0)
+        ))
+    }
+}
+
 /// Waits for the screen's next frame: `DwmFlush` came every 4.2 ms on the owner's 240 Hz screen. Windows 11's
 /// `DCompositionWaitForCompositorClock` returned `0xC01E0006` on every call there, so it is not used. A wait
 /// that fails sleeps, so nothing spins.
@@ -102,6 +150,22 @@ mod tests {
             [1],
             "a frame is told only to those who asked for it"
         );
+    }
+
+    #[test]
+    fn a_scroll_is_reported_once_when_the_next_one_starts() {
+        let ms = std::time::Duration::from_millis;
+        let (t0, mut pace) = (Instant::now(), Pace::default());
+        // 100 frames, 4 ms apart but for one of 12.
+        let late = |k: u64| if k > 60 { 8 } else { 0 };
+        for k in 0..=100 {
+            assert_eq!(pace.frame(t0 + ms(k * 4 + late(k))), None);
+        }
+        assert_eq!(
+            pace.frame(t0 + ms(5000)).as_deref(),
+            Some("UI scroll: 100 frames in 0.4 s, gap p50 4.0 p95 4.0 worst 12.0 ms")
+        );
+        assert_eq!(pace.end(), None, "one frame says nothing");
     }
 
     /// What the frame wait really does on this machine now:

@@ -142,6 +142,8 @@ mod share;
 mod shared_text;
 #[cfg(windows)]
 mod status;
+#[cfg(windows)]
+mod still;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod strings;
 #[cfg_attr(not(windows), allow(dead_code))]

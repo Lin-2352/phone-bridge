@@ -324,6 +324,7 @@ pub fn release_if_unused() -> Release {
         return Release::Busy;
     }
     GRAIN.with(|g| *g.borrow_mut() = None);
+    crate::still::forget();
     match SHARED.with(|c| c.borrow_mut().take()) {
         Some(_) => Release::Released,
         None => Release::Nothing,
@@ -342,6 +343,7 @@ fn drop_shared_if_lost() {
         {
             *g = None;
             GRAIN.with(|g| *g.borrow_mut() = None);
+            crate::still::forget();
         }
     });
 }
@@ -561,11 +563,18 @@ impl Surface {
             if let Some(target) = &gfx.target {
                 gfx.dc.SetTarget(target);
             }
+            #[cfg(test)]
+            let start = std::time::Instant::now();
             gfx.dc.BeginDraw();
             f(&gfx.dc);
             gfx.dc.EndDraw(None, None)?;
+            #[cfg(test)]
+            let drawn = std::time::Instant::now();
             // DXGI_STATUS_OCCLUDED (hidden window) is a success code.
-            gfx.swap.Present(1, DXGI_PRESENT(0)).ok()
+            let shown = gfx.swap.Present(1, DXGI_PRESENT(0)).ok();
+            #[cfg(test)]
+            COST.with(|c| c.borrow_mut().push((drawn - start, drawn.elapsed())));
+            shown
         }
     }
 
@@ -585,6 +594,13 @@ impl Surface {
         }
         Ok(())
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How long each frame drew, and how long it then waited to be shown.
+    pub(crate) static COST: std::cell::RefCell<Vec<(std::time::Duration, std::time::Duration)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
 }
 
 /// The grain tile as a premultiplied white bitmap whose alpha is the tile's noise, made on first use and
@@ -1028,21 +1044,29 @@ pub(crate) struct Offscreen {
     target: ID2D1Bitmap1,
     read: ID2D1Bitmap1,
     size: (u32, u32),
+    d3d: ID3D11Device,
 }
 
 #[cfg(test)]
 impl Offscreen {
     pub(crate) fn new(w: u32, h: u32) -> Result<Offscreen, String> {
+        Self::on(D3D_DRIVER_TYPE_WARP, w, h)
+    }
+
+    pub(crate) fn on(driver: D3D_DRIVER_TYPE, w: u32, h: u32) -> Result<Offscreen, String> {
         use windows::core::Interface;
         use windows::Win32::Graphics::Direct2D::{
             Common::D2D_SIZE_U, D2D1_BITMAP_OPTIONS_CPU_READ,
         };
+        // The grain tile and the kept pictures belong to the device that made them; this one has its own.
+        GRAIN.with(|g| *g.borrow_mut() = None);
+        crate::still::forget();
         let mut d3d = None;
         // SAFETY: device and resource creation with owned out-params; nothing here touches a window.
         unsafe {
             D3D11CreateDevice(
                 None,
-                D3D_DRIVER_TYPE_WARP,
+                driver,
                 HMODULE::default(),
                 D3D11_CREATE_DEVICE_BGRA_SUPPORT,
                 None,
@@ -1052,7 +1076,7 @@ impl Offscreen {
                 None,
             )
             .map_err(err)?;
-            let d3d: ID3D11Device = d3d.ok_or("no WARP device")?;
+            let d3d: ID3D11Device = d3d.ok_or("no device")?;
             let dxgi: IDXGIDevice = d3d.cast().map_err(err)?;
             let (factory, _) = factories();
             let device: ID2D1Device = factory.CreateDevice(&dxgi).map_err(err)?;
@@ -1089,7 +1113,44 @@ impl Offscreen {
                 target,
                 read,
                 size: (w, h),
+                d3d,
             })
+        }
+    }
+
+    /// Draws one frame and returns how long this thread needed for it, and how long until the GPU was done.
+    pub(crate) fn time(
+        &mut self,
+        f: impl FnOnce(&ID2D1DeviceContext),
+    ) -> (std::time::Duration, std::time::Duration) {
+        use windows::Win32::Graphics::Direct3D11::{D3D11_QUERY_DESC, D3D11_QUERY_EVENT};
+        let start = std::time::Instant::now();
+        // SAFETY: drawing on our own target; the query belongs to this device.
+        unsafe {
+            self.dc.SetTarget(&self.target);
+            self.dc.BeginDraw();
+            f(&self.dc);
+            self.dc.EndDraw(None, None).expect("frame");
+            let cpu = start.elapsed();
+            let gpu = self.d3d.GetImmediateContext().expect("context");
+            let desc = D3D11_QUERY_DESC {
+                Query: D3D11_QUERY_EVENT,
+                MiscFlags: 0,
+            };
+            let mut done = None;
+            self.d3d.CreateQuery(&desc, Some(&mut done)).expect("query");
+            let done = done.expect("query");
+            gpu.End(&done);
+            gpu.Flush();
+            let mut signalled = 0i32;
+            while gpu
+                .GetData(&done, Some((&raw mut signalled).cast()), 4, 0)
+                .is_err()
+                || signalled == 0
+            {
+                std::hint::spin_loop();
+            }
+            (cpu, start.elapsed())
         }
     }
 
@@ -1203,8 +1264,6 @@ pub(crate) fn render_surface(
         glass: &glass,
         light,
     };
-    // The grain tile belongs to the device that made it; this render has a device of its own.
-    GRAIN.with(|g| *g.borrow_mut() = None);
     let mut off = Offscreen::new(w, h).expect("offscreen");
     let mut px = off
         .render(|dc| {

@@ -545,6 +545,7 @@ struct State {
     /// Keyboard focus (a focus id); shown as a ring, cleared by the mouse.
     focus: Option<u32>,
     scroll: [Scroll; 5],
+    pace: crate::frame_clock::Pace,
     /// The pointer is over the scrollbar's hit area; its fade (0 = thin).
     bar_hover: bool,
     bar_fade: Anim,
@@ -609,7 +610,7 @@ impl State {
             || self.bar_fade.running(now)
             || self.enter.is_some_and(|e| e.running(now))
             || matches!(self.drag, Some(Drag::Track { .. }))
-            || self.scroll.iter().any(|s| s.animating(now))
+            || self.scroll.iter().any(Scroll::animating)
     }
 
     /// The current page's scrollbar for a frame `f`; its offset is where
@@ -653,7 +654,7 @@ thread_local! {
 // Start and end of every frame drawn on this thread, for `smooth_run`.
 #[cfg(test)]
 thread_local! {
-    static PAINTS: RefCell<Vec<(Instant, Instant)>> = const { RefCell::new(Vec::new()) };
+    static PAINTS: RefCell<Vec<(Instant, Instant, f32)>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Runs `f` on the search box, if there is one. `f` may send messages to
@@ -975,6 +976,12 @@ fn sync_timer(hwnd: HWND) {
     let now = Instant::now();
     if with(hwnd, |st| st.animating(now)).unwrap_or(false) {
         crate::frame_clock::request(hwnd);
+    }
+}
+
+fn log_scroll(line: Option<String>) {
+    if let (Some(line), Some(host)) = (line, HOST.get()) {
+        host.log.line(&line);
     }
 }
 
@@ -1808,7 +1815,10 @@ fn paint(hwnd: HWND) {
         return;
     }
     #[cfg(test)]
-    PAINTS.with(|p| p.borrow_mut().push((now, Instant::now())));
+    PAINTS.with(|p| {
+        let at = snap.as_ref().map_or(0.0, |s| s.scroll.offset);
+        p.borrow_mut().push((now, Instant::now(), at));
+    });
     if !FIRST_PAINT.swap(true, Ordering::Relaxed) {
         let draw_ms = t_draw.elapsed().as_millis();
         let (ms, t) =
@@ -2493,7 +2503,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         crate::frame_clock::WM_FRAME => {
             take_input();
             let now = Instant::now();
-            with(hwnd, |st| {
+            let scrolled = with(hwnd, |st| {
+                let before = st.scroll[st.page.index()].offset;
                 for sc in &mut st.scroll {
                     sc.tick(now);
                 }
@@ -2512,7 +2523,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 }
                 rehover(hwnd, st, now);
+                (st.scroll[st.page.index()].offset != before).then(|| st.pace.frame(now))
             });
+            log_scroll(scrolled.flatten().flatten());
             // Drawn now, then the next frame is asked for: never one queued behind another.
             repaint(hwnd);
             // SAFETY: our own window; sends WM_PAINT at once.
@@ -2790,9 +2803,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_MOUSEWHEEL => {
             let delta = hi(wparam.0 as isize);
-            with(hwnd, |st| st.scroll[st.page.index()].wheel(delta, now));
+            let moved = with(hwnd, |st| {
+                let sc = &mut st.scroll[st.page.index()];
+                let before = sc.offset;
+                sc.wheel(delta, now);
+                sc.offset != before
+            });
+            // The next frame moves the page: a paint for each step would only take that frame's time.
             sync_timer(hwnd);
-            repaint(hwnd);
+            if moved == Some(true) {
+                repaint(hwnd);
+            }
             LRESULT(0)
         }
         WM_KEYDOWN if wparam.0 == VK_TAB.0 as usize => {
@@ -2928,6 +2949,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            log_scroll(with(hwnd, |st| st.pace.end()).flatten());
             // An open Details closes with the window.
             DETAILS.clear();
             // A delete still waiting for its undo is final now.
@@ -3179,6 +3201,7 @@ fn create(page: Page, opened: Instant) {
             pressed: None,
             focus: None,
             scroll: std::array::from_fn(|_| Scroll::new(0.0, 0.0)),
+            pace: Default::default(),
             bar_hover: false,
             bar_fade: Anim::new(0.0, 0.0, now, 0),
             drag: None,
@@ -3896,6 +3919,118 @@ mod tests {
                     draw(c, area, &snap);
                 },
             );
+        }
+    }
+
+    /// What a frame costs on this PC's own GPU, without a window: this thread's time and the time until the GPU
+    /// is done, at the default size and maximised on the owner's screen, while the page scrolls.
+    /// `cargo test -p pb-tray --profile spike -- --ignored frame_cost --nocapture`.
+    #[test]
+    #[ignore]
+    fn frame_cost() {
+        use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+        let now = crate::timeline::now_unix();
+        let many: Vec<_> = (0..420u64)
+            .map(|k| {
+                let mut e = crate::timeline::clip_text_entry(
+                    "Pixel 8",
+                    crate::timeline::Dir::ToPc,
+                    "A line of text that was copied on the phone",
+                    false,
+                );
+                e.at = now - k * 5_000;
+                e
+            })
+            .collect();
+        let s = 1.25f32;
+        for (w, h) in [(1250u32, 875u32), (2560, 1528)] {
+            for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+                let mut p = fluent::palette_for(look, false);
+                let relay = look == crate::look::Look::Relay;
+                p.frost = relay.then_some(false);
+                let sys = crate::look::SysState {
+                    dark: false,
+                    transparency_on: true,
+                    high_contrast: false,
+                    animations_on: true,
+                    dwm_backdrop_ok: true,
+                };
+                let kind = crate::look::SurfaceKind::MainWindow;
+                let glass = crate::look::surface_glass(kind, look, sys);
+                let start = fluent::FrameStart {
+                    w: w as f32,
+                    h: h as f32,
+                    translucent: !relay,
+                    cleartype: relay,
+                    relay_glass: false,
+                    bg: p.bg,
+                    glass: &glass,
+                    light: fluent::light_for(look, sys, crate::frost::Mood::On),
+                };
+                let mut model = crate::review_samples::main_model();
+                model.timeline = std::sync::Arc::new(timeline::build(&many, true, now, 0));
+                model.set_relay(relay);
+                let mut off =
+                    crate::d2d::Offscreen::on(D3D_DRIVER_TYPE_HARDWARE, w, h).expect("gpu");
+                let mut run = |name: &str, f: &dyn Fn(&mut Canvas, f32)| {
+                    let mut t: Vec<(f64, f64)> = (0..70)
+                        .map(|k| {
+                            let (cpu, all) = off.time(|dc| {
+                                fluent::begin_frame(dc, &start);
+                                f(&mut Canvas { dc, s, p }, k as f32 * 7.0);
+                            });
+                            (cpu.as_secs_f64() * 1e3, all.as_secs_f64() * 1e3)
+                        })
+                        .skip(10)
+                        .collect();
+                    t.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let cpu = (t[30].0, t[57].0);
+                    t.sort_by(|a, b| a.1.total_cmp(&b.1));
+                    println!(
+                        "COST {w}x{h} {look:?} {name}: thread {:.2} (p95 {:.2}), until shown {:.2} (p95 {:.2}) ms",
+                        cpu.0, cpu.1, t[30].1, t[57].1
+                    );
+                };
+                run("background only", &|_, _| {});
+                run("side bar's glass", &|c, _| {
+                    crate::lens::bar(
+                        c,
+                        rectf(10.0, 50.0, 320.0, h as f32 - 10.0),
+                        RADIUS[2],
+                        0.55,
+                    );
+                });
+                for page in [Page::Home, Page::Timeline, Page::Settings] {
+                    let snap = |at: f32| {
+                        let mut scroll = Scroll::new(0.0, 0.0);
+                        scroll.view = 600.0;
+                        scroll.content = 40_000.0;
+                        scroll.jump(at);
+                        Snapshot {
+                            enter: crate::ease::Fx::REST,
+                            side: Default::default(),
+                            look,
+                            page,
+                            model: model.clone(),
+                            active: true,
+                            maximized: false,
+                            cap_hover: None,
+                            cap_pressed: None,
+                            nav_t: [0.0; 5],
+                            focus: None,
+                            scroll,
+                            bar_t: 0.0,
+                            bar_look: Look::Idle,
+                            hover: None,
+                            pressed: None,
+                            undo: 0,
+                            search: None,
+                        }
+                    };
+                    let area = rectf(0.0, 0.0, w as f32, h as f32);
+                    run(&format!("{page:?}"), &|c, at| draw(c, area, &snap(at)));
+                }
+            }
         }
     }
 

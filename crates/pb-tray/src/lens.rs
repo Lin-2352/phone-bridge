@@ -1,6 +1,5 @@
-//! The lens under a floating bar (spike, round five): what is already drawn under the bar is copied off the
-//! target, blurred, bent near the rim and drawn back inside the bar's rounded shape. The target itself is never
-//! sampled (the swap chain's back buffer cannot be an effect's input), only copied.
+//! The lens under a glass bar: the picture behind the bar is blurred, bent near the rim and drawn inside the bar's
+//! rounded shape. `still.rs` keeps the result, because the bend is worked out pixel by pixel.
 
 #![allow(unsafe_code)] // Direct2D calls only; each block says why it is sound
 
@@ -54,7 +53,7 @@ fn bend_map(w: u32, h: u32, shape: D2D_RECT_F, radius: f32, band: f32) -> Vec<u8
 }
 
 /// How a lens bends and blurs, in pixels.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Glass {
     pub radius: f32,
     pub sigma: f32,
@@ -74,8 +73,8 @@ pub(crate) const fn tint_bare(dark: bool) -> f32 {
     }
 }
 
-/// A floating bar in glass over what is painted so far. False where there is no glass (Native, high contrast,
-/// transparency off) or the effect failed: the caller then paints its frost. No clip may be pushed.
+/// A bar in glass over the window's light. False where there is no glass (Native, high contrast, transparency off)
+/// or the effect failed: the caller then paints its frost. No clip may be pushed.
 pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tint: f32) -> bool {
     let Some(dark) = c.p.frost else {
         return false;
@@ -88,8 +87,7 @@ pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tin
         bend: 26.0 * s,
         tint: (c.p.card, tint),
     };
-    // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw, after the lens.
-    match draw(c.dc, r, glass).and_then(|()| unsafe { edge(c.dc, r, radius * s, dark) }) {
+    match crate::still::bar(c.dc, r, glass, dark) {
         Ok(()) => true,
         Err(e) => {
             // Once: this runs on every frame.
@@ -105,7 +103,12 @@ pub(crate) fn bar(c: &mut crate::fluent::Canvas, r: D2D_RECT_F, radius: f32, tin
 ///
 /// # Safety
 /// Drawing calls inside the surface's BeginDraw/EndDraw.
-unsafe fn edge(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radius: f32, dark: bool) -> Result<()> {
+pub(crate) unsafe fn edge(
+    dc: &ID2D1DeviceContext,
+    r: D2D_RECT_F,
+    radius: f32,
+    dark: bool,
+) -> Result<()> {
     use crate::tokens::surface::{HAIRLINE_ALPHA, HAIRLINE_RGB, HIGHLIGHT_ALPHA};
     let d = usize::from(dark);
     let line = D2D1_ROUNDED_RECT {
@@ -151,13 +154,18 @@ unsafe fn edge(dc: &ID2D1DeviceContext, r: D2D_RECT_F, radius: f32, dark: bool) 
     Ok(())
 }
 
-/// Draws the lens over `r` of what the target holds now. No clip or layer may be pushed when this is called.
-/// An error means the caller keeps its painted frost.
-pub(crate) fn draw(dc: &ID2D1DeviceContext, r: D2D_RECT_F, g: Glass) -> Result<()> {
+/// Draws the lens over `r` of `behind`, a picture of the whole window. No clip or layer may be pushed when this is
+/// called. An error means the caller keeps its painted frost.
+pub(crate) fn draw(
+    dc: &ID2D1DeviceContext,
+    behind: &ID2D1Bitmap1,
+    r: D2D_RECT_F,
+    g: Glass,
+) -> Result<()> {
     // SAFETY: resources are created, used and dropped here; the map's bytes outlive the call that copies them,
-    // and every source rectangle is clamped to the target.
+    // and every source rectangle is clamped to the picture.
     unsafe {
-        let full = dc.GetPixelSize();
+        let full = behind.GetPixelSize();
         // The copy reaches past the bar, so the blur and the bend can pull in what sits just outside it.
         let reach = 3.0 * g.sigma + g.bend;
         let left = (r.left - reach).floor().max(0.0) as u32;
@@ -187,7 +195,7 @@ pub(crate) fn draw(dc: &ID2D1DeviceContext, r: D2D_RECT_F, g: Glass) -> Result<(
             right,
             bottom,
         };
-        under.CopyFromRenderTarget(None, dc, Some(&from))?;
+        under.CopyFromBitmap(None, behind, Some(&from))?;
         let (ox, oy) = (left as f32, top as f32);
         let shape = D2D_RECT_F {
             left: r.left - ox,
@@ -304,8 +312,7 @@ mod tests {
         assert!(at(50, 0)[1] > 200, "the top rim samples from below");
     }
 
-    /// Draws `paint` on a target that cannot be sampled (like the window's back buffer), then `g`'s lens over
-    /// `bar`, and returns the pixels.
+    /// Lays what `paint` draws on a target, then `g`'s lens of it over `bar`, and returns the pixels.
     fn through_a_lens(
         w: u32,
         h: u32,
@@ -315,34 +322,20 @@ mod tests {
     ) -> Vec<u8> {
         let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
         off.render(|dc| unsafe {
-            let screen: ID2D1Bitmap1 = dc.GetTarget().expect("target").cast().expect("bitmap");
-            let props = D2D1_BITMAP_PROPERTIES1 {
-                pixelFormat: D2D1_PIXEL_FORMAT {
-                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
-                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
-                },
-                dpiX: 96.0,
-                dpiY: 96.0,
-                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
-                ..Default::default()
-            };
-            let back = dc
-                .CreateBitmap(
-                    D2D_SIZE_U {
-                        width: w,
-                        height: h,
-                    },
-                    None,
-                    0,
-                    &props,
-                )
-                .expect("back");
-            dc.SetTarget(&back);
-            paint(dc);
-            draw(dc, bar, g).expect("lens");
-            dc.Flush(None, None).expect("flush");
-            dc.SetTarget(&screen);
-            screen.CopyFromBitmap(None, &back, None).expect("copy");
+            let back = crate::still::picture(dc, (w, h), (0.0, 0.0), |dc| {
+                paint(dc);
+                Ok(())
+            })
+            .expect("back");
+            dc.DrawBitmap(
+                &back,
+                None,
+                1.0,
+                D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                None,
+                None,
+            );
+            draw(dc, &back, bar, g).expect("lens");
         })
         .expect("render")
     }
@@ -384,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_lens_blurs_a_target_it_cannot_sample() {
+    fn a_lens_blurs_what_is_behind_it() {
         let px = through_a_lens(200, 100, BAR, GLASS, |dc| {
             fill(dc, all(200.0, 100.0), 0xFFFFFF);
             for i in 0..25 {

@@ -593,43 +593,103 @@ fn flyout_run() {
 }
 
 /// What one scripted action cost: how many frames, how far apart, how long each took to draw.
+/// Runs `act`, then the window's messages for `ms`, and prints what its frames cost.
 fn measure(name: &str, ms: u64, act: impl FnOnce()) {
     PAINTS.with(|p| p.borrow_mut().clear());
-    let start = Instant::now();
+    crate::d2d::COST.with(|c| c.borrow_mut().clear());
     act();
-    pump(ms);
+    run_messages(ms);
     let frames = PAINTS.with(|p| std::mem::take(&mut *p.borrow_mut()));
+    let cost = crate::d2d::COST.with(|c| std::mem::take(&mut *c.borrow_mut()));
     let ms_of = |d: Duration| d.as_secs_f64() * 1000.0;
-    let pick = |mut v: Vec<f64>, q: f64| {
-        v.sort_by(f64::total_cmp);
+    let gaps: Vec<f64> = frames.windows(2).map(|w| ms_of(w[1].0 - w[0].0)).collect();
+    println!(
+        "SMOOTH {name}: frames {} | gap {} | whole paint {} | drawing {} | waiting {} ms",
+        frames.len(),
+        spread(gaps),
+        spread(frames.iter().map(|f| ms_of(f.1 - f.0)).collect()),
+        spread(cost.iter().map(|c| ms_of(c.0)).collect()),
+        spread(cost.iter().map(|c| ms_of(c.1)).collect()),
+    );
+}
+
+/// The middle, the slowest twentieth and the worst of `v`.
+fn spread(mut v: Vec<f64>) -> String {
+    v.sort_by(f64::total_cmp);
+    let pick = |q: f64| {
         v.get(((v.len() as f64 - 1.0) * q).round() as usize)
             .copied()
             .unwrap_or(0.0)
     };
-    let gaps: Vec<f64> = frames.windows(2).map(|w| ms_of(w[1].0 - w[0].0)).collect();
-    let cost: Vec<f64> = frames.iter().map(|f| ms_of(f.1 - f.0)).collect();
-    let first = frames.first().map_or(0.0, |f| ms_of(f.1 - start));
-    let last = frames.last().map_or(0.0, |f| ms_of(f.1 - start));
+    format!("{:.1}/{:.1}/{:.1}", pick(0.5), pick(0.95), pick(1.0))
+}
+
+/// The window's messages for `ms`, taken the moment they arrive (`pump` sleeps between looks).
+fn run_messages(ms: u64) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        MsgWaitForMultipleObjectsEx, MWMO_INPUTAVAILABLE, QS_ALLINPUT,
+    };
+    let end = Instant::now() + Duration::from_millis(ms);
+    while let Some(left) = end.checked_duration_since(Instant::now()) {
+        let mut msg = MSG::default();
+        // SAFETY: standard message loop step on this thread.
+        unsafe {
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            let wait = left.as_millis() as u32 + 1;
+            MsgWaitForMultipleObjectsEx(None, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    }
+}
+
+/// Two fingers on a touchpad for a second: a small wheel step every 7 ms, posted from another thread like real
+/// input. Prints the frames, and how far the page was behind the fingers in each.
+fn swipe(name: &str, hwnd: HWND) {
+    const STEP: i16 = -17;
+    let (window, page) = (hwnd.0 as isize, with(hwnd, |st| st.page.index()).unwrap());
+    let from = with(hwnd, |st| st.scroll[page].offset).unwrap();
+    let start = Instant::now();
+    let fingers = std::thread::spawn(move || {
+        (0..140)
+            .map(|_| {
+                // SAFETY: posting to a window that may be gone only fails.
+                let _ = unsafe {
+                    windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(HWND(window as *mut _)),
+                        WM_MOUSEWHEEL,
+                        WPARAM((STEP as u16 as usize) << 16),
+                        LPARAM(0),
+                    )
+                };
+                let at = Instant::now();
+                std::thread::sleep(Duration::from_millis(7));
+                at
+            })
+            .collect::<Vec<_>>()
+    });
+    measure(name, 1100, || {});
+    let sent = fingers.join().unwrap();
+    let to = with(hwnd, |st| st.scroll[page].offset).unwrap();
     println!(
-        "SMOOTH {name}: frames {} first {first:.1} last {last:.0} ms | gap p50 {:.1} p95 {:.1} | draw p50 {:.1} p95 {:.1} max {:.1} ms",
-        frames.len(),
-        pick(gaps.clone(), 0.5),
-        pick(gaps, 0.95),
-        pick(cost.clone(), 0.5),
-        pick(cost.clone(), 0.95),
-        pick(cost, 1.0),
+        "SMOOTH {name}: {} steps in {} ms moved {:.0} px",
+        sent.len(),
+        start.elapsed().as_millis(),
+        to - from
     );
 }
 
-/// Measures the frames of the real window. Invented data only.
-/// `cargo test -p pb-tray --release -- --ignored smooth_run --nocapture`
+/// Measures the frames of the real window in both looks, scrolled by wheel and by touchpad. Invented data only.
+/// `cargo test -p pb-tray --profile spike -- --ignored smooth_run --nocapture`
 #[test]
 #[ignore]
 fn smooth_run() {
     let dir = std::env::temp_dir().join(format!("pbm_smooth_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let now = store::now_unix();
-    let timeline = Arc::new(tl::build(&entries(now), true, now, 0));
+    let many: Vec<_> = (0..7).flat_map(|_| entries(now)).collect();
+    let timeline = Arc::new(tl::build(&many, true, now, 0));
     init(Host {
         log: crate::core::Log::open(dir.join("ux.log")),
         settings: Default::default(),
@@ -641,32 +701,30 @@ fn smooth_run() {
         act: Box::new(|_| {}),
         check_peers: Box::new(|| {}),
     });
-    measure("open", 800, || open(Page::Timeline));
-    let hwnd = current().expect("window");
-    let (w, h) = client_size(hwnd);
-    measure("rest", 1000, || {});
-    measure("scroll", 900, || {
-        for _ in 0..6 {
-            send(
-                hwnd,
-                WM_MOUSEWHEEL,
-                (-120i16 as u16 as usize) << 16,
-                pack(w / 2.0, h / 2.0),
-            );
-            pump(50);
-        }
-    });
-    measure("page", 500, || open(Page::Settings));
-    measure("page back", 500, || open(Page::Timeline));
-    measure("hover", 500, || mouse(hwnd, 40.0, h / 3.0));
-    measure("undo waiting", 1500, || {
-        with(hwnd, |st| {
-            st.undo = Some(Undo { count: 1 });
+    for (look, name) in [(1, "relay"), (0, "native")] {
+        crate::fluent::set_look(look);
+        measure(&format!("{name} open"), 600, || open(Page::Timeline));
+        let hwnd = current().expect("window");
+        let (w, h) = client_size(hwnd);
+        measure(&format!("{name} rest"), 600, || {});
+        measure(&format!("{name} wheel"), 700, || {
+            for _ in 0..6 {
+                send(
+                    hwnd,
+                    WM_MOUSEWHEEL,
+                    (-120i16 as u16 as usize) << 16,
+                    pack(w / 2.0, h / 2.0),
+                );
+                run_messages(50);
+            }
         });
-        sync_timer(hwnd);
-        repaint(hwnd);
-    });
-    // SAFETY: our own window, destroyed on its thread.
-    let _ = unsafe { DestroyWindow(hwnd) };
+        swipe(&format!("{name} touchpad, History"), hwnd);
+        measure(&format!("{name} page change"), 500, || open(Page::Settings));
+        swipe(&format!("{name} touchpad, Settings"), hwnd);
+        measure(&format!("{name} hover"), 300, || mouse(hwnd, 40.0, h / 3.0));
+        // SAFETY: our own window, destroyed on its thread.
+        let _ = unsafe { DestroyWindow(hwnd) };
+        run_messages(200);
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
