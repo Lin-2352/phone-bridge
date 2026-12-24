@@ -15,6 +15,7 @@ import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.rememberWall
 import dev.phonebridge.app.ui.components.wallpaper
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import dev.phonebridge.app.ui.home.HomeTab
@@ -220,6 +221,50 @@ class ShotTest {
                 compose.onRoot().captureRoboImage("$dir/mood-${mood?.name?.lowercase() ?: "transfers"}-$name.png")
             }
         }
+    }
+
+    /** The rows of every Settings page, composed by themselves: walking there through the list stalls under the test clock. */
+    @Test
+    fun settings_rows_of_every_page() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        ThemeChoice.look.intValue = 1
+        val bridge = dev.phonebridge.app.Bridge
+        val peer = uniffi.pb_ffi.PbPeer("pc", "Studio PC", "4f2a 91c0")
+        bridge.pcs.value = dev.phonebridge.app.Pcs(listOf(peer), mapOf("pc" to "Studio PC"), "pc")
+        val pages = listOf<Pair<String, @androidx.compose.runtime.Composable () -> Unit>>(
+            "pcs" to { dev.phonebridge.app.ui.settings.PcsPage {} },
+            "one-pc" to { dev.phonebridge.app.ui.settings.PcPage(peer) {} },
+            "clipboard" to { dev.phonebridge.app.ui.settings.ClipboardPage { _, _, _ -> } },
+            "files" to { dev.phonebridge.app.ui.settings.FilesPage() },
+            "notifications" to { dev.phonebridge.app.ui.settings.NotificationsPage() },
+            "screen" to { dev.phonebridge.app.ui.settings.ScreenPage() },
+            "camera" to { dev.phonebridge.app.ui.settings.CameraPage {} },
+            "audio" to { dev.phonebridge.app.ui.settings.AudioPage() },
+            "appearance" to { dev.phonebridge.app.ui.settings.AppearancePage() },
+            "security" to { dev.phonebridge.app.ui.settings.SecurityPage() },
+            "background" to { dev.phonebridge.app.ui.settings.BackgroundPage() },
+            "about" to { dev.phonebridge.app.ui.settings.AboutPage { _, _, _ -> } },
+        )
+        val at = androidx.compose.runtime.mutableStateOf(0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            RelayTheme {
+                androidx.compose.material3.Surface(androidx.compose.ui.Modifier.fillMaxSize()) {
+                    androidx.compose.foundation.layout.Column(androidx.compose.ui.Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                        androidx.compose.runtime.key(at.value) { pages[at.value].second() }
+                    }
+                }
+            }
+        }
+        for ((i, page) in pages.withIndex()) {
+            for ((mode, theme) in listOf(1 to "light", 2 to "dark")) {
+                change { at.value = i; ThemeChoice.mode.intValue = mode }
+                compose.mainClock.advanceTimeBy(2_000)
+                compose.onRoot().captureRoboImage("$dir/set-${page.first}-$theme.png")
+            }
+        }
+        bridge.pcs.value = dev.phonebridge.app.Pcs()
     }
 
     /** A still screen asks for no frames. */
