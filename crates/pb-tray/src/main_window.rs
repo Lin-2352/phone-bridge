@@ -258,6 +258,8 @@ enum Motion {
     Sub(f32),
     /// A list's rows, on their way from where they stood.
     List,
+    /// The undo bar coming up, or going down again with the count it last showed.
+    Undo { count: usize, leaving: bool },
 }
 
 impl Motion {
@@ -294,7 +296,7 @@ fn settings_motion(moving: &[(Motion, f32)]) -> settings::Moving {
             Motion::Knob(k) => out.knobs.push((k, t)),
             Motion::App(i) => out.apps.push((i, t)),
             Motion::Sub(from) => out.from = Some((from, t)),
-            Motion::Mark(_) | Motion::List => {}
+            Motion::Mark(_) | Motion::List | Motion::Undo { .. } => {}
         }
     }
     out
@@ -358,6 +360,22 @@ fn flips(
     };
     *live = showing;
     out
+}
+
+/// Sets the undo bar coming or going when it appears or leaves; a second delete while it shows moves nothing.
+fn follow_undo(
+    was: &mut usize,
+    moving: &mut Vec<(Motion, Anim)>,
+    count: usize,
+    reduced: bool,
+    now: Instant,
+) {
+    if (*was == 0) != (count == 0) {
+        let leaving = count == 0;
+        let count = count.max(*was);
+        start_moving(moving, Motion::Undo { count, leaving }, reduced, now);
+    }
+    *was = count;
 }
 
 /// History as it is shown now and how far it is scrolled, to be taken before a change that moves its rows.
@@ -774,6 +792,8 @@ struct State {
     mark: Option<(MarkAt, RectF)>,
     /// The Settings rows held are of the page as it now shows, so a difference is a flip.
     rows_live: bool,
+    /// The rows the undo bar last counted (0: it was not up).
+    undo_was: usize,
     /// The list whose rows are gliding, as it stood.
     was: Option<pages::Was>,
     hwnd: isize,
@@ -2061,6 +2081,9 @@ fn paint(hwnd: HWND) {
     let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
     // Where the side bar's mark is in this frame; a glide set off here asks for its frames.
     let mark = with(hwnd, |st| {
+        let count = st.undo.as_ref().map_or(0, |u| u.count);
+        let reduced = fluent::reduced_motion();
+        follow_undo(&mut st.undo_was, &mut st.moving, count, reduced, now);
         let (w, h) = client_size(hwnd);
         let f = st.frame(w, h);
         let phone = st.model.devices.default.filter(|_| st.page == Page::Home);
@@ -2071,9 +2094,7 @@ fn paint(hwnd: HWND) {
         here.filter(|_| st.moving.iter().any(|m| matches!(m.0, Motion::Mark(_))))
     })
     .flatten();
-    if mark.is_some() {
-        crate::frame_clock::request(hwnd);
-    }
+    sync_timer(hwnd);
     let snap = with(hwnd, |st| Snapshot {
         enter: st.enter.map_or(crate::ease::Fx::REST, |e| e.fx(now)),
         side: st.side,
@@ -2414,18 +2435,33 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             &rectf(clip.left, head.bottom, clip.right, head.bottom + gap),
         );
     }
-    if snap.undo > 0 {
+    // The undo bar rises into place, and sinks back out below the page when its time is over.
+    let going = snap.moving.iter().find_map(|&(what, t)| match what {
+        Motion::Undo { count, leaving } => Some((count, leaving, t)),
+        _ => None,
+    });
+    let count = match going {
+        Some((count, true, _)) => count,
+        _ => snap.undo,
+    };
+    if count > 0 {
         let (bar, button) = undo_rects(&f, s);
+        // Right out of the window, shadow and all.
+        let travel = area.bottom - bar.top + SPACE[5] * s;
+        let dy = going.map_or(0.0, |(_, leaving, t)| {
+            travel * if leaving { t } else { 1.0 - t }
+        });
+        let _moved = (dy != 0.0).then(|| fluent::moved(c, dy));
         let radius = if p.relay {
             fluent::pill(&bar)
         } else {
             fluent::row_radius(c)
         };
         round_rect(c, &bar, Some((p.card, 1.0)), Some(p.stroke), radius, false);
-        let msg = if snap.undo == 1 {
+        let msg = if count == 1 {
             "Removed from history".to_owned()
         } else {
-            format!("{} items removed from history", snap.undo)
+            format!("{count} items removed from history")
         };
         let t = rectf(bar.left + SPACE[3] * s, bar.top, button.left, bar.bottom);
         text(c, Font::Body, &msg, t, p.text, Align::Left);
@@ -3626,6 +3662,7 @@ fn create(page: Page, opened: Instant) {
             moving: Vec::new(),
             mark: None,
             rows_live: false,
+            undo_was: 0,
             was: None,
             side: SideBar {
                 folded: HOST
@@ -4906,6 +4943,46 @@ mod tests {
                 "{name} is on its way"
             );
         }
+    }
+
+    #[test]
+    fn the_undo_bar_rises_and_sinks_instead_of_blinking() {
+        let mut snap = review_snapshot(Page::Timeline, crate::look::Look::Relay);
+        let none = picture(&snap);
+        snap.undo = 1;
+        let up = picture(&snap);
+        for (leaving, from, to) in [(false, &none, &up), (true, &up, &none)] {
+            snap.undo = usize::from(!leaving);
+            let mut at = |t| {
+                snap.moving = vec![(Motion::Undo { count: 1, leaving }, t)];
+                picture(&snap)
+            };
+            let (start, mid, end) = (at(0.0), at(0.5), at(1.0));
+            assert_eq!(changed_box(from, &start, 1000), None, "starts where it was");
+            assert_eq!(changed_box(to, &end, 1000), None, "arrives");
+            assert!(
+                changed_box(&start, &mid, 1000).is_some()
+                    && changed_box(&mid, &end, 1000).is_some()
+            );
+        }
+        let (now, mut was, mut moving) = (Instant::now(), 0, Vec::new());
+        let mut follow = |count| {
+            follow_undo(&mut was, &mut moving, count, false, now);
+            moving.iter().map(|m| m.0).collect::<Vec<_>>()
+        };
+        let up = |count| Motion::Undo {
+            count,
+            leaving: false,
+        };
+        assert_eq!(follow(1), vec![up(1)]);
+        assert_eq!(follow(2), vec![up(1)], "a second delete moves nothing");
+        assert_eq!(
+            follow(0),
+            vec![Motion::Undo {
+                count: 2,
+                leaving: true
+            }]
+        );
     }
 
     #[test]
