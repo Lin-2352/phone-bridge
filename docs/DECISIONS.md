@@ -950,3 +950,5 @@ The owner's words that day: "there is still no ios style frosted glass look in b
 **Pause.** It disconnects the phone and stops sharing, transfers and pairing until resumed. The word on Home did not say that, so it left the head. It is now a labelled switch in Settings, Devices, beside its sentence; the tray menu keeps *Pause Relay* and *Pause for an hour*. Ruling: Devices rather than General, because it is about connecting and General is full.
 
 **The message bar** is `+`, the message with the clipboard inside its end, send, on both apps.
+
+**The side bar slides** (the owner, the same day: "the animation of opening and closing of this is not smooth at all"). It jumped in one frame. It now takes 200 ms on the standard curve, the page follows its edge, and its words are cut by the edge rather than squeezed; under reduced motion it is there at once. The fold button lights up as a circle round its glyph, not across the row, as Task Manager's does.

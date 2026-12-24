@@ -441,4 +441,5 @@ Built on the owner's PC; nothing here is installed yet, so all of it is owed.
 - [ ] A fresh folder (never run): Relay opens its window with Pair a phone. Not tried (needs the running Relay closed).
 - [ ] Settings, Devices, Pause Relay: on disconnects the phone and Home offers Resume; off reconnects.
 - [ ] Message bar on both: the clipboard button inside the field sends the clipboard, and typed text stops before it.
+- [ ] Side bar: the menu button's highlight is a circle round the glyph; folding and opening glide, also in a narrow window, with Ctrl+B and with a click outside.
 - [ ] Glass, capsules and centred icons judged by eye on the real screens, light and dark.
