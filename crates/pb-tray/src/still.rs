@@ -51,8 +51,8 @@ struct Still {
     shades: Vec<(u32, ID2D1Bitmap1)>,
 }
 
-/// Bars kept for one window: more than any window has, so only a changing one (a fold, a resize) drops old ones.
-const BARS: usize = 3;
+/// Bars kept for one window: a side bar and a head, each at the widths of the bar folded and open.
+const BARS: usize = 4;
 /// How deep the frost is, in logical px.
 const FROST: f32 = 26.0;
 /// The frosted copy is kept this much smaller: nothing in it is sharp.
@@ -671,6 +671,23 @@ mod tests {
         // Another state has another light, and glass that shows it.
         assert!(frame(&mut off, frost::Mood::Off, 120.0) != first);
         assert_eq!(painted(), 5);
+    }
+
+    /// A page with a glass head needs two lenses at each width of the side bar: folding and opening again must
+    /// find all four.
+    #[test]
+    fn two_bars_at_two_widths_are_all_kept() {
+        let mut off = crate::d2d::Offscreen::new(300, 200).expect("offscreen");
+        let painted = || PAINTED.with(|p| p.replace(0));
+        let pairs = [[120.0, 40.0], [60.0, 80.0]];
+        let mut show = |w: [f32; 2]| {
+            w.iter()
+                .for_each(|&w| drop(frame(&mut off, frost::Mood::On, w)))
+        };
+        pairs.iter().for_each(|&w| show(w));
+        painted();
+        pairs.iter().for_each(|&w| show(w));
+        assert_eq!(painted(), 0, "every lens was kept");
     }
 
     /// Owner, 2026-12-24: the side bar glides. A lens takes over 10 ms to make, so none is made for a moving bar:

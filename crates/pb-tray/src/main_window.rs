@@ -498,7 +498,7 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
 /// the title row, which scrolls with the page in the Native look (COMPONENTS C4.5). `tsearch`: History
 /// has rows or a query.
 fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
-    // The field is a child window and would show through an opened side bar.
+    // Under an opened side bar the field is out of reach.
     if f.over {
         return None;
     }
@@ -1889,7 +1889,11 @@ fn paint(hwnd: HWND) {
     let mut snap = snap;
     let place = with(hwnd, |st| {
         let (w, h) = client_size(hwnd);
-        search_now(st, &st.frame(w, h)).map(|r| (r, st.scale))
+        // Under a side bar opened over the page the field takes no clicks, but it is still painted: the bar is
+        // drawn over it, and it would otherwise blink out as the bar slides.
+        let mut f = st.frame(w, h);
+        f.over = false;
+        search_now(st, &f).map(|r| (r, st.scale))
     })
     .flatten();
     if let (Some(sn), Some((r, s))) = (snap.as_mut(), place) {
@@ -4506,7 +4510,13 @@ mod tests {
     /// The smallest box of pixels that differ between two pictures of the same size.
     fn changed_box(a: &[u8], b: &[u8], w: usize) -> Option<(usize, usize, usize, usize)> {
         let mut found: Option<(usize, usize, usize, usize)> = None;
-        for (i, (p, q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+        for (i, (p, q)) in a
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .zip(b.as_chunks::<4>().0)
+            .enumerate()
+        {
             if p.iter().zip(q).any(|(x, y)| x.abs_diff(*y) > 2) {
                 let (x, y) = (i % w, i / w);
                 let f = found.get_or_insert((x, y, x + 1, y + 1));
