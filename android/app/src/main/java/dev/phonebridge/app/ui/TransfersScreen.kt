@@ -116,8 +116,8 @@ private fun TransferRow(t: TransferItem) {
     val context = LocalContext.current
     // The whole row lights under the finger, out to the card's edges, not a square inside its margins.
     val open = if (saved == null) Modifier else Modifier.clickable(onClickLabel = "Open") { scope.launch { toast(openSavedFile(context, saved)) } }
-    Column(Modifier.fillMaxWidth().then(open).padding(start = Spacing.md, end = Spacing.xs, top = Spacing.md, bottom = Spacing.md)) {
-        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
+    Column(Modifier.fillMaxWidth().then(open).padding(start = Spacing.lg, end = Spacing.xs, top = Spacing.md, bottom = Spacing.md)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.lg), Alignment.CenterVertically) {
             EntryMark(remember(t.name, saved) { fileEntry(t.peerName, TlDir.ToPc, t.name, t.size, saved) }, colors.primary, colors.primary.copy(alpha = 0.10f))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -141,7 +141,7 @@ private fun TransferRow(t: TransferItem) {
             // It glides from one report to the next: they come about once a second.
             val done by animateFloatAsState(if (t.size > 0) t.done.toFloat() / t.size else 0f, motion(Tokens.Springs.Emphasised), label = "done")
             // One plain track: Material's gap and end dot read as something stray on it.
-            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, end = Spacing.sm), gapSize = 0.dp, drawStopIndicator = {})
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, end = Spacing.md), gapSize = 0.dp, drawStopIndicator = {})
         }
     }
 }

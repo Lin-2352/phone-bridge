@@ -63,6 +63,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.style.LineBreak
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.ui.components.paneCorner
@@ -436,7 +437,8 @@ private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit)
         Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
             dev.phonebridge.app.ui.components.Mark(Icons.Filled.PriorityHigh)
             Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
+                // Balanced, so a long title never leaves one word alone on its second line.
+                Text(title, style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading))
                 Text(body, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.8f))
             }
             TextButton(onClick = onFix, modifier = Modifier.semantics { contentDescription = "$fix. $title" }) { Text(fix) }
@@ -445,7 +447,7 @@ private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit)
     }
     // No space of its own below: the card's and the button's touch area already leave as much as there is beside it.
     Column(Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge)
+        Text(title, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
         // Filled: a tonal button is the card's own colour and could not be seen.
         Button(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }

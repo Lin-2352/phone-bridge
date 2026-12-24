@@ -279,7 +279,7 @@ fun EntryRow(
             )
             .padding(start = Spacing.lg, top = Spacing.xs, bottom = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(Spacing.md),
+        horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
     ) {
         // The Relay look: one square and one ink for every kind, and a picture shows itself, as on Home.
         if (LocalLit.current) MaterialTheme.colorScheme.primary.let { EntryMark(e, it, it.copy(alpha = 0.10f)) }
