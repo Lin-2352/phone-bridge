@@ -3,9 +3,8 @@ package dev.phonebridge.app.ui
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.luminance
-import dev.phonebridge.app.ui.components.TINT_BUTTONS
+import dev.phonebridge.app.ui.components.fieldGlass
 import dev.phonebridge.app.ui.components.lensTint
-import dev.phonebridge.app.ui.home.BUTTON_FILL
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -29,15 +28,13 @@ class LensTintTest {
     }
 
     @Test
-    fun the_quiet_words_hold_over_black_and_white() {
+    fun the_words_of_the_message_box_hold_over_anything() {
         for (dark in listOf(false, true)) {
             val s = if (dark) relayDarkScheme() else relayLightScheme()
-            for (under in listOf(Color.Black, Color.White)) {
-                val bare = ratio(s.onSurface, lensTint(dark).compositeOver(under))
-                assertTrue("tab bar dark=$dark under=$under: $bare", bare >= 4.5f)
-                val button = s.surface.copy(alpha = BUTTON_FILL).compositeOver(lensTint(dark, TINT_BUTTONS).compositeOver(under))
-                val dock = ratio(s.onSurfaceVariant, button)
-                assertTrue("dock dark=$dark under=$under: $dock", dock >= 4.5f)
+            for (under in listOf(Color.Black, Color.White, s.primary)) {
+                val field = fieldGlass(dark).compositeOver(lensTint(dark).compositeOver(under))
+                val word = ratio(s.onSurfaceVariant, field)
+                assertTrue("dark=$dark under=$under: $word", word >= 4.5f)
             }
         }
     }

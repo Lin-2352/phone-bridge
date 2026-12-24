@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.selection.toggleable
@@ -29,6 +30,7 @@ import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -38,6 +40,7 @@ import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
@@ -48,12 +51,15 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.Spacing
@@ -93,37 +99,66 @@ fun tintColor(t: RelayTint): Color {
     }
 }
 
-/** The page header used by every tab: one title (with an optional quiet line under it) on the page colour. */
+/**
+ * The page header used by every tab: one title, with an optional quiet line under it. On the wallpaper it is a pane, the
+ * same on every page and as high as Home's.
+ */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun RelayTopBar(
     title: String,
     subtitle: String? = null,
-    navigationIcon: @Composable () -> Unit = {},
+    navigationIcon: (@Composable () -> Unit)? = null,
     actions: @Composable RowScope.() -> Unit = {},
 ) {
-    TopAppBar(
-        title = {
-            Column {
-                Text(title, style = MaterialTheme.typography.titleLarge)
-                if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    val words: @Composable () -> Unit = {
+        Column {
+            Text(title, style = MaterialTheme.typography.titleLarge)
+            if (subtitle != null) {
+                Text(subtitle, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
             }
-        },
-        navigationIcon = navigationIcon,
+        }
+    }
+    if (LocalLit.current) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
+            Row(
+                Modifier.statusBarsPadding().padding(horizontal = Spacing.lg).padding(top = Spacing.sm).fillMaxWidth().pane(Radius.hero)
+                    .heightIn(min = 72.dp).padding(horizontal = Spacing.sm),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                navigationIcon?.invoke()
+                Box(Modifier.weight(1f).padding(horizontal = if (navigationIcon == null) Spacing.md else Spacing.xs).semantics { heading() }) { words() }
+                // A row of their own: a menu opens at the place its button stands in.
+                Row(verticalAlignment = Alignment.CenterVertically, content = actions)
+            }
+        }
+        return
+    }
+    TopAppBar(
+        title = words,
+        navigationIcon = navigationIcon ?: {},
         actions = actions,
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = pageColor(MaterialTheme.colorScheme.surface)),
+        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
     )
 }
 
 /**
- * An empty or waiting state: one line of what is going on, optional hint, optional action slot. In the Relay look it
- * opens with [icon] in a tonal square and says its line large (THEME-FINAL rule 5).
+ * An empty or waiting state: one line of what is going on, optional hint, optional action slot. In the Relay look it is
+ * a pane that opens with [icon] in a tonal square and says its line large (THEME-FINAL rule 5).
  */
 @Composable
-fun EmptyState(title: String, hint: String? = null, modifier: Modifier = Modifier, icon: ImageVector? = null, action: (@Composable () -> Unit)? = null) {
+fun EmptyState(
+    title: String,
+    hint: String? = null,
+    modifier: Modifier = Modifier,
+    icon: ImageVector? = null,
+    /** Beside its pane; none in a list that has the page's margin already. */
+    margin: Dp = Spacing.lg,
+    action: (@Composable () -> Unit)? = null,
+) {
     val lit = LocalLit.current
     Column(
-        modifier.fillMaxWidth().padding(Spacing.xl),
+        modifier.fillMaxWidth().then(if (lit) Modifier.padding(horizontal = margin, vertical = Spacing.lg).pane(Radius.hero) else Modifier).padding(Spacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
@@ -146,13 +181,17 @@ fun Mark(icon: ImageVector) {
 
 /** The filled card colour: one step above the page, a touch brighter in light mode so it reads on the grey page. */
 @Composable
-fun cardColor(): Color {
-    val dark = isDark()
-    // Frosted over the light: the card's own colour lets it through, unless transparency is turned down.
-    if (LocalLit.current && !LocalModes.current.reducedTransparency) {
-        return tokensFor(Look.Relay, dark).surfaceVariant.copy(alpha = paneAlpha(dark))
-    }
-    return if (dark) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+fun cardColor(): Color = if (isDark()) MaterialTheme.colorScheme.surfaceContainer else MaterialTheme.colorScheme.surfaceContainerHigh
+
+/** The fill of a field one types in, where its bar is glass: more of the card, and some of what comes through. */
+internal fun fieldGlass(dark: Boolean): Color = tokensFor(Look.Relay, dark).surfaceVariant.copy(alpha = if (dark) 0.72f else 0.62f)
+
+/** The fill of a field one types in. */
+@Composable
+fun fieldColor(): Color = when {
+    glassOn() -> fieldGlass(isDark())
+    LocalLit.current -> MaterialTheme.colorScheme.surface
+    else -> cardColor()
 }
 
 /** A section header: sentence case, quiet, above its card. */
@@ -161,7 +200,8 @@ fun SectionHeader(title: String) {
     Text(
         title,
         style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        // It lies on the wallpaper itself, where only the full text colour is sure to be read.
+        color = if (LocalLit.current) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier
             .fillMaxWidth()
             .padding(start = Spacing.xxl, end = Spacing.lg, top = Spacing.lg, bottom = Spacing.sm)
@@ -172,18 +212,7 @@ fun SectionHeader(title: String) {
 /** A filled, rounded surface that holds a section's rows. No outline: the tone carries the edge. */
 @Composable
 fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(
-        modifier
-            .fillMaxWidth()
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
-            .glass(Radius.card)
-            .clip(RoundedCornerShape(Radius.card))
-            .background(if (glassOn()) Color.Transparent else cardColor())
-            .then(
-                if (LocalLit.current && !glassOn()) Modifier.border(1.dp, paneRim(isDark()), RoundedCornerShape(Radius.card))
-                else Modifier,
-            ),
-    ) { content() }
+    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs).pane(if (LocalLit.current) Radius.hero else Radius.card)) { content() }
 }
 
 /** A hairline between two rows, inset to line up with the text. */
@@ -191,7 +220,8 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
 fun RowDivider(inset: Boolean = false) {
     HorizontalDivider(
         modifier = Modifier.padding(start = if (inset) 72.dp else Spacing.lg, end = Spacing.lg),
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        // On glass a line is the text colour let through: it holds whatever colour comes through the pane.
+        color = if (LocalLit.current) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
     )
 }
 
@@ -345,6 +375,7 @@ fun CategoryRow(icon: ImageVector, tint: Color, title: String, status: String, o
 /** The compact pill search field: filled, fully rounded, with a clear button once there is text. */
 @Composable
 fun PillSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    val fill = if (LocalLit.current) Color.Transparent else cardColor()
     TextField(
         value = value,
         onValueChange = onValueChange,
@@ -356,12 +387,12 @@ fun PillSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifie
         },
         shape = CircleShape,
         colors = TextFieldDefaults.colors(
-            focusedContainerColor = cardColor(),
-            unfocusedContainerColor = cardColor(),
+            focusedContainerColor = fill,
+            unfocusedContainerColor = fill,
             focusedIndicatorColor = Color.Transparent,
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).then(if (LocalLit.current) Modifier.pane(Radius.hero) else Modifier).heightIn(min = 48.dp),
     )
 }

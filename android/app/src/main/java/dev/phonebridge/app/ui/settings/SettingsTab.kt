@@ -51,6 +51,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.ControlService
 import dev.phonebridge.app.Group
@@ -66,7 +67,9 @@ import dev.phonebridge.app.linkWord
 import dev.phonebridge.app.searchSettings
 import dev.phonebridge.app.statusLine
 import dev.phonebridge.app.treeLabel
+import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.LocalUnderBar
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.ThemeChoice
@@ -82,6 +85,7 @@ import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.RowDivider
 import dev.phonebridge.app.ui.components.SectionHeader
 import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.components.pageRows
 import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.leaves
 import kotlinx.coroutines.launch
@@ -109,13 +113,13 @@ private val Sections = listOf(
     "This phone" to listOf(Group.Appearance, Group.Security, Group.Background, Group.About),
 )
 
-/** A quiet line under a card. */
+/** A quiet line at the foot of a card. */
 @Composable
 internal fun Note(text: String) = Text(
     text,
     style = MaterialTheme.typography.bodySmall,
     color = MaterialTheme.colorScheme.onSurfaceVariant,
-    modifier = Modifier.padding(horizontal = Spacing.xxl, vertical = Spacing.xs),
+    modifier = Modifier.padding(horizontal = Spacing.lg).padding(top = Spacing.xs, bottom = Spacing.md),
 )
 
 @Composable
@@ -175,8 +179,13 @@ fun SettingsTab() {
 @Composable
 private fun Page(title: String, state: String?, onBack: (() -> Unit)?, scroll: ScrollState = rememberScrollState(), rows: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxSize()) {
-        RelayTopBar(title, state, navigationIcon = { if (onBack != null) IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } })
-        Column(Modifier.fillMaxSize().verticalScroll(scroll).padding(bottom = Spacing.xl), content = rows)
+        RelayTopBar(title, state, navigationIcon = onBack?.let { back -> { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } } })
+        val lit = LocalLit.current
+        Column(
+            Modifier.fillMaxSize().pageRows { scroll.canScrollBackward }.verticalScroll(scroll)
+                .padding(top = if (lit) Spacing.sm else 0.dp, bottom = if (lit) LocalUnderBar.current.room else Spacing.xl),
+            content = rows,
+        )
     }
 }
 

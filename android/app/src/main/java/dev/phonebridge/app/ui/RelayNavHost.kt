@@ -1,17 +1,31 @@
 package dev.phonebridge.app.ui
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.background
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
@@ -39,16 +53,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -58,15 +76,29 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.components.ClearOfBars
+import dev.phonebridge.app.ui.components.Fades
+import dev.phonebridge.app.ui.components.LensSource
+import dev.phonebridge.app.ui.components.LocalLens
 import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.LocalWall
 import dev.phonebridge.app.ui.components.Mood
-import dev.phonebridge.app.ui.components.cardColor
-import dev.phonebridge.app.ui.components.glass
+import dev.phonebridge.app.ui.components.Tier
+import dev.phonebridge.app.ui.components.Wall
 import dev.phonebridge.app.ui.components.lens
 import dev.phonebridge.app.ui.components.moodFor
-import dev.phonebridge.app.ui.components.relayLight
+import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.components.pane
+import dev.phonebridge.app.ui.components.rememberWall
+import dev.phonebridge.app.ui.components.underBar
+import dev.phonebridge.app.ui.components.wallpaper
+import dev.phonebridge.app.ui.home.HOME_CORNER
+import dev.phonebridge.app.ui.home.HOME_MARGIN
+import dev.phonebridge.app.ui.home.HomeDock
 import dev.phonebridge.app.ui.home.HomeTab
+import dev.phonebridge.app.ui.home.conversing
 import dev.phonebridge.app.ui.remote.RemoteTab
 import dev.phonebridge.app.ui.settings.SettingsTab
 import dev.phonebridge.app.ui.timeline.TimelineTab
@@ -138,15 +170,16 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
     }
     // The Relay look sits on its light; the Native look is as before.
     val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
-    val dark = isDark()
-    val mood = shellMood()
-    val light = if (lit) Modifier.relayLight(mood, dark) else Modifier
-    val lens = androidx.compose.runtime.remember { dev.phonebridge.app.ui.components.LensSource() }
-    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood, LocalTabAgain provides again) {
+    val wall = groundOf(lit)
+    val lens = remember { LensSource() }
+    // The tabs' part of the floating bar is 64 dp at the default text size; it follows the words. Above it stands Home's.
+    val tabsHigh = 48.dp + with(LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
+    var dockHigh by remember { mutableStateOf(0.dp) }
+    CompositionLocalProvider(LocalLit provides lit, LocalWall provides wall, LocalTabAgain provides again) {
     Scaffold(
-        modifier = light,
-        containerColor = if (lit) androidx.compose.ui.graphics.Color.Transparent else MaterialTheme.colorScheme.background,
-        // A clear container names no text colour, which left black text on the dark light.
+        modifier = if (wall != null) Modifier.wallpaper(wall) else Modifier,
+        containerColor = pageColor(),
+        // A clear container names no text colour, which left black text on the dark wallpaper.
         contentColor = if (lit) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onBackground,
         // The tabs' own Scaffolds handle the status bar and their top app bars.
         contentWindowInsets = WindowInsets(0),
@@ -166,25 +199,31 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
                 }
             }
             if (lit) {
-                // The floating bar of the combined design.
-                // One column with Home's head and dock: the same edges and corners.
-                val corner = dev.phonebridge.app.ui.home.HOME_CORNER
-                val label = with(androidx.compose.ui.platform.LocalDensity.current) { MaterialTheme.typography.labelMedium.lineHeight.toDp() }
-                NavigationBar(
+                // One pane for Home's message box and the tabs, as wide as the cards.
+                val route = entry?.destination?.route
+                val travels = moves()
+                val density = LocalDensity.current
+                Column(
                     Modifier
-                        .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                        .padding(horizontal = dev.phonebridge.app.ui.home.HOME_MARGIN, vertical = Spacing.sm)
-                        // 64 dp at the default text size; it follows the words.
-                        .height(48.dp + label)
-                        .glass(corner, dev.phonebridge.app.ui.components.Tier.Floating)
-                        .lens(lens, corner)
-                        .clip(RoundedCornerShape(corner))
-                        .background(if (dev.phonebridge.app.ui.components.glassOn()) Color.Transparent else cardColor())
-                        .markedTab(pill, current, tabInk(MaterialTheme.colorScheme).indicator),
-                    containerColor = Color.Transparent,
-                    windowInsets = WindowInsets(0),
-                    content = tabs,
-                )
+                        .windowInsetsPadding(NavigationBarDefaults.windowInsets.union(WindowInsets.ime))
+                        .padding(horizontal = HOME_MARGIN, vertical = Spacing.sm)
+                        .pane(HOME_CORNER, Tier.Floating)
+                        .lens(lens, HOME_CORNER),
+                ) {
+                    AnimatedVisibility(
+                        conversing() && (route == null || route == Tab.Home.route),
+                        enter = if (travels) expandVertically(motion(Tokens.Springs.Standard), Alignment.Top) + fadeIn(tween(Tokens.Motion.NORMAL_MS)) else EnterTransition.None,
+                        exit = if (travels) shrinkVertically(motion(Tokens.Springs.Standard), Alignment.Top) + fadeOut(tween(Tokens.Motion.FAST_MS)) else ExitTransition.None,
+                    ) {
+                        Box(Modifier.onSizeChanged { dockHigh = with(density) { it.height.toDp() } }) { HomeDock() }
+                    }
+                    NavigationBar(
+                        Modifier.yieldsToKeyboard().height(tabsHigh).markedTab(pill, current, tabInk(MaterialTheme.colorScheme).indicator),
+                        containerColor = Color.Transparent,
+                        windowInsets = WindowInsets(0),
+                        content = tabs,
+                    )
+                }
             } else {
                 NavigationBar(containerColor = NavigationBarDefaults.containerColor, content = tabs)
             }
@@ -202,14 +241,12 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
             exitTransition = { leaves(if (goesRight(initialState, targetState)) -1 else 1, modes) },
         ) {
             composable(Tab.Home.route) {
-                CompositionLocalProvider(LocalBarInset provides if (lit) pad.calculateBottomPadding() else 0.dp, dev.phonebridge.app.ui.components.LocalLens provides lens.takeIf { lit }) {
-                    HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) })
-                }
+                Under(lit, lens, tabsHigh, dockHigh) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }) }
             }
-            composable(TRANSFERS_ROUTE) { Above(lit, pad) { TransfersScreen(onBack = { nav.popBackStack() }) } }
-            composable(Tab.Timeline.route) { Above(lit, pad) { TimelineTab() } }
-            composable(Tab.Remote.route) { Above(lit, pad) { RemoteTab() } }
-            composable(Tab.Settings.route) { Above(lit, pad) { SettingsTab() } }
+            composable(TRANSFERS_ROUTE) { Under(lit, lens, tabsHigh) { TransfersScreen(onBack = { nav.popBackStack() }) } }
+            composable(Tab.Timeline.route) { Under(lit, lens, tabsHigh) { TimelineTab() } }
+            composable(Tab.Remote.route) { Above(lit, tabsHigh) { RemoteTab() } }
+            composable(Tab.Settings.route) { Under(lit, lens, tabsHigh) { SettingsTab() } }
         }
         // After the NavHost so its graph is set when this runs.
         var handled by rememberSaveable { mutableIntStateOf(-1) }
@@ -288,26 +325,59 @@ private fun shellMood(): Mood {
     return moodFor(running = bridge.running.value, link = bridge.defaultLink(), passing = passing)
 }
 
-/** The ground of a screen outside the tabs (scanner, touchpad): the same light as in them, or the Native look's plain page. */
+/** The wallpaper the Relay look lies on now; none with transparency turned down. */
+@Composable
+private fun groundOf(lit: Boolean): Wall? {
+    val modes = LocalModes.current
+    return if (lit && !modes.reducedTransparency && !modes.highContrast) rememberWall(shellMood(), isDark()) else null
+}
+
+/** The ground of a screen outside the tabs (scanner, touchpad): the same as in them. */
 @Composable
 fun RelayPage(content: @Composable () -> Unit) {
     val lit = lookOf(ThemeChoice.look.intValue) == Look.Relay
-    val mood = shellMood()
-    CompositionLocalProvider(LocalLit provides lit, dev.phonebridge.app.ui.components.LocalMood provides mood) {
+    val wall = groundOf(lit)
+    CompositionLocalProvider(LocalLit provides lit, LocalWall provides wall) {
         Surface(
-            if (lit) Modifier.fillMaxSize().relayLight(mood, isDark()) else Modifier.fillMaxSize(),
-            color = if (lit) Color.Transparent else MaterialTheme.colorScheme.surface,
+            Modifier.fillMaxSize().then(if (wall != null) Modifier.wallpaper(wall) else Modifier),
+            color = pageColor(MaterialTheme.colorScheme.surface),
             contentColor = MaterialTheme.colorScheme.onSurface,
             content = content,
         )
     }
 }
 
-/** The room the floating tab bar takes at the bottom of a screen that lies under it. */
-val LocalBarInset = androidx.compose.runtime.compositionLocalOf { 0.dp }
-
-/** A screen that stays above the bar. The Native look's screens are padded by the host already. */
+/** A page whose rows run on under the floating bar. The Native look's pages are padded by the host already. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Above(lit: Boolean, pad: PaddingValues, screen: @Composable () -> Unit) {
-    if (lit) Box(Modifier.padding(pad).consumeWindowInsets(pad)) { screen() } else screen()
+private fun Under(lit: Boolean, lens: LensSource, tabs: Dp, dock: Dp = 0.dp, page: @Composable () -> Unit) {
+    if (!lit) return page()
+    val under = underBar(WindowInsets.navigationBars.high(), WindowInsets.ime.high(), tabs, dock)
+    val clear = with(LocalDensity.current) { ClearOfBars(Fades.toPx(), under.room.toPx()) }
+    CompositionLocalProvider(LocalUnderBar provides under, LocalLens provides lens, LocalBringIntoViewSpec provides clear) {
+        Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) { page() }
+    }
+}
+
+/** A page that ends above the floating bar, and makes room for the keyboard itself. */
+@Composable
+private fun Above(lit: Boolean, tabs: Dp, page: @Composable () -> Unit) {
+    if (!lit) return page()
+    val room = PaddingValues(bottom = underBar(WindowInsets.navigationBars.high(), 0.dp, tabs, 0.dp).all)
+    Box(Modifier.padding(room).consumeWindowInsets(room)) { page() }
+}
+
+@Composable
+private fun WindowInsets.high(): Dp = with(LocalDensity.current) { getBottom(this).toDp() }
+
+/** The tabs give way to the keyboard: what stands above them stays where it is until the keyboard has come that far. */
+@Composable
+private fun Modifier.yieldsToKeyboard(): Modifier {
+    val keyboard = WindowInsets.ime
+    val nav = WindowInsets.navigationBars
+    return layout { tabs, room ->
+        val row = tabs.measure(room)
+        val gone = (keyboard.getBottom(this) - nav.getBottom(this)).coerceIn(0, row.height)
+        layout(row.width, row.height - gone) { row.placeWithLayer(0, 0) { alpha = 1f - gone.toFloat() / row.height } }
+    }
 }

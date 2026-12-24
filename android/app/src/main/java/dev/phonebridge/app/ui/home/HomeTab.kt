@@ -98,9 +98,7 @@ import dev.phonebridge.app.ui.components.LocalModes
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTint
 import dev.phonebridge.app.ui.components.RelayTopBar
-import dev.phonebridge.app.ui.components.cardColor
-import dev.phonebridge.app.ui.components.glass
-import dev.phonebridge.app.ui.components.glassOn
+import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.components.linkFlows
 import dev.phonebridge.app.ui.components.tintColor
 import dev.phonebridge.app.ui.timeline.EntryDetails
@@ -236,12 +234,8 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             )
         }
     }
-    // The Relay look's Home is the combined screen, with a PC or without one.
-    val highContrast = dev.phonebridge.app.ui.components.LocalModes.current.highContrast
-    val combined = dev.phonebridge.app.ui.components.LocalLit.current && !highContrast && !prefs.identityLost
-    val barInset = dev.phonebridge.app.ui.LocalBarInset.current
     val sessions = liveSessions()
-    if (combined) {
+    if (conversing()) {
         // Read where it is drawn: each step of a file redraws the head's line and drawing, not Home.
         val passing: () -> Passing? = {
             dev.phonebridge.app.ui.Transfers.items.firstOrNull { it.state == dev.phonebridge.app.ui.TransferState.Running }
@@ -268,27 +262,17 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 today = today,
                 handler = handler,
                 sessions = sessions,
-                sendFiles = { pickFiles.launch(arrayOf("*/*")) },
-                sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
-                // The old tiles' rule: nothing to send to until Relay runs with a PC.
-                canSend = running && pc != null,
-                draft = dev.phonebridge.app.Drafts.of[defaultId.orEmpty()].orEmpty(),
-                onDraft = { dev.phonebridge.app.Drafts.of[defaultId.orEmpty()] = it },
-                sendDraft = { defaultId?.let { dev.phonebridge.app.Drafts.send(ctx, it) } },
-                turnOn = { setBridgeEnabled(ctx, true) },
-                // Only once the node has read its pairings: before that nobody knows whether there is a PC.
-                pair = if (running && ready && shown.name == null) ({ ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) else null,
                 onTransfers = onTransfers,
                 needs = if (list.isEmpty()) null else ({ NeedsCard(list, Modifier, fix) }),
             )
-            RelaySnackbarHost(snack, Modifier.align(Alignment.BottomCenter).padding(bottom = barInset))
+            RelaySnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
         }
         EntryDetails(handler, keyed, zone)
         return
     }
     val lit = dev.phonebridge.app.ui.components.LocalLit.current
     Scaffold(
-        modifier = Modifier.padding(bottom = barInset),
+        modifier = Modifier.padding(bottom = dev.phonebridge.app.ui.components.LocalUnderBar.current.all),
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {
@@ -348,10 +332,7 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
     Column(
         Modifier
             .fillMaxWidth()
-            .glass(Radius.hero)
-            .clip(RoundedCornerShape(Radius.hero))
-            .background(if (glassOn()) Color.Transparent else if (dev.phonebridge.app.ui.components.LocalLit.current) cardColor() else MaterialTheme.colorScheme.surfaceContainer)
-            .then(if (glassOn()) Modifier else frostRim(Radius.hero))
+            .then(if (dev.phonebridge.app.ui.components.LocalLit.current) Modifier.pane(Radius.hero) else Modifier.clip(RoundedCornerShape(Radius.hero)).background(MaterialTheme.colorScheme.surfaceContainer))
             .animateContentSize()
             .padding(20.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -389,12 +370,12 @@ private fun HeroText(title: String, body: String?, accent: Boolean = false) {
 @Composable
 internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> Unit) {
     // The Relay look keeps the tinted card for what is wrong; the rest is a content surface like its neighbours.
-    val plain = dev.phonebridge.app.ui.components.glassOn() && Need.PcForgotPhone !in needs
+    val plain = dev.phonebridge.app.ui.components.LocalLit.current && Need.PcForgotPhone !in needs
     Card(
-        shape = RoundedCornerShape(Radius.card),
+        shape = RoundedCornerShape(if (dev.phonebridge.app.ui.components.LocalLit.current) Radius.hero else Radius.card),
         colors = if (plain) CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface)
         else CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
-        modifier = modifier.fillMaxWidth().then(if (plain) Modifier.glass(Radius.card) else Modifier).animateContentSize(),
+        modifier = modifier.fillMaxWidth().then(if (plain) Modifier.pane(Radius.hero) else Modifier).animateContentSize(),
     ) {
         Column(Modifier.padding(vertical = if (dev.phonebridge.app.ui.components.LocalLit.current) Spacing.sm else Spacing.md)) {
             // In the Relay look each row says it with its mark.
@@ -502,18 +483,13 @@ private fun QuickCard(tile: QuickTile, modifier: Modifier, onClick: () -> Unit) 
     val colors = if (tile.on) {
         CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
     } else {
-        CardDefaults.cardColors(containerColor = if (glassOn()) Color.Transparent else cardColor(), contentColor = MaterialTheme.colorScheme.onSurface)
+        CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface)
     }
     Card(
         onClick = onClick,
         shape = RoundedCornerShape(Radius.card),
         colors = colors,
-        border = if (dev.phonebridge.app.ui.components.LocalLit.current && !glassOn()) {
-            androidx.compose.foundation.BorderStroke(1.dp, dev.phonebridge.app.ui.components.paneRim(dev.phonebridge.app.ui.isDark()))
-        } else {
-            null
-        },
-        modifier = modifier.glass(Radius.card).animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
+        modifier = modifier.then(if (tile.on) Modifier else Modifier.pane(Radius.card)).animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
             .semantics { if (!tile.enabled) stateDescription = "Unavailable" },
     ) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -548,7 +524,7 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
 /** What only the PC can start, in one card: there is nothing here to tap, so nothing answers with a toast. */
 @Composable
 private fun StartFromPcCard() {
-    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = if (glassOn()) Color.Transparent else cardColor(), contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().glass(Radius.card)) {
+    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().pane(Radius.card)) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Text(START_FROM_PC_TITLE, style = MaterialTheme.typography.titleMedium)
             startFromPcRows().forEach { row ->
@@ -604,12 +580,3 @@ private fun needsContainer(needs: List<Need>) =
 @Composable
 private fun needsContent(needs: List<Need>) =
     if (Need.PcForgotPhone in needs) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onSecondaryContainer
-
-/** The lit rim of a frosted card; nothing in the Native look. */
-@Composable
-private fun frostRim(corner: androidx.compose.ui.unit.Dp): Modifier =
-    if (dev.phonebridge.app.ui.components.LocalLit.current) {
-        Modifier.border(1.dp, dev.phonebridge.app.ui.components.paneRim(dev.phonebridge.app.ui.isDark()), RoundedCornerShape(corner))
-    } else {
-        Modifier
-    }

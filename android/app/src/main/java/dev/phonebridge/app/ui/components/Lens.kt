@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.components
 
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import android.os.Build
@@ -39,25 +41,27 @@ import dev.phonebridge.app.ui.BlurMode
 import dev.phonebridge.app.ui.blurMode
 
 /*
- * The lens of the floating bars: a blurred copy of what scrolls under a bar, bent along the bar's edge on
- * Android 13 and later, only blurred on Android 12, and nothing below that (the painted frost stays).
+ * The lens of the floating bars: a blurred copy of what scrolls under a bar, bent along the bar's edge on Android 13
+ * and later, only blurred on Android 12, and nothing below that (the bar is then a pane like the others).
  */
 
-/** How much a bar's tint covers what is under it: bare words need more than words on their own buttons. */
-const val TINT_BUTTONS = 0.45f
-
-/** A dark tint needs more: a bright thing behind it would wash the light words out. */
+/** How much of what scrolls under the bar its tint covers. A dark one needs more: something bright would wash the light words out. */
 fun tintBare(dark: Boolean): Float = if (dark) 0.72f else 0.55f
 
-/** The tint over the blurred copy: white, or the dark navy. */
-fun lensTint(dark: Boolean, alpha: Float = tintBare(dark)): Color = (if (dark) Color(0xFF111735) else Color.White).copy(alpha = alpha)
+/** The tint over the blurred copy: the glass's own, thicker, for anything may scroll under the bar. */
+fun lensTint(dark: Boolean): Color = glassTint(dark).first.copy(alpha = tintBare(dark))
 
-/** What a bar looks at: the scrolling content's drawing, and where the bars lie over it (root coordinates). */
+/** What the bar looks at: the page that came last, and where the bar lies over it (root coordinates). */
 @Stable
 class LensSource {
-    var layer: GraphicsLayer? by mutableStateOf(null)
-    var origin by mutableStateOf(Offset.Zero)
-    val bars = mutableStateMapOf<Any, Pair<Rect, Float>>()
+    internal var page: Page? by mutableStateOf(null)
+    internal val bars = mutableStateMapOf<Any, Pair<Rect, Float>>()
+
+    /** The drawing of a page's rows, and where they lie. */
+    @Stable
+    internal class Page(val layer: GraphicsLayer) {
+        var origin by mutableStateOf(Offset.Zero)
+    }
 }
 
 /** The source of the screen shown; null where nothing scrolls under a bar. */
@@ -68,14 +72,16 @@ val LocalLens = compositionLocalOf<LensSource?> { null }
 fun Modifier.lensSource(source: LensSource?): Modifier {
     if (source == null || !glassOn() || !lensOn()) return this
     val layer = rememberGraphicsLayer()
-    DisposableEffect(source, layer) {
-        source.layer = layer
-        onDispose { source.layer = null }
+    val page = remember(layer) { LensSource.Page(layer) }
+    DisposableEffect(source, page) {
+        source.page = page
+        // While one page goes the next is there already: only its own place is given up.
+        onDispose { if (source.page === page) source.page = null }
     }
-    return onGloballyPositioned { source.origin = it.positionInRoot() }.drawWithCache {
+    return onGloballyPositioned { page.origin = it.positionInRoot() }.drawWithCache {
         // One clip for each bar: a single rounded rectangle is cut on the graphics chip without a mask.
         val under = source.bars.values.map { (rect, corner) ->
-            Path().apply { addRoundRect(RoundRect(rect.translate(-source.origin), CornerRadius(corner))) }
+            Path().apply { addRoundRect(RoundRect(rect.translate(-page.origin), CornerRadius(corner))) }
         }
         onDrawWithContent {
             layer.record { this@onDrawWithContent.drawContent() }
@@ -102,18 +108,20 @@ half4 main(float2 p) {
 }
 """
 
-/** Whether the lens is drawn: the blur needs Android 12, and Lite mode has no blur. Without it the painted frost stays. */
+/** Whether the lens is drawn: the blur needs Android 12, and Lite mode has no blur. Without it the bar is a plain pane. */
 @Composable
 fun lensOn(): Boolean = blurMode(Build.VERSION.SDK_INT, LocalModes.current) == BlurMode.Blur
 
-/** Draws the lens inside a bar with corners of [corner], and the bar's edge over it. Put it after the bar's own frost. */
+/** Draws the lens inside a bar with corners of [corner], and the light on the bar over it. Put it after the bar's own pane. */
 @Composable
-fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Modifier {
+fun Modifier.lens(source: LensSource?, corner: Dp): Modifier {
     if (source == null || !glassOn() || !lensOn() || Build.VERSION.SDK_INT < 31) return this
     val copy = rememberGraphicsLayer()
     val dark = dev.phonebridge.app.ui.isDark()
-    val tint = lensTint(dark, tintAlpha ?: tintBare(dark))
+    val tint = lensTint(dark)
     val key = remember { Any() }
+    val shine = remember { Shine() }
+    val gather = remember { ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(GATHER) }) }
     var at by remember { mutableStateOf(Offset.Zero) }
     // The shader is built once. A phone that refuses it keeps the blur.
     val shader = remember {
@@ -132,7 +140,7 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
     }.drawWithCache {
         val radius = corner.toPx()
         val shape = Path().apply { addRoundRect(RoundRect(Rect(Offset.Zero, size), CornerRadius(radius))) }
-        val blur = PlatformEffect.createBlurEffect(14.dp.toPx(), 14.dp.toPx(), Shader.TileMode.CLAMP)
+        val blur = PlatformEffect.createColorFilterEffect(gather, PlatformEffect.createBlurEffect(14.dp.toPx(), 14.dp.toPx(), Shader.TileMode.CLAMP))
         val effect = if (shader != null && Build.VERSION.SDK_INT >= 33) {
             shader.setFloatUniform("size", size.width, size.height)
             shader.setFloatUniform("corner", radius)
@@ -145,15 +153,15 @@ fun Modifier.lens(source: LensSource?, corner: Dp, tintAlpha: Float? = null): Mo
         copy.renderEffect = effect.asComposeRenderEffect()
         onDrawBehind {
             // On a screen where nothing scrolls under the bar, only the tint and the edge: one bar on every tab.
-            val under = source.layer
+            val under = source.page
             clipPath(shape) {
                 if (under != null) {
-                    copy.record { translate(source.origin.x - at.x, source.origin.y - at.y) { drawLayer(under) } }
+                    copy.record { translate(under.origin.x - at.x, under.origin.y - at.y) { drawLayer(under.layer) } }
                     drawLayer(copy)
                 }
                 drawRect(tint)
             }
-            floatingEdge(radius, dark)
+            with(shine) { on(Rect(Offset.Zero, size), radius, dark) }
         }
     }
 }

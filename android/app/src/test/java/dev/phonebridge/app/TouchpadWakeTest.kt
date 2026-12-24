@@ -71,7 +71,7 @@ class TouchpadWakeTest {
 
     private fun pad() = compose.setContent {
         view = LocalView.current
-        TouchpadPad()
+        TouchpadPad("Touchpad")
     }
 
     private fun shows(text: String) = compose.onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()

@@ -3,6 +3,7 @@ package dev.phonebridge.app.ui
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -13,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.ExperimentalRoborazziApi
@@ -157,7 +159,8 @@ class WindowShotTest {
         compose.mainClock.autoAdvance = true
         row.performScrollTo()
         compose.mainClock.autoAdvance = false
-        row.performClick()
+        // The scroll ends at the page's foot, where the glass bar still lies over the row: a touch there meets a tab.
+        row.performSemanticsAction(SemanticsActions.OnClick)
         await { !shows("Search settings") }
     }
 

@@ -5,7 +5,6 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -45,7 +43,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -63,7 +60,7 @@ import dev.phonebridge.app.ui.components.IconBadge
 import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.RelayTint
-import dev.phonebridge.app.ui.components.cardColor
+import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.components.tintColor
 import java.time.Instant
 import java.time.ZoneId
@@ -271,8 +268,8 @@ fun EntryRow(
     }
     Row(
         modifier.fillMaxWidth()
-            .clip(RoundedCornerShape(Radius.card))
-            .background(cardColor())
+            // In the Relay look the row is a piece of its day's card.
+            .then(if (LocalLit.current) Modifier else Modifier.pane(Radius.card))
             .combinedClickable(
                 onClickLabel = if (tapAction(e) == TapAction.Open) "Open" else "Show details",
                 onClick = onTap,

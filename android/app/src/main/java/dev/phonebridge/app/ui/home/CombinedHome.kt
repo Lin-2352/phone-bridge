@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui.home
 
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
@@ -11,15 +14,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +40,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextField
@@ -91,25 +91,30 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.APP_NAME
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.Drafts
+import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.ScanActivity
+import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.headline
-import dev.phonebridge.app.ui.LocalBarInset
+import dev.phonebridge.app.heroPc
+import dev.phonebridge.app.setBridgeEnabled
+import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.Tokens
 import dev.phonebridge.app.ui.components.EmptyState
-import dev.phonebridge.app.ui.components.LocalLens
+import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.LocalModes
+import dev.phonebridge.app.ui.components.LocalUnderBar
 import dev.phonebridge.app.ui.components.Mood
 import dev.phonebridge.app.ui.components.RelayMenu
-import dev.phonebridge.app.ui.components.TINT_BUTTONS
-import dev.phonebridge.app.ui.components.Tier
-import dev.phonebridge.app.ui.components.cardColor
-import dev.phonebridge.app.ui.components.glass
-import dev.phonebridge.app.ui.components.glassOn
-import dev.phonebridge.app.ui.components.lens
-import dev.phonebridge.app.ui.components.lensSource
+import dev.phonebridge.app.ui.components.fieldColor
+import dev.phonebridge.app.ui.components.pageRows
+import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.glides
 import dev.phonebridge.app.ui.motion
 import dev.phonebridge.app.ui.moves
@@ -123,20 +128,18 @@ import dev.phonebridge.app.ui.timeline.clockText
 import dev.phonebridge.app.ui.timeline.entryActions
 import dev.phonebridge.app.ui.timeline.groupByDay
 import dev.phonebridge.app.ui.timeline.tapAction
+import dev.phonebridge.app.widget.sendPickedFiles
 import java.time.ZoneId
 import java.util.IdentityHashMap
 
 /** A file on its way: its direction, and how far it is ([done] null while its size is not known). */
 class Passing(val outgoing: Boolean, val done: Float?)
 
-/** The one margin of the page: the head, the dock and the tab bar share both edges. */
+/** The one margin of the page: the head and the bar at the bottom share both edges. */
 val HOME_MARGIN = Spacing.lg
 
-/** The corner the head, the dock and the tab bar share. */
+/** The corner the head and the bar at the bottom share. */
 val HOME_CORNER = Radius.hero
-
-/** How much of its own surface a dock button lays on the glass. */
-internal const val BUTTON_FILL = 0.55f
 
 /** The most history rows the conversation holds; History has the rest. */
 private const val ROWS = 30
@@ -147,13 +150,18 @@ private const val RUN_MS = 5 * 60_000L
 /** Whether [e] is the last of its group, given the entry after it: only that one says the time. */
 internal fun endsRun(e: TlEntry, newer: TlEntry?): Boolean = newer == null || newer.dir != e.dir || newer.at - e.at > RUN_MS
 
+/** Whether Home is the conversation and its message box: high contrast and lost keys keep the plain page. */
 @Composable
-internal fun Modifier.pane(corner: Dp, tier: Tier = Tier.Content, shadow: Boolean = true): Modifier =
-    glass(corner, tier, shadow = shadow).clip(RoundedCornerShape(corner)).background(if (glassOn()) Color.Transparent else cardColor())
+internal fun conversing(): Boolean {
+    val ctx = LocalContext.current
+    // Read again whenever Relay starts or stops, and on resume: only then can the keys have been lost or made anew.
+    val lost = remember(Bridge.shownOn(), Bridge.nodeReady.value, LocalResumeCount.current) { Prefs(ctx).identityLost }
+    return LocalLit.current && !LocalModes.current.highContrast && !lost
+}
 
 /**
- * The Relay look's Home: the PC and its state in one pane, what passed as a conversation, and the one row of things to
- * do. The conversation runs to the bottom of the screen, under the dock and the tab bar, for the glass to show it.
+ * The Relay look's Home: the PC and its state in one pane, and what passed as a conversation, which runs on under the
+ * bar at the bottom. That bar holds [HomeDock].
  */
 @Composable
 fun CombinedHome(
@@ -168,89 +176,82 @@ fun CombinedHome(
     today: Long,
     handler: EntryHandler,
     sessions: List<LiveSession>,
-    sendFiles: () -> Unit,
-    sendClipboard: () -> Unit,
-    canSend: Boolean,
-    /** What is typed to this PC so far. */
-    draft: String,
-    onDraft: (String) -> Unit,
-    sendDraft: () -> Unit,
-    turnOn: () -> Unit,
-    /** Set when no PC is paired. */
-    pair: (() -> Unit)?,
     onTransfers: () -> Unit,
     needs: (@Composable () -> Unit)?,
 ) {
     val colors = MaterialTheme.colorScheme
-    val barInset = LocalBarInset.current
-    val lens = LocalLens.current
-    val density = LocalDensity.current
-    var dockHeight by remember { mutableStateOf(0.dp) }
-    // Above the tab bar, or above the keyboard while it is up.
-    val below = maxOf(barInset, with(density) { WindowInsets.ime.getBottom(this).toDp() })
-    Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = HOME_MARGIN)) {
-        Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
-            Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null })
-            needs?.invoke()
-            val zone = ZoneId.systemDefault()
-            val list = rememberLazyListState()
-            OnTabAgain { list.animateScrollToItem(0) }
-            FollowNewest(list, listOf(keyed.firstOrNull()?.first) + sessions.map { it.kind })
-            // The list ends above the dock's rounded lower corners: below them a message would show in the gap beside it.
-            val foot = HOME_CORNER
-            LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).padding(bottom = below + foot).lensSource(lens).fadesAtTop(list),
-                state = list,
-                reverseLayout = true,
-                verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.Bottom),
-                contentPadding = PaddingValues(top = Spacing.md, bottom = (dockHeight - foot + Spacing.sm).coerceAtLeast(Spacing.sm)),
-            ) {
-                // Newest at the bottom: the list is laid out from the bottom up.
-                items(sessions, key = { it.kind }, contentType = { "session" }) { Box(glides()) { SessionLine(it) } }
-                if (keyed.isEmpty()) {
-                    item(key = "empty") {
-                        val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
-                        val hint = when {
-                            !historyOn -> "So nothing is listed here."
-                            pc == null -> "What you send or receive shows up here."
-                            else -> "Send a file here, or share one to $APP_NAME from any app. Screen, camera and audio start from the PC."
-                        }
-                        EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, room, Icons.Filled.History)
+    Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+        // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
+        Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null })
+        if (needs != null) Box(Modifier.padding(horizontal = HOME_MARGIN)) { needs() }
+        val zone = ZoneId.systemDefault()
+        val list = rememberLazyListState()
+        OnTabAgain { list.animateScrollToItem(0) }
+        FollowNewest(list, listOf(keyed.firstOrNull()?.first) + sessions.map { it.kind })
+        LazyColumn(
+            Modifier.fillMaxWidth().weight(1f).pageRows { list.canScrollForward },
+            state = list,
+            reverseLayout = true,
+            verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.Bottom),
+            // The margin is the list's own: a card's shadow reaches into it.
+            contentPadding = PaddingValues(start = HOME_MARGIN, top = Spacing.md, end = HOME_MARGIN, bottom = LocalUnderBar.current.room),
+        ) {
+            // Newest at the bottom: the list is laid out from the bottom up.
+            items(sessions, key = { it.kind }, contentType = { "session" }) { Box(glides()) { SessionLine(it) } }
+            if (keyed.isEmpty()) {
+                item(key = "empty") {
+                    val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
+                    val hint = when {
+                        !historyOn -> "So nothing is listed here."
+                        pc == null -> "What you send or receive shows up here."
+                        else -> "Send a file here, or share one to $APP_NAME from any app. Screen, camera and audio start from the PC."
                     }
+                    EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, room, Icons.Filled.History, margin = 0.dp)
                 }
-                val shown = keyed.take(ROWS)
-                // By instance: two entries that read the same are still two rows.
-                val keys = IdentityHashMap<TlEntry, String>().apply { shown.forEach { put(it.second, it.first) } }
-                for ((day, entries) in groupByDay(shown.map { it.second }, today, zone)) {
-                    itemsIndexed(entries, key = { _, e -> keys.getValue(e) }, contentType = { _, _ -> "message" }) { i, e ->
-                        Message(keys.getValue(e), e, endsRun(e, entries.getOrNull(i - 1)), zone, handler, glides())
-                    }
-                    item(key = "day-$day", contentType = "day") {
-                        Text(day, glides().fillMaxWidth().padding(vertical = Spacing.sm), textAlign = TextAlign.Center, style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
+            }
+            val shown = keyed.take(ROWS)
+            // By instance: two entries that read the same are still two rows.
+            val keys = IdentityHashMap<TlEntry, String>().apply { shown.forEach { put(it.second, it.first) } }
+            for ((day, entries) in groupByDay(shown.map { it.second }, today, zone)) {
+                itemsIndexed(entries, key = { _, e -> keys.getValue(e) }, contentType = { _, _ -> "message" }) { i, e ->
+                    Message(keys.getValue(e), e, endsRun(e, entries.getOrNull(i - 1)), zone, handler, glides())
+                }
+                item(key = "day-$day", contentType = "day") {
+                    Box(glides().fillMaxWidth().padding(vertical = Spacing.sm), Alignment.Center) {
+                        Text(day, Modifier.pane(Radius.banner).padding(horizontal = Spacing.md, vertical = Spacing.xs), style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
                     }
                 }
             }
         }
-        // Without a PC, or switched off, there is one thing to do, so one button.
-        val dock: (@Composable () -> Unit)? = when {
-            mood == Mood.Paused -> ({ DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew, solid = true, Modifier.fillMaxWidth(), turnOn) })
-            pair != null -> ({ DockButton("Pair a PC", Icons.Filled.QrCodeScanner, solid = true, Modifier.fillMaxWidth(), pair) })
-            pc != null -> ({ Composer(pc, draft, onDraft, canSend, sendFiles, sendClipboard, sendDraft) })
-            else -> null
-        }
-        if (dock != null) {
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = below)
-                    .onSizeChanged { dockHeight = with(density) { it.height.toDp() } }
-                    .fillMaxWidth()
-                    // The tab bar right below casts the one shadow (THEME-FINAL rule 1): two of them ran together into a smear.
-                    .pane(HOME_CORNER, Tier.Floating, shadow = false)
-                    .lens(lens, HOME_CORNER, TINT_BUTTONS)
-                    .padding(Spacing.sm),
-            ) { dock() }
+    }
+}
+
+/** Home's part of the bar at the bottom: the message box; without a PC, or switched off, the one thing there is to do. */
+@Composable
+fun HomeDock() {
+    val ctx = LocalContext.current
+    val running = Bridge.shownOn()
+    val ready = Bridge.nodeReady.value
+    val linked = Bridge.linked.value
+    val pc = heroPc(linked, Prefs(ctx).lastPcName, running, ready).name
+    val to = Bridge.pcs.value.defaultId
+    val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
+    // Until the node has read its pairings nobody knows whether there is a PC.
+    if (running && !ready && pc == null) return
+    Box(Modifier.padding(horizontal = Spacing.sm).padding(top = Spacing.sm, bottom = Spacing.xs)) {
+        when {
+            !running -> DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew) { setBridgeEnabled(ctx, true) }
+            pc == null -> DockButton("Pair a PC", Icons.Filled.QrCodeScanner) { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }
+            else -> Composer(
+                pc,
+                Drafts.of[to.orEmpty()].orEmpty(),
+                { Drafts.of[to.orEmpty()] = it },
+                // Nothing to send to until Relay runs with a PC.
+                canSend = linked != null,
+                sendFiles = { pick.launch(arrayOf("*/*")) },
+                sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
+                send = { to?.let { Drafts.send(ctx, it) } },
+            )
         }
     }
 }
@@ -269,23 +270,12 @@ internal fun FollowNewest(list: LazyListState, newest: List<Any?>) {
     }
 }
 
-/** The rows fade out under the head instead of being cut. At the oldest row nothing is hidden, so nothing fades. */
-private fun Modifier.fadesAtTop(list: LazyListState): Modifier = this
-    .graphicsLayer { compositingStrategy = if (list.canScrollForward) CompositingStrategy.Offscreen else CompositingStrategy.Auto }
-    .drawWithContent {
-        drawContent()
-        if (list.canScrollForward) {
-            val reach = Spacing.xl.toPx()
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Color.Black), 0f, reach), size = Size(size.width, reach), blendMode = BlendMode.DstIn)
-        }
-    }
-
 /** Which PC, in what state, and the way to its files. */
 @Composable
 private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing?, onTransfers: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.fillMaxWidth().padding(top = Spacing.sm).pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md),
+        Modifier.padding(horizontal = HOME_MARGIN).padding(top = Spacing.sm).fillMaxWidth().pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md),
         Arrangement.spacedBy(Spacing.md),
         Alignment.CenterVertically,
     ) {
@@ -361,7 +351,10 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
     val quiet = if (mine) ink else colors.onSurfaceVariant
     val press = remember { MutableInteractionSource() }
     val (what, more) = headline(e)
-    Column(modifier.fillMaxWidth(), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+    val time = if (saysTime) clockText(e.at, zone, android.text.format.DateFormat.is24HourFormat(ctx), LocalConfiguration.current.locales[0]) else null
+    // Words lie on a pane, never on the wallpaper: the time stands in the bubble.
+    val line = listOfNotNull(more, time?.let { if (mine) "sent $it" else "received $it" }).joinToString(", ").replaceFirstChar(Char::uppercase)
+    Box(modifier.fillMaxWidth(), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
         Row(
             Modifier
                 .settles(press)
@@ -382,7 +375,7 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
             EntryMark(e, if (mine) ink else colors.primary, if (mine) ink.copy(alpha = 0.16f) else colors.primary.copy(alpha = 0.10f))
             Column {
                 Text(what, color = ink, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if (more != null) Text(more, color = quiet, style = MaterialTheme.typography.bodySmall)
+                if (line.isNotEmpty()) Text(line, color = quiet, style = MaterialTheme.typography.bodySmall)
             }
             RelayMenu(expanded = menu, onDismiss = { menu = false }) {
                 entryActions(e).forEach { a ->
@@ -392,10 +385,6 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
                     )
                 }
             }
-        }
-        if (saysTime) {
-            val time = clockText(e.at, zone, android.text.format.DateFormat.is24HourFormat(ctx), LocalConfiguration.current.locales[0])
-            Text("${if (mine) "Sent" else "Received"}, $time", Modifier.padding(horizontal = Spacing.sm).padding(top = Spacing.xs, bottom = Spacing.sm), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
@@ -423,8 +412,8 @@ private fun Composer(
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             shape = RoundedCornerShape(HOME_CORNER - Spacing.sm),
             colors = TextFieldDefaults.colors(
-                focusedContainerColor = cardColor(),
-                unfocusedContainerColor = cardColor(),
+                focusedContainerColor = fieldColor(),
+                unfocusedContainerColor = fieldColor(),
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
@@ -437,31 +426,11 @@ private fun Composer(
     }
 }
 
-/** A dock button, one line; with no [onClick] it is drawn disabled. */
 @Composable
-private fun DockButton(label: String, icon: ImageVector, solid: Boolean, modifier: Modifier, onClick: (() -> Unit)?) {
-    val colors = MaterialTheme.colorScheme
-    val shape = RoundedCornerShape(HOME_CORNER - Spacing.sm)
+private fun DockButton(label: String, icon: ImageVector, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    val ink = when {
-        onClick == null -> colors.onSurfaceVariant
-        solid -> colors.onPrimary
-        else -> colors.onSurface
-    }
-    Row(
-        modifier
-            .settles(press)
-            .heightIn(min = 48.dp)
-            .clip(shape)
-            // A disabled button is never solid: its grey words would vanish into the fill.
-            .background(if (solid && onClick != null) colors.primary else colors.surface.copy(alpha = BUTTON_FILL))
-            .then(if (solid && onClick != null) Modifier else Modifier.border(1.dp, colors.outlineVariant, shape))
-            .clickable(press, ripple(), enabled = onClick != null, role = Role.Button) { onClick?.invoke() }
-            .padding(horizontal = Spacing.sm),
-        Arrangement.spacedBy(Spacing.sm, Alignment.CenterHorizontally),
-        Alignment.CenterVertically,
-    ) {
-        Icon(icon, null, Modifier.size(20.dp), tint = ink)
-        Text(label, color = ink, style = MaterialTheme.typography.titleSmall, textAlign = TextAlign.Center)
+    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), shape = RoundedCornerShape(HOME_CORNER - Spacing.sm), interactionSource = press) {
+        Icon(icon, null, Modifier.size(20.dp))
+        Text(label, Modifier.padding(start = Spacing.sm), style = MaterialTheme.typography.titleSmall)
     }
 }

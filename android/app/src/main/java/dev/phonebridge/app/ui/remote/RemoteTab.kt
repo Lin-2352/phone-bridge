@@ -1,10 +1,7 @@
 package dev.phonebridge.app.ui.remote
 
-import dev.phonebridge.app.Spacing
 import android.content.Intent
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
@@ -46,24 +43,20 @@ fun RemoteTab() {
     // null until the node is up: the tab says Starting, never a flash of "No PC paired".
     val peers = if (ready) Bridge.pcs.value.peers.size else null
     val state = remoteState(running, ready, peers)
+    if (state == RemoteState.Ready) return TouchpadPad("Remote")
     Scaffold(containerColor = dev.phonebridge.app.ui.components.pageColor(), topBar = { RelayTopBar("Remote") }) { pad ->
-    Column(Modifier.fillMaxSize().padding(pad), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        when (state) {
-            RemoteState.Ready -> TouchpadPad(Modifier.weight(1f).fillMaxSize())
-            else -> Box(Modifier.weight(1f).fillMaxSize().verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
-                when (state) {
-                    RemoteState.Off -> if (dev.phonebridge.app.Prefs(ctx).identityLost) {
-                        EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.", icon = Icons.Filled.TouchApp)
-                    } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.", icon = Icons.Filled.TouchApp) {
-                        Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
-                    }
-                    RemoteState.Starting -> EmptyState("Starting\u2026", icon = Icons.Filled.TouchApp)
-                    else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.", icon = Icons.Filled.TouchApp) {
-                        Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
-                    }
+        Box(Modifier.fillMaxSize().padding(pad).verticalScroll(rememberScrollState()), contentAlignment = Alignment.Center) {
+            when (state) {
+                RemoteState.Off -> if (dev.phonebridge.app.Prefs(ctx).identityLost) {
+                    EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.", icon = Icons.Filled.TouchApp)
+                } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.", icon = Icons.Filled.TouchApp) {
+                    Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
+                }
+                RemoteState.Starting -> EmptyState("Starting\u2026", icon = Icons.Filled.TouchApp)
+                else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.", icon = Icons.Filled.TouchApp) {
+                    Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
                 }
             }
         }
-    }
     }
 }

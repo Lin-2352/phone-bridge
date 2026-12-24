@@ -28,7 +28,7 @@ class SizeScaleTest {
     )
 
     @Test fun no_new_gap_or_corner_is_typed_as_a_number() {
-        val call = Regex("""\b(padding|spacedBy|PaddingValues|RoundedCornerShape|pane|glass|frostRim)\(""")
+        val call = Regex("""\b(padding|spacedBy|PaddingValues|RoundedCornerShape|pane)\(""")
         val number = Regex("""(?<![\w.])(\d+)\.dp\b""")
         val root = listOf("src/main/java", "app/src/main/java").map(::File).first { it.isDirectory }
         val found = root.walkTopDown().filter { it.extension == "kt" && it.name != "Tokens.kt" }.map { f ->

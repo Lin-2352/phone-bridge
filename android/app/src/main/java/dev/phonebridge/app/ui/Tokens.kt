@@ -191,12 +191,11 @@ object Tokens {
         val Accelerate: List<Float> = listOf(1.0f, 0.0f, 1.0f, 1.0f)
     }
 
-    /** The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the
-     *  one shadow (offset y, blur in dp), outside itself only, and has the hairline plus a top highlight. */
+    /** The Relay look's surfaces, [light, dark]: the shadow of a floating layer (offset y, blur in dp), of
+     *  which a card casts half, and the edge of a solid card. */
     object Surface {
         val HairlineRgb: List<Long> = listOf(0xFF000000, 0xFFFFFFFF)
         val HairlineAlpha: List<Float> = listOf(0.08f, 0.1f)
-        val HighlightAlpha: List<Float> = listOf(0.7f, 0.14f)
         val ShadowRgb: List<Long> = listOf(0xFF102068, 0xFF000000)
         val ShadowAlpha: List<Float> = listOf(0.12f, 0.35f)
         const val ShadowDy: Float = 4.0f

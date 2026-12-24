@@ -10,6 +10,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -19,7 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -57,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.phonebridge.app.Radius
 import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.Timeline
@@ -64,13 +66,18 @@ import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.Part
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.RelayRow
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTopBar
+import dev.phonebridge.app.ui.components.RowDivider
 import dev.phonebridge.app.ui.components.animationsEnabled
 import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.components.pageRows
+import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.glides
 import dev.phonebridge.app.ui.rememberNow
 import dev.phonebridge.app.ui.rememberToday
@@ -184,7 +191,11 @@ fun TimelineTab() {
         },
         snackbarHost = { RelaySnackbarHost(snack) },
     ) { pad ->
-        LazyColumn(Modifier.padding(pad).fillMaxSize(), list, PaddingValues(bottom = if (lit) Spacing.lg else 0.dp)) {
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize().pageRows { list.canScrollBackward },
+            list,
+            if (lit) PaddingValues(start = Spacing.lg, end = Spacing.lg, bottom = LocalUnderBar.current.room) else PaddingValues(0.dp),
+        ) {
             // The Relay look keeps this switch in the menu: it is set once, and the page is for the list.
             if (!lit) item(key = "keep") {
                 RelayCard {
@@ -207,7 +218,7 @@ fun TimelineTab() {
                     if (lit) {
                         val (title, hint) = titleAndHint(emptyText(historyOn))
                         EmptyState(
-                            title, hint, Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History,
+                            title, hint, Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History, margin = 0.dp,
                             action = if (historyOn) null else ({ Button(onClick = { Timeline.setEnabled(true) }) { Text("Turn on") } }),
                         )
                     } else {
@@ -220,19 +231,22 @@ fun TimelineTab() {
                 val header: @Composable () -> Unit = {
                     DayHeader(day.label, day.rows.size, isOpen, animate) { overrides = toggleDay(overrides, day.dayKey, isOpen) }
                 }
-                // A heading that sticks needs a band of its own colour to hide the rows below it; on the light it scrolls along.
-                if (lit) item(key = day.key, contentType = "header") { Box(glides()) { header() } }
+                // In the Relay look a day is one card, from its heading to its last row. A heading that sticks needs a band of
+                // its own colour to hide the rows below it; on the wallpaper it scrolls along.
+                if (lit) item(key = day.key, contentType = "header") {
+                    Box(glides().padding(top = Spacing.md).pane(Radius.hero, part = if (isOpen) Part.Top else Part.Whole)) { header() }
+                }
                 else stickyHeader(key = day.key, contentType = "header") { header() }
                 if (isOpen) {
-                    items(day.rows, key = { it.first }, contentType = { "row" }) { (key, e) ->
-                        Box(if (lit) glides() else if (animate) Modifier.animateItem() else Modifier) {
-                            EntryRow(
-                                e,
-                                zone,
-                                onTap = { handler.tap(key, e) },
-                                onAction = { handler.act(key, e, it) },
-                                modifier = Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs),
-                            )
+                    itemsIndexed(day.rows, key = { _, it -> it.first }, contentType = { _, _ -> "row" }) { i, (key, e) ->
+                        val row: @Composable (Modifier) -> Unit = { EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, modifier = it) }
+                        if (lit) {
+                            Column(glides().pane(Radius.hero, part = if (i == day.rows.lastIndex) Part.Bottom else Part.Middle)) {
+                                RowDivider(inset = i > 0)
+                                row(Modifier)
+                            }
+                        } else {
+                            Box(if (animate) Modifier.animateItem() else Modifier) { row(Modifier.padding(horizontal = Spacing.lg, vertical = Spacing.xs)) }
                         }
                     }
                 }

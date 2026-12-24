@@ -28,6 +28,7 @@ import dev.phonebridge.app.audio.AudioDirection
 import dev.phonebridge.app.audio.AudioSource
 import dev.phonebridge.app.audio.quietText
 import dev.phonebridge.app.ui.components.Mark
+import dev.phonebridge.app.ui.components.pane
 
 /** What a PC can be doing with this phone; [what] names it in the text shown while the link is lost. */
 enum class SessionKind(val icon: ImageVector, val what: String) {

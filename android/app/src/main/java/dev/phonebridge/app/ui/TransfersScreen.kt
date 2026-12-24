@@ -13,7 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -39,14 +40,21 @@ import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.EventNotes
 import dev.phonebridge.app.OutgoingShare
+import dev.phonebridge.app.Radius
 import dev.phonebridge.app.ReceivedFiles
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.fileEntry
 import dev.phonebridge.app.ui.components.EmptyState
+import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.Part
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayTopBar
+import dev.phonebridge.app.ui.components.RowDivider
 import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.components.pageRows
+import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.timeline.EntryMark
 import dev.phonebridge.app.ui.timeline.isOpenable
 import dev.phonebridge.app.ui.timeline.openSavedFile
@@ -68,13 +76,27 @@ fun TransfersScreen(onBack: () -> Unit) {
         },
     ) { pad ->
         if (rows.isEmpty()) {
-            EmptyState(emptyTransfersText(), "Files you send or receive show up here.", Modifier.padding(pad).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
+            EmptyState(emptyTransfersText(), "Files you send or receive show up here.", Modifier.padding(pad).padding(bottom = LocalUnderBar.current.all).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
             return@Scaffold
         }
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = pad.calculateBottomPadding() + Spacing.lg)) {
-            items(rows, key = { it }) { id ->
-                val item = remember(id) { derivedStateOf { Transfers.items.firstOrNull { it.id == id } } }.value ?: return@items
-                RelayCard(glides()) { TransferRow(item) }
+        val lit = LocalLit.current
+        val list = rememberLazyListState()
+        val gap = if (lit) Spacing.md else 0.dp
+        LazyColumn(
+            Modifier.padding(pad).fillMaxSize().pageRows { list.canScrollBackward },
+            list,
+            PaddingValues(top = gap, bottom = if (lit) LocalUnderBar.current.room else Spacing.lg),
+        ) {
+            itemsIndexed(rows, key = { _, id -> id }) { i, id ->
+                val item = remember(id) { derivedStateOf { Transfers.items.firstOrNull { it.id == id } } }.value ?: return@itemsIndexed
+                if (lit) {
+                    Column(glides().padding(horizontal = Spacing.lg).pane(Radius.hero, part = Part.of(i, rows.size))) {
+                        if (i > 0) RowDivider(inset = true)
+                        TransferRow(item)
+                    }
+                } else {
+                    RelayCard(glides()) { TransferRow(item) }
+                }
             }
         }
     }

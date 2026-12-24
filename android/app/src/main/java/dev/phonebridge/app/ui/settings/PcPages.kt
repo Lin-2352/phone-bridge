@@ -171,8 +171,8 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             if (i > 0) RowDivider()
             PermissionRow(p, k)
         }
+        Note("Always allows it without a question. Never refuses without one.")
     }
-    Note("Always allows it without a question. Never refuses without one.")
     SectionHeader("Share with this PC")
     RelayCard { PcShares(p.id) }
     RelayCard {
@@ -195,8 +195,8 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
         val up = Bridge.nodeReady.value
         val hint = if (up) null else "Turn on $APP_NAME first"
         RelayRow(title = "Remove", supporting = hint, danger = up, enabled = up, onClick = { removing = true })
+        Note("Fingerprint ${p.fingerprint}")
     }
-    Note("Fingerprint ${p.fingerprint}")
 }
 
 /** One thing a PC can ask for: the answer in effect at its end, the three answers in its menu. */

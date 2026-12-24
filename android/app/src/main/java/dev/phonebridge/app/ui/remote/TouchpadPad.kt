@@ -2,7 +2,6 @@ package dev.phonebridge.app.ui.remote
 
 import android.os.SystemClock
 import android.util.Log
-import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -13,10 +12,10 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -25,23 +24,29 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Speed
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -54,11 +59,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -66,12 +71,10 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
@@ -88,8 +91,13 @@ import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.Spacing
+import dev.phonebridge.app.ui.components.EmptyState
+import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.RelayMenu
-import dev.phonebridge.app.ui.components.cardColor
+import dev.phonebridge.app.ui.components.RelayTopBar
+import dev.phonebridge.app.ui.components.pageColor
+import dev.phonebridge.app.ui.components.pane
+import dev.phonebridge.app.ui.timeline.titleAndHint
 import kotlin.math.hypot
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
@@ -209,12 +217,12 @@ private class TouchpadSession(private val appContext: android.content.Context) {
 }
 
 /**
- * The phone as the PC's touchpad and keyboard. One finger moves, tap clicks,
+ * The phone as the PC's touchpad and keyboard: a page of its own, headed [title]. One finger moves, tap clicks,
  * two-finger tap right-clicks, two fingers scroll, tap-then-drag drags.
  * The session runs while the lifecycle owner (the activity, or the tab's back stack entry) is started.
  */
 @Composable
-fun TouchpadPad(modifier: Modifier = Modifier) {
+fun TouchpadPad(title: String, onBack: (() -> Unit)? = null) {
     val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val session = remember { TouchpadSession(appCtx) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -243,42 +251,54 @@ fun TouchpadPad(modifier: Modifier = Modifier) {
     val prefs = remember { dev.phonebridge.app.Prefs(appCtx) }
     var speed by remember { mutableIntStateOf(prefs.pointerSpeed.coerceIn(SPEEDS.indices)) }
     var menu by remember { mutableStateOf(false) }
-    Column(modifier.imePadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.xs), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                session.status,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 3,
-                modifier = Modifier.weight(1f).semantics { liveRegion = LiveRegionMode.Polite },
-            )
-            if (showRetry(session.phase)) TextButton(onClick = { session.start() }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Retry") }
-            IconButton(onClick = { keyboard = !keyboard }) {
-                Icon(if (keyboard) Icons.Filled.KeyboardHide else Icons.Filled.Keyboard, if (keyboard) "Hide keyboard" else "Keyboard")
-            }
-            Box {
-                IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Speed, "Pointer speed, ${SPEEDS[speed].first.lowercase()}") }
-                RelayMenu(menu, { menu = false }) {
-                    SPEEDS.forEachIndexed { i, (name, _) ->
-                        DropdownMenuItem(
-                            text = { Text(name) },
-                            onClick = { speed = i; prefs.pointerSpeed = i; menu = false },
-                            trailingIcon = if (i == speed) ({ Icon(Icons.Filled.Check, "Chosen") }) else null,
-                        )
+    // Nothing is controlled then: the page says why, and offers the way back instead of a dead pad.
+    val stopped = showRetry(session.phase)
+    Scaffold(
+        containerColor = pageColor(),
+        topBar = {
+            RelayTopBar(
+                title,
+                if (stopped) "Not connected" else session.status,
+                navigationIcon = onBack?.let { back -> { IconButton(onClick = back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } } },
+            ) {
+                if (stopped) return@RelayTopBar
+                IconButton(onClick = { keyboard = !keyboard }) {
+                    Icon(if (keyboard) Icons.Filled.KeyboardHide else Icons.Filled.Keyboard, if (keyboard) "Hide keyboard" else "Keyboard")
+                }
+                Box {
+                    IconButton(onClick = { menu = true }) { Icon(Icons.Filled.Speed, "Pointer speed, ${SPEEDS[speed].first.lowercase()}") }
+                    RelayMenu(menu, { menu = false }) {
+                        SPEEDS.forEachIndexed { i, (name, _) ->
+                            DropdownMenuItem(
+                                text = { Text(name) },
+                                onClick = { speed = i; prefs.pointerSpeed = i; menu = false },
+                                trailingIcon = if (i == speed) ({ Icon(Icons.Filled.Check, "Chosen") }) else null,
+                            )
+                        }
                     }
                 }
             }
-        }
-        // The gesture area is full width (inside the horizontal safe insets) so a swipe that starts at the screen
-        // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
-        Pad(session, SPEEDS[speed].second, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
-        Column(Modifier.padding(horizontal = Spacing.lg)) {
-            Row(Modifier.fillMaxWidth().height(56.dp).padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                MouseButton(session, "Left", 0, Modifier.weight(1f))
-                MouseButton(session, "Right", 1, Modifier.weight(1f))
+        },
+    ) { pad ->
+        if (stopped) {
+            val (what, hint) = titleAndHint(session.status)
+            Box(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()), Alignment.Center) {
+                EmptyState(what, hint, icon = Icons.Filled.TouchApp) { Button(onClick = { session.start() }) { Text("Retry") } }
             }
-            if (keyboard) KeyboardRow(session)
-            Box(Modifier.height(8.dp))
+            return@Scaffold
+        }
+        Column(Modifier.fillMaxSize().padding(pad).consumeWindowInsets(pad).imePadding()) {
+            // The gesture area is full width (inside the horizontal safe insets) so a swipe that starts at the screen
+            // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
+            Pad(session, SPEEDS[speed].second, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
+            Column(Modifier.padding(horizontal = Spacing.lg)) {
+                Row(Modifier.fillMaxWidth().height(56.dp).padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                    MouseButton(session, "Left", 0, Modifier.weight(1f))
+                    MouseButton(session, "Right", 1, Modifier.weight(1f))
+                }
+                if (keyboard) KeyboardRow(session)
+                Box(Modifier.height(8.dp))
+            }
         }
     }
 }
@@ -308,11 +328,13 @@ private fun MouseButton(session: TouchpadSession, label: String, button: Int, mo
     // A finger works through the press interactions above (hold and release). TalkBack's activate gesture never
     // presses, so it gets its own click; touch still sends exactly one.
     val a11y = "$label mouse button"
+    val lit = LocalLit.current
     FilledTonalButton(
         onClick = {},
         interactionSource = source,
         shape = RoundedCornerShape(Radius.card),
-        modifier = modifier.fillMaxSize().clearAndSetSemantics {
+        colors = if (lit) ButtonDefaults.filledTonalButtonColors(Color.Transparent, MaterialTheme.colorScheme.onSurface) else ButtonDefaults.filledTonalButtonColors(),
+        modifier = modifier.fillMaxSize().then(if (lit) Modifier.pane(Radius.card) else Modifier).clearAndSetSemantics {
             role = Role.Button
             contentDescription = a11y
             onClick(label = "Click") { session.click(button); true }
@@ -421,7 +443,7 @@ private fun Pad(session: TouchpadSession, speed: Float, modifier: Modifier) {
     ) {
         // The card: same gutter, radius and tonal surface as the cards on the other tabs.
         Box(
-            Modifier.fillMaxSize().clip(RoundedCornerShape(Radius.card)).background(cardColor()),
+            Modifier.fillMaxSize().pane(Radius.card),
             contentAlignment = Alignment.Center,
         ) {
             Text(

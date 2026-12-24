@@ -167,12 +167,11 @@ blur = [0, 2, 8, 16]
 alpha = [0.0, 0.08, 0.12, 0.16]
 
 # The Relay look's surfaces (Part 22, docs/v2/design/THEME-FINAL-2026-12.md). Pairs are [light, dark].
-# Content (groups, rows, bubbles) has a 1 px hairline and casts no shadow. A floating layer (dock, tab bar) casts
-# the one shadow, outside itself only, and has the hairline plus a top highlight; nothing brighter.
+# A floating layer (the head, the bars) casts this shadow, outside itself only; a card casts half of it. The hairline
+# is the edge of a solid card, where there is no glass (transparency off, high contrast, Lite mode).
 [surface]
 hairline_rgb = ["#000000", "#FFFFFF"]
 hairline_alpha = [0.08, 0.10]
-highlight_alpha = [0.70, 0.14]
 shadow_rgb = ["#102068", "#000000"]
 shadow_alpha = [0.12, 0.35]
 shadow_dy = 4

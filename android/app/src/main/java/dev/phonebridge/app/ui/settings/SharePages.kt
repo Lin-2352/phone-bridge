@@ -133,8 +133,8 @@ internal fun CameraPage(onPc: (String) -> Unit) {
                 trailing = { Chevron() },
             )
         }
+        Note("While a PC uses it, Android shows its camera dot at the top of the screen.")
     }
-    Note("While a PC uses it, Android shows its camera dot at the top of the screen.")
 }
 
 /**

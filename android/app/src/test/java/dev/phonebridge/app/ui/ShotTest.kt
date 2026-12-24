@@ -9,9 +9,11 @@ import androidx.compose.material3.Text
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.ui.components.LocalLit
+import dev.phonebridge.app.ui.components.LocalWall
 import dev.phonebridge.app.ui.components.Mood
 import dev.phonebridge.app.ui.components.RelayCard
-import dev.phonebridge.app.ui.components.relayLight
+import dev.phonebridge.app.ui.components.rememberWall
+import dev.phonebridge.app.ui.components.wallpaper
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
@@ -188,9 +190,10 @@ class ShotTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             RelayTheme {
-                androidx.compose.runtime.CompositionLocalProvider(LocalLit provides true) {
-                    val mood = shown.value
-                    Box(Modifier.fillMaxSize().relayLight(mood ?: Mood.On, isDark())) {
+                val mood = shown.value
+                val wall = rememberWall(mood ?: Mood.On, isDark())
+                androidx.compose.runtime.CompositionLocalProvider(LocalLit provides true, LocalWall provides wall) {
+                    Box(Modifier.fillMaxSize().wallpaper(wall)) {
                         if (mood == null) {
                             TransfersScreen(onBack = {})
                         } else {
@@ -240,8 +243,9 @@ class ShotTest {
         compose.mainClock.autoAdvance = false
         compose.setContent {
             RelayTheme {
-                androidx.compose.runtime.CompositionLocalProvider(LocalLit provides true) {
-                    Box(Modifier.fillMaxSize().relayLight(Mood.On, isDark())) { TransfersScreen(onBack = {}) }
+                val wall = rememberWall(Mood.On, isDark())
+                androidx.compose.runtime.CompositionLocalProvider(LocalLit provides true, LocalWall provides wall) {
+                    Box(Modifier.fillMaxSize().wallpaper(wall)) { TransfersScreen(onBack = {}) }
                 }
             }
         }

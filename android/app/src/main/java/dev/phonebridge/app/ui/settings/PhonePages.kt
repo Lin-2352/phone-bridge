@@ -131,6 +131,7 @@ internal fun ClipboardPage(say: Say) {
             supporting = if (android.provider.Settings.canDrawOverlays(ctx)) "Allowed. Your PC can ask while this phone is unlocked" else "Tap to allow Display over other apps, so your PC can ask for what you copied",
             onClick = { dev.phonebridge.app.requestClipboardOverlay(ctx, true) },
         )
+        Note("Android lets only the open app read the clipboard, so a new copy is sent when you open $APP_NAME. From anywhere else, use the Send clipboard tile or the Quick Settings panel. Copies from your PC arrive at any time.")
     }
     SectionHeader("Pictures")
     RelayCard {
@@ -171,7 +172,6 @@ internal fun ClipboardPage(say: Say) {
             switchEnabled = clipAny,
         )
     }
-    Note("Android lets only the open app read the clipboard, so a new copy is sent when you open $APP_NAME. From anywhere else, use the Send clipboard tile or the Quick Settings panel. Copies from your PC arrive at any time.")
 }
 
 @Composable

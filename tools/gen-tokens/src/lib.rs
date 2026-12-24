@@ -101,13 +101,12 @@ pub struct Tokens {
     pub surface: Surface,
 }
 
-/// The Relay look's surfaces: content has a hairline and no shadow; a floating layer casts the one shadow, outside
-/// itself only, and has the hairline plus a top highlight. Pairs are [light, dark].
+/// The Relay look's surfaces: the shadow of a floating layer, of which a card casts half, and the edge of a solid
+/// card. Pairs are [light, dark].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Surface {
     pub hairline_rgb: [u32; 2],
     pub hairline_alpha: [f32; 2],
-    pub highlight_alpha: [f32; 2],
     pub shadow_rgb: [u32; 2],
     pub shadow_alpha: [f32; 2],
     pub shadow_dy: f32,
@@ -131,7 +130,6 @@ fn surface(root: &Table) -> Result<Surface, String> {
     Ok(Surface {
         hairline_rgb: pair("hairline_rgb")?,
         hairline_alpha: floats::<2>(t, "surface", "hairline_alpha")?,
-        highlight_alpha: floats::<2>(t, "surface", "highlight_alpha")?,
         shadow_rgb: pair("shadow_rgb")?,
         shadow_alpha: floats::<2>(t, "surface", "shadow_alpha")?,
         shadow_dy: float(t, "surface", "shadow_dy")?,
@@ -475,11 +473,10 @@ pub fn render_rust(t: &Tokens) -> String {
     s.push_str("}\n");
     let u = &t.surface;
     s.push_str(&format!(
-        "\n/// The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the\n/// one shadow (offset y, blur in logical px), outside itself only, and has the hairline plus a top highlight.\npub mod surface {{\n    pub const HAIRLINE_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const HAIRLINE_ALPHA: [f32; 2] = [{}];\n    pub const HIGHLIGHT_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const SHADOW_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_DY: f32 = {};\n    pub const SHADOW_BLUR: f32 = {};\n}}\n",
+        "\n/// The Relay look's surfaces, [light, dark]: the shadow of a floating layer (offset y, blur in logical px), of\n/// which a card casts half, and the edge of a solid card.\npub mod surface {{\n    pub const HAIRLINE_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const HAIRLINE_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_RGB: [u32; 2] = [0x{:06X}, 0x{:06X}];\n    pub const SHADOW_ALPHA: [f32; 2] = [{}];\n    pub const SHADOW_DY: f32 = {};\n    pub const SHADOW_BLUR: f32 = {};\n}}\n",
         u.hairline_rgb[0],
         u.hairline_rgb[1],
         rf_list(&u.hairline_alpha),
-        rf_list(&u.highlight_alpha),
         u.shadow_rgb[0],
         u.shadow_rgb[1],
         rf_list(&u.shadow_alpha),
@@ -581,11 +578,10 @@ pub fn render_kotlin(t: &Tokens) -> String {
     }
     let u = &t.surface;
     s.push_str(&format!(
-        "    }}\n\n    /** The Relay look's surfaces, [light, dark]: content has a hairline and no shadow; a floating layer casts the\n     *  one shadow (offset y, blur in dp), outside itself only, and has the hairline plus a top highlight. */\n    object Surface {{\n        val HairlineRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val HairlineAlpha: List<Float> = listOf({})\n        val HighlightAlpha: List<Float> = listOf({})\n        val ShadowRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val ShadowAlpha: List<Float> = listOf({})\n        const val ShadowDy: Float = {}f\n        const val ShadowBlur: Float = {}f\n    }}\n}}\n",
+        "    }}\n\n    /** The Relay look's surfaces, [light, dark]: the shadow of a floating layer (offset y, blur in dp), of\n     *  which a card casts half, and the edge of a solid card. */\n    object Surface {{\n        val HairlineRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val HairlineAlpha: List<Float> = listOf({})\n        val ShadowRgb: List<Long> = listOf(0xFF{:06X}, 0xFF{:06X})\n        val ShadowAlpha: List<Float> = listOf({})\n        const val ShadowDy: Float = {}f\n        const val ShadowBlur: Float = {}f\n    }}\n}}\n",
         u.hairline_rgb[0],
         u.hairline_rgb[1],
         kf_list(&u.hairline_alpha),
-        kf_list(&u.highlight_alpha),
         u.shadow_rgb[0],
         u.shadow_rgb[1],
         kf_list(&u.shadow_alpha),
@@ -749,9 +745,6 @@ mod tests {
                 "{i}"
             );
         }
-        // In dark, no edge outshines a faint top highlight: the old lit rim was white at 0.75.
-        assert!(s.highlight_alpha[1] <= 0.16);
-        assert!(s.highlight_alpha[0] <= 0.80);
     }
 
     #[test]
