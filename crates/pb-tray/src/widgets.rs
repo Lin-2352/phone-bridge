@@ -479,7 +479,7 @@ pub fn info_bar(c: &Canvas, r: RectF, kind: InfoKind, message: &str) {
 pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     let p = c.p;
     if p.relay {
-        return empty_block(c, r, glyph, (Font::Title, 28.0), title, body);
+        return draw_empty_page(c, &empty_page(r, c.s, body, 0.0), glyph, title, body);
     }
     let (ih, th, bh, gap) = (32.0 * c.s, 24.0 * c.s, 20.0 * c.s, SPACE[1] * c.s);
     let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
@@ -494,6 +494,8 @@ pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
 /// An empty list page of the Relay look: the words and, under them, the button that gets it going, centred as one
 /// block between the title line and the page's bottom padding.
 pub struct EmptyPage {
+    /// Under it all: words lie on a pane, never on the wallpaper itself.
+    pub pane: RectF,
     pub words: RectF,
     /// The tonal square, the block's top edge.
     pub square: RectF,
@@ -503,18 +505,26 @@ pub struct EmptyPage {
 /// `area`: from the first card's top to the bottom padding. `button_w` 0: no button.
 pub fn empty_page(area: RectF, s: f32, body: &str, button_w: f32) -> EmptyPage {
     let below = if button_w > 0.0 { 16.0 + 32.0 } else { 0.0 } * s;
-    let words_h = empty_height(area.right - area.left, s, 28.0, body);
+    let pad = SPACE[4] * s;
+    let wide = empty_width(area.right - area.left - 2.0 * pad, s);
+    let words_h = empty_height(wide, s, 28.0, body);
     let top = ((area.top + area.bottom - words_h - below) / 2.0)
-        .max(area.top)
+        .max(area.top + pad)
         .round();
     let (cx, half) = ((area.left + area.right) / 2.0, button_w * s / 2.0);
-    let words = rectf(area.left, top, area.right, top + words_h);
+    let words = rectf(cx - wide / 2.0, top, cx + wide / 2.0, top + words_h);
     let bottom = words.bottom + below;
     EmptyPage {
+        pane: rectf(words.left - pad, top - pad, words.right + pad, bottom + pad),
         words,
         square: rectf(cx - 20.0 * s, top, cx + 20.0 * s, top + 40.0 * s),
         button: rectf(cx - half, bottom - 32.0 * s, cx + half, bottom),
     }
+}
+
+pub fn draw_empty_page(c: &Canvas, page: &EmptyPage, glyph: char, title: &str, body: &str) {
+    card(c, page.pane);
+    empty_block(c, page.words, glyph, (Font::Title, 28.0), title, body);
 }
 
 /// Lines of about 40 letters, or as wide as there is room.

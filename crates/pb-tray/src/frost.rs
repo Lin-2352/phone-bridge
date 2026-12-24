@@ -1,4 +1,4 @@
-//! The Relay look's wallpaper and glass (docs/v2/design/THEME-FINAL.md, "Glass"): behind every window two ripples,
+//! The Relay look's wallpaper and glass (docs/v2/design/THEME-FINAL-2026-12.md, "Glass"): behind every window two ripples,
 //! one from the PC and one from the phone, whose colours are the connection's state. Panes are frosted glass: the
 //! wallpaper blurred (`still.rs`) under a tint that keeps every word readable. Native and high contrast paint none.
 

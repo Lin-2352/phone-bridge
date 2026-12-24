@@ -87,8 +87,8 @@ const DEFAULT_H: f32 = 700.0;
 const MIN_W: f32 = 640.0;
 const MIN_H: f32 = 480.0;
 const RAIL_W: f32 = 80.0;
-/// The Relay side bar folded to icons.
-const FOLD_W: f32 = 56.0;
+/// The Relay side bar folded to icons, which stay where they stand in the open one.
+const FOLD_W: f32 = 64.0;
 /// The Relay side bar names its pages beside the icons from the window width where the page still holds two columns
 /// next to it: `MARGIN` left and right of the bar and right of the page.
 const SIDE_W: f32 = 192.0;
@@ -2626,9 +2626,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 }
                 rehover(hwnd, st, now);
-                (st.scroll[st.page.index()].offset != before).then(|| st.pace.frame(now))
+                let page = &st.scroll[st.page.index()];
+                let (moved, rests) = (page.offset != before, !page.animating());
+                let line = moved.then(|| st.pace.frame(now)).flatten();
+                if rests {
+                    st.pace.rest();
+                }
+                line
             });
-            log_scroll(scrolled.flatten().flatten());
+            log_scroll(scrolled.flatten());
             // Drawn now, then the next frame is asked for: never one queued behind another.
             repaint(hwnd);
             // SAFETY: our own window; sends WM_PAINT at once.
@@ -3553,8 +3559,8 @@ mod tests {
         assert_eq!(f.bar, Some(rectf(12.0, 40.0, 204.0, 688.0)));
         assert_eq!(f.pane, rectf(216.0, 40.0, 988.0, 688.0));
         let f = relay(640.0, 480.0, 1.0, 1);
-        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 68.0, 468.0)));
-        assert_eq!(f.pane, rectf(80.0, 40.0, 628.0, 468.0));
+        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 76.0, 468.0)));
+        assert_eq!(f.pane, rectf(88.0, 40.0, 628.0, 468.0));
         for s in [1.0, 1.25, 1.5, 1.75] {
             for (w, h) in [
                 (640.0, 480.0),
@@ -3601,14 +3607,14 @@ mod tests {
         };
         let width = |f: &Frame| f.bar.map(|b| b.right - b.left).unwrap();
         // Wide: open unless folded by hand, and the page follows.
-        for (folded, bar, pane) in [(false, 192.0, 216.0), (true, 56.0, 80.0)] {
+        for (folded, bar, pane) in [(false, 192.0, 216.0), (true, 64.0, 88.0)] {
             let f = side(1000.0, folded, false);
             assert_eq!((width(&f), f.pane.left), (bar, pane), "folded {folded}");
         }
         // Narrow: folded whatever was chosen; opened, it lies over the page, which stays put.
-        for (over, bar) in [(false, 56.0), (true, 192.0)] {
+        for (over, bar) in [(false, 64.0), (true, 192.0)] {
             let f = side(640.0, false, over);
-            assert_eq!((width(&f), f.pane.left), (bar, 80.0), "over {over}");
+            assert_eq!((width(&f), f.pane.left), (bar, 88.0), "over {over}");
         }
         // Folded or not: a fold button on top, then the phones, then the pages, none overlapping or cut off.
         for f in [side(640.0, false, false), side(1000.0, false, false)] {
@@ -3620,6 +3626,22 @@ mod tests {
             for (r, page) in &f.nav {
                 assert!(r.top >= last && r.bottom <= bar.bottom, "{page:?}");
                 last = r.bottom;
+            }
+        }
+    }
+
+    /// The menu glyph and every open row's icon stand 24 px from the row's start; a folded row centres its icon.
+    #[test]
+    fn folding_the_side_bar_moves_no_icon() {
+        for s in [1.0, 1.25, 1.5, 1.75] {
+            let chosen = SideBar {
+                folded: true,
+                over: false,
+            };
+            let look = crate::look::Look::Relay;
+            let f = frame_with(look, 1000.0 * s, 700.0 * s, s, 2, chosen, Page::Home);
+            for r in f.nav.iter().map(|n| n.0).chain(f.side).chain(f.fold) {
+                assert_eq!((r.left + r.right) / 2.0 - r.left, 24.0 * s, "at {s}");
             }
         }
     }
@@ -4454,7 +4476,7 @@ mod tests {
         one.home.phone.as_mut().expect("phone").path = pages::home::Path::Usb;
         one.devices.devices.truncate(1);
         let dir = crate::d2d::eyes_dir();
-        for (name, model) in [
+        let scenes = [
             ("one", one),
             ("bare-devices", fresh.clone()),
             ("bare-transfers", fresh.clone()),
@@ -4467,7 +4489,8 @@ mod tests {
             ("away", away),
             ("full", full),
             ("solid", base()),
-        ] {
+        ];
+        let shoot = |name: &str, model: &pages::Model, dark: bool| {
             let page = match name {
                 "bare-devices" => Page::Devices,
                 "bare-transfers" => Page::Transfers,
@@ -4481,55 +4504,61 @@ mod tests {
                 (1000, 1000, 1.0),
                 (1920, 1040, 1.0),
             ] {
-                for dark in [false, true] {
-                    let shot = crate::d2d::Shot {
-                        look: crate::look::Look::Relay,
-                        dark,
-                        high_contrast: false,
-                        s: sc,
-                    };
-                    let (pw, ph) = ((w as f32 * sc) as u32, (h as f32 * sc) as u32);
-                    let px = crate::d2d::render_surface(
-                        crate::look::SurfaceKind::MainWindow,
-                        shot,
-                        pw,
-                        ph,
-                        |c, area| {
-                            // Approximates "transparency off": no frost anywhere on the canvas.
-                            if name == "solid" {
-                                c.p.frost = None;
-                            }
-                            draw(
-                                c,
-                                area,
-                                &Snapshot {
-                                    enter: crate::ease::Fx::REST,
-                                    side: Default::default(),
-                                    look: crate::look::Look::Relay,
-                                    page,
-                                    model: model.clone(),
-                                    active: true,
-                                    maximized: false,
-                                    cap_hover: None,
-                                    cap_pressed: None,
-                                    nav_t: [0.0; 5],
-                                    focus: None,
-                                    scroll: Scroll::new(0.0, 0.0),
-                                    bar_t: 0.0,
-                                    bar_look: Look::Idle,
-                                    hover: None,
-                                    pressed: None,
-                                    undo: 0,
-                                    search: None,
-                                },
-                            );
-                        },
-                    );
-                    let theme = if dark { "dark" } else { "light" };
-                    let file = format!("scene-{name}-{w}x{h}-{theme}-x{sc}.png");
-                    crate::d2d::write_png(&dir.join(file), pw, ph, &px);
-                }
+                let shot = crate::d2d::Shot {
+                    look: crate::look::Look::Relay,
+                    dark,
+                    high_contrast: false,
+                    s: sc,
+                };
+                let (pw, ph) = ((w as f32 * sc) as u32, (h as f32 * sc) as u32);
+                let px = crate::d2d::render_surface(
+                    crate::look::SurfaceKind::MainWindow,
+                    shot,
+                    pw,
+                    ph,
+                    |c, area| {
+                        // Approximates "transparency off": no frost anywhere on the canvas.
+                        if name == "solid" {
+                            c.p.frost = None;
+                        }
+                        draw(
+                            c,
+                            area,
+                            &Snapshot {
+                                enter: crate::ease::Fx::REST,
+                                side: Default::default(),
+                                look: crate::look::Look::Relay,
+                                page,
+                                model: model.clone(),
+                                active: true,
+                                maximized: false,
+                                cap_hover: None,
+                                cap_pressed: None,
+                                nav_t: [0.0; 5],
+                                focus: None,
+                                scroll: Scroll::new(0.0, 0.0),
+                                bar_t: 0.0,
+                                bar_look: Look::Idle,
+                                hover: None,
+                                pressed: None,
+                                undo: 0,
+                                search: None,
+                            },
+                        );
+                    },
+                );
+                let theme = if dark { "dark" } else { "light" };
+                let file = format!("scene-{name}-{w}x{h}-{theme}-x{sc}.png");
+                crate::d2d::write_png(&dir.join(file), pw, ph, &px);
             }
+        };
+        // The theme is one for the whole process, the scenes are not.
+        for dark in [false, true] {
+            std::thread::scope(|t| {
+                for (name, model) in &scenes {
+                    t.spawn(|| shoot(name, model, dark));
+                }
+            });
         }
     }
 

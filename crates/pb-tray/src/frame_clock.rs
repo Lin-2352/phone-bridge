@@ -98,6 +98,11 @@ impl Pace {
         }
     }
 
+    /// The page stands still: the time until it moves again is no late frame.
+    pub fn rest(&mut self) {
+        self.last = None;
+    }
+
     /// Ends the scroll in progress: its line, or none for one too short to tell anything.
     pub fn end(&mut self) -> Option<String> {
         let mut gaps = std::mem::take(&mut self.gaps);
@@ -166,6 +171,20 @@ mod tests {
             Some("UI scroll: 100 frames in 0.4 s, gap p50 4.0 p95 4.0 worst 12.0 ms")
         );
         assert_eq!(pace.end(), None, "one frame says nothing");
+    }
+
+    #[test]
+    fn a_pause_between_two_flicks_is_no_late_frame() {
+        let ms = std::time::Duration::from_millis;
+        let (t0, mut pace) = (Instant::now(), Pace::default());
+        for k in 0..=60 {
+            assert_eq!(pace.frame(t0 + ms(k * 4)), None);
+        }
+        pace.rest();
+        assert_eq!(
+            pace.frame(t0 + ms(60 * 4 + 90)).as_deref(),
+            Some("UI scroll: 60 frames in 0.2 s, gap p50 4.0 p95 4.0 worst 4.0 ms")
+        );
     }
 
     /// What the frame wait really does on this machine now:

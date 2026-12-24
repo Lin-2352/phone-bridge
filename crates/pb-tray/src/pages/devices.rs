@@ -263,21 +263,16 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
     if !m.relay {
         draw_head(c, p.title, m);
     }
-    let words = match &p.empty {
-        Some(e) => e.words,
-        None => {
-            widgets::card(c, p.card);
-            rectf(
-                p.card.left,
-                p.card.top,
-                p.card.right,
-                p.card.bottom - (SPACE[4] + BUTTON_H) * s,
-            )
+    let (glyph, none) = (fluent::glyph::PHONE, "No phone paired");
+    if let Some(e) = &p.empty {
+        widgets::draw_empty_page(c, e, glyph, none, EMPTY_BODY);
+    } else {
+        widgets::card(c, p.card);
+        if m.devices.is_empty() {
+            let mut words = p.card;
+            words.bottom -= (SPACE[4] + BUTTON_H) * s;
+            widgets::empty_state(c, words, glyph, none, EMPTY_BODY);
         }
-    };
-    if m.devices.is_empty() {
-        let glyph = fluent::glyph::PHONE;
-        widgets::empty_state(c, words, glyph, "No phone paired", EMPTY_BODY);
     }
     for (k, (d, row)) in m.devices.iter().zip(&p.rows).enumerate() {
         let (tone, plain) = if d.2 {
@@ -414,6 +409,16 @@ mod tests {
                 (above - below).abs() <= 1.0,
                 "{w}x{h}: {above} above, {below} below"
             );
+            // The whole block lies on one pane, with the same room on every side.
+            let (pane, words) = (block.pane, block.words);
+            assert_eq!(block.square.top - pane.top, 24.0, "{w}x{h}");
+            assert_eq!(pane.bottom - p.pair.bottom, 24.0, "{w}x{h}");
+            assert_eq!(
+                (words.left - pane.left, pane.right - words.right),
+                (24.0, 24.0),
+                "{w}x{h}"
+            );
+            assert!(pane.left >= r.left + 12.0 && pane.right <= r.right - 12.0);
         }
     }
 
