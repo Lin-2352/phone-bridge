@@ -39,12 +39,15 @@ pub fn note(d: &(String, String, bool)) -> (String, bool) {
 const PAIR: u32 = 1;
 const REMOVE: u32 = 10;
 const MAKE_DEFAULT: u32 = 1000;
+const RENAME: u32 = 500;
 
 /// Sizes in logical px.
 const PAD: f32 = 24.0;
 const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 64.0;
 const REMOVE_W: f32 = 88.0;
+/// An icon button: a third worded one would squeeze the words on a narrow window.
+const RENAME_W: f32 = 32.0;
 const DEFAULT_W: f32 = 120.0;
 const PAIR_W: f32 = 136.0;
 const BUTTON_H: f32 = 32.0;
@@ -61,6 +64,7 @@ struct DeviceRow {
     note: RectF,
     remove: RectF,
     make_default: RectF,
+    rename: RectF,
 }
 
 /// Where everything goes, in pixels.
@@ -130,17 +134,24 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
             let default_l = (default_r - DEFAULT_W * s).max(left);
             let icon_l = left + g.icon * s;
             let words = icon_l + (20.0 + g.words) * s;
-            let first_button = if m.can_make_default(k) {
-                default_l
+            let rename_r = if m.can_make_default(k) {
+                (default_l - g.buttons * s).max(left)
             } else {
-                remove_l
+                default_r
             };
+            let rename_l = (rename_r - RENAME_W * s).max(left);
+            let first_button = rename_l;
             let words_r = (first_button.max(words + 1.0) - SPACE[2] * s).max(words);
             // A warning that does not fit one line gets a second one instead of being cut.
             let (high, line) =
                 fluent::wrapped_height(Font::Caption, s, &note_line(m, k), words_r - words);
             let (h, lines) = if high > 1.5 * line {
-                (TALL_ROW_H * s, 2.0 * line.max(16.0 * s))
+                // A narrow window, with three buttons beside the words, can need a third line.
+                let n = (high / line).round().max(2.0);
+                (
+                    TALL_ROW_H * s + (n - 2.0) * 16.0 * s,
+                    n * line.max(16.0 * s),
+                )
             } else {
                 (ROW_H * s, 18.0 * s)
             };
@@ -158,6 +169,7 @@ fn parts(r: RectF, s: f32, m: &DevicesModel) -> Parts {
                 note: rectf(words, mid, words_r, mid + lines),
                 remove: button(remove_l, end),
                 make_default: button(default_l, default_r),
+                rename: button(rename_l, rename_r),
             }
         })
         .collect();
@@ -189,11 +201,26 @@ pub fn layout(r: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
             });
         }
     }
+    for (k, row) in p.rows.iter().enumerate() {
+        hits.push(Hit {
+            id: RENAME + k as u32,
+            r: row.rename,
+        });
+    }
     hits.push(Hit {
         id: PAIR,
         r: p.pair,
     });
     hits
+}
+
+/// Where row `k`'s name is typed: over its two lines.
+pub fn field(r: RectF, s: f32, m: &DevicesModel, k: usize) -> Option<RectF> {
+    let p = parts(r, s, m);
+    let row = p.rows.get(k)?;
+    let mid = (row.row.top + row.row.bottom) / 2.0;
+    let half = crate::search_box::HEIGHT * s / 2.0;
+    Some(rectf(row.name.left, mid - half, row.name.right, mid + half))
 }
 
 /// `width` in pixels; the height in logical px.
@@ -242,6 +269,8 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &DevicesModel) {
         if m.can_make_default(k) {
             fluent::button(c, row.make_default, "Make default", false);
         }
+        fluent::button(c, row.rename, "", false);
+        fluent::icon(c, fluent::glyph::RENAME, row.rename, pal.text);
         fluent::button(c, row.remove, "Remove", false);
     }
     fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
@@ -255,9 +284,13 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
             crate::strings::PAIR_DEVICE.to_owned(),
             Action::Flyout(flyout::Action::Pair),
         ),
-        REMOVE..MAKE_DEFAULT => (
+        REMOVE..RENAME => (
             format!("Remove {}", name(at(REMOVE))?),
             Action::Unpair(at(REMOVE)),
+        ),
+        RENAME..MAKE_DEFAULT => (
+            format!("Rename {}", name(at(RENAME))?),
+            Action::StartRename(at(RENAME)),
         ),
         MAKE_DEFAULT.. => (
             format!("Make {} the default device", name(at(MAKE_DEFAULT))?),
@@ -323,7 +356,12 @@ mod tests {
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(high(772.0), [64.0, 64.0], "wide enough for one line");
-                assert_eq!(high(524.0), [64.0, 80.0], "the warning takes two");
+                // Three since Rename joined the buttons.
+                assert_eq!(
+                    high(524.0),
+                    [64.0, 96.0],
+                    "the warning takes three, none cut"
+                );
             }
         }
     }
@@ -369,13 +407,15 @@ mod tests {
     fn remove_and_pair_use_the_tray_actions() {
         let m = model();
         let hits = layout(page(), 1.0, &m);
-        // Remove per device, Make default for the one that is not the default, then Pair a phone.
-        assert_eq!(hits.len(), 4);
+        // Remove per device, Make default for the one that is not the default, Rename per device, then Pair a phone.
+        assert_eq!(hits.len(), 6);
         assert_eq!(click(&hits[0], &m), Some(Action::Unpair(0)));
         assert_eq!(click(&hits[1], &m), Some(Action::Unpair(1)));
         assert_eq!(click(&hits[2], &m), Some(Action::MakeDefault(1)));
+        assert_eq!(click(&hits[3], &m), Some(Action::StartRename(0)));
+        assert_eq!(click(&hits[4], &m), Some(Action::StartRename(1)));
         assert_eq!(
-            click(&hits[3], &m),
+            click(&hits[5], &m),
             Some(Action::Flyout(flyout::Action::Pair))
         );
         let h = content_height(800.0, 1.5, &m);

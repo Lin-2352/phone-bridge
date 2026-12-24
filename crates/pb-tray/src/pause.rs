@@ -99,6 +99,7 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::RemoveCamera
         | Cmd::Decide { .. }
         | Cmd::Unpair(_)
+        | Cmd::Rename { .. }
         | Cmd::FollowRemoval(_) => false,
     }
 }

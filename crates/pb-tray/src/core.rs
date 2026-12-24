@@ -27,7 +27,8 @@ pub type SharedSettings = Arc<Mutex<Settings>>;
 
 /// Adds an entry to the PC timeline when "Keep history" is on. Metadata only:
 /// callers build the entry with the `timeline::*_entry` helpers.
-pub fn record(settings: &SharedSettings, e: crate::timeline::Entry) {
+pub fn record(settings: &SharedSettings, mut e: crate::timeline::Entry) {
+    e.peer = shown_name(&e.peer);
     if settings.lock().map(|s| s.keep_history).unwrap_or(false) {
         crate::timeline::with(|t| t.add(e));
         crate::ui::wake_timeline();
@@ -768,6 +769,11 @@ pub enum Cmd {
         accept: bool,
     },
     Unpair(PeerId),
+    /// The name this PC shows for a phone; blank goes back to the phone's own.
+    Rename {
+        id: PeerId,
+        name: String,
+    },
     /// Remove a phone here too when the person removed this PC on it.
     FollowRemoval(bool),
     /// Act on a phone notification (from a toast).
@@ -882,6 +888,8 @@ pub enum UiEvent {
     Info(String),
     /// A text that did not leave, to put back where it was typed.
     TextNotSent(String),
+    /// A phone is shown under another name now (old, new).
+    Renamed(String, String),
     /// A pill only (no balloon), asked for from a thread that is not the UI thread.
     Pill(String, u32),
     /// A phone notification arrived (or was re-sent quietly).
@@ -1467,7 +1475,7 @@ impl Log {
 fn follow_name(node: &Node, peers: &Peers, s: &Session, ui: &(impl Fn(UiEvent) + ?Sized)) {
     let known = |g: &Vec<(PeerId, String)>| {
         g.iter()
-            .any(|(id, name)| *id == s.peer && *name == s.peer_name)
+            .any(|(id, name)| *id == s.peer && *name == shown_name(&s.peer_name))
     };
     if !peers.lock().is_ok_and(|g| known(&g)) {
         refresh(node, peers);
@@ -1475,12 +1483,38 @@ fn follow_name(node: &Node, peers: &Peers, s: &Session, ui: &(impl Fn(UiEvent) +
     }
 }
 
+/// (name the phone gives, name given to it here), for events that carry only the former.
+static NICKNAMES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+fn shown_name(own: &str) -> String {
+    let g = NICKNAMES.lock().unwrap_or_else(|p| p.into_inner());
+    g.iter()
+        .find(|(o, _)| o == own)
+        .map_or_else(|| own.to_owned(), |(_, n)| n.clone())
+}
+
+fn nickname(id: &PeerId) -> Option<String> {
+    let (store, _) = DEVICES.get()?;
+    store.lock().ok()?.nickname(&id.to_string())
+}
+
 fn refresh(node: &Node, peers: &Peers) {
     let paired = node.paired_peers();
     if let Ok(mut g) = CONTACT.lock() {
         g.retain(|(id, _)| paired.iter().any(|p| p.id == *id));
     }
-    let list = paired.into_iter().map(|p| (p.id, p.name)).collect();
+    let mut renamed = Vec::new();
+    let list = paired
+        .into_iter()
+        .map(|p| match nickname(&p.id) {
+            Some(n) => {
+                renamed.push((p.name, n.clone()));
+                (p.id, n)
+            }
+            None => (p.id, p.name),
+        })
+        .collect();
+    *NICKNAMES.lock().unwrap_or_else(|p| p.into_inner()) = renamed;
     if let Ok(mut g) = peers.lock() {
         *g = list;
     }
@@ -1818,6 +1852,21 @@ pub async fn run(
                     });
                 }
                 Some(Cmd::FollowRemoval(on)) => node.set_follow_removal(on),
+                Some(Cmd::Rename { id, name }) => {
+                    let named = |peers: &Peers| {
+                        let g = peers.lock().ok()?;
+                        g.iter().find(|(p, _)| *p == id).map(|(_, n)| n.clone())
+                    };
+                    let old = named(&peers);
+                    update_devices(|d| d.set_nickname(&id.to_string(), &name));
+                    refresh(&node, &peers);
+                    if let (Some(old), Some(new)) = (old, named(&peers)) {
+                        if old != new {
+                            ui(UiEvent::Renamed(old, new));
+                        }
+                    }
+                    ui(UiEvent::PeersChecked);
+                }
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link. Only what is with that phone.
                     crate::audio::stop_peer(&id);

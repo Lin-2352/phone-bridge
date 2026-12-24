@@ -450,6 +450,11 @@ fn search_now(st: &State, f: &Frame) -> Option<RectF> {
             .then(|| pages::combined::field(f.content, st.scale, home))
             .flatten();
     }
+    if st.page == Page::Devices {
+        let k = RENAME.with(|n| n.borrow().as_ref().map(|(k, _)| *k))?;
+        let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
+        return pages::devices::field(r, st.scale, &st.model.devices, k);
+    }
     search_frame(
         st.page,
         f,
@@ -639,6 +644,8 @@ thread_local! {
     static SEARCH: RefCell<Option<SearchBox>> = const { RefCell::new(None) };
     // The message being typed; it outlives the window, as a draft does.
     static DRAFT: RefCell<String> = const { RefCell::new(String::new()) };
+    /// The phone being renamed on its page, and what is typed so far.
+    static RENAME: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
     /// The tooltip over the client area.
     static TIP: RefCell<Option<crate::tooltip::Tip>> = const { RefCell::new(None) };
 }
@@ -755,6 +762,18 @@ fn sync_search(hwnd: HWND) {
                 let draft = DRAFT.with(|d| d.borrow().clone());
                 (r, st.scale, draft, format!("Message {name}"), true)
             }
+            Page::Devices => (
+                r,
+                st.scale,
+                RENAME.with(|n| {
+                    n.borrow()
+                        .as_ref()
+                        .map_or_else(String::new, |n| n.1.clone())
+                }),
+                "Name for this phone".to_owned(),
+                // A name takes Enter like a message and keeps what is typed on Esc.
+                true,
+            ),
             _ => (
                 r,
                 st.scale,
@@ -825,7 +844,32 @@ fn rewind_settings(st: &mut State) {
 /// the focus.
 fn on_search(hwnd: HWND, code: u32) {
     match code {
+        search_box::EN_SUBMIT if with(hwnd, |st| st.page == Page::Devices) == Some(true) => {
+            let text = with_search(|sb| sb.text()).unwrap_or_default();
+            if let (Some((k, _)), Some(host)) = (RENAME.with(|n| n.borrow_mut().take()), HOST.get())
+            {
+                (host.act)(pages::Action::Rename(k, text));
+            }
+            sync_search(hwnd);
+            repaint(hwnd);
+        }
         search_box::EN_SUBMIT => send_draft(hwnd),
+        EN_CHANGE if with(hwnd, |st| st.page == Page::Devices) == Some(true) => {
+            let t = with_search(|sb| sb.text()).unwrap_or_default();
+            RENAME.with(|n| {
+                if let Some(n) = n.borrow_mut().as_mut() {
+                    n.1 = t;
+                }
+            });
+            repaint(hwnd);
+        }
+        // Leaving the name box gives the rename up.
+        EN_KILLFOCUS if RENAME.with(|n| n.borrow().is_some()) => {
+            RENAME.with(|n| n.borrow_mut().take());
+            with(hwnd, |st| st.search_focused = false);
+            sync_search(hwnd);
+            repaint(hwnd);
+        }
         EN_CHANGE if with(hwnd, |st| st.page == Page::Home) == Some(true) => {
             let t = with_search(|sb| sb.text()).unwrap_or_default();
             DRAFT.with(|d| *d.borrow_mut() = t);
@@ -1654,6 +1698,17 @@ fn activate(hwnd: HWND, t: Target) {
             fit_scroll(hwnd);
         }
         Some(pages::Action::SendDraft) => send_draft(hwnd),
+        Some(pages::Action::StartRename(k)) => {
+            let name = with(hwnd, |st| {
+                st.model.devices.devices.get(k).map(|d| d.0.clone())
+            });
+            if let Some(name) = name.flatten() {
+                RENAME.with(|n| *n.borrow_mut() = Some((k, name)));
+                sync_search(hwnd);
+                with_search(|sb| sb.focus());
+                repaint(hwnd);
+            }
+        }
         Some(a) => {
             if let Some(host) = HOST.get() {
                 (host.act)(a);

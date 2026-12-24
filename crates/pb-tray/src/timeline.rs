@@ -568,6 +568,14 @@ impl Store {
         self.version
     }
 
+    /// The phone was renamed: its entries follow, so its conversation stays whole.
+    pub fn relabel(&mut self, old: &str, new: &str) {
+        for e in self.entries.iter_mut().filter(|e| e.peer == old) {
+            e.peer = new.to_owned();
+            self.dirty = true;
+        }
+    }
+
     pub fn add(&mut self, e: Entry) {
         if !self.enabled {
             return;

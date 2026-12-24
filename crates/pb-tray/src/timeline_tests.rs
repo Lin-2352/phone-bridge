@@ -523,3 +523,18 @@ fn a_due_write_leaves_the_callers_thread_and_quit_and_clear_stay_final() {
     assert!(!file.exists());
     std::fs::remove_dir_all(&d).unwrap();
 }
+
+#[test]
+fn a_renamed_phone_keeps_its_history() {
+    let d = tmpdir("relabel");
+    let mut s = Store::open(&d, Box::new(Plain));
+    s.add(clip_text_entry("Pixel 8", Dir::ToPhone, "a", false));
+    s.add(clip_text_entry("Other", Dir::ToPhone, "b", false));
+    s.relabel("Pixel 8", "Work phone");
+    let names: Vec<&str> = s.entries().iter().map(|e| e.peer.as_str()).collect();
+    assert!(names.contains(&"Work phone") && names.contains(&"Other"));
+    assert!(!names.contains(&"Pixel 8"));
+    s.flush();
+    let back = Store::open(&d, Box::new(Plain));
+    assert!(back.entries().iter().any(|e| e.peer == "Work phone"));
+}

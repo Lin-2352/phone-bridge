@@ -769,6 +769,13 @@ fn page_action(a: crate::pages::Action) {
         }
         // The tray's own Remove: it asks first, then unpairs.
         Action::Unpair(i) => post_command(raw, ID_UNPAIR_BASE + i),
+        Action::Rename(i, name) => {
+            let id = st.peers.lock().ok().and_then(|g| g.get(i).map(|p| p.0));
+            if let Some(id) = id {
+                let _ = st.cmds.send(Cmd::Rename { id, name });
+            }
+        }
+        Action::StartRename(_) => {}
         // Only a preference for where sends go: saved at once, no consent involved.
         Action::MakeDefault(i) => {
             let id = st
@@ -1890,6 +1897,17 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         }
         UiEvent::Pill(text, secs) => crate::status::show(&text, secs),
         UiEvent::TextNotSent(text) => crate::main_window::restore_draft(&text),
+        UiEvent::Renamed(old, new) => {
+            // Two phones under the old name cannot be told apart in history: leave it.
+            let shared = st
+                .peers
+                .lock()
+                .is_ok_and(|g| g.iter().any(|(_, n)| *n == old));
+            if !shared {
+                crate::timeline::with(|t| t.relabel(&old, &new));
+                wake_timeline();
+            }
+        }
         // The menu, Home and the flyout read the state when they draw.
         UiEvent::AudioChanged => {
             set_tip(hwnd, &current_tip(st));

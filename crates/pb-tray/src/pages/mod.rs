@@ -69,6 +69,9 @@ pub enum Action {
     SendClipboard,
     /// Send what is typed in the message box; the window holds it and turns this into `SendText`.
     SendDraft,
+    /// Open the name field on phone `usize`'s row.
+    StartRename(usize),
+    Rename(usize, String),
     /// Send this typed message to the default phone.
     SendText(String),
     /// Start Relay again after its core stopped (the tray restarts itself).
