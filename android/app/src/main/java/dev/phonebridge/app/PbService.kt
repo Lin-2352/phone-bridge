@@ -509,7 +509,8 @@ class PbService : Service() {
                     notifyInfo(this, "Text from ${e.peerName} copied", "It is on this phone's clipboard. Paste it anywhere")
                 }
                 val from = Bridge.shownName(e.peerId, e.peerName)
-                Timeline.add(if (e.isLink) linkEntry(from, e.text, TlDir.ToPhone) else clipTextEntry(from, e.text, TlDir.ToPhone))
+                val entry = if (e.isLink) linkEntry(from, e.text, TlDir.ToPhone) else clipTextEntry(from, e.text, TlDir.ToPhone)
+                Timeline.add(entry.copy(said = e.text))
             }
             is PbEvent.IncomingOffer -> asks.offer(e)
             is PbEvent.ControlRequest -> asks.control(e)

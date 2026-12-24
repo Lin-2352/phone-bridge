@@ -297,4 +297,21 @@ class TimelineTest {
         assertEquals(null, e.chars)
         assertEquals("Text", summary(e))
     }
+
+    @Test fun what_was_said_shows_while_Relay_runs_and_is_never_written() {
+        val e = clipTextEntry("PC", "meet\nat five").copy(said = "meet\nat five")
+        assertEquals("meet at five", summary(e))
+        assertEquals("meet at five", summary(linkEntry("PC", "meet at five").copy(said = "meet\n at five")))
+        assertFalse(encode(listOf(e)).contains("meet"))
+        assertNull(decode(encode(listOf(e))).single().said)
+    }
+
+    @Test fun only_the_newest_texts_are_kept() {
+        fun say(t: String, i: Int) = clipTextEntry("PC", t, at = now - i).copy(said = t)
+        val many = capSaid(List(SAID_MAX + 2) { say("x", it) })
+        assertEquals(SAID_MAX, many.count { it.said != null })
+        assertNull("the oldest is let go", many.last().said)
+        val big = capSaid(listOf(say("y".repeat(SAID_BYTES), 0), say("z", 1)))
+        assertEquals(listOf(true, false), big.map { it.said != null })
+    }
 }

@@ -18,6 +18,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,11 +37,18 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -162,6 +171,10 @@ fun CombinedHome(
     sendFiles: () -> Unit,
     sendClipboard: () -> Unit,
     canSend: Boolean,
+    /** What is typed to this PC so far. */
+    draft: String,
+    onDraft: (String) -> Unit,
+    sendDraft: () -> Unit,
     turnOn: () -> Unit,
     /** Set when no PC is paired. */
     pair: (() -> Unit)?,
@@ -173,6 +186,8 @@ fun CombinedHome(
     val lens = LocalLens.current
     val density = LocalDensity.current
     var dockHeight by remember { mutableStateOf(0.dp) }
+    // Above the tab bar, or above the keyboard while it is up.
+    val below = maxOf(barInset, with(density) { WindowInsets.ime.getBottom(this).toDp() })
     Box(Modifier.fillMaxSize().statusBarsPadding().padding(horizontal = HOME_MARGIN)) {
         Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
@@ -185,7 +200,7 @@ fun CombinedHome(
             // The list ends above the dock's rounded lower corners: below them a message would show in the gap beside it.
             val foot = HOME_CORNER
             LazyColumn(
-                Modifier.fillMaxWidth().weight(1f).padding(bottom = barInset + foot).lensSource(lens).fadesAtTop(list),
+                Modifier.fillMaxWidth().weight(1f).padding(bottom = below + foot).lensSource(lens).fadesAtTop(list),
                 state = list,
                 reverseLayout = true,
                 verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.Bottom),
@@ -221,19 +236,14 @@ fun CombinedHome(
         val dock: (@Composable () -> Unit)? = when {
             mood == Mood.Paused -> ({ DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew, solid = true, Modifier.fillMaxWidth(), turnOn) })
             pair != null -> ({ DockButton("Pair a PC", Icons.Filled.QrCodeScanner, solid = true, Modifier.fillMaxWidth(), pair) })
-            pc != null -> ({
-                Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-                    DockButton("Send files", Icons.Filled.UploadFile, solid = true, Modifier.weight(1f), sendFiles.takeIf { canSend })
-                    DockButton("Send clipboard", Icons.Filled.ContentPaste, solid = false, Modifier.weight(1f), sendClipboard.takeIf { canSend })
-                }
-            })
+            pc != null -> ({ Composer(pc, draft, onDraft, canSend, sendFiles, sendClipboard, sendDraft) })
             else -> null
         }
         if (dock != null) {
             Box(
                 Modifier
                     .align(Alignment.BottomCenter)
-                    .padding(bottom = barInset)
+                    .padding(bottom = below)
                     .onSizeChanged { dockHeight = with(density) { it.height.toDp() } }
                     .fillMaxWidth()
                     // The tab bar right below casts the one shadow (THEME-FINAL rule 1): two of them ran together into a smear.
@@ -386,6 +396,41 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
         if (saysTime) {
             val time = clockText(e.at, zone, android.text.format.DateFormat.is24HourFormat(ctx), LocalConfiguration.current.locales[0])
             Text("${if (mine) "Sent" else "Received"}, $time", Modifier.padding(horizontal = Spacing.sm).padding(top = Spacing.xs, bottom = Spacing.sm), color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+    }
+}
+
+/** Files, the message being typed, the clipboard and Send, in the order the thumb meets them. */
+@Composable
+private fun Composer(
+    pc: String,
+    draft: String,
+    onDraft: (String) -> Unit,
+    canSend: Boolean,
+    sendFiles: () -> Unit,
+    sendClipboard: () -> Unit,
+    send: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.Bottom) {
+        IconButton(onClick = sendFiles, enabled = canSend, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Add, "Send files") }
+        TextField(
+            value = draft,
+            onValueChange = onDraft,
+            placeholder = { Text("Message $pc", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            maxLines = 5,
+            keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
+            shape = RoundedCornerShape(HOME_CORNER - Spacing.sm),
+            colors = TextFieldDefaults.colors(
+                focusedContainerColor = cardColor(),
+                unfocusedContainerColor = cardColor(),
+                focusedIndicatorColor = Color.Transparent,
+                unfocusedIndicatorColor = Color.Transparent,
+            ),
+            modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+        )
+        IconButton(onClick = sendClipboard, enabled = canSend, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.ContentPaste, "Send clipboard") }
+        FilledIconButton(onClick = send, enabled = canSend && draft.isNotBlank(), modifier = Modifier.size(48.dp)) {
+            Icon(Icons.AutoMirrored.Filled.Send, "Send message")
         }
     }
 }

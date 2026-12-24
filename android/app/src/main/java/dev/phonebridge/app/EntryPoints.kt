@@ -265,32 +265,14 @@ class ShareActivity : FragmentActivity() {
         Bridge.scope.launch {
             val to = OutgoingShare.target(app, peerId) ?: return@launch opened.forEach { it.close() }
             OutgoingShare.send(app, to.first, to.second, opened)
-            if (toSend != null) sendText(app, to.first, to.second, toSend)
+            when (toSend) {
+                is SharedTextKind.Link -> deliverText(app, to.first, to.second, toSend.url, isLink = true)
+                is SharedTextKind.Text -> deliverText(app, to.first, to.second, toSend.text, isLink = false)
+                null -> Unit
+            }
         }
         Toast.makeText(this, shareToast(Bridge.pcs.value.name(peerId), opened.size, toSend != null, dropped), Toast.LENGTH_SHORT).show()
         finish()
-    }
-
-    private suspend fun sendText(app: android.content.Context, node: uniffi.pb_ffi.PbNode, peer: uniffi.pb_ffi.PbPeer, toSend: SharedTextKind) {
-        val isLink = toSend is SharedTextKind.Link
-        val pc = Bridge.pcs.value.name(peer.id) ?: peer.name
-        val text = when (toSend) {
-            is SharedTextKind.Link -> toSend.url
-            is SharedTextKind.Text -> toSend.text
-        }
-        try {
-            node.sendText(peer.id, text, isLink)
-            Log.i(TAG, "SHARE sent ${if (isLink) "link" else "text"} to ${peer.name}")
-            Bridge.attemptDone(app, reached = true)
-            AppLog.event("events", "share_sent", "kind" to if (isLink) "link" else "text", "chars" to text.length)
-            Timeline.add(if (isLink) linkEntry(pc, text) else clipTextEntry(pc, text))
-        } catch (t: Throwable) {
-            Log.e(TAG, "SHARE text failed: $t")
-            val p = sendProblem(t.message.orEmpty(), pc, if (isLink) "the link" else "the text", LanRoute.fact)
-            if (!p.reached) Bridge.attemptDone(app, reached = false)
-            AppLog.event("events", "share_failed", "kind" to if (isLink) "link" else "text", "type" to t.javaClass.simpleName)
-            notifyInfo(app, if (isLink) "Couldn't send the link" else "Couldn't send the text", p.text)
-        }
     }
 }
 

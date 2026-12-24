@@ -13,13 +13,14 @@ import java.time.ZoneId
 val APP_KEEPS = "$APP_NAME keeps only"
 
 /** What a timeline row can do. The timeline stores metadata only, so text, links and pictures cannot be copied or reopened. */
-enum class EntryAction { Open, ShareAgain, CopyName, Details, Delete }
+enum class EntryAction { Open, ShareAgain, CopyText, CopyName, Details, Delete }
 
 fun entryActions(e: TlEntry): List<EntryAction> = buildList {
     if (isOpenable(e)) {
         add(EntryAction.Open)
         add(EntryAction.ShareAgain)
     }
+    if (e.said != null) add(EntryAction.CopyText)
     if (e.kind == TlKind.File && !e.name.isNullOrEmpty()) add(EntryAction.CopyName)
     add(EntryAction.Details)
     add(EntryAction.Delete)

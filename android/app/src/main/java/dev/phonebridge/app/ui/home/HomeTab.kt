@@ -272,6 +272,9 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
                 // The old tiles' rule: nothing to send to until Relay runs with a PC.
                 canSend = running && pc != null,
+                draft = dev.phonebridge.app.Drafts.of[defaultId.orEmpty()].orEmpty(),
+                onDraft = { dev.phonebridge.app.Drafts.of[defaultId.orEmpty()] = it },
+                sendDraft = { defaultId?.let { dev.phonebridge.app.Drafts.send(ctx, it) } },
                 turnOn = { setBridgeEnabled(ctx, true) },
                 // Only once the node has read its pairings: before that nobody knows whether there is a PC.
                 pair = if (running && ready && shown.name == null) ({ ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) else null,

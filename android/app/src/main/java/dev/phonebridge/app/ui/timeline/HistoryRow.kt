@@ -126,6 +126,11 @@ class EntryHandler internal constructor(
         when (a) {
             EntryAction.Open -> tap(key, e)
             EntryAction.ShareAgain -> share(key, e)
+            EntryAction.CopyText -> {
+                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                cm.setPrimaryClip(ClipData.newPlainText("text", e.said.orEmpty()))
+                say("Copied")
+            }
             EntryAction.CopyName -> {
                 val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                 cm.setPrimaryClip(ClipData.newPlainText("file name", e.name.orEmpty()))
@@ -232,6 +237,7 @@ private fun kindTint(k: TlKind) = when (k) {
 internal fun actionLabel(a: EntryAction) = when (a) {
     EntryAction.Open -> "Open"
     EntryAction.ShareAgain -> "Share again"
+    EntryAction.CopyText -> "Copy"
     EntryAction.CopyName -> "Copy file name"
     EntryAction.Details -> "Details"
     EntryAction.Delete -> "Delete"

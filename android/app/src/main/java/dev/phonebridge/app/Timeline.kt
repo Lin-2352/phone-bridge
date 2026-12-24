@@ -45,7 +45,31 @@ data class TlEntry(
     val width: Int? = null,
     val height: Int? = null,
     val app: String? = null,
+    /** A text sent on purpose, readable while Relay runs: in memory only, never written. */
+    val said: String? = null,
 )
+
+/** How much of what was said is kept: this many texts and this many bytes of them. */
+const val SAID_MAX = 200
+const val SAID_BYTES = 1 shl 20
+
+/** [list] (newest first) with the texts beyond the caps let go. */
+fun capSaid(list: List<TlEntry>): List<TlEntry> {
+    var texts = 0
+    var bytes = 0L
+    return list.map { e ->
+        val said = e.said ?: return@map e
+        texts++
+        bytes += said.toByteArray().size
+        if (texts > SAID_MAX || bytes > SAID_BYTES) e.copy(said = null) else e
+    }
+}
+
+private val GAPS = Regex("\\s+")
+
+/** A kept text on one line, or [word] and the length for one that was not kept. */
+private fun saidOr(e: TlEntry, word: String): Pair<String, String?> =
+    e.said?.let { it.take(200).trim().replace(GAPS, " ") to null } ?: (word to chars(e.chars))
 
 const val TL_MAX_ENTRIES = 1000
 const val TL_MAX_AGE_MS = 30L * 24 * 3600 * 1000
@@ -135,8 +159,8 @@ fun summary(e: TlEntry): String = headline(e).let { (what, more) -> if (more == 
 /** [summary] in its two parts: what it is, and its size or length if known. */
 fun headline(e: TlEntry): Pair<String, String?> = when (e.kind) {
     TlKind.File -> (e.name ?: "File") to e.size?.let(::sizeText)
-    TlKind.ClipText -> "Text" to chars(e.chars)
-    TlKind.Link -> "Link" to chars(e.chars)
+    TlKind.ClipText -> saidOr(e, "Text")
+    TlKind.Link -> saidOr(e, "Link")
     TlKind.ClipImage -> "Picture" to listOfNotNull(
         if (e.width != null && e.height != null) "${e.width} × ${e.height}" else null,
         e.size?.let(::sizeText),
@@ -303,7 +327,7 @@ class TimelineStore(
         synchronized(lock) {
             // Checked under the lock setEnabled(false) takes: an add can never land after it.
             if (!enabled) return
-            _entries.value = prune(listOf(e) + _entries.value, now())
+            _entries.value = capSaid(prune(listOf(e) + _entries.value, now()))
         }
         scheduleWrite()
     }

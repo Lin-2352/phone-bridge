@@ -165,7 +165,7 @@ suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String
         node.sendClipboard(peer.id, text, sensitive)
         Log.i(TAG, "SENDCLIP text to ${peer.name}")
         Bridge.attemptDone(app, reached = true)
-        Timeline.add(clipTextEntry(name, text, sensitive = sensitive))
+        Timeline.add(clipTextEntry(name, text, sensitive = sensitive).copy(said = text.takeUnless { sensitive }))
         null
     } catch (t: Throwable) {
         Log.e(TAG, "SENDCLIP failed: $t")
