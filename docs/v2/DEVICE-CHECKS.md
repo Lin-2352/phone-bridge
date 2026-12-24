@@ -427,3 +427,13 @@ Both devices are paired and connected (the owner, 2026-12-23). Not installed yet
 - [ ] Settings with Relay off still lists the paired PCs.
 - [ ] Earphones plugged in during a silenced share, and the speaker's volume after the app was killed.
 - Unconfirmed: the volume of earphones plugged in mid-share while silencing covers both outputs is not saved if the process dies; a double tap on the pairing confirm and Transfers restored after a tab change were only read in the code.
+
+## Part 26 (2026-12-24): messages, the new side bar, lost-send faults
+Built on the owner's PC; nothing here is installed yet, so all of it is owed.
+- [ ] A message typed on the PC arrives on the phone, and one typed on the phone arrives on the PC; both show in each conversation with Copy.
+- [ ] With the other device off, the message comes back into the box and a notice says why.
+- [ ] A several-line paste on the PC arrives with its lines.
+- [ ] The phone's message box stays above the keyboard.
+- [ ] A phone's row in the side bar opens its conversation; the `...` button opens its details.
+- [ ] Movement at the screen's full rate, judged by eye: the measured runs showed 60 frames a second with the PC unattended, not explained.
+- Not run: `pb-platform-win`'s two clipboard tests (the PC was locked, "Access is denied"; 1761 others pass), the desktop-session suites, the Linux clippy, `cargo deny`.
