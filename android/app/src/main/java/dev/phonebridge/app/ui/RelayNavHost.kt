@@ -325,11 +325,11 @@ private fun shellMood(): Mood {
     return moodFor(running = bridge.running.value, link = bridge.defaultLink(), passing = passing)
 }
 
-/** The wallpaper the Relay look lies on now; none with transparency turned down. */
+/** The wallpaper the Relay look lies on now; none with transparency turned down or in Lite mode, which says "No blur". */
 @Composable
 private fun groundOf(lit: Boolean): Wall? {
     val modes = LocalModes.current
-    return if (lit && !modes.reducedTransparency && !modes.highContrast) rememberWall(shellMood(), isDark()) else null
+    return if (lit && !modes.reducedTransparency && !modes.highContrast && !modes.lite) rememberWall(shellMood(), isDark()) else null
 }
 
 /** The ground of a screen outside the tabs (scanner, touchpad): the same as in them. */

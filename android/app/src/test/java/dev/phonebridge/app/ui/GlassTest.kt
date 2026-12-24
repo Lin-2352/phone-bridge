@@ -28,6 +28,7 @@ import dev.phonebridge.app.ui.components.Mood
 import dev.phonebridge.app.ui.components.Part
 import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.Tier
+import dev.phonebridge.app.ui.components.glassOn
 import dev.phonebridge.app.ui.components.lensSource
 import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.components.rememberWall
@@ -61,6 +62,7 @@ class GlassTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         shadowOf(app.getSystemService(ActivityManager::class.java)).setMemoryInfo(ActivityManager.MemoryInfo().apply { totalMem = 8L shl 30 })
         ThemeChoice.look.intValue = 1
+        ThemeChoice.liteForced.value = false
     }
 
     private fun onWallpaper(content: @Composable () -> Unit) = compose.setContent {
@@ -122,6 +124,19 @@ class GlassTest {
         onWallpaper { RelayTopBar("History") { Box(Modifier.size(48.dp).onGloballyPositioned { wide = it.parentLayoutCoordinates!!.size.width }) } }
         compose.waitForIdle()
         assertEquals("two pixels to a dp", 96, wide)
+    }
+
+    /** The row says "No blur": Lite mode has the plain look, with no wallpaper and solid cards. */
+    @Test
+    fun lite_mode_has_no_glass() {
+        var glass: Boolean? = null
+        compose.setContent { RelayTheme { RelayPage { glass = glassOn() } } }
+        compose.waitForIdle()
+        assertEquals(true, glass)
+        ThemeChoice.liteForced.value = true
+        compose.waitForIdle()
+        assertEquals("in Lite mode", false, glass)
+        ThemeChoice.liteForced.value = false
     }
 
     /** While one page goes and the next comes both are there; the one that goes must not take the other from the bar. */

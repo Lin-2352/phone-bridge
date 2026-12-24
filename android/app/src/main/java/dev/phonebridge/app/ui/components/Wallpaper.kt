@@ -239,7 +239,7 @@ class Wall {
     }
 }
 
-/** The wallpaper under this part of the screen; none in the Native look and with transparency turned down. */
+/** The wallpaper under this part of the screen; none in the Native look, with transparency turned down and in Lite mode. */
 val LocalWall = staticCompositionLocalOf<Wall?> { null }
 
 private const val COMES_MS = 900
