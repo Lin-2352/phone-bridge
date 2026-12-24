@@ -114,9 +114,10 @@ private fun TransferRow(t: TransferItem) {
     val saved = t.uri?.takeIf { t.state == TransferState.Done && isOpenable(true, it) }
     fun toast(why: String?) { why?.let { OutgoingShare.toast(app, it) } }
     val context = LocalContext.current
-    Column(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs, top = Spacing.md, bottom = Spacing.md), Arrangement.spacedBy(Spacing.sm)) {
-        val open = if (saved == null) Modifier else Modifier.clickable(onClickLabel = "Open") { scope.launch { toast(openSavedFile(context, saved)) } }
-        Row(Modifier.fillMaxWidth().then(open).heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
+    // The whole row lights under the finger, out to the card's edges, not a square inside its margins.
+    val open = if (saved == null) Modifier else Modifier.clickable(onClickLabel = "Open") { scope.launch { toast(openSavedFile(context, saved)) } }
+    Column(Modifier.fillMaxWidth().then(open).padding(start = Spacing.md, end = Spacing.xs, top = Spacing.md, bottom = Spacing.md)) {
+        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
             EntryMark(remember(t.name, saved) { fileEntry(t.peerName, TlDir.ToPc, t.name, t.size, saved) }, colors.primary, colors.primary.copy(alpha = 0.10f))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
                 Text(r.title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
@@ -135,11 +136,12 @@ private fun TransferRow(t: TransferItem) {
                 t.retry -> TextButton(onClick = { OutgoingShare.retry(app, longArrayOf(t.transfer)) }) { Text("Retry") }
             }
         }
-        if (running && t.size > 0) {
+        // The bar closes away when the file is done; the row does not snap shorter.
+        Reveal(running && t.size > 0) {
             // It glides from one report to the next: they come about once a second.
-            val done by animateFloatAsState(t.done.toFloat() / t.size, motion(Tokens.Springs.Emphasised), label = "done")
+            val done by animateFloatAsState(if (t.size > 0) t.done.toFloat() / t.size else 0f, motion(Tokens.Springs.Emphasised), label = "done")
             // One plain track: Material's gap and end dot read as something stray on it.
-            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm), gapSize = 0.dp, drawStopIndicator = {})
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(top = Spacing.sm, end = Spacing.sm), gapSize = 0.dp, drawStopIndicator = {})
         }
     }
 }
