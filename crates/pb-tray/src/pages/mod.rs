@@ -67,6 +67,10 @@ pub enum Action {
     Audio(crate::audio_state::Dir),
     /// Send the clipboard's text once (the tray's "Send clipboard").
     SendClipboard,
+    /// Send what is typed in the message box; the window holds it and turns this into `SendText`.
+    SendDraft,
+    /// Send this typed message to the default phone.
+    SendText(String),
     /// Start Relay again after its core stopped (the tray restarts itself).
     Restart,
     /// Resume Relay after a pause (the tray menu's Resume).

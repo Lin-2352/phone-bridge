@@ -51,6 +51,8 @@ pub const HEIGHT: f32 = 32.0;
 /// Logical px: inset before the glyph, glyph area, right inset, text box height.
 const LEFT_INSET: f32 = 12.0;
 const GLYPH_AREA: f32 = 20.0;
+/// From the glyph area to the text.
+const GLYPH_GAP: f32 = 4.0;
 const RIGHT_INSET: f32 = 8.0;
 const EDIT_HEIGHT: f32 = 20.0;
 /// Edit font height in logical px (the EDIT still measures and reads its text in it).
@@ -87,6 +89,8 @@ pub struct FieldSnap {
     pub paint: FieldPaint,
     pub cue: String,
     pub caret_w: f32,
+    /// The icon before the text: a magnifier, or a speech bubble for a message.
+    pub glyph: char,
 }
 
 impl FieldSnap {
@@ -114,6 +118,7 @@ impl FieldSnap {
             paint,
             cue: cue.to_owned(),
             caret_w,
+            glyph: fluent::glyph::SEARCH,
         }
     }
 }
@@ -473,13 +478,16 @@ impl SearchBox {
         let prev = self
             .edit_scroll(&view.text)
             .unwrap_or(self.field.scroll.get());
-        let f = FieldSnap::measure(
+        let mut f = FieldSnap::measure(
             self.field.outer.get(),
             self.field.scale.get(),
             view,
             &self.field.cue.borrow(),
             prev,
         );
+        if self.field.message.get() {
+            f.glyph = fluent::glyph::MESSAGE;
+        }
         self.field.scroll.set(f.paint.scroll_x);
         f
     }
@@ -772,15 +780,29 @@ pub fn edit_rect(outer: RectF, s: f32) -> RectF {
     let h = EDIT_HEIGHT * s;
     let top = outer.top + ((outer.bottom - outer.top) - h) / 2.0;
     rectf(
-        outer.left + (LEFT_INSET + GLYPH_AREA) * s,
+        outer.left + (LEFT_INSET + GLYPH_AREA + GLYPH_GAP) * s,
         top,
         outer.right - RIGHT_INSET * s,
         top + h,
     )
 }
 
-/// The frame around the text: surface fill, a 3:1 border (accent while focused) and the search glyph.
-pub fn draw_frame(c: &mut Canvas, outer: RectF, focused: bool) {
+/// A message field at rest, saying `cue`: what a page draws where the live field sits over it.
+pub fn draw_resting(c: &mut Canvas, outer: RectF, cue: &str) {
+    let view = SearchView {
+        text: String::new(),
+        sel: (0, 0),
+        caret: 0,
+        focused: false,
+        caret_on: false,
+    };
+    let mut f = FieldSnap::measure(outer, c.s, view, cue, 0.0);
+    f.glyph = fluent::glyph::MESSAGE;
+    draw_field(c, &f);
+}
+
+/// The frame around the text: surface fill, a 3:1 border (accent while focused) and the field's glyph.
+pub fn draw_frame(c: &mut Canvas, outer: RectF, focused: bool, mark: char) {
     let p = c.p;
     let border = if focused { p.primary } else { p.outline_strong };
     round_rect(
@@ -793,7 +815,7 @@ pub fn draw_frame(c: &mut Canvas, outer: RectF, focused: bool) {
     );
     let left = outer.left + LEFT_INSET * c.s;
     let glyph = rectf(left, outer.top, left + GLYPH_AREA * c.s, outer.bottom);
-    icon(c, fluent::glyph::SEARCH, glyph, p.text2);
+    icon(c, mark, glyph, p.text2);
 }
 
 /// A plain filled rectangle (selection, caret).
@@ -809,7 +831,7 @@ fn fill(c: &Canvas, r: RectF, rgb: u32) {
 /// The whole field: frame, then the placeholder or the text (scrolled), the selection with its text in
 /// the accent's text colour, and the caret. Clipped to the text box.
 pub fn draw_field(c: &mut Canvas, f: &FieldSnap) {
-    draw_frame(c, f.outer, f.view.focused);
+    draw_frame(c, f.outer, f.view.focused, f.glyph);
     let p = c.p;
     let tr = edit_rect(f.outer, c.s);
     // SAFETY: clip push/pop pair inside the surface's BeginDraw/EndDraw.
@@ -852,7 +874,7 @@ mod tests {
     #[test]
     fn edit_sits_inside_the_frame_after_the_glyph() {
         let r = edit_rect(rectf(0., 0., 300., 36.), 1.0);
-        assert!(r.left >= 32.0 && r.right <= 292.0 && (r.top - 8.0).abs() < 0.5);
+        assert!(r.left >= 36.0 && r.right <= 292.0 && (r.top - 8.0).abs() < 0.5);
     }
 
     #[test]

@@ -681,6 +681,11 @@ fn page_action(a: crate::pages::Action) {
         Action::Flyout(f) => flyout_action(raw, &st.cmds, f),
         // The same path as the hotkey and IPC: private clips are refused.
         Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
+        // The window holds the draft and sends it as `SendText`.
+        Action::SendDraft => {}
+        Action::SendText(text) => {
+            let _ = st.cmds.send(Cmd::SendText { text, link: false });
+        }
         Action::Restart => restart_app(raw),
         // The page only offers Resume while paused, so the menu's toggle resumes.
         // Set, not toggled: a page drawn before the state changed cannot flip it back.
@@ -1809,6 +1814,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             refresh_flyout(st);
         }
         UiEvent::Pill(text, secs) => crate::status::show(&text, secs),
+        UiEvent::TextNotSent(text) => crate::main_window::restore_draft(&text),
         // The menu, Home and the flyout read the state when they draw.
         UiEvent::AudioChanged => {
             set_tip(hwnd, &current_tip(st));

@@ -432,8 +432,14 @@ fn tsearch_of(st: &State) -> bool {
     st.page == Page::Timeline && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())
 }
 
-/// The search field's frame on the current page, if any.
+/// The field's frame on the current page, if any: a search, or on Home the message being typed.
 fn search_now(st: &State, f: &Frame) -> Option<RectF> {
+    if st.page == Page::Home {
+        let home = &st.model.home;
+        return (!f.over && pages::combined::applies(home))
+            .then(|| pages::combined::field(f.content, st.scale, home))
+            .flatten();
+    }
     search_frame(
         st.page,
         f,
@@ -621,6 +627,8 @@ thread_local! {
     /// The Settings search box, apart from `STATE` because its calls send
     /// notifications back into `wndproc`: only `borrow()` it around a call.
     static SEARCH: RefCell<Option<SearchBox>> = const { RefCell::new(None) };
+    // The message being typed; it outlives the window, as a draft does.
+    static DRAFT: RefCell<String> = const { RefCell::new(String::new()) };
     /// The tooltip over the client area.
     static TIP: RefCell<Option<crate::tooltip::Tip>> = const { RefCell::new(None) };
 }
@@ -724,16 +732,39 @@ fn sync_search(hwnd: HWND) {
     let Some(place) = with(hwnd, |st| {
         let f = st.frame(w, h);
         let r = search_now(st, &f)?;
-        Some(if st.page == Page::Settings {
-            (r, st.scale, st.query.clone(), "Search settings")
-        } else {
-            (r, st.scale, st.tquery.clone(), "Search history")
+        Some(match st.page {
+            Page::Settings => (
+                r,
+                st.scale,
+                st.query.clone(),
+                "Search settings".to_owned(),
+                false,
+            ),
+            Page::Home => {
+                let name = st.model.home.phone.as_ref().map_or("", |p| p.name.as_str());
+                let draft = DRAFT.with(|d| d.borrow().clone());
+                (r, st.scale, draft, format!("Message {name}"), true)
+            }
+            _ => (
+                r,
+                st.scale,
+                st.tquery.clone(),
+                "Search history".to_owned(),
+                false,
+            ),
         })
     }) else {
         return;
     };
     with_search(|sb| match &place {
-        Some((r, s, text, cue)) => {
+        Some((r, s, text, cue, message)) => {
+            sb.set_message(*message);
+            // UTF-16 units: a message stays under the protocol's bytes, a query under what it keeps.
+            sb.limit(if *message {
+                MESSAGE_MAX
+            } else {
+                settings::QUERY_MAX
+            });
             sb.place(*r, *s);
             if sb.text() != *text {
                 sb.set_text(text);
@@ -743,6 +774,35 @@ fn sync_search(hwnd: HWND) {
         }
         None => sb.show(false),
     });
+}
+
+/// The longest typed message in UTF-16 units: under `MAX_CLIPBOARD_TEXT` bytes in any script.
+const MESSAGE_MAX: usize = pb_protocol::control::MAX_CLIPBOARD_TEXT / 3;
+
+/// Sends what is typed, if it can go now, and empties the box.
+fn send_draft(hwnd: HWND) {
+    let can = with(hwnd, |st| pages::combined::can_send_text(&st.model.home)).unwrap_or(false);
+    let text = DRAFT.with(|d| d.borrow().trim_end().to_owned());
+    let Some(host) = HOST.get().filter(|_| can && !text.is_empty()) else {
+        return;
+    };
+    DRAFT.with(|d| d.borrow_mut().clear());
+    with_search(|sb| sb.set_text(""));
+    (host.act)(pages::Action::SendText(text));
+    repaint(hwnd);
+}
+
+/// A typed message that could not be sent goes back into the box, unless something new is there.
+pub fn restore_draft(text: &str) {
+    DRAFT.with(|d| {
+        if d.borrow().is_empty() {
+            text.clone_into(&mut d.borrow_mut());
+        }
+    });
+    if let Some(hwnd) = current() {
+        sync_search(hwnd);
+        repaint(hwnd);
+    }
 }
 
 /// Starts the Settings rows from the top (a new page or a new search).
@@ -755,6 +815,12 @@ fn rewind_settings(st: &mut State) {
 /// the focus.
 fn on_search(hwnd: HWND, code: u32) {
     match code {
+        search_box::EN_SUBMIT => send_draft(hwnd),
+        EN_CHANGE if with(hwnd, |st| st.page == Page::Home) == Some(true) => {
+            let t = with_search(|sb| sb.text()).unwrap_or_default();
+            DRAFT.with(|d| *d.borrow_mut() = t);
+            repaint(hwnd);
+        }
         EN_CHANGE => {
             let q = with_search(|sb| settings::clamp_query(&sb.text())).unwrap_or_default();
             let changed = with(hwnd, |st| {
@@ -1574,6 +1640,7 @@ fn activate(hwnd: HWND, t: Target) {
             refresh();
             fit_scroll(hwnd);
         }
+        Some(pages::Action::SendDraft) => send_draft(hwnd),
         Some(a) => {
             if let Some(host) = HOST.get() {
                 (host.act)(a);

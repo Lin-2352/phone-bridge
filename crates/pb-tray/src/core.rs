@@ -880,6 +880,8 @@ pub enum UiEvent {
     /// check finished, or a session opened or closed): the UI repaints.
     PeersChecked,
     Info(String),
+    /// A text that did not leave, to put back where it was typed.
+    TextNotSent(String),
     /// A pill only (no balloon), asked for from a thread that is not the UI thread.
     Pill(String, u32),
     /// A phone notification arrived (or was re-sent quietly).
@@ -2384,6 +2386,9 @@ pub async fn run(
                     let target = default_target(&peers, &settings);
                     tokio::spawn(async move {
                         let Some((id, name)) = target else {
+                            if !link {
+                                ui(UiEvent::TextNotSent(text));
+                            }
                             ui(UiEvent::Info("Pair a phone first".into()));
                             return;
                         };
@@ -2401,6 +2406,9 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("SHARE failed: {e}"));
+                                if !link {
+                                    ui(UiEvent::TextNotSent(text));
+                                }
                                 ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
                             }
                         }

@@ -41,6 +41,7 @@ const PAUSE: u32 = 3;
 const RESUME: u32 = 2;
 const SEND: u32 = 10;
 const CLIP: u32 = 11;
+const MESSAGE: u32 = 12;
 const DOCK: u32 = 70;
 /// Open and Show in folder are keyed by the entry, so a row that arrives between press and release cannot
 /// change which file a click means.
@@ -63,9 +64,9 @@ const GAP: f32 = SPACE[2];
 /// From the edge of a pane to what is in it.
 const INSET: f32 = SPACE[3];
 const BUTTON_H: f32 = 32.0;
-/// Start tiles and send buttons grow with their bar up to these widths, then stay together in its middle.
+/// Start tiles grow with their bar up to this width, then stay together in its middle.
 const TILE_MAX: f32 = 96.0;
-const SEND_MAX: f32 = 200.0;
+
 /// Recent's heading, above its rows.
 const HEADING: f32 = 48.0;
 /// The narrowest page that holds the conversation beside the stage (logical px).
@@ -84,8 +85,11 @@ struct Parts {
     dock: RectF,
     cells: [RectF; 5],
     composer: RectF,
-    send: RectF,
+    /// In the composer, left to right: files, the message being typed, the clipboard, send.
+    attach: RectF,
+    field: RectF,
     clip: RectF,
+    send: RectF,
     /// The conversation's card; none in a narrow window (History holds it all).
     line: Option<RectF>,
     /// Its rows, top to bottom, with the Open and Show in folder buttons of the ones that have a file.
@@ -145,7 +149,17 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     let pause_w = if m.phone.is_some() { 88.0 } else { 136.0 } * s;
     let mut pause = button_strip(head, s);
     pause.left = pause.right - pause_w;
-    let [send, clip] = row_of(button_strip(composer, s), SPACE[1] * s, SEND_MAX * s);
+    let strip = button_strip(composer, s);
+    let (side, between) = (BUTTON_H * s, SPACE[1] * s);
+    let square = |left: f32| rectf(left, strip.top, left + side, strip.bottom);
+    let (attach, send) = (square(strip.left), square(strip.right - side));
+    let clip = square(send.left - between - side);
+    let field = rectf(
+        attach.right + between,
+        strip.top,
+        clip.left - between,
+        strip.bottom,
+    );
     Parts {
         head,
         pause,
@@ -153,8 +167,10 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
         dock,
         cells: row_of(grow(dock, SPACE[0] * s), SPACE[0] * s, TILE_MAX * s),
         composer,
-        send,
+        attach,
+        field,
         clip,
+        send,
         line,
         rows: line.map_or_else(Vec::new, |l| conversation(l, s, m)),
     }
@@ -254,6 +270,16 @@ fn state_word(q: Quick, m: &HomeModel) -> &'static str {
     }
 }
 
+/// Whether a typed message can leave now.
+pub fn can_send_text(m: &HomeModel) -> bool {
+    m.phone.is_some() && !m.paused && m.error.is_none()
+}
+
+/// Where the message is typed; nowhere while no phone is paired.
+pub fn field(r: RectF, s: f32, m: &HomeModel) -> Option<RectF> {
+    m.phone.as_ref().map(|_| parts(r, s, m).field)
+}
+
 pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
     let p = parts(r, s, m);
     let mut hits = Vec::new();
@@ -282,12 +308,18 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
         }
     }
     for (id, q, r) in [
-        (SEND, Quick::SendFile, p.send),
+        (SEND, Quick::SendFile, p.attach),
         (CLIP, Quick::Clipboard, p.clip),
     ] {
         if q.enabled(m) {
             hits.push(Hit { id, r });
         }
+    }
+    if can_send_text(m) {
+        hits.push(Hit {
+            id: MESSAGE,
+            r: p.send,
+        });
     }
     for (_, row, acts) in &p.rows {
         if let (Row::Entry(k), Some([open, folder])) = (row, acts) {
@@ -336,6 +368,7 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             Action::Flyout(flyout::Action::SendFiles),
         ),
         CLIP => ("Send clipboard".to_owned(), Action::SendClipboard),
+        MESSAGE => ("Send message".to_owned(), Action::SendDraft),
         id if (DOCK..DOCK + 5).contains(&id) => {
             let (q, label) = STARTS[(id - DOCK) as usize];
             (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
@@ -648,25 +681,26 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         }
     }
 
-    for (r, glyph, label, kind, q) in [
-        (
-            p.send,
-            fluent::glyph::SEND,
-            "Send files",
-            ButtonKind::Accent,
-            Quick::SendFile,
-        ),
-        (
-            p.clip,
-            fluent::glyph::CLIPBOARD,
-            "Send clipboard",
-            ButtonKind::Plain,
-            Quick::Clipboard,
-        ),
+    for (r, glyph, q) in [
+        (p.attach, fluent::glyph::ADD, Quick::SendFile),
+        (p.clip, fluent::glyph::CLIPBOARD, Quick::Clipboard),
     ] {
-        let kind = if q.enabled(m) { kind } else { ButtonKind::Off };
-        fluent::button_of(c, r, Some(glyph), label, kind);
+        let kind = if q.enabled(m) {
+            ButtonKind::Plain
+        } else {
+            ButtonKind::Off
+        };
+        fluent::button_of(c, r, Some(glyph), "", kind);
     }
+    if m.phone.is_some() {
+        crate::search_box::draw_resting(c, p.field, &format!("Message {}", card.name));
+    }
+    let kind = if can_send_text(m) {
+        ButtonKind::Accent
+    } else {
+        ButtonKind::Off
+    };
+    fluent::button_of(c, p.send, Some(fluent::glyph::SEND), "", kind);
 }
 
 /// The two devices on the stage, the wire between them, and where their words go.
@@ -987,34 +1021,63 @@ mod tests {
         everywhere(|at, m, r, s| {
             let p = parts(r, s, m);
             let folders = p.rows.iter().filter_map(|(_, _, acts)| *acts).flatten();
-            for b in [p.pause, p.send, p.clip].into_iter().chain(folders) {
+            for b in [p.pause, p.attach, p.clip, p.send]
+                .into_iter()
+                .chain(folders)
+            {
                 assert!(near(b.bottom - b.top, 32.0 * s), "{at}: {b:?}");
             }
             assert!(near(p.head.right - p.pause.right, 16.0 * s), "{at}");
             for (bar, b) in [
                 (p.head, p.pause),
-                (p.composer, p.send),
+                (p.composer, p.attach),
+                (p.composer, p.field),
                 (p.composer, p.clip),
+                (p.composer, p.send),
             ] {
                 assert!(
                     near(b.top - bar.top, bar.bottom - b.bottom),
                     "{at}: off the middle"
                 );
             }
-            assert_eq!(
-                p.send.right - p.send.left,
-                p.clip.right - p.clip.left,
-                "{at}"
-            );
-            assert!(near(p.clip.left - p.send.right, 8.0 * s), "{at}");
+            for b in [p.attach, p.clip, p.send] {
+                assert!(near(b.right - b.left, 32.0 * s), "{at}: a square button");
+            }
+            for (a, b) in [(p.attach, p.field), (p.field, p.clip), (p.clip, p.send)] {
+                assert!(near(b.left - a.right, 8.0 * s), "{at}: {a:?} {b:?}");
+            }
             assert!(
                 near(
-                    p.send.left - p.composer.left,
-                    p.composer.right - p.clip.right
+                    p.attach.left - p.composer.left,
+                    p.composer.right - p.send.right
                 ),
-                "{at}: the send buttons are off centre"
+                "{at}: the composer is off centre"
+            );
+            assert!(
+                p.field.right - p.field.left >= 160.0 * s,
+                "{at}: room to type"
             );
         });
+    }
+
+    #[test]
+    fn a_message_is_typed_only_with_a_phone_to_get_it() {
+        let states = states();
+        let (on, fresh) = (&states[0].1, &states[1].1);
+        let r = content(1000.0, 700.0, 1.0);
+        assert_eq!(field(r, 1.0, on), Some(parts(r, 1.0, on).field));
+        assert_eq!(field(r, 1.0, fresh), None);
+        let send = |m: &HomeModel| {
+            layout(r, 1.0, m)
+                .iter()
+                .find(|h| h.id == MESSAGE)
+                .and_then(|h| click(h, m))
+        };
+        assert_eq!(send(on), Some(Action::SendDraft));
+        assert_eq!(send(fresh), None);
+        let mut paused = on.clone();
+        paused.paused = true;
+        assert_eq!(send(&paused), None, "nothing leaves while paused");
     }
 
     #[test]

@@ -59,6 +59,7 @@ use crate::{
 /// Segoe Fluent Icons code points used across the tray UI.
 pub mod glyph {
     pub const SEND: char = '\u{E724}';
+    pub const MESSAGE: char = '\u{E8BD}';
     pub const CLOCK: char = '\u{E121}';
     pub const SETTINGS: char = '\u{E713}';
     pub const POWER: char = '\u{E7E8}';
@@ -1407,6 +1408,9 @@ pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: B
     let Some(glyph) = glyph else {
         return text(c, Font::Body, label, r, ink, Align::Center);
     };
+    if label.is_empty() {
+        return icon(c, glyph, r, ink);
+    }
     // The icon (16), 8 px and the label are centred as one.
     let (size, gap) = (16.0 * c.s, tokens::SPACE[1] * c.s);
     let w = size + gap + text_width(c, Font::Body, label);
