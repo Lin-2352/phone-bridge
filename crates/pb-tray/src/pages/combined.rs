@@ -502,53 +502,36 @@ pub fn side_describe(hit: &Hit, m: &DevicesModel) -> Option<Desc> {
     side_control(hit.id, m).map(|c| c.0)
 }
 
+/// How far open a side bar row is: 0 folded to its icon, 1 with its words.
+fn unfolded(row: RectF, s: f32) -> f32 {
+    let narrow = row.right - row.left - 48.0 * s;
+    (narrow / ((widgets::SIDE_OPEN - 48.0) * s)).clamp(0.0, 1.0)
+}
+
+/// What lights up on a side bar row (where you are, the pointer, the keyboard). Folded, every mark is as tall as a
+/// page's; open, a phone's takes its whole two-line row. In between it follows the bar.
+pub fn mark_of(row: RectF, s: f32) -> RectF {
+    let folded = SIDE_ROW.min((row.bottom - row.top) / s) * s;
+    let tall = folded + (row.bottom - row.top - folded) * unfolded(row, s);
+    let mid = (row.top + row.bottom) / 2.0;
+    rectf(row.left, mid - tall / 2.0, row.right, mid + tall / 2.0)
+}
+
 /// `home`: whether the page shown is a phone's conversation, so its row is marked as where you are.
 pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
     let (s, pal) = (c.s, c.p);
     let (rows, pair) = side_parts(r, s, &m.devices);
-    // Folded: each phone and Pair a phone are their icons; a dot says which phone is connected.
-    let folded = r.right - r.left < 49.0 * s;
     for (row, i) in rows {
-        let here = home && m.devices.default.unwrap_or(0) == i;
-        if here {
-            let fill = Some((pal.primary, 0.12));
-            round_rect(c, &row, fill, None, fluent::row_radius(c), false);
-        }
-        if folded {
-            let name = &m.devices.devices[i].0;
-            let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
-            if chosen && !here {
-                round_rect(
-                    c,
-                    &row,
-                    Some((pal.primary, 0.12)),
-                    None,
-                    fluent::row_radius(c),
-                    false,
-                );
-            }
-            fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, row, pal.text);
-            if m.home
-                .phone
-                .as_ref()
-                .is_some_and(|p| p.name == *name && p.connected)
-            {
-                let x = (row.left + row.right) / 2.0 + 8.0 * s;
-                let y = (row.top + row.bottom) / 2.0 + 8.0 * s;
-                let dot = rectf(x - 4.0 * s, y - 4.0 * s, x + 4.0 * s, y + 4.0 * s);
-                round_rect(
-                    c,
-                    &dot,
-                    Some((pal.primary, 1.0)),
-                    None,
-                    fluent::pill(&dot),
-                    false,
-                );
-            }
-            continue;
-        }
         // With one phone there is nothing to choose, so nothing marks it.
         let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
+        let here = home && m.devices.default.unwrap_or(0) == i;
+        let mark = mark_of(row, s);
+        // One thing is filled: where you are. Folded on another page, the chosen phone is its icon in the accent.
+        if here {
+            let fill = Some((pal.primary, 0.12));
+            round_rect(c, &mark, fill, None, fluent::row_radius(c), false);
+        }
+        let open = unfolded(row, s);
         let name = &m.devices.devices[i].0;
         // Only the phone Home describes has a known state here.
         let state = match &m.home.phone {
@@ -563,7 +546,20 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
             row.left + 36.0 * s,
             row.bottom,
         );
-        fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, g, pal.text);
+        let ink = if chosen && open < 0.5 {
+            pal.primary
+        } else {
+            pal.text
+        };
+        fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, g, ink);
+        // Folding, the word "Connected" gives way to a dot on the icon.
+        if open < 1.0 && state == "Connected" {
+            let x = (g.left + g.right) / 2.0 + 8.0 * s;
+            let y = (row.top + row.bottom) / 2.0 + 8.0 * s;
+            let dot = rectf(x - 4.0 * s, y - 4.0 * s, x + 4.0 * s, y + 4.0 * s);
+            let fill = Some((pal.primary, 1.0 - open));
+            round_rect(c, &dot, fill, None, fluent::pill(&dot), false);
+        }
         // While the bar slides, the words and the mark stay where they will rest and are cut at the row's end.
         let right = row.right.max(row.left + widgets::SIDE_OPEN * s);
         let check = rectf(right - 28.0 * s, row.top, right - 12.0 * s, row.bottom);

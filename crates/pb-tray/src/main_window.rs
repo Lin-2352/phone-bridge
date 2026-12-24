@@ -1947,7 +1947,10 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
     // The Relay side bar is a glass panel with the devices above the pages.
     if let Some(panel) = f.bar {
-        // Over the page it is solid: the glass would show the page's words through.
+        // Over the page it is solid: the glass would show the page's words through. Its shadow lifts it off them.
+        if f.over && p.relay {
+            crate::still::shadow(c.dc, &panel, fluent::pane_radius(c));
+        }
         if f.over || !crate::lens::bar(c, panel, RADIUS[3]) {
             round_rect(
                 c,
@@ -1962,18 +1965,13 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     if let Some(block) = f.side {
         pages::combined::side_draw(c, block, &snap.model, snap.page == Page::Home);
         for h in side_hits(f, s, &snap.model) {
+            let mark = pages::combined::mark_of(h.r, s);
             if let Some(a) = tint(snap, Target::Hit(h.id)) {
-                round_rect(
-                    c,
-                    &h.r,
-                    Some((p.text, a)),
-                    None,
-                    fluent::shape_radius(c, &h.r),
-                    false,
-                );
+                let round = fluent::shape_radius(c, &mark);
+                round_rect(c, &mark, Some((p.text, a)), None, round, false);
             }
             if snap.focus == Some(focus_id(Target::Hit(h.id))) {
-                focus_ring(c, h.r);
+                focus_ring(c, mark);
             }
         }
     }
@@ -4467,6 +4465,41 @@ mod tests {
                 changed_box(&render(None), &render(Some(t)), 1000).is_some(),
                 "{t:?}"
             );
+        }
+    }
+
+    /// Owner, 2026-12-24: folded, the chosen phone and the open page were both lit, in tiles of two sizes.
+    #[test]
+    fn folded_only_where_you_are_is_filled() {
+        let look = crate::look::Look::Relay;
+        let shot = crate::d2d::Shot {
+            look,
+            dark: false,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let side = SideBar {
+            folded: true,
+            over: false,
+            width: None,
+        };
+        let render = |chosen| {
+            let mut snap = review_snapshot(Page::Transfers, look);
+            snap.side = side;
+            snap.model.devices.default = Some(chosen);
+            let kind = crate::look::SurfaceKind::MainWindow;
+            crate::d2d::render_surface(kind, shot, 1000, 700, |c, area| draw(c, area, &snap))
+        };
+        let (l, _, r, _) =
+            changed_box(&render(0), &render(1), 1000).expect("the chosen phone is marked");
+        // Only the two icons differ: a filled tile would change the whole 48 px row.
+        assert!(r - l <= 28, "changed {l}..{r}");
+        // And every mark on the folded bar is one size.
+        let f = frame_with(look, 1000.0, 700.0, 1.0, 2, side, Page::Transfers);
+        let base = review_snapshot(Page::Transfers, look);
+        for h in side_hits(&f, 1.0, &base.model) {
+            let mark = pages::combined::mark_of(h.r, 1.0);
+            assert_eq!(mark.bottom - mark.top, f.nav[0].0.bottom - f.nav[0].0.top);
         }
     }
 
