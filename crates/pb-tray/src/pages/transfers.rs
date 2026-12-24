@@ -749,13 +749,11 @@ fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selecte
         rp.check.right + gap + 20.0 * s,
         cy + 10.0 * s,
     );
+    // Arriving is the mirror of sending, in both looks: never the paper plane, which says "send".
     let glyph = if outgoing {
         fluent::glyph::UPLOAD
-    } else if m.relay {
-        // Download: an arrow into the tray, the mirror of the one that sends.
-        '\u{E896}'
     } else {
-        fluent::glyph::SEND
+        fluent::glyph::DOWNLOAD
     };
     let (tone, plain) = if bad {
         (pal.danger, pal.danger)

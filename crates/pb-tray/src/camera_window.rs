@@ -31,14 +31,17 @@ use windows::{
             LibraryLoader::GetModuleHandleW,
         },
         UI::{
+            Input::KeyboardAndMouse::{
+                ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+            },
             Shell::ShellExecuteW,
             WindowsAndMessaging::{
                 AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow, LoadCursorW,
                 LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos,
                 ShowWindow, IDC_ARROW, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP,
-                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_PAINT, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED,
-                WS_SYSMENU,
+                WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_CAPTION,
+                WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -51,6 +54,9 @@ use crate::{
     fluent::{self, from_rect, glyph, px, rectf, Align, Canvas, Font, RectF, GROUP_GAP},
     tokens,
 };
+
+/// Not in the `windows` crate's messaging module.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS: PCWSTR = w!("PhoneBridgeCamera");
 const W: i32 = 520;
@@ -93,6 +99,8 @@ struct State {
     repair: bool,
     preview: Option<Preview>,
     hover: Option<Button>,
+    /// The button held down.
+    pressed: Option<Button>,
     /// Keyboard focus (Tab, Shift+Tab), shown as a ring.
     focus: Option<Button>,
     on_action: Box<dyn Fn(Action) + Send>,
@@ -197,6 +205,7 @@ struct View {
     pending: bool,
     repair: bool,
     hover: Option<Button>,
+    pressed: Option<Button>,
     focus: Option<Button>,
     snapshot: Option<Snapshot>,
 }
@@ -211,6 +220,7 @@ fn paint(hwnd: HWND) {
             pending: st.pending,
             repair: st.repair,
             hover: st.hover,
+            pressed: st.pressed,
             focus: st.focus,
             snapshot: st.preview.as_ref().map(Preview::snapshot),
         }
@@ -376,15 +386,8 @@ fn draw(c: &mut Canvas, v: &View) {
         if v.focus == Some(b) {
             fluent::focus_ring(c, r);
         }
-        if v.hover == Some(b) && !accent {
-            // GDI took the corner's diameter (6 px); Direct2D the radius.
-            let radius = fluent::control_radius(c, &r);
-            fluent::round_rect(c, &r, Some((p.hover, 1.0)), Some(p.stroke), radius, false);
-            // The label in the same font as the plain button, so it does not jump.
-            fluent::text(c, Font::Body, label, r, p.text, Align::Center);
-        } else {
-            fluent::button(c, r, label, accent);
-        }
+        let (over, down) = (v.hover == Some(b), v.pressed == Some(b));
+        crate::dialog_window::live_button(c, r, None, label, accent, over, down);
     }
 }
 
@@ -400,6 +403,12 @@ fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Button> {
         .zip(BUTTONS)
         .find(|(r, _)| fluent::inside(r, x, y))
         .map(|(_, b)| shown(b, repair))
+}
+
+/// Sets the button held down and returns the one before.
+fn held(b: Option<Button>) -> Option<Button> {
+    let mut g = CURRENT.lock().ok()?;
+    std::mem::replace(&mut g.as_mut()?.pressed, b)
 }
 
 /// The buttons in Tab order, as drawn (Repair replaces Switch lens).
@@ -478,6 +487,42 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 }
                 fluent::set_cursor(h.is_some());
+                // Without this the last button stayed lit after the pointer had gone.
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                if let Ok(mut g) = CURRENT.lock() {
+                    if let Some(st) = g.as_mut() {
+                        st.hover = None;
+                    }
+                }
+                let _ = InvalidateRect(Some(hwnd), None, false);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let (x, y) = (
+                    (lparam.0 & 0xffff) as i16 as i32,
+                    ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+                );
+                let b = hit(hwnd, x, y);
+                held(b);
+                if b.is_some() {
+                    SetCapture(hwnd);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
+                LRESULT(0)
+            }
+            WM_CAPTURECHANGED => {
+                if held(None).is_some() {
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                }
                 LRESULT(0)
             }
             WM_LBUTTONUP => {
@@ -485,9 +530,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     (lparam.0 & 0xffff) as i16 as i32,
                     ((lparam.0 >> 16) & 0xffff) as i16 as i32,
                 );
-                if let Some(b) = hit(hwnd, x, y) {
+                // Read the press first: giving up the capture sends WM_CAPTURECHANGED at once.
+                let down = held(None);
+                let _ = ReleaseCapture();
+                if let Some(b) = hit(hwnd, x, y).filter(|b| Some(*b) == down) {
                     perform(b);
                 }
+                let _ = InvalidateRect(Some(hwnd), None, false);
                 LRESULT(0)
             }
             // Tab / Shift+Tab move the focus ring over the buttons, Enter and
@@ -612,6 +661,7 @@ pub fn open(
                 repair: false,
                 preview: None,
                 hover: None,
+                pressed: None,
                 focus: None,
                 on_action,
                 collector_stop: stop.clone(),
@@ -726,6 +776,76 @@ fn collect(
 mod tests {
     use super::*;
 
+    fn looked_at(hover: Option<Button>, pressed: Option<Button>) -> View {
+        View {
+            rows: vec![
+                Row {
+                    label: "Phone",
+                    mark: Mark::Ok,
+                    detail: "Pixel 8 connected".into(),
+                },
+                Row {
+                    label: "Windows access",
+                    mark: Mark::Bad,
+                    detail: "Camera access is off in Windows".into(),
+                },
+            ],
+            streaming: false,
+            pending: false,
+            repair: false,
+            hover,
+            pressed,
+            focus: None,
+            snapshot: None,
+        }
+    }
+
+    /// Every button answers the pointer: under it, and then held, in both looks and both themes.
+    #[cfg(windows)]
+    #[test]
+    fn a_camera_button_shows_hover_and_press() {
+        let (w, h) = (W, H);
+        let mut off = crate::d2d::Offscreen::new(w as u32, h as u32).expect("offscreen");
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let mut picture = |v: View| {
+                let p = fluent::palette_for(look, dark);
+                off.render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    draw(&mut Canvas { dc, s: 1.0, p }, &v);
+                })
+                .expect("render")
+            };
+            for (r, b) in layout(1.0).buttons.iter().zip(BUTTONS) {
+                let half = ((r.right - r.left) * (r.bottom - r.top) / 2) as usize;
+                let rest = picture(looked_at(None, None));
+                let hover = picture(looked_at(Some(b), None));
+                let press = picture(looked_at(Some(b), Some(b)));
+                for (state, a, z) in [("hover", &rest, &hover), ("press", &hover, &press)] {
+                    let n = crate::d2d::seen_changes(a, z, w).len();
+                    assert!(
+                        n >= half,
+                        "{b:?} {state} {look:?} dark {dark}: {n} of {half}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn write_camera_window_pngs() {
+        crate::d2d::write_review(
+            crate::look::SurfaceKind::Camera,
+            "camera-window",
+            |s| (px(s, W) as u32, px(s, H) as u32),
+            |c, _, _| draw(c, &looked_at(Some(Button::Lens), None)),
+        );
+    }
+
     /// Every part of the window draws on a Direct2D canvas: rows, a
     /// picture (alpha byte 0, as the camera gives it), hover and the hint.
     #[cfg(windows)]
@@ -784,6 +904,7 @@ mod tests {
                 pending: false,
                 repair: false,
                 hover,
+                pressed: None,
                 focus: hover,
                 snapshot,
             };

@@ -33,7 +33,8 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, ReleaseCapture, SetCapture, SetFocus, VK_CONTROL, VK_ESCAPE, VK_MENU,
+                GetKeyState, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE,
+                TRACKMOUSEEVENT, VK_CONTROL, VK_ESCAPE, VK_MENU,
             },
             Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::{
@@ -42,11 +43,12 @@ use windows::{
                 LoadCursorW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
                 SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_NOTOPMOST,
                 HWND_TOPMOST, IDC_ARROW, MSG, SIZE_MINIMIZED, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CHAR,
-                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN,
-                WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SIZING, WNDCLASSW,
-                WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
+                SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP,
+                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
+                WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
+                WM_SIZE, WM_SIZING, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
+                WS_VISIBLE,
             },
         },
     },
@@ -61,6 +63,9 @@ use crate::{
     },
     screen_render::{device_for_window, Renderer},
 };
+
+/// Not in the `windows` crate's messaging module.
+const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS: PCWSTR = w!("PhoneBridgeScreen");
 const VIDEO_CLASS: PCWSTR = w!("PhoneBridgeScreenVideo");
@@ -105,7 +110,7 @@ enum Msg {
     Stop,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Target {
     Touch,
     Pin,
@@ -131,6 +136,9 @@ struct Shared {
     touch: bool,
     /// What the phone last said about acting on touch (`SCREEN_CONTROL_*`; 0 until it says).
     control: u32,
+    /// The bar button under the pointer, and the one held down.
+    over: Option<Target>,
+    down: Option<Target>,
     status: String,
     dragging: bool,
     last_touch: (u16, u16),
@@ -405,6 +413,8 @@ fn ui_thread(
             pinned: opts.pinned,
             touch: opts.touch,
             control: seed_control(),
+            over: None,
+            down: None,
             dim: opts.dim,
             status: String::new(),
             dragging: false,
@@ -731,6 +741,28 @@ fn layout(hwnd: HWND) {
     }
 }
 
+/// The bar button at the pointer in the main window's client area.
+fn bar_at(hwnd: HWND, lparam: LPARAM) -> Option<Target> {
+    let (x, y) = (
+        (lparam.0 & 0xffff) as i16 as i32,
+        ((lparam.0 >> 16) & 0xffff) as i16 as i32,
+    );
+    let mut c = RECT::default();
+    // SAFETY: a plain query on our own window.
+    let _ = unsafe { GetClientRect(hwnd, &mut c) };
+    targets(c, fluent::scale(hwnd))
+        .into_iter()
+        .find(|(r, _)| fluent::inside(r, x, y))
+        .map(|(_, t)| t)
+}
+
+/// The pointer is over `at` now.
+fn point_bars(at: Option<Target>) {
+    if with(|sh| std::mem::replace(&mut sh.over, at) != at).unwrap_or(false) {
+        redraw_bars();
+    }
+}
+
 /// Repaint both bars (what they show changed).
 fn redraw_bars() {
     for h in with(|s| s.bars).unwrap_or_default() {
@@ -884,6 +916,17 @@ struct BarView {
     touch: bool,
     /// What the phone last said about acting on touch (`SCREEN_CONTROL_*`).
     control: u32,
+    over: Option<Target>,
+    down: Option<Target>,
+}
+
+/// Whether a press does anything: Back, Home and Recents need touch, and Touch and Dim need a phone that acts.
+fn usable(t: Target, touch: bool, control: u32) -> bool {
+    match t {
+        Target::Pin => true,
+        Target::Touch | Target::Dim => !control_blocks(control),
+        Target::Back | Target::Home | Target::Recents => nav_allowed(is_view_only(touch, control)),
+    }
 }
 
 /// Both bars as laid out in the main window's client area `c`; each bar
@@ -916,23 +959,23 @@ fn draw_bars(cv: &mut Canvas, c: RECT, v: &BarView) {
             Target::Recents => (None, false),
         };
         let rect = from_rect(r);
-        match item {
-            // Icon and words when there is room, the icon alone when there is not.
-            Some(item) if item.label.is_empty() => {
-                fluent::button(cv, rect, "", on);
-                fluent::icon(cv, item.glyph, rect, if on { p.on_primary } else { p.text });
-            }
-            Some(item) => fluent::button(cv, rect, item.label, on),
-            None => fluent::button(
-                cv,
-                rect,
+        // Icon and words when there is room, the icon alone when there is not.
+        let (glyph, label) = match item {
+            Some(item) => (item.label.is_empty().then_some(item.glyph), item.label),
+            None => (
+                None,
                 match t {
                     Target::Back => "Back",
                     Target::Home => "Home",
                     _ => "Recents",
                 },
-                false,
             ),
+        };
+        if usable(t, v.touch, v.control) {
+            let (over, down) = (v.over == Some(t), v.down == Some(t));
+            crate::dialog_window::live_button(cv, rect, glyph, label, on, over, down);
+        } else {
+            fluent::button_of(cv, rect, glyph, label, fluent::ButtonKind::Off);
         }
     }
 }
@@ -950,6 +993,8 @@ fn paint_bar(bar: HWND) {
             dim: sh.dim,
             touch: sh.touch,
             control: sh.control,
+            over: sh.over,
+            down: sh.down,
         };
         (HWND(sh.hwnd as *mut _), view)
     }) else {
@@ -1181,18 +1226,43 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 redraw_bars();
                 LRESULT(0)
             }
+            // The bars are see-through to the mouse, so their pointer comes here.
+            WM_MOUSEMOVE => {
+                point_bars(bar_at(hwnd, lparam));
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut t);
+                LRESULT(0)
+            }
+            WM_MOUSELEAVE => {
+                point_bars(None);
+                LRESULT(0)
+            }
+            WM_LBUTTONDOWN => {
+                let at = bar_at(hwnd, lparam);
+                with(|sh| sh.down = at);
+                if at.is_some() {
+                    SetCapture(hwnd);
+                    redraw_bars();
+                }
+                LRESULT(0)
+            }
+            // The mouse was taken mid-press: nothing is held any more.
+            WM_CAPTURECHANGED => {
+                if with(|sh| sh.down.take()).flatten().is_some() {
+                    redraw_bars();
+                }
+                LRESULT(0)
+            }
             WM_LBUTTONUP => {
-                let (x, y) = (
-                    (lparam.0 & 0xffff) as i16 as i32,
-                    ((lparam.0 >> 16) & 0xffff) as i16 as i32,
-                );
-                let s = fluent::scale(hwnd);
-                let mut c = RECT::default();
-                let _ = GetClientRect(hwnd, &mut c);
-                if let Some((_, t)) = targets(c, s)
-                    .into_iter()
-                    .find(|(r, _)| fluent::inside(r, x, y))
-                {
+                // Read the press first: giving up the capture sends WM_CAPTURECHANGED at once, which forgets it.
+                let down = with(|sh| sh.down.take()).flatten();
+                let _ = ReleaseCapture();
+                if let Some(t) = bar_at(hwnd, lparam).filter(|t| Some(*t) == down) {
                     let view_only = with(|sh| is_view_only(sh.touch, sh.control)).unwrap_or(false);
                     match t {
                         Target::Back | Target::Home | Target::Recents
@@ -1233,6 +1303,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                                 (opts.on_pin)(pinned);
                             }
                         }
+                        Target::Dim if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {}
                         Target::Dim => {
                             let dim = with(|sh| {
                                 sh.dim = !sh.dim;
@@ -1663,5 +1734,93 @@ mod control_seed_tests {
         );
         reset_control();
         assert_eq!(seed_control(), 0);
+    }
+}
+
+#[cfg(all(test, windows))]
+mod looks {
+    use super::*;
+
+    const W: i32 = 420;
+    const H: i32 = 720;
+    const CLIENT: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: W,
+        bottom: H,
+    };
+
+    fn view(touch: bool, over: Option<Target>, down: Option<Target>) -> BarView {
+        BarView {
+            name: "Pixel 8".into(),
+            status: String::new(),
+            touch,
+            control: pb_protocol::control::SCREEN_CONTROL_AVAILABLE,
+            over,
+            down,
+            ..Default::default()
+        }
+    }
+
+    /// A button that does something answers the pointer; one that would do nothing stays still.
+    #[test]
+    fn a_bar_button_answers_the_pointer_only_when_it_works() {
+        use Target::{Back, Dim, Home, Pin, Recents, Touch};
+        let mut off = crate::d2d::Offscreen::new(W as u32, H as u32).expect("offscreen");
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let mut picture = |v: BarView| {
+                let p = fluent::palette_for(look, dark);
+                off.render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    draw_bars(&mut Canvas { dc, s: 1.0, p }, CLIENT, &v);
+                })
+                .expect("render")
+            };
+            for touch in [true, false] {
+                for (r, t) in targets(CLIENT, 1.0) {
+                    let works = touch || matches!(t, Touch | Pin | Dim);
+                    let half = ((r.right - r.left) * (r.bottom - r.top) / 2) as usize;
+                    let rest = picture(view(touch, None, None));
+                    let hover = picture(view(touch, Some(t), None));
+                    let press = picture(view(touch, Some(t), Some(t)));
+                    for (state, a, b) in [("hover", &rest, &hover), ("press", &hover, &press)] {
+                        let n = crate::d2d::seen_changes(a, b, W).len();
+                        let at = format!("{t:?} {state} {look:?} dark {dark} touch {touch}: {n}");
+                        if works {
+                            assert!(n >= half, "{at} of {half}");
+                        } else {
+                            assert_eq!(n, 0, "{at}");
+                        }
+                    }
+                }
+            }
+            let _ = [Back, Home, Recents];
+        }
+    }
+
+    #[test]
+    #[ignore]
+    fn write_screen_bar_pngs() {
+        for (stem, touch) in [("screen-bars", true), ("screen-bars-view-only", false)] {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::ScreenBars,
+                stem,
+                |s| (px(s, W) as u32, px(s, H) as u32),
+                |c, _, _| {
+                    let client = RECT {
+                        right: px(c.s, W),
+                        bottom: px(c.s, H),
+                        ..CLIENT
+                    };
+                    let mut v = view(touch, Some(Target::Home), None);
+                    v.pinned = true;
+                    draw_bars(c, client, &v);
+                },
+            );
+        }
     }
 }

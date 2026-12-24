@@ -157,8 +157,7 @@ pub struct RowLayout {
     pub name: RECT,
     pub label: RECT,
     pub status: RECT,
-    /// Only while the file is waiting or moving.
-    pub bar: Option<RECT>,
+    pub bar: RECT,
     pub buttons: Vec<(Action, RECT)>,
 }
 
@@ -174,22 +173,18 @@ pub fn layout(s: f32, rows: &[Row]) -> (Vec<RowLayout>, i32) {
     for row in &rows[first..] {
         let name = rect(m, top, w - m - px(s, 70), top + px(s, 22));
         let label = rect(w - m - px(s, 64), top, w - m, top + px(s, 22));
-        // A reason why it failed may need a second line.
-        let lines = if row.status_line().chars().count() > 60 {
-            2
-        } else {
-            1
+        // Only why a file failed runs to more than a line, and the longest reasons take three.
+        let lines = match row.state {
+            State::Failed(_) => row.status_line().chars().count().div_ceil(60).clamp(1, 4) as i32,
+            _ => 1,
         };
         let status = rect(m, top + px(s, 24), w - m, top + px(s, 24 + 18 * lines));
-        let bar = matches!(row.state, State::Waiting | State::Active).then(|| {
-            rect(
-                m,
-                status.bottom + px(s, 6),
-                w - m,
-                status.bottom + px(s, 10),
-            )
-        });
-        let by = bar.map_or(status.bottom, |b| b.bottom) + px(s, 12);
+        // Every one-line row keeps room for the bar, so nothing moves when a file finishes. A longer reason
+        // takes that room.
+        let (gap, thick) = if lines == 1 { (6, 4) } else { (0, 0) };
+        let bar_top = status.bottom + px(s, gap);
+        let bar = rect(m, bar_top, w - m, bar_top + px(s, thick));
+        let by = bar.bottom + px(s, 12);
         let mut x = m;
         let mut buttons = Vec::new();
         for a in buttons_for(row) {
@@ -709,7 +704,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 
 /// The pointer is over `key` now: starts the fade towards it and away from the last one.
 fn point_at(hwnd: HWND, key: Option<Key>) {
-    let start = UI.with(|u| {
+    let changed = UI.with(|u| {
         let mut u = u.borrow_mut();
         if u.hover == key {
             return false;
@@ -720,9 +715,11 @@ fn point_at(hwnd: HWND, key: Option<Key>) {
                 u.fade.push((k, 0.0));
             }
         }
-        u.last_tick.replace(Instant::now()).is_none()
+        u.last_tick.get_or_insert_with(Instant::now);
+        true
     });
-    if start {
+    // Asking twice is asking once, so a frame that never arrived cannot leave the hover stuck.
+    if changed {
         crate::frame_clock::request(hwnd);
     }
 }
@@ -832,33 +829,21 @@ fn paint_rows(
             status_ink,
             Align::Left,
         );
-        // The bar: track, then the part already across.
-        if let Some(bar) = l.bar {
-            let bar = from_rect(bar);
-            round_rect(
-                c,
-                &bar,
-                Some((p.stroke, 1.0)),
-                None,
-                fluent::pill(&bar),
-                false,
-            );
+        // Only a file that waits, moves or arrived has a progress line: track, then the part across.
+        if !matches!(row.state, State::Failed(_) | State::Cancelled(_)) {
+            let bar = from_rect(l.bar);
+            let pill = fluent::pill(&bar);
+            round_rect(c, &bar, Some((p.stroke, 1.0)), None, pill, false);
             let frac = f32::from(row.percent() as u16) / 100.0;
             if frac > 0.0 {
-                let fill = rectf(
-                    bar.left,
-                    bar.top,
-                    bar.left + (bar.right - bar.left) * frac,
-                    bar.bottom,
-                );
-                round_rect(
-                    c,
-                    &fill,
-                    Some((p.primary, 1.0)),
-                    None,
-                    fluent::pill(&bar),
-                    false,
-                );
+                let right = bar.left + (bar.right - bar.left) * frac;
+                let fill = rectf(bar.left, bar.top, right, bar.bottom);
+                let ink = if matches!(row.state, State::Done) {
+                    p.success
+                } else {
+                    p.primary
+                };
+                round_rect(c, &fill, Some((ink, 1.0)), None, pill, false);
             }
         }
         for (a, r) in &l.buttons {
@@ -918,6 +903,17 @@ mod tests {
     fn write_transfer_window_pngs() {
         let (mut a, mut b, mut d) = (row_in("active"), row_in("failed"), row_in("done"));
         (a.id, b.id, d.id) = (1, 2, 3);
+        // The longest reason there is.
+        b.state = State::Failed(transfers::describe(
+            Dir::Receive,
+            &pb_transport::Error::Io(String::new()),
+            &transfers::Ctx {
+                peer: "Realme GT Neo 3",
+                file: "IMG_20261224_101112_portrait.jpg",
+                folder: "C:\\Users\\Someone\\Downloads\\Relay",
+                refusal: None,
+            },
+        ));
         let rows = [a, b, d];
         crate::d2d::write_review(
             crate::look::SurfaceKind::Transfers,
@@ -990,6 +986,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_file_finishing_moves_nothing() {
+        let (before, h_before) = layout(1.0, &[row_in("active"), row_in("active")]);
+        let (after, h_after) = layout(1.0, &[row_in("done"), row_in("active")]);
+        assert_eq!(h_before, h_after, "the window");
+        assert_eq!(before[1].name, after[1].name, "the file below");
+        assert_eq!(before[0].buttons[0].1.top, after[0].buttons[0].1.top);
     }
 
     #[test]

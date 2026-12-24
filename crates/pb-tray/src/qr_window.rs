@@ -209,21 +209,25 @@ fn qr_colours(_dark: bool) -> (u32, u32) {
 }
 
 /// Where the code goes: whole pixels per module, the white card (modules plus the quiet zone on every
-/// side) centred in `width`.
+/// side) centred in `width`, with the same margin above it where the height allows.
 struct QrBox {
     scale: i32,
     off_x: i32,
+    off_y: i32,
     side: i32,
 }
 
 fn qr_box(width: i32, height: i32, text_h: i32, modules: usize) -> QrBox {
-    let avail = width.min(height - text_h).max(1) as usize;
+    let margin = width / 32;
+    let avail = (width - 2 * margin).min(height - text_h - margin).max(1) as usize;
     let total = modules + 2 * QUIET;
     let scale = (avail / total).max(1) as i32;
     let side = scale * total as i32;
+    let off_x = (width - side) / 2;
     QrBox {
         scale,
-        off_x: (width - side) / 2,
+        off_x,
+        off_y: off_x.min(height - text_h - side).max(0),
         side,
     }
 }
@@ -233,7 +237,12 @@ fn draw(c: &mut Canvas, client: RectF) {
     let Some(s) = guard.as_ref() else { return };
     let width = client.right as i32;
     let text_h = (TEXT_H as f32 * c.s) as i32;
-    let QrBox { scale, off_x, side } = qr_box(width, client.bottom as i32, text_h, s.matrix.size);
+    let QrBox {
+        scale,
+        off_x,
+        off_y,
+        side,
+    } = qr_box(width, client.bottom as i32, text_h, s.matrix.size);
     let (fill, ink) = qr_colours(fluent::dark());
     let px = |v: i32| v as f32;
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
@@ -242,14 +251,17 @@ fn draw(c: &mut Canvas, client: RectF) {
         // pixels, so the modules meet without seams.
         c.dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
         if let Ok(white) = c.dc.CreateSolidColorBrush(&color(fill, 1.0), None) {
-            c.dc.FillRectangle(&rectf(px(off_x), 0.0, px(off_x + side), px(side)), &white);
+            c.dc.FillRectangle(
+                &rectf(px(off_x), px(off_y), px(off_x + side), px(off_y + side)),
+                &white,
+            );
         }
         if let Ok(black) = c.dc.CreateSolidColorBrush(&color(ink, 1.0), None) {
             for y in 0..s.matrix.size {
                 for x in 0..s.matrix.size {
                     if s.matrix.is_dark(x, y) {
                         let l = off_x + scale * (x + QUIET) as i32;
-                        let t = scale * (y + QUIET) as i32;
+                        let t = off_y + scale * (y + QUIET) as i32;
                         let r = rectf(px(l), px(t), px(l + scale), px(t + scale));
                         c.dc.FillRectangle(&r, &black);
                     }
@@ -262,7 +274,7 @@ fn draw(c: &mut Canvas, client: RectF) {
     let new_code_in = s.refresh_in.saturating_sub(now.duration_since(s.shown_at));
     let closes_in = s.closes_at.saturating_duration_since(now);
     let line_h = LINE_H * c.s;
-    let mut top = side as f32 + 10.0 * c.s;
+    let mut top = (off_y + side) as f32 + 10.0 * c.s;
     for line in lines(new_code_in, closes_in) {
         let r = rectf(12.0 * c.s, top, client.right - 12.0 * c.s, top + line_h);
         fluent::text(c, Font::Body, &line, r, c.p.text, Align::Center);
@@ -348,6 +360,26 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    #[ignore]
+    fn write_qr_window_pngs() {
+        use std::time::{Duration, Instant};
+        *super::CURRENT.lock().unwrap() = Some(super::Shown {
+            hwnd: 0,
+            matrix: super::qr::encode("relay-review-only").unwrap(),
+            shown_at: Instant::now(),
+            refresh_in: Duration::from_secs(30),
+            closes_at: Instant::now() + Duration::from_secs(120),
+        });
+        crate::d2d::write_review(
+            crate::look::SurfaceKind::Qr,
+            "qr-window",
+            |s| ((460.0 * s) as u32, (536.0 * s) as u32),
+            |c, area, _| super::draw(c, area),
+        );
+        *super::CURRENT.lock().unwrap() = None;
+    }
+
     /// The window takes Windows' rect on a scale change (`take_dpi_rect`), so it must lay out and size
     /// itself at its own monitor's scale, never the system's: otherwise the text is cut on a monitor of
     /// a lower scale and small on a higher one.
@@ -431,6 +463,9 @@ mod tests {
             // The first module starts a full quiet zone inside the white card.
             assert!(b.scale * QUIET as i32 >= 4 * b.scale);
             assert!(b.off_x >= 0 && b.off_x + b.side <= w.max(b.side));
+            // The card is framed: a margin above it as at its sides, never flush with the window's edge.
+            assert!(b.off_y >= w / 32, "{w}x{h} {modules}: top {}", b.off_y);
+            assert!(b.off_y <= b.off_x && b.off_y + b.side + 120 <= h);
         }
     }
 

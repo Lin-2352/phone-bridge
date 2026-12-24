@@ -77,7 +77,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     let mut items = Vec::new();
     if i.hidden_transfers > 0 {
         items.push(Item::new(
-            glyph::SEND,
+            glyph::TRANSFERS,
             &format!("Show file transfers ({} running)", i.hidden_transfers),
             ID_SHOW_TRANSFERS,
         ));
@@ -121,7 +121,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         Item::new(glyph::PHONE, "Open Relay", ids.open),
         send(glyph::SEND, "Send files\u{2026}", ids.send_files),
         send(glyph::CLIPBOARD, "Send clipboard now", ids.send_clipboard),
-        Item::new(glyph::SEND, "Open received files", ids.open_folder),
+        Item::new(glyph::FOLDER, "Open received files", ids.open_folder),
         Item::separator(),
         toggle("Pause Relay", ID_PAUSE, s.paused),
     ]);
@@ -219,6 +219,20 @@ mod tests {
         let s = Settings::default();
         let items = build(&inputs(&s), &IDS);
         assert!(items.iter().all(|i| !i.label.contains("transfers")));
+    }
+
+    /// The paper plane says "send": nothing that receives or only shows wears it.
+    #[test]
+    fn only_sending_wears_the_send_icon() {
+        let s = Settings::default();
+        let mut i = inputs(&s);
+        i.hidden_transfers = 2;
+        let planes: Vec<String> = build(&i, &IDS)
+            .into_iter()
+            .filter(|i| i.glyph == glyph::SEND)
+            .map(|i| i.label)
+            .collect();
+        assert_eq!(planes, ["Send files\u{2026}"]);
     }
 
     fn labels(items: &[Item]) -> Vec<&str> {

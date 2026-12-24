@@ -767,6 +767,21 @@ pub(crate) fn button_style(
     }
 }
 
+/// A button that answers the pointer as a dialog's does, for the windows whose buttons are their own.
+pub(crate) fn live_button(
+    c: &fluent::Canvas,
+    r: fluent::RectF,
+    glyph: Option<char>,
+    label: &str,
+    accent: bool,
+    over: bool,
+    down: bool,
+) {
+    let hover = if over { 1.0 } else { 0.0 };
+    let (fill, stroke, ink) = button_style(&c.p, accent, hover, down);
+    fluent::paint_button(c, r, glyph, label, Some((fill, 1.0)), stroke, ink);
+}
+
 fn tick(hwnd: HWND) {
     let pt = cursor_client(hwnd);
     let (changed, settled) = STATE.with(|st| {

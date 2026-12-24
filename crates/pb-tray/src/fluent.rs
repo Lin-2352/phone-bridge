@@ -60,6 +60,9 @@ use crate::{
 /// Segoe Fluent Icons code points used across the tray UI.
 pub mod glyph {
     pub const SEND: char = '\u{E724}';
+    pub const DOWNLOAD: char = '\u{E896}';
+    pub const FOLDER: char = '\u{E8B7}';
+    pub const TRANSFERS: char = '\u{E8AB}';
     pub const MESSAGE: char = '\u{E8BD}';
     pub const MORE: char = '\u{E712}';
     pub const RENAME: char = '\u{E70F}';
@@ -1414,6 +1417,19 @@ pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: B
         ButtonKind::Plain => (Some((p.control, 1.0)), Some(p.stroke), p.text),
         ButtonKind::Off => (None, Some(p.stroke), p.off()),
     };
+    paint_button(c, r, glyph, label, fill, stroke, ink);
+}
+
+/// A button's shape and words in the colours given.
+pub fn paint_button(
+    c: &Canvas,
+    r: RectF,
+    glyph: Option<char>,
+    label: &str,
+    fill: Option<(u32, f32)>,
+    stroke: Option<u32>,
+    ink: u32,
+) {
     round_rect(c, &r, fill, stroke, control_radius(c, &r), false);
     let Some(glyph) = glyph else {
         return text(c, Font::Body, label, r, ink, Align::Center);
@@ -2370,6 +2386,9 @@ mod tests",
             glyph::PHONE,
             glyph::RENAME,
             glyph::SEARCH,
+            glyph::FOLDER,
+            glyph::DOWNLOAD,
+            glyph::TRANSFERS,
         ];
         let mut off = Vec::new();
         for s in [1.0f32, 1.25, 1.5] {
