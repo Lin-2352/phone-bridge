@@ -63,6 +63,8 @@ thread_local! {
     static STILLS: RefCell<Vec<Still>> = const { RefCell::new(Vec::new()) };
     #[cfg(test)]
     static PAINTED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    /// Something on the frame is moving or changing size (see [`moving`]).
+    static MOVING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     /// Bytes of pictures made since [`let_go`].
     static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
@@ -193,6 +195,12 @@ pub(crate) fn kit() -> Option<Kit> {
     STILLS.with(|s| s.borrow().last().map(|s| s.kit.clone()))
 }
 
+/// Says whether the frames drawn from now on hold something on the move. A bar that has no lens yet is then drawn
+/// from the frosted copy, with the bar's own tint.
+pub(crate) fn moving(on: bool) {
+    MOVING.with(|m| m.set(on));
+}
+
 /// Lays the glass bar `r` over the frame's wallpaper. An error means there is no picture of it or no glass effect: the
 /// caller then paints a plain pane.
 pub(crate) fn bar(dc: &ID2D1DeviceContext, r: D2D_RECT_F, glass: Glass) -> Result<()> {
@@ -200,7 +208,25 @@ pub(crate) fn bar(dc: &ID2D1DeviceContext, r: D2D_RECT_F, glass: Glass) -> Resul
         let mut stills = cell.borrow_mut();
         let still = stills.last_mut().ok_or_else(windows::core::Error::empty)?;
         let at = (r.left.floor(), r.top.floor());
-        if !still.bars.iter().any(|(q, g, _)| *q == r && *g == glass) {
+        let kept = still.bars.iter().any(|(q, g, _)| *q == r && *g == glass);
+        if !kept && MOVING.with(std::cell::Cell::get) {
+            shade(dc, still, &r, glass.radius)?;
+            let shape = D2D1_ROUNDED_RECT {
+                rect: r,
+                radiusX: glass.radius,
+                radiusY: glass.radius,
+            };
+            let (rgb, a) = glass.tint;
+            // SAFETY: drawing on the frame's own context, with brushes of the same device.
+            unsafe {
+                let tint = dc.CreateSolidColorBrush(&color(rgb, a), None)?;
+                dc.FillRoundedRectangle(&shape, &still.kit.back);
+                dc.FillRoundedRectangle(&shape, &tint);
+            }
+            shine(dc, &still.kit, &r, glass.radius, still.ground.s);
+            return Ok(());
+        }
+        if !kept {
             let size = (
                 (r.right.ceil() - at.0).max(1.0) as u32,
                 (r.bottom.ceil() - at.1).max(1.0) as u32,
@@ -645,6 +671,27 @@ mod tests {
         // Another state has another light, and glass that shows it.
         assert!(frame(&mut off, frost::Mood::Off, 120.0) != first);
         assert_eq!(painted(), 5);
+    }
+
+    /// Owner, 2026-12-24: the side bar glides. A lens takes over 10 ms to make, so none is made for a moving bar:
+    /// the frosted copy stands in until it rests.
+    #[test]
+    fn a_moving_bar_makes_no_new_lens() {
+        let mut off = crate::d2d::Offscreen::new(300, 200).expect("offscreen");
+        let painted = || PAINTED.with(|p| p.replace(0));
+        frame(&mut off, frost::Mood::On, 120.0);
+        painted();
+        moving(true);
+        let slid = frame(&mut off, frost::Mood::On, 60.0);
+        assert_eq!(painted(), 0, "nothing is painted for a width on the way");
+        let glass = &slid[(100 * 300 + 40) * 4..][..3];
+        assert!(
+            glass.iter().all(|v| *v > 200),
+            "it is still glass: {glass:?}"
+        );
+        moving(false);
+        frame(&mut off, frost::Mood::On, 60.0);
+        assert_eq!(painted(), 1, "at rest the lens is made");
     }
 
     /// A 1000 by 700 window of `kind`, with a pane at `pane` if there is one.

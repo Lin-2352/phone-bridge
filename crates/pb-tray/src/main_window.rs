@@ -603,8 +603,9 @@ struct State {
     /// The page change in flight.
     enter: Option<crate::ease::Enter>,
     side: SideBar,
-    /// The side bar's fold or opening in flight.
+    /// The side bar's fold or opening in flight, and how evenly its frames came, for the log.
     slide: Option<Anim>,
+    slide_pace: crate::frame_clock::Pace,
     hwnd: isize,
     page: Page,
     model: Model,
@@ -2005,6 +2006,8 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
 }
 
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
+    // While the side bar slides, its glass and the page's change size in every frame.
+    crate::still::moving(snap.side.width.is_some());
     let (s, p) = (c.s, c.p);
     let f = frame_with(
         snap.look,
@@ -2670,10 +2673,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(slide) = st.slide {
                     let done = !slide.running(now);
                     st.side.width = (!done).then(|| slide.value(now));
+                    let early = st.slide_pace.frame(now);
+                    let line = done.then(|| st.slide_pace.end_as("UI slide", 10));
                     if done {
                         st.slide = None;
+                        st.slide_pace.rest();
                     }
-                    slid = Some(done);
+                    slid = Some((done, early.or(line.flatten())));
                 }
                 let before = st.scroll[st.page.index()].offset;
                 for sc in &mut st.scroll {
@@ -2704,7 +2710,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             });
             log_scroll(scrolled.flatten());
             // The message field rides on the page, and the page's length follows its width once the bar rests.
-            if let Some(done) = slid {
+            if let Some((done, line)) = slid {
+                log_scroll(line);
                 if done {
                     fit_scroll(hwnd);
                 }
@@ -3367,6 +3374,7 @@ fn create(page: Page, opened: Instant) {
         *cell.borrow_mut() = Some(State {
             enter: None,
             slide: None,
+            slide_pace: Default::default(),
             side: SideBar {
                 folded: HOST
                     .get()
@@ -4403,6 +4411,18 @@ mod tests {
                     run(&format!("{page:?}"), 0.0, &|c, at| draw(c, area, &snap(at)));
                 }
                 run("a new width in every frame", 1.0, &|_, _| {});
+                // The side bar's slide: the lens over it is made anew at every width.
+                if relay {
+                    for page in [Page::Home, Page::Timeline] {
+                        let area = rectf(0.0, 0.0, w as f32, h as f32);
+                        run(&format!("{page:?}, the side bar sliding"), 0.0, &|c, at| {
+                            let mut snap = review_snapshot(page, look);
+                            snap.model = model.clone();
+                            snap.side.width = Some(64.0 + at / 7.0 * 128.0 / 69.0);
+                            draw(c, area, &snap);
+                        });
+                    }
+                }
             }
         }
     }

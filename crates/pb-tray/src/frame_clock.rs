@@ -105,15 +105,21 @@ impl Pace {
 
     /// Ends the scroll in progress: its line, or none for one too short to tell anything.
     pub fn end(&mut self) -> Option<String> {
+        self.end_as("UI scroll", 50)
+    }
+
+    /// Ends the movement in progress as `what`, if it had at least `least` gaps. A slide of the side bar is over in
+    /// 200 ms, so it has fewer than a scroll needs.
+    pub fn end_as(&mut self, what: &str, least: usize) -> Option<String> {
         let mut gaps = std::mem::take(&mut self.gaps);
-        if gaps.len() < 50 {
+        if gaps.len() < least.max(1) {
             return None;
         }
         let all: f32 = gaps.iter().sum();
         gaps.sort_by(f32::total_cmp);
         let at = |q: f32| gaps[((gaps.len() - 1) as f32 * q) as usize];
         Some(format!(
-            "UI scroll: {} frames in {:.1} s, gap p50 {:.1} p95 {:.1} worst {:.1} ms",
+            "{what}: {} frames in {:.1} s, gap p50 {:.1} p95 {:.1} worst {:.1} ms",
             gaps.len(),
             all / 1000.0,
             at(0.5),
@@ -137,6 +143,19 @@ fn vblank() {
 mod tests {
     use super::*;
     use std::cell::RefCell;
+
+    #[test]
+    fn a_short_slide_still_gets_its_line() {
+        let (mut pace, start) = (Pace::default(), Instant::now());
+        for k in 0..20 {
+            assert_eq!(
+                pace.frame(start + std::time::Duration::from_millis(k * 4)),
+                None
+            );
+        }
+        let line = pace.end_as("UI slide", 10).expect("a line");
+        assert!(line.starts_with("UI slide: 19 frames"), "{line}");
+    }
 
     #[test]
     fn each_window_that_asked_hears_once_per_frame() {
