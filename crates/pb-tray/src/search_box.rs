@@ -91,6 +91,8 @@ pub struct FieldSnap {
     pub caret_w: f32,
     /// The icon before the text: a magnifier, or a speech bubble for a message.
     pub glyph: char,
+    /// How far (logical px) the frame runs on past `outer`, over a button in its end. Only Home's message has one.
+    pub tail: f32,
 }
 
 impl FieldSnap {
@@ -119,6 +121,7 @@ impl FieldSnap {
             cue: cue.to_owned(),
             caret_w,
             glyph: fluent::glyph::SEARCH,
+            tail: 0.0,
         }
     }
 }
@@ -798,6 +801,7 @@ pub fn draw_resting(c: &mut Canvas, outer: RectF, cue: &str) {
     };
     let mut f = FieldSnap::measure(outer, c.s, view, cue, 0.0);
     f.glyph = fluent::glyph::MESSAGE;
+    f.tail = crate::pages::combined::BUTTON_H;
     draw_field(c, &f);
 }
 
@@ -831,11 +835,8 @@ fn fill(c: &Canvas, r: RectF, rgb: u32) {
 /// The whole field: frame, then the placeholder or the text (scrolled), the selection with its text in
 /// the accent's text colour, and the caret. Clipped to the text box.
 pub fn draw_field(c: &mut Canvas, f: &FieldSnap) {
-    // A message's frame runs on past its text, over the button at its end.
     let mut frame = f.outer;
-    if f.glyph == fluent::glyph::MESSAGE {
-        frame.right += crate::pages::combined::BUTTON_H * c.s;
-    }
+    frame.right += f.tail * c.s;
     draw_frame(c, frame, f.view.focused, f.glyph);
     let p = c.p;
     let tr = edit_rect(f.outer, c.s);

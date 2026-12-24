@@ -244,12 +244,14 @@ struct Frame {
 }
 
 /// What the person chose for the Relay side bar.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct SideBar {
     /// Folded to icons.
     folded: bool,
     /// Opened over the page, in a window too narrow to hold it beside the page.
     over: bool,
+    /// The bar's width (logical px) while it slides between folded and open.
+    width: Option<f32>,
 }
 
 /// `phones`: how many are paired. The Relay side bar lists them above the pages, so whoever draws, clicks or reads the
@@ -346,21 +348,29 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: Side
     // Beside the page only where it keeps two columns; else folded, and opened over the page on request.
     let fits = w >= SIDE_FROM * s;
     let open = if fits { !chosen.folded } else { chosen.over };
-    let bar_w = if open { SIDE_W * s } else { FOLD_W * s };
+    let settled = if open { SIDE_W } else { FOLD_W };
+    let bar_w = (chosen.width.unwrap_or(settled) * s).round();
     let row = pages::combined::SIDE_ROW * s;
     let top = cap.close.bottom;
     let bottom = (h - margin).max(top);
     let bar = rectf(margin, top, margin + bar_w, bottom);
-    let over = open && !fits;
-    let left = if over {
-        margin + FOLD_W * s + margin
-    } else {
+    let over = !fits && bar_w > (FOLD_W * s).round();
+    // In a narrow window the page stands still and the bar passes over it.
+    let left = if fits {
         bar.right + margin
+    } else {
+        margin + FOLD_W * s + margin
     };
     let pane = rectf(left, top, (w - margin).max(left), bottom);
     let (l, r) = (bar.left + inset, bar.right - inset);
     // The fold button, the phones with Pair a phone and a rule, then the pages; Settings sits at the foot.
-    let fold = rectf(l, bar.top + inset, r, bar.top + inset + row);
+    // As wide as it is tall, round the menu glyph, which stands where every row's icon does (24 px in).
+    let fold = rectf(
+        l + 6.0 * s,
+        bar.top + inset,
+        l + 6.0 * s + row,
+        bar.top + inset + row,
+    );
     let top_of_phones = fold.bottom + gap;
     let side = rectf(
         l,
@@ -435,9 +445,29 @@ fn fold_name(f: &Frame) -> &'static str {
 
 /// The Relay side bar shows icons only, so every control in it wants its name in a tooltip.
 fn folded(f: &Frame) -> bool {
-    // Folded, the button is about as wide as it is tall.
+    // Folded, a row is not much wider than it is tall.
     f.fold
-        .is_some_and(|r| r.right - r.left < 2.0 * (r.bottom - r.top))
+        .zip(f.side)
+        .is_some_and(|(button, rows)| rows.right - rows.left < 2.0 * (button.bottom - button.top))
+}
+
+/// Changes what is chosen for the Relay side bar, and lets the bar slide to the width that gives it in a window of
+/// `w` by `h`. Under reduced motion it is there at once.
+fn slide_side(st: &mut State, w: f32, h: f32, change: impl FnOnce(&mut SideBar)) {
+    let width = |st: &State| st.frame(w, h).bar.map(|b| (b.right - b.left) / st.scale);
+    let from = width(st);
+    change(&mut st.side);
+    st.side.width = None;
+    let to = width(st);
+    st.slide = None;
+    if let (Some(from), Some(to)) = (from, to) {
+        let now = Instant::now();
+        let slide = Anim::new(from, to, now, motion::NORMAL_MS);
+        if (from - to).abs() > 0.5 && slide.running(now) {
+            st.side.width = Some(from);
+            st.slide = Some(slide);
+        }
+    }
 }
 
 /// What a click at (x, y) lands on: a nav item or a page hit. Nothing under the search field (`search`)
@@ -573,6 +603,8 @@ struct State {
     /// The page change in flight.
     enter: Option<crate::ease::Enter>,
     side: SideBar,
+    /// The side bar's fold or opening in flight.
+    slide: Option<Anim>,
     hwnd: isize,
     page: Page,
     model: Model,
@@ -655,6 +687,8 @@ impl State {
         self.nav_fade.iter().any(|a| a.running(now))
             || self.bar_fade.running(now)
             || self.enter.is_some_and(|e| e.running(now))
+            // Until the frame that ends it, which puts the bar at its settled width.
+            || self.slide.is_some()
             || matches!(self.drag, Some(Drag::Track { .. }))
             || self.scroll.iter().any(Scroll::animating)
     }
@@ -1519,7 +1553,10 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             return Out::None;
         };
         if vk == VK_ESC {
-            st.side.over = false;
+            if st.side.over {
+                let (w, h) = client_size(hwnd);
+                slide_side(st, w, h, |side| side.over = false);
+            }
             st.focus = None;
             return Out::Cleared;
         }
@@ -1655,16 +1692,18 @@ fn retimeline(
 /// The fold button and Ctrl+B. Where the bar fits beside the page the choice is kept; in a narrower window it opens
 /// over the page and closes again.
 fn toggle_side(hwnd: HWND) {
-    let (w, _) = client_size(hwnd);
+    let (w, h) = client_size(hwnd);
     let kept = with(hwnd, |st| {
         if fluent::look() != crate::look::Look::Relay {
             return None;
         }
         if w >= SIDE_FROM * st.scale {
-            st.side.folded = !st.side.folded;
-            Some(st.side.folded)
+            let folded = !st.side.folded;
+            slide_side(st, w, h, |side| side.folded = folded);
+            Some(folded)
         } else {
-            st.side.over = !st.side.over;
+            let over = !st.side.over;
+            slide_side(st, w, h, |side| side.over = over);
             None
         }
     })
@@ -1678,6 +1717,7 @@ fn toggle_side(hwnd: HWND) {
     fit_scroll(hwnd);
     sync_search(hwnd);
     repaint(hwnd);
+    sync_timer(hwnd);
 }
 
 /// A click, Enter or Space on `t`.
@@ -1687,7 +1727,12 @@ fn activate(hwnd: HWND, t: Target) {
         return;
     }
     // A choice made from the opened side bar closes it.
-    with(hwnd, |st| st.side.over = false);
+    let (w, h) = client_size(hwnd);
+    with(hwnd, |st| {
+        if st.side.over {
+            slide_side(st, w, h, |side| side.over = false);
+        }
+    });
     let action = with(hwnd, |st| match t {
         Target::Fold => None,
         Target::Nav(p) => {
@@ -1849,9 +1894,15 @@ fn paint(hwnd: HWND) {
     })
     .flatten();
     if let (Some(sn), Some((r, s))) = (snap.as_mut(), place) {
+        // Only Home's message has a button in its end (a phone's new name is typed in the same box).
+        let tail = if sn.page == Page::Home {
+            pages::combined::BUTTON_H
+        } else {
+            0.0
+        };
         sn.search = with_search(|sb| {
             sb.place(r, s);
-            sb.snap()
+            search_box::FieldSnap { tail, ..sb.snap() }
         });
     }
     let t_draw = Instant::now();
@@ -1929,25 +1980,13 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     }
 
     if let Some(r) = f.fold {
+        let round = fluent::pill(&r);
         if snap.hover == Some(Target::Fold) {
-            round_rect(
-                c,
-                &r,
-                Some((p.text, 0.06)),
-                None,
-                fluent::row_radius(c),
-                false,
-            );
+            round_rect(c, &r, Some((p.text, 0.06)), None, round, false);
         }
-        fluent::icon_sized(
-            c,
-            Font::IconLarge,
-            FOLD_GLYPH,
-            rectf(r.left + 12.0 * s, r.top, r.left + 36.0 * s, r.bottom),
-            p.text,
-        );
+        fluent::icon_sized(c, Font::IconLarge, FOLD_GLYPH, r, p.text);
         if snap.focus == Some(FOLD_FOCUS) {
-            focus_ring(c, r);
+            fluent::focus_ring_around(c, r, round);
         }
     }
 
@@ -2626,7 +2665,16 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         crate::frame_clock::WM_FRAME => {
             take_input();
             let now = Instant::now();
+            let mut slid = None;
             let scrolled = with(hwnd, |st| {
+                if let Some(slide) = st.slide {
+                    let done = !slide.running(now);
+                    st.side.width = (!done).then(|| slide.value(now));
+                    if done {
+                        st.slide = None;
+                    }
+                    slid = Some(done);
+                }
                 let before = st.scroll[st.page.index()].offset;
                 for sc in &mut st.scroll {
                     sc.tick(now);
@@ -2655,6 +2703,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 line
             });
             log_scroll(scrolled.flatten());
+            // The message field rides on the page, and the page's length follows its width once the bar rests.
+            if let Some(done) = slid {
+                if done {
+                    fit_scroll(hwnd);
+                }
+                sync_search(hwnd);
+            }
             // Drawn now, then the next frame is asked for: never one queued behind another.
             repaint(hwnd);
             // SAFETY: our own window; sends WM_PAINT at once.
@@ -2728,7 +2783,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let (w, h) = client_size(hwnd);
                 let f = st.frame(w, h);
                 let outside = f.over && !f.bar.is_some_and(|r| within(&r, x, y));
-                st.side.over &= !outside;
+                if outside {
+                    slide_side(st, w, h, |side| side.over = false);
+                }
                 outside
             })
             .unwrap_or(false);
@@ -3309,12 +3366,14 @@ fn create(page: Page, opened: Instant) {
     STATE.with(|cell| {
         *cell.borrow_mut() = Some(State {
             enter: None,
+            slide: None,
             side: SideBar {
                 folded: HOST
                     .get()
                     .and_then(|h| h.settings.lock().ok().map(|s| s.side_folded))
                     .unwrap_or(false),
                 over: false,
+                width: None,
             },
             hwnd: hwnd.0 as isize,
             page,
@@ -3614,7 +3673,11 @@ mod tests {
     #[test]
     fn the_side_bar_folds_and_opens_over_a_narrow_page() {
         let side = |w: f32, folded, over| {
-            let chosen = SideBar { folded, over };
+            let chosen = SideBar {
+                folded,
+                over,
+                width: None,
+            };
             frame_with(
                 crate::look::Look::Relay,
                 w,
@@ -3650,6 +3713,52 @@ mod tests {
         }
     }
 
+    /// Owner, 2026-12-24: the fold button lights up only around its icon, as Task Manager's does.
+    #[test]
+    fn the_fold_button_is_as_wide_as_it_is_tall_and_sits_on_the_icons() {
+        for s in [1.0, 1.25, 1.5, 1.75] {
+            for folded in [false, true] {
+                let chosen = SideBar {
+                    folded,
+                    over: false,
+                    width: None,
+                };
+                let look = crate::look::Look::Relay;
+                let f = frame_with(look, 1000.0 * s, 700.0 * s, s, 2, chosen, Page::Home);
+                let (fold, side) = (f.fold.unwrap(), f.side.unwrap());
+                assert_eq!(
+                    fold.right - fold.left,
+                    fold.bottom - fold.top,
+                    "at {s}, folded {folded}"
+                );
+                assert_eq!(
+                    (fold.left + fold.right) / 2.0,
+                    side.left + 24.0 * s,
+                    "at {s}"
+                );
+            }
+        }
+    }
+
+    /// Owner, 2026-12-24: folding and opening glide. Mid-way the page follows the bar's edge; in a narrow window the
+    /// bar passes over a page that stands still.
+    #[test]
+    fn the_side_bar_slides_between_its_two_widths() {
+        let mid = |w: f32| {
+            let chosen = SideBar {
+                folded: true,
+                over: false,
+                width: Some(120.0),
+            };
+            let look = crate::look::Look::Relay;
+            let f = frame_with(look, w, 480.0, 1.0, 2, chosen, Page::Home);
+            let bar = f.bar.unwrap();
+            (bar.right - bar.left, f.pane.left, f.over)
+        };
+        assert_eq!(mid(1000.0), (120.0, 144.0, false));
+        assert_eq!(mid(640.0), (120.0, 88.0, true));
+    }
+
     /// The menu glyph and every open row's icon stand 24 px from the row's start; a folded row centres its icon.
     #[test]
     fn folding_the_side_bar_moves_no_icon() {
@@ -3657,10 +3766,11 @@ mod tests {
             let chosen = SideBar {
                 folded: true,
                 over: false,
+                width: None,
             };
             let look = crate::look::Look::Relay;
             let f = frame_with(look, 1000.0 * s, 700.0 * s, s, 2, chosen, Page::Home);
-            for r in f.nav.iter().map(|n| n.0).chain(f.side).chain(f.fold) {
+            for r in f.nav.iter().map(|n| n.0).chain(f.side) {
                 assert_eq!((r.left + r.right) / 2.0 - r.left, 24.0 * s, "at {s}");
             }
         }
@@ -4397,6 +4507,16 @@ mod tests {
                 SideBar {
                     folded: true,
                     over: false,
+                    width: None,
+                },
+            ),
+            (
+                "sliding",
+                1000.0,
+                SideBar {
+                    folded: true,
+                    over: false,
+                    width: Some(120.0),
                 },
             ),
             ("narrow", 640.0, SideBar::default()),
@@ -4406,6 +4526,7 @@ mod tests {
                 SideBar {
                     folded: false,
                     over: true,
+                    width: None,
                 },
             ),
         ] {

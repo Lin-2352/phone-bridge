@@ -507,7 +507,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
     let (s, pal) = (c.s, c.p);
     let (rows, pair) = side_parts(r, s, &m.devices);
     // Folded: each phone and Pair a phone are their icons; a dot says which phone is connected.
-    let folded = r.right - r.left < 60.0 * s;
+    let folded = r.right - r.left < 49.0 * s;
     for (row, i) in rows {
         let here = home && m.devices.default.unwrap_or(0) == i;
         if here {
@@ -564,21 +564,20 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
             row.bottom,
         );
         fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, g, pal.text);
-        let check = rectf(
-            row.right - 28.0 * s,
-            row.top,
-            row.right - 12.0 * s,
-            row.bottom,
-        );
-        if chosen {
-            fluent::icon(c, fluent::glyph::CHECK, check, pal.primary);
-        }
+        // While the bar slides, the words and the mark stay where they will rest and are cut at the row's end.
+        let right = row.right.max(row.left + widgets::SIDE_OPEN * s);
+        let check = rectf(right - 28.0 * s, row.top, right - 12.0 * s, row.bottom);
         let l = row.left + 48.0 * s;
-        let end = if chosen { check.left } else { row.right } - 8.0 * s;
+        let end = if chosen { check.left } else { right } - 8.0 * s;
         let title = rectf(l, row.top + 6.0 * s, end, row.top + 26.0 * s);
-        text(c, Font::BodyStrong, name, title, pal.text, Align::Left);
         let line = rectf(l, title.bottom, end, title.bottom + 16.0 * s);
-        text(c, Font::Caption, state, line, pal.text2, Align::Left);
+        fluent::clipped(c, row, || {
+            if chosen {
+                fluent::icon(c, fluent::glyph::CHECK, check, pal.primary);
+            }
+            text(c, Font::BodyStrong, name, title, pal.text, Align::Left);
+            text(c, Font::Caption, state, line, pal.text2, Align::Left);
+        });
     }
     crate::widgets::draw_nav_item(c, pair, fluent::glyph::ADD, "Pair a phone", false);
     let rule = rectf(

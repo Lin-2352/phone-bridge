@@ -12,6 +12,7 @@ use std::{
     },
 };
 
+use windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED;
 use windows::{
     core::{w, Interface, PCWSTR},
     Win32::{
@@ -1050,6 +1051,15 @@ pub(crate) fn laid_out_width(c: &Canvas, font: Font, s: &str, r: RectF, align: A
 #[allow(dead_code)] // used by the widgets (pages use them from Task 8 on)
 pub fn icon(c: &Canvas, g: char, r: RectF, rgb: u32) {
     icon_sized(c, Font::Icon, g, r, rgb);
+}
+
+/// Draws with everything outside `r` cut off.
+pub fn clipped(c: &Canvas, r: RectF, draw: impl FnOnce()) {
+    // SAFETY: a clip pushed and popped round `draw`, inside the surface's BeginDraw/EndDraw.
+    unsafe { c.dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED) };
+    draw();
+    // SAFETY: pops the clip pushed above.
+    unsafe { c.dc.PopAxisAlignedClip() };
 }
 
 /// A glyph in `font` whose drawn shape, not its advance box, stands in the middle of `r`.

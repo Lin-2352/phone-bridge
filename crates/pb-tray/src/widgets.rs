@@ -212,6 +212,9 @@ pub fn selected_style(p: &fluent::Palette) -> ((u32, f32), u32) {
     }
 }
 
+/// A row of the open Relay side bar (logical px).
+pub const SIDE_OPEN: f32 = 176.0;
+
 /// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
     let p = c.p;
@@ -241,12 +244,12 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
         );
     }
     // The side bar folded to icons: the glyph alone, its name in a tooltip.
-    if p.relay && r.right - r.left < 60.0 * c.s {
+    if p.relay && r.right - r.left < 49.0 * c.s {
         let ink = if selected { p.primary } else { quiet };
         icon_sized(c, Font::IconLarge, glyph, r, ink);
         return;
     }
-    if is_side(r, c.s) {
+    if p.relay || is_side(r, c.s) {
         let g = rectf(r.left + 12.0 * c.s, r.top, r.left + 36.0 * c.s, r.bottom);
         icon_sized(
             c,
@@ -255,14 +258,15 @@ pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: b
             g,
             if selected { p.primary } else { quiet },
         );
-        let l = rectf(
-            g.right + SPACE[2] * c.s,
-            r.top,
-            r.right - 8.0 * c.s,
-            r.bottom,
-        );
+        // While the side bar slides, the word stays where it will rest and is cut at the row's end.
+        let end = if p.relay {
+            r.right.max(r.left + SIDE_OPEN * c.s)
+        } else {
+            r.right
+        };
+        let l = rectf(g.right + SPACE[2] * c.s, r.top, end - 8.0 * c.s, r.bottom);
         let rgb = if selected { ink } else { quiet };
-        text(c, Font::Body, label, l, rgb, Align::Left);
+        fluent::clipped(c, r, || text(c, Font::Body, label, l, rgb, Align::Left));
         return;
     }
     // Icon and word as one block in the middle of the row.
