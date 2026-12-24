@@ -3,7 +3,7 @@
 //! what is clicked. The Native look keeps the page in `home.rs`.
 
 use super::home::{contact, resume_label, status_text, HomeModel, Quick, SessionKind};
-use super::{devices::DevicesModel, Action, Desc, Hit, Role};
+use super::{devices::DevicesModel, Action, Desc, Hit, Page, Role};
 use crate::{
     fluent::{self, rectf, round_rect, text, Align, ButtonKind, Canvas, Font, RectF},
     flyout, timeline,
@@ -42,6 +42,7 @@ const RESUME: u32 = 2;
 const SEND: u32 = 10;
 const CLIP: u32 = 11;
 const MESSAGE: u32 = 12;
+const MORE: u32 = 13;
 const DOCK: u32 = 70;
 /// Open and Show in folder are keyed by the entry, so a row that arrives between press and release cannot
 /// change which file a click means.
@@ -82,6 +83,8 @@ enum Row {
 struct Parts {
     head: RectF,
     pause: RectF,
+    /// The phone's details, left of `pause`.
+    more: RectF,
     stage: RectF,
     dock: RectF,
     cells: [RectF; 5],
@@ -150,6 +153,9 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     let pause_w = if m.phone.is_some() { 88.0 } else { 136.0 } * s;
     let mut pause = button_strip(head, s);
     pause.left = pause.right - pause_w;
+    let mut more = pause;
+    more.right = pause.left - SPACE[1] * s;
+    more.left = more.right - BUTTON_H * s;
     let strip = button_strip(composer, s);
     let (side, between) = (BUTTON_H * s, SPACE[1] * s);
     let square = |left: f32| rectf(left, strip.top, left + side, strip.bottom);
@@ -164,6 +170,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     Parts {
         head,
         pause,
+        more,
         stage,
         dock,
         cells: row_of(grow(dock, SPACE[0] * s), SPACE[0] * s, TILE_MAX * s),
@@ -300,6 +307,12 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
             r: p.pause,
         });
     }
+    if m.phone.is_some() {
+        hits.push(Hit {
+            id: MORE,
+            r: p.more,
+        });
+    }
     for (k, ((q, _), r)) in STARTS.iter().zip(&p.cells).enumerate() {
         if start_action(*q, m).is_some() {
             hits.push(Hit {
@@ -377,6 +390,7 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             Action::Flyout(flyout::Action::SendFiles),
         ),
         CLIP => ("Send clipboard".to_owned(), Action::SendClipboard),
+        MORE => ("Phone details".to_owned(), Action::Go(Page::Devices)),
         MESSAGE => ("Send message".to_owned(), Action::SendDraft),
         id if (DOCK..DOCK + 5).contains(&id) => {
             let (q, label) = STARTS[(id - DOCK) as usize];
@@ -466,9 +480,9 @@ fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
         return Some((Desc::new("Pair a phone", Role::Button), pair));
     }
     let i = (id - SIDE) as usize;
-    let mut d = Desc::new(format!("Send to {}", m.devices.get(i)?.0), Role::Radio);
+    let mut d = Desc::new(m.devices.get(i)?.0.clone(), Role::Radio);
     d.selected = m.default == Some(i);
-    Some((d, Action::MakeDefault(i)))
+    Some((d, Action::OpenPhone(i)))
 }
 
 pub fn side_click(hit: &Hit, m: &DevicesModel) -> Option<Action> {
@@ -479,16 +493,22 @@ pub fn side_describe(hit: &Hit, m: &DevicesModel) -> Option<Desc> {
     side_control(hit.id, m).map(|c| c.0)
 }
 
-pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model) {
+/// `home`: whether the page shown is a phone's conversation, so its row is marked as where you are.
+pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
     let (s, pal) = (c.s, c.p);
     let (rows, pair) = side_parts(r, s, &m.devices);
     // Folded: each phone and Pair a phone are their icons; a dot says which phone is connected.
     let folded = r.right - r.left < 60.0 * s;
     for (row, i) in rows {
+        let here = home && m.devices.default.unwrap_or(0) == i;
+        if here {
+            let fill = Some((pal.primary, 0.12));
+            round_rect(c, &row, fill, None, RADIUS[1] * s, false);
+        }
         if folded {
             let name = &m.devices.devices[i].0;
             let chosen = m.devices.devices.len() > 1 && m.devices.default == Some(i);
-            if chosen {
+            if chosen && !here {
                 round_rect(
                     c,
                     &row,
@@ -625,7 +645,12 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         false,
     );
     fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, icon, pal.primary);
-    let (x, end) = (icon.right + SPACE[2] * s, p.pause.left - SPACE[2] * s);
+    let end = if m.phone.is_some() {
+        p.more.left
+    } else {
+        p.pause.left
+    };
+    let (x, end) = (icon.right + SPACE[2] * s, end - SPACE[2] * s);
     let name = rectf(x, top + 8.0 * s, end, top + 36.0 * s);
     text(c, Font::Title, &card.name, name, pal.text, Align::Left);
     let dot = rectf(x + 1.0 * s, top + 42.0 * s, x + 9.0 * s, top + 50.0 * s);
@@ -653,6 +678,9 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         ("Pause", false)
     };
     fluent::button(c, p.pause, label, accent);
+    if m.phone.is_some() {
+        fluent::button_of(c, p.more, Some(fluent::glyph::MORE), "", ButtonKind::Plain);
+    }
 
     stage(c, p.stage, m);
 
@@ -1201,6 +1229,23 @@ mod tests {
                 Some(crate::strings::PAIR_DEVICE.to_owned())
             );
         }
+    }
+
+    #[test]
+    fn a_phone_in_the_side_bar_opens_its_conversation_and_the_bar_its_details() {
+        let m = &states()[0].1;
+        let r = content(1000.0, 700.0, 1.0);
+        let more = layout(r, 1.0, m)
+            .iter()
+            .find(|h| h.id == MORE)
+            .and_then(|h| click(h, m));
+        assert_eq!(more, Some(Action::Go(Page::Devices)));
+        let devices = crate::review_samples::main_model().devices;
+        let side = side_layout(rectf(0.0, 0.0, 224.0, 200.0), 1.0, &devices);
+        assert!(matches!(
+            side_click(&side[0], &devices),
+            Some(Action::OpenPhone(_))
+        ));
     }
 
     #[test]

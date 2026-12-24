@@ -83,6 +83,8 @@ pub enum Action {
     Unpair(usize),
     /// Make the paired device at this index the one sends go to when none is chosen.
     MakeDefault(usize),
+    /// Show this phone's conversation: it becomes the default and Home opens.
+    OpenPhone(usize),
     /// Cancel or retry the transfer with this id (the registry's own cancel and retry).
     TransferCancel(u64),
     TransferRetry(u64),

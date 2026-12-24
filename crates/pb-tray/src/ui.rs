@@ -683,6 +683,8 @@ fn page_action(a: crate::pages::Action) {
         Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
         // The window holds the draft and sends it as `SendText`.
         Action::SendDraft => {}
+        // The window opens Home and asks for `MakeDefault`.
+        Action::OpenPhone(_) => {}
         Action::SendText(text) => {
             let _ = st.cmds.send(Cmd::SendText { text, link: false });
         }
@@ -1069,8 +1071,15 @@ fn page_model(st: &State) -> crate::pages::Model {
     let drawn_home = relay && !crate::fluent::high_contrast();
     // The combined Home draws a conversation, so it takes more than the five the old list shows.
     if drawn_home {
+        // With two phones the conversation is the shown one's; History holds all of it.
+        let only = home_model
+            .phone
+            .as_ref()
+            .filter(|_| st.peers.lock().is_ok_and(|g| g.len() > 1))
+            .map(|p| p.name.clone());
         home_model.recent = recent
             .iter()
+            .filter(|e| only.as_deref().is_none_or(|n| e.peer == n))
             .take(crate::pages::combined::LINE_ROWS)
             .cloned()
             .collect();

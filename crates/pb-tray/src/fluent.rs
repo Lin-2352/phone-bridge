@@ -60,6 +60,7 @@ use crate::{
 pub mod glyph {
     pub const SEND: char = '\u{E724}';
     pub const MESSAGE: char = '\u{E8BD}';
+    pub const MORE: char = '\u{E712}';
     pub const CLOCK: char = '\u{E121}';
     pub const SETTINGS: char = '\u{E713}';
     pub const POWER: char = '\u{E7E8}';

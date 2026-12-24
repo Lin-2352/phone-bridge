@@ -208,9 +208,8 @@ fn target_of(id: u32) -> Option<Target> {
 
 /// Tab order: the nav rail, the search box (Settings), then the page's hits
 /// in layout order.
-fn focus_order(hits: &[Hit], search: bool) -> Vec<u32> {
-    Page::ALL
-        .iter()
+fn focus_order(nav: &[Page], hits: &[Hit], search: bool) -> Vec<u32> {
+    nav.iter()
         .map(|&p| focus_id(Target::Nav(p)))
         .chain(search.then_some(SEARCH_FOCUS))
         .chain(hits.iter().map(|h| focus_id(Target::Hit(h.id))))
@@ -301,6 +300,16 @@ pub fn relay_page(w: f32, h: f32, s: f32) -> RectF {
     frame_for(crate::look::Look::Relay, w * s, h * s, s, 1).content
 }
 
+/// The pages the Relay side bar lists. With a phone paired its row is the way to Home, and Home's own button the
+/// way to Devices, so neither is listed twice.
+fn bar_pages(phones: usize) -> &'static [Page] {
+    if phones == 0 {
+        &[Page::Home, Page::Transfers, Page::Timeline, Page::Settings]
+    } else {
+        &[Page::Transfers, Page::Timeline, Page::Settings]
+    }
+}
+
 /// The Relay frame: the side bar and the page are two panes with one margin around and between them, so they start and
 /// end on the same lines. Every page has its own padding inside its pane.
 fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: SideBar) -> Frame {
@@ -331,8 +340,9 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: Side
         top_of_phones + pages::combined::side_height(phones) * s,
     );
     let first = side.bottom + inset;
-    let foot = Page::ALL.len() - 1;
-    let nav = Page::ALL
+    let pages = bar_pages(phones);
+    let foot = pages.len() - 1;
+    let nav = pages
         .iter()
         .enumerate()
         .map(|(k, &page)| {
@@ -1423,10 +1433,9 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
         let (_, hits) = layout_now(hwnd, st);
         let in_nav = cur < HIT_BASE;
         let order: Vec<u32> = if in_nav {
-            Page::ALL
-                .iter()
-                .map(|&p| focus_id(Target::Nav(p)))
-                .collect()
+            let (w, h) = client_size(hwnd);
+            let nav = st.frame(w, h).nav;
+            nav.iter().map(|n| focus_id(Target::Nav(n.1))).collect()
         } else {
             hits.iter().map(|h| focus_id(Target::Hit(h.id))).collect()
         };
@@ -1587,6 +1596,10 @@ fn activate(hwnd: HWND, t: Target) {
                 Some(pages::Action::Go(p)) => {
                     switch(st, p);
                     None
+                }
+                Some(pages::Action::OpenPhone(i)) => {
+                    switch(st, Page::Home);
+                    Some(pages::Action::MakeDefault(i))
                 }
                 other => other,
             }
@@ -1776,7 +1789,7 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
         }
     }
     if let Some(block) = f.side {
-        pages::combined::side_draw(c, block, &snap.model);
+        pages::combined::side_draw(c, block, &snap.model, snap.page == Page::Home);
         for h in side_hits(f, s, &snap.model) {
             if snap.hover == Some(Target::Hit(h.id)) {
                 round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
@@ -2743,7 +2756,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     && (st.page == Page::Settings
                         || (st.page == Page::Timeline
                             && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())));
-                let mut order = focus_order(&hits, search);
+                let (w, h) = client_size(hwnd);
+                let nav: Vec<Page> = st.frame(w, h).nav.iter().map(|n| n.1).collect();
+                let mut order = focus_order(&nav, &hits, search);
                 if with_fold {
                     order.insert(0, FOLD_FOCUS);
                 }
@@ -3482,10 +3497,15 @@ mod tests {
                     }
                     assert!(near(bar.bottom - settings.bottom, 8.0 * s), "{at}");
                     assert!(
-                        settings.top >= pages[3].bottom + 4.0 * s - 0.05,
+                        settings.top >= pages.last().expect("pages").bottom + 4.0 * s - 0.05,
                         "{at}: Settings runs into the pages"
                     );
-                    assert_eq!(f.nav[4].1, Page::Settings);
+                    // With a phone, its row is Home and Home's own button is Devices.
+                    let listed: Vec<Page> = f.nav.iter().map(|n| n.1).collect();
+                    assert_eq!(listed, bar_pages(phones), "{at}");
+                    assert_eq!(listed.contains(&Page::Home), phones == 0, "{at}");
+                    assert!(!listed.contains(&Page::Devices), "{at}");
+                    assert_eq!(listed.last(), Some(&Page::Settings), "{at}");
                 }
             }
         }
@@ -4210,7 +4230,7 @@ mod tests {
             id,
             r: rectf(0.0, 0.0, 1.0, 1.0),
         };
-        let order = focus_order(&[hit(1), hit(2)], true);
+        let order = focus_order(&Page::ALL, &[hit(1), hit(2)], true);
         assert_eq!(
             order,
             [1, 2, 3, 4, 5, SEARCH_FOCUS, HIT_BASE + 1, HIT_BASE + 2]
@@ -4249,7 +4269,7 @@ mod tests {
             id,
             r: rectf(0.0, 0.0, 1.0, 1.0),
         };
-        let order = focus_order(&[hit(0), hit(3)], false);
+        let order = focus_order(&Page::ALL, &[hit(0), hit(3)], false);
         assert_eq!(order, [1, 2, 3, 4, 5, HIT_BASE, HIT_BASE + 3]);
         assert_eq!(target_of(2), Some(Target::Nav(Page::Devices)));
         assert_eq!(target_of(HIT_BASE + 3), Some(Target::Hit(3)));
