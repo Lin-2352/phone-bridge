@@ -521,6 +521,10 @@ fn main() {
             return;
         }
     };
+    // The very first run: open the window, which offers Pair a phone, instead of only a tray icon.
+    if !migrate_cx.existing_install && !opts.pair_on_start {
+        ui::post_command(hwnd, ui::ID_OPEN_MAIN);
+    }
     // Unpacked where other accounts can change it (say C:\Relay): say so once.
     let exe_dir = std::env::current_exe()
         .ok()
