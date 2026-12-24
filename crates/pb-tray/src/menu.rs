@@ -20,10 +20,10 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetSystemMetrics, LoadCursorW,
                 PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
-                HWND_TOPMOST, IDC_ARROW, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
-                WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_POPUP,
+                HWND_TOPMOST, IDC_ARROW, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
+                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -178,6 +178,8 @@ pub fn navigate(items: &[Item], current: Option<usize>, nav: Nav) -> Option<usiz
 
 struct State {
     hwnd: isize,
+    /// While it slides into place from its button: how far, where it ends, and how far off it started.
+    slide: Option<(crate::ease::Anim, i32, i32, i32)>,
     owner: isize,
     items: Vec<Item>,
     hover: Option<usize>,
@@ -417,6 +419,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // SAFETY: default handling.
             unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
+        crate::frame_clock::WM_FRAME => {
+            slide_on(hwnd);
+            LRESULT(0)
+        }
         // A menu closes as soon as you click anywhere else.
         WM_ACTIVATE if (wparam.0 & 0xffff) as u32 == WA_INACTIVE => {
             close();
@@ -521,6 +527,7 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
                 items,
                 hover,
                 tracking: false,
+                slide: None,
             });
         }
         let work = crate::flyout::work_area(pt.x, pt.y).unwrap_or(RECT {
@@ -533,11 +540,67 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
             Anchor::Tray => place(pt, w, h, work, px(s, 8)),
             Anchor::At(p) => place_context(p, w, h, work),
         };
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+        // It comes out of the button it was opened from: down when it hangs below, up when it stands above.
+        let from = rise(y, pt.y, px(s, 8));
+        let slide = (!fluent::reduced_motion()).then(|| {
+            let now = std::time::Instant::now();
+            let ms = crate::tokens::motion::FAST_MS;
+            (crate::ease::Anim::new(0.0, 1.0, now, ms), x, y, from)
+        });
+        let start = y + slide.as_ref().map_or(0, |_| from);
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, start, w, h, SWP_NOACTIVATE);
+        if let Ok(mut g) = CURRENT.lock() {
+            if let Some(st) = g.as_mut() {
+                st.slide = slide;
+            }
+        }
         fluent::frame(hwnd, false);
         fluent::register_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+        crate::frame_clock::request(hwnd);
+    }
+}
+
+/// Where a menu starts, as an offset from its place `y`: `by` pixels towards the point it was opened from.
+fn rise(y: i32, anchor: i32, by: i32) -> i32 {
+    if y >= anchor {
+        -by
+    } else {
+        by
+    }
+}
+
+/// One step of the slide into place.
+fn slide_on(hwnd: HWND) {
+    let now = std::time::Instant::now();
+    let step = CURRENT.lock().ok().and_then(|mut g| {
+        let st = g.as_mut().filter(|s| s.hwnd == hwnd.0 as isize)?;
+        let (anim, x, y, from) = st.slide?;
+        let running = anim.running(now);
+        if !running {
+            st.slide = None;
+        }
+        let left = if running { 1.0 - anim.value(now) } else { 0.0 };
+        Some((x, y + (from as f32 * left).round() as i32, running))
+    });
+    let Some((x, y, running)) = step else {
+        return;
+    };
+    // SAFETY: moves our own window.
+    let _ = unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            x,
+            y,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+        )
+    };
+    if running {
+        crate::frame_clock::request(hwnd);
     }
 }
 
@@ -573,6 +636,13 @@ pub fn close() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_menu_starts_nearer_its_button_than_it_ends() {
+        // Hanging below the click it comes down; standing above the tray icon it comes up.
+        assert_eq!(rise(500, 480, 8), -8);
+        assert_eq!(rise(300, 1000, 8), 8);
+    }
 
     fn items() -> Vec<Item> {
         vec![
