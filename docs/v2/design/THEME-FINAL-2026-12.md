@@ -54,11 +54,11 @@ This is how the Part 21 renders read to a daily user of Windows and Android apps
 ## The layout rules (Part 23)
 The owner's screenshot of 2026-12-22 showed panes that did not line up and buttons that looked bloated. The alignment tests in `pages/combined.rs` and `main_window.rs` (0, 1 and 2 phones at 100, 125 and 150 %) fail if any of these drifts.
 1. **One frame.** 12 px at the sides and the bottom, and 12 px between panes. The side bar and the page start and end on the same lines, on every Relay page.
-2. **PC Home is an even grid** of two equal columns: name, state and *Pause* across the top; the drawing beside *Recent*; the start bar beside the send box, both 80 px high. Two columns appear only where they fit beside the side bar.
+2. **PC Home is an even grid** of two equal columns: name and state across the top, the drawing beside *Recent*, the start bar beside the message bar, every bar 64 px high. The head carries a word only where there is something to do (*Pair a phone*, *Resume*, *Restart*). *Pause* is a switch in Settings, Devices, and in the tray menu.
 3. **Phone Home is one even column** with a 16 dp margin. The dock and the tab bar have the same width, and the drawing's wire crosses nothing.
-4. **Buttons are standard:** 32 px high with 4 px corners and one line on the PC, 48 dp on the phone. One painter draws them all (`fluent::button_of`).
+4. **Buttons are standard:** 32 px high and one line on the PC, 48 dp on the phone. One painter draws them all (`fluent::button_of`). An icon stands where its drawn shape, not its advance box, is in the middle (`fluent::icon_sized`).
 5. **A start tile is one icon over one word.** A running one is solid and says *Stop*.
-6. **Corners:** 12 for panes, 8 for tiles and rows, 4 for buttons; the hover shape follows what it covers.
+6. **One family of corners** (the owner, 2026-12-24: no boxy beside round). Relay look: what is pressed or typed in is a capsule, a circle when square; panes are 20; the rows, tiles and bubbles on them are 12; a hover or focus shape follows what it covers. The Native look keeps Windows' corners (4 for buttons and fields, 8 for rows and cards, 12 for panes).
 7. **Headings are left-aligned.**
 
 The Native look keeps its own pictures.
@@ -72,12 +72,12 @@ The owner: "there is still no ios style frosted glass look in both phone's and p
 - **Edge and shadow.** A 1 px light edge, brightest at two opposite corners (0.95 and 0.40 light, 0.34 and 0.08 dark), a faint gloss along the top, and the one `[surface]` shadow: on the PC under every pane of the main window (half in small windows), on the phone full under the floating bar and half under cards.
 - **Words stand on panes only.** Short section headings in full ink are the exception. Text holds 4.5:1 on a pane over every state's wallpaper (`frost::` tests on the PC, `FrostTest` on the phone).
 - **Without glass.** With Windows' transparency off, the PC keeps the wallpaper and paints panes and bars solid. On the phone, "reduce transparency" and Lite mode (its row says "No blur") give the plain look. High contrast paints neither on both.
-- **One floating bar on the phone.** It holds Home's message box and the tabs; rows run on under it on every tab. Wide cards have one corner of 28 dp.
+- **One floating bar on the phone.** It holds Home's message box and the tabs; rows run on under it on every tab. Heads, the bottom panel and the search field have one corner of 28 dp; content cards have 20 dp. The message field holds the clipboard button, so the bar has one button on each side (the PC's too).
 - **Code.** PC: `frost.rs` (wallpaper and glass values), `still.rs` (painted once and kept), `fluent::pane`, `lens.rs`. Phone: `ui/components/Wallpaper.kt`, `Glass.kt`, `Lens.kt`, `UnderBar.kt`.
 
 ## Values in code
 - The values are generated from `design/tokens.toml` `[surface]` into `tokens.rs` and `Tokens.kt`, so the PC and the phone cannot drift apart. The phone already used `#102068` for the light shadow while the PC used black.
-- Radii stay as they are: 4 for controls, 8 for overlays, and the cards' own radius.
+- Radii: the tokens' 4, 8, 12 and 20, used as layout rule 6 says.
 
 ## Not in this round
 - New screens or features.

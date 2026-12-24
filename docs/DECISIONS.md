@@ -932,3 +932,21 @@ Design: `docs/v2/design/REDESIGN-2026-12.md`.
 - The `debug` build was never compiled ahead of time. The phone moves to `qa` (release settings, debug-signed).
 - A glass pane keeps its picture while it moves and takes the new place only after 60 ms at rest. Following every step of a tab change repainted the blur each frame.
 - Measured in Relay Lab, late frames / 90th percentile: Home scroll 12.7 % / 19 ms before, 2.5 % / 10 ms after; History 9.5 % / 18 to 0.4 % / 9; Settings 13.8 % / 19 to 0.4 % / 8; 60 s at rest 12 frames to 0. Tab changes still 7.2 % late (the first 2 or 3 frames build the page). The 8.3 ms target is missed on Home and History. The Lab has invented data, so the real app is measured after the install.
+
+## Glass, one family of corners, and Pause (2026-12-24, Part 26)
+
+The owner's words that day: "there is still no ios style frosted glass look in both phone's and pc's ui as well and no eye pleasing background pattern at all", "scrolling in pc app is too laggy", and "there is still inconsisytnt ui boxy and rounded mix ... whats the use of this pause button ? use perfect symmetry everywhere so nothing looks odd".
+
+**Glass.** A wallpaper of two ripples and frosted panes, as in THEME-FINAL, "Glass". It replaces the calm light, the plain page, "no glass on what is read" and "content casts no shadow". Tests that held the replaced rules were removed on purpose: `text_and_icons_stay_readable_on_the_light_and_on_the_frost`, `text_on_a_content_row_holds_4_5_to_1_over_the_worst_light`, `the_calm_light_keeps_each_states_hue_but_not_its_full_saturation`, the `tint_bare` test, the phone's old `FrostTest` cases, `ShadowRingsTest`, most of `SurfaceTokensTest` and the dock part of `LensTintTest`. Contrast is now held on panes over every state's wallpaper. Status colours became darker to keep it.
+
+**PC scrolling.** Proven from real use after the fix: gap p50 4.2 ms, p95 4.5 to 4.6 ms at 240 Hz; worst single gaps 12.5, 24.1 and 87.3 ms.
+
+**PC drawing cost with glass** (95th percentile, before the corner change): at 1250x875 Home 1.16 ms, History 1.75, Settings 1.18, a new width each frame 2.10; at 2560x1528 1.71, 2.27, 1.24 and 3.31. The limit is 4 ms.
+
+**PC memory is over the 80 MB budget, open.** `window_memory`, Relay look: 68 to 71 MB at rest at the default size, 98 maximised, 77 to 80 after going back, 115 to 125 after a drag, peak 203 while dragging. The commit before the empty-page panes measured much the same (114.6 after a drag), so today's later work did not cause it; an earlier run the same day read 79 after a drag, so either the glass or the machine did. Native stays at or under 72 MB.
+
+**Corners.** Relay look: capsules for what is pressed or typed in, 12 for rows and tiles, 20 for panes, on both apps. Ruling: one helper each (`control_radius`, `row_radius`, `pane_radius`, `shape_radius`) rather than a number per site; Native keeps what it had. Icons are centred by their ink, in whole pixels, and the send plane leans 1 px right; before, some sat 0.6 to 0.9 px up and left at 125 and 150 %.
+
+**Pause.** It disconnects the phone and stops sharing, transfers and pairing until resumed. The word on Home did not say that, so it left the head. It is now a labelled switch in Settings, Devices, beside its sentence; the tray menu keeps *Pause Relay* and *Pause for an hour*. Ruling: Devices rather than General, because it is about connecting and General is full.
+
+**The message bar** is `+`, the message with the clipboard inside its end, send, on both apps.

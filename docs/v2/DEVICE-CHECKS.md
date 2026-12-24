@@ -439,3 +439,6 @@ Built on the owner's PC; nothing here is installed yet, so all of it is owed.
 - Not run: `pb-platform-win`'s two clipboard tests (the PC was locked, "Access is denied"; 1761 others pass), the desktop-session suites, the Linux clippy, `cargo deny`.
 - [ ] Rename a phone (pencil on its page): Enter saves, clicking away gives up, its history stays in its conversation, a new file from it shows under the new name.
 - [ ] A fresh folder (never run): Relay opens its window with Pair a phone. Not tried (needs the running Relay closed).
+- [ ] Settings, Devices, Pause Relay: on disconnects the phone and Home offers Resume; off reconnects.
+- [ ] Message bar on both: the clipboard button inside the field sends the clipboard, and typed text stops before it.
+- [ ] Glass, capsules and centred icons judged by eye on the real screens, light and dark.
