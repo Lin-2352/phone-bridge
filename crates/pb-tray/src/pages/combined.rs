@@ -502,6 +502,15 @@ pub fn side_describe(hit: &Hit, m: &DevicesModel) -> Option<Desc> {
     side_control(hit.id, m).map(|c| c.0)
 }
 
+/// The mark of the chosen phone's row: where "you are here" sits on its conversation.
+pub fn here_mark(r: RectF, s: f32, m: &DevicesModel) -> Option<RectF> {
+    let at = m.default.unwrap_or(0);
+    let (rows, _) = side_parts(r, s, m);
+    rows.into_iter()
+        .find(|(_, i)| *i == at)
+        .map(|(row, _)| mark_of(row, s))
+}
+
 /// How far open a side bar row is: 0 folded to its icon, 1 with its words.
 fn unfolded(row: RectF, s: f32) -> f32 {
     let narrow = row.right - row.left - 48.0 * s;
@@ -528,8 +537,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
         let mark = mark_of(row, s);
         // One thing is filled: where you are. Folded on another page, the chosen phone is its icon in the accent.
         if here {
-            let fill = Some((pal.primary, 0.12));
-            round_rect(c, &mark, fill, None, fluent::row_radius(c), false);
+            widgets::draw_selection(c, mark);
         }
         let open = unfolded(row, s);
         let name = &m.devices.devices[i].0;

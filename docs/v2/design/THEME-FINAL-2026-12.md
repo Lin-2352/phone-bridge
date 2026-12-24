@@ -61,6 +61,7 @@ The owner's screenshot of 2026-12-22 showed panes that did not line up and butto
 6. **One family of corners** (the owner, 2026-12-24: no boxy beside round). Relay look: what is pressed or typed in is a capsule, a circle when square; panes are 20; the rows, tiles and bubbles on them are 12; a hover or focus shape follows what it covers. The Native look keeps Windows' corners (4 for buttons and fields, 8 for rows and cards, 12 for panes).
 7. **Headings are left-aligned.**
 8. **The side bar slides** between 64 and 192 px in 200 ms; the fold button is a 36 px circle round its glyph, and every icon stays where it stands.
+9. **Nothing jumps.** A switch's knob crosses, the mark glides to the page chosen, and a Settings page's rows rise into place, all in 200 ms; under reduced motion they are simply there. Only the place you are is filled.
 
 The Native look keeps its own pictures.
 

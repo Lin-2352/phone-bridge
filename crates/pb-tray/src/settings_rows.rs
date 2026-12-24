@@ -50,6 +50,39 @@ pub enum Key {
 }
 
 impl Key {
+    /// Every setting a switch shows.
+    pub const SWITCHES: [Key; 29] = [
+        Key::Share,
+        Key::ShareImages,
+        Key::Passwords,
+        Key::Keep,
+        Key::AutoCopyText,
+        Key::ToastShowText,
+        Key::AnnounceReceived,
+        Key::NoteExpire,
+        Key::OpenLinks,
+        Key::FollowRemoval,
+        Key::ScreenSharp,
+        Key::Auto,
+        Key::SendTo,
+        Key::Startup,
+        Key::Pause,
+        Key::Control,
+        Key::Notify,
+        Key::NotifyLock,
+        Key::NotifyClear,
+        Key::NotifyOpen,
+        Key::NotifyOtp,
+        Key::NotifyQuietMirror,
+        Key::KeepHistory,
+        Key::KeepLogs,
+        Key::AudioSkipConfirm,
+        Key::UnlockGate,
+        Key::GateFiles,
+        Key::GateAudio,
+        Key::GateControl,
+    ];
+
     /// Flips a switch that is one stored value and returns what it is now. None: the switch does more than that
     /// (asks, reaches every paired phone, changes Windows), so the tray has its own way for it.
     pub fn flip(self, s: &mut Settings) -> Option<bool> {

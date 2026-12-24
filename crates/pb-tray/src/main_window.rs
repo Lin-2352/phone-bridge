@@ -70,6 +70,7 @@ use crate::{
     focus,
     pages::{self, settings, timeline, Hit, Model},
     search_box::{self, SearchBox},
+    settings_rows::{self, Key},
     titlebar::{self, Caption},
     tokens::{motion, RADIUS, SPACE},
     widgets::{
@@ -244,6 +245,77 @@ struct Frame {
 }
 
 /// What the person chose for the Relay side bar.
+/// A thing on its way somewhere after a change.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Motion {
+    /// A switch of this setting, its knob crossing.
+    Knob(Key),
+    /// A switch of the app list, by place.
+    App(usize),
+    /// The side bar's mark, on its way from this page to the one shown.
+    Mark(Page),
+    /// The Settings mark, on its way from this page, and the new page's rows coming in.
+    Sub(settings::Page),
+}
+
+impl Motion {
+    /// Whether starting `self` ends `other`: there is one mark of each kind, and one knob per switch.
+    fn replaces(&self, other: &Motion) -> bool {
+        match (self, other) {
+            (Motion::Knob(a), Motion::Knob(b)) => a == b,
+            (Motion::App(a), Motion::App(b)) => a == b,
+            _ => std::mem::discriminant(self) == std::mem::discriminant(other),
+        }
+    }
+}
+
+/// Sets `what` moving; under reduced motion it is simply there.
+fn start_moving(moving: &mut Vec<(Motion, Anim)>, what: Motion, reduced: bool, now: Instant) {
+    moving.retain(|m| !what.replaces(&m.0));
+    let a = Anim::new_with(reduced, 0.0, 1.0, now, motion::NORMAL_MS);
+    if a.running(now) {
+        moving.push((what, a));
+    }
+}
+
+/// What the Settings page needs of the things on their way.
+fn settings_motion(moving: &[(Motion, f32)]) -> settings::Moving {
+    let mut out = settings::Moving::default();
+    for &(what, t) in moving {
+        match what {
+            Motion::Knob(k) => out.knobs.push((k, t)),
+            Motion::App(i) => out.apps.push((i, t)),
+            Motion::Sub(from) => out.from = Some((from, t)),
+            Motion::Mark(_) => {}
+        }
+    }
+    out
+}
+
+/// Where the side bar marks `page`: its row, or for a phone's conversation in Relay's bar that phone's.
+fn page_mark(f: &Frame, page: Page, s: f32, model: &Model) -> Option<RectF> {
+    f.nav.iter().find(|n| n.1 == page).map(|n| n.0).or_else(|| {
+        let block = f.side.filter(|_| page == Page::Home)?;
+        pages::combined::here_mark(block, s, &model.devices)
+    })
+}
+
+/// The switches that differ between two sets of settings.
+fn flipped(old: &settings_rows::Model, new: &settings_rows::Model) -> Vec<Motion> {
+    let mut out: Vec<Motion> = Key::SWITCHES
+        .iter()
+        .filter(|k| old.get(**k) != new.get(**k))
+        .map(|k| Motion::Knob(*k))
+        .collect();
+    // Apps are matched by name: a list that was reordered has not been switched.
+    for (i, (name, on)) in new.apps.iter().enumerate() {
+        if old.apps.iter().any(|(n, was)| n == name && was != on) {
+            out.push(Motion::App(i));
+        }
+    }
+    out
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct SideBar {
     /// Folded to icons.
@@ -606,6 +678,8 @@ struct State {
     /// The side bar's fold or opening in flight, and how evenly its frames came, for the log.
     slide: Option<Anim>,
     slide_pace: crate::frame_clock::Pace,
+    /// The smaller things on their way (switches, the selection mark), each from 0 to 1.
+    moving: Vec<(Motion, Anim)>,
     hwnd: isize,
     page: Page,
     model: Model,
@@ -689,6 +763,7 @@ impl State {
             || self.enter.is_some_and(|e| e.running(now))
             // Until the frame that ends it, which puts the bar at its settled width.
             || self.slide.is_some()
+            || !self.moving.is_empty()
             || matches!(self.drag, Some(Drag::Track { .. }))
             || self.scroll.iter().any(Scroll::animating)
     }
@@ -1614,6 +1689,13 @@ fn switch(st: &mut State, page: Page) {
     if st.page == page {
         return;
     }
+    let from = Motion::Mark(st.page);
+    start_moving(
+        &mut st.moving,
+        from,
+        fluent::reduced_motion(),
+        Instant::now(),
+    );
     st.page = page;
     st.enter = Some(crate::ease::Enter::start_with(
         fluent::reduced_motion(),
@@ -1792,10 +1874,20 @@ fn activate(hwnd: HWND, t: Target) {
         Some(pages::Action::TimelineDetails(key)) => show_details(hwnd, key),
         Some(pages::Action::SettingsPage(p)) => {
             with(hwnd, |st| {
+                if st.sub != p {
+                    let from = Motion::Sub(st.sub);
+                    start_moving(
+                        &mut st.moving,
+                        from,
+                        fluent::reduced_motion(),
+                        Instant::now(),
+                    );
+                }
                 st.sub = p;
                 st.model.settings.sub = p;
                 rewind_settings(st);
             });
+            sync_timer(hwnd);
             // Picking a page ends a search (EN_CHANGE clears the query).
             with_search(|sb| {
                 if !sb.text().is_empty() {
@@ -1852,6 +1944,8 @@ struct Snapshot {
     undo: usize,
     /// The search field as this frame draws it, if the page shows one.
     search: Option<search_box::FieldSnap>,
+    /// What is on its way, and how far (0 to 1).
+    moving: Vec<(Motion, f32)>,
     /// How far the page has arrived after a change.
     enter: crate::ease::Fx,
 }
@@ -1884,6 +1978,11 @@ fn paint(hwnd: HWND) {
         pressed: st.pressed,
         undo: st.undo.as_ref().map_or(0, |u| u.count),
         search: None,
+        moving: st.moving.iter().map(|(m, a)| (*m, a.value(now))).collect(),
+    })
+    .map(|mut snap| {
+        snap.model.settings.motion = settings_motion(&snap.moving);
+        snap
     });
     // The search field: placed where this frame puts it (History's scrolls), then measured.
     let mut snap = snap;
@@ -1966,8 +2065,21 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
             );
         }
     }
+    // While it is on its way from the page just left, the one mark is drawn here and no row marks itself.
+    let mark = snap.moving.iter().find_map(|&(what, t)| match what {
+        Motion::Mark(from) => {
+            let from = page_mark(f, from, s, &snap.model)?;
+            let to = page_mark(f, snap.page, s, &snap.model)?;
+            Some(settings::between(from, to, t))
+        }
+        _ => None,
+    });
+    if let Some(r) = mark {
+        widgets::draw_selection(c, r);
+    }
     if let Some(block) = f.side {
-        pages::combined::side_draw(c, block, &snap.model, snap.page == Page::Home);
+        let home = snap.page == Page::Home && mark.is_none();
+        pages::combined::side_draw(c, block, &snap.model, home);
         for h in side_hits(f, s, &snap.model) {
             let mark = pages::combined::mark_of(h.r, s);
             if let Some(a) = tint(snap, Target::Hit(h.id)) {
@@ -1997,7 +2109,11 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
         if let Some(a) = tint(snap, Target::Nav(*page)).filter(|_| !selected) {
             round_rect(c, r, Some((p.text, a)), None, fluent::row_radius(c), false);
         }
-        widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
+        if mark.is_some() {
+            widgets::draw_nav_label(c, *r, page.glyph(), page.label(), selected);
+        } else {
+            widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
+        }
         if snap.focus == Some(focus_id(Target::Nav(*page))) {
             focus_ring(c, *r);
         }
@@ -2689,6 +2805,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                     slid = Some((done, early.or(line.flatten())));
                 }
+                // Gone before the frame that shows it arrived, so that frame is the settled one.
+                st.moving.retain(|m| m.1.running(now));
                 let before = st.scroll[st.page.index()].offset;
                 for sc in &mut st.scroll {
                     sc.tick(now);
@@ -3383,6 +3501,7 @@ fn create(page: Page, opened: Instant) {
             enter: None,
             slide: None,
             slide_pace: Default::default(),
+            moving: Vec::new(),
             side: SideBar {
                 folded: HOST
                     .get()
@@ -3514,6 +3633,17 @@ pub fn refresh() {
             model.timeline = st.model.timeline.clone();
         }
         let changed = st.model != model;
+        // Switches that changed cross over, whoever changed them.
+        if st.page == Page::Settings {
+            for what in flipped(&st.model.settings.rows, &model.settings.rows) {
+                start_moving(
+                    &mut st.moving,
+                    what,
+                    fluent::reduced_motion(),
+                    Instant::now(),
+                );
+            }
+        }
         // The keyboard stays on the same file when the transfer list moves under it.
         if st.page == Page::Transfers {
             if let Some(Target::Hit(id)) = st.focus.and_then(target_of) {
@@ -3533,6 +3663,8 @@ pub fn refresh() {
             }
         });
         repaint(hwnd);
+        // A switch that changed under the user's eyes asks for its frames.
+        sync_timer(hwnd);
     }
 }
 
@@ -4060,6 +4192,7 @@ mod tests {
             pressed: None,
             undo: 0,
             search,
+            moving: Vec::new(),
         };
         off.render(|dc| {
             // SAFETY: a clear inside the render's BeginDraw/EndDraw.
@@ -4526,6 +4659,94 @@ mod tests {
         found
     }
 
+    /// `snap` as a picture of the window at its usual size, in Relay's light look.
+    fn picture(snap: &Snapshot) -> Vec<u8> {
+        let shot = crate::d2d::Shot {
+            look: crate::look::Look::Relay,
+            dark: false,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let kind = crate::look::SurfaceKind::MainWindow;
+        crate::d2d::render_surface(kind, shot, 1000, 700, |c, area| draw(c, area, snap))
+    }
+
+    /// Owner, 2026-12-24: things jumped. A thing on its way is drawn between where it was and where it is going,
+    /// and arrives exactly as it is drawn at rest.
+    #[test]
+    fn what_changes_crosses_instead_of_jumping() {
+        let look = crate::look::Look::Relay;
+        let settings_on = |sub| {
+            let mut snap = review_snapshot(Page::Settings, look);
+            snap.model.settings.sub = sub;
+            snap
+        };
+        let cases: [(&str, Snapshot, Motion); 4] = [
+            (
+                "side mark",
+                review_snapshot(Page::Transfers, look),
+                Motion::Mark(Page::Timeline),
+            ),
+            (
+                "side mark from a phone",
+                review_snapshot(Page::Transfers, look),
+                Motion::Mark(Page::Home),
+            ),
+            (
+                "settings page",
+                settings_on(settings::Page::Clipboard),
+                Motion::Sub(settings::Page::General),
+            ),
+            (
+                "switch",
+                settings_on(settings::Page::Clipboard),
+                Motion::Knob(Key::Share),
+            ),
+        ];
+        for (name, mut snap, what) in cases {
+            let rest = picture(&snap);
+            let mut at = |t| {
+                snap.moving = vec![(what, t)];
+                snap.model.settings.motion = settings_motion(&snap.moving);
+                picture(&snap)
+            };
+            let (start, mid, end) = (at(0.0), at(0.5), at(1.0));
+            assert_eq!(changed_box(&rest, &end, 1000), None, "{name} arrives");
+            assert!(changed_box(&start, &mid, 1000).is_some(), "{name} left");
+            assert!(
+                changed_box(&mid, &end, 1000).is_some(),
+                "{name} is on its way"
+            );
+        }
+    }
+
+    #[test]
+    fn only_what_was_switched_crosses_and_not_under_reduced_motion() {
+        let old = settings_rows::Model {
+            apps: vec![("Mail".into(), true), ("Chat".into(), true)],
+            ..Default::default()
+        };
+        let mut new = old.clone();
+        new.notify = !new.notify;
+        new.apps[1].1 = false;
+        assert_eq!(
+            flipped(&old, &new),
+            vec![Motion::Knob(Key::Notify), Motion::App(1)]
+        );
+        assert_eq!(flipped(&old, &old.clone()), vec![]);
+        let (now, mut moving) = (Instant::now(), Vec::new());
+        start_moving(&mut moving, Motion::Mark(Page::Home), false, now);
+        start_moving(&mut moving, Motion::Knob(Key::Notify), false, now);
+        start_moving(&mut moving, Motion::Mark(Page::Transfers), false, now);
+        let what: Vec<Motion> = moving.iter().map(|m| m.0).collect();
+        assert_eq!(
+            what,
+            vec![Motion::Knob(Key::Notify), Motion::Mark(Page::Transfers)]
+        );
+        start_moving(&mut moving, Motion::Knob(Key::Notify), true, now);
+        assert_eq!(moving.len(), 1, "there at once");
+    }
+
     /// The main window on `page` with the review samples, at rest.
     fn review_snapshot(page: Page, look: crate::look::Look) -> Snapshot {
         let mut model = crate::review_samples::main_model();
@@ -4548,6 +4769,7 @@ mod tests {
             pressed: None,
             undo: 0,
             search: None,
+            moving: Vec::new(),
         }
     }
 
@@ -4643,6 +4865,17 @@ mod tests {
                     let area = rectf(0.0, 0.0, w as f32, h as f32);
                     run(&format!("{page:?}"), 0.0, &|c, at| draw(c, area, &snap(at)));
                 }
+                // A new Settings page: the mark glides and the rows rise.
+                run("Settings, its page changing", 0.0, &|c, at| {
+                    let area = rectf(0.0, 0.0, w as f32, h as f32);
+                    let mut snap = review_snapshot(Page::Settings, look);
+                    snap.model = model.clone();
+                    let t = (at / 7.0 % 1.0).clamp(0.0, 1.0);
+                    let from = settings::Page::General;
+                    snap.moving = vec![(Motion::Sub(from), t), (Motion::Mark(Page::Home), t)];
+                    snap.model.settings.motion = settings_motion(&snap.moving);
+                    draw(c, area, &snap);
+                });
                 run("a new width in every frame", 1.0, &|_, _| {});
                 // The side bar's slide: the lens over it is made anew at every width.
                 if relay {
@@ -4808,6 +5041,7 @@ mod tests {
                         pressed: None,
                         undo: 0,
                         search: None,
+                        moving: Vec::new(),
                     };
                     draw(c, area, &snap);
                 },
@@ -4935,6 +5169,7 @@ mod tests {
                                 pressed: None,
                                 undo: 0,
                                 search: None,
+                                moving: Vec::new(),
                             },
                         );
                     },
@@ -5259,6 +5494,7 @@ mod tests {
                 pressed: None,
                 undo: 0,
                 search: None,
+                moving: Vec::new(),
             };
             surface.resize(w as u32, h as u32);
             surface
@@ -5308,6 +5544,7 @@ mod tests {
                 pressed: None,
                 undo: 0,
                 search: None,
+                moving: Vec::new(),
             };
             surface
                 .draw(|dc| {

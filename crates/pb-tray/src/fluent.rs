@@ -1279,19 +1279,30 @@ pub fn toggle_colors(p: &Palette, on: bool, enabled: bool) -> (u32, Option<u32>,
 /// vertically centred on `cy`. Returns its rectangle for hit-testing.
 #[allow(dead_code)] // used by the widgets (pages use them from Task 8 on)
 pub fn toggle(c: &Canvas, right: f32, cy: f32, on: bool, enabled: bool) -> RectF {
+    toggle_at(c, right, cy, f32::from(u8::from(on)), enabled)
+}
+
+/// A toggle whose knob is `at` of the way from off (0) to on (1): the track's colour follows it.
+pub fn toggle_at(c: &Canvas, right: f32, cy: f32, at: f32, enabled: bool) -> RectF {
     let (w, h) = (40.0 * c.s, 20.0 * c.s);
     let r = rectf(right - w, cy - h / 2.0, right, cy + h / 2.0);
     let knob = 12.0 * c.s;
     let inset = (h - knob) / 2.0;
-    let p = &c.p;
-    let (track, edge, dot) = toggle_colors(p, on, enabled);
-    round_rect(c, &r, Some((track, 1.0)), edge, h / 2.0, false);
-    let kx = if on {
-        r.right - inset - knob
-    } else {
-        r.left + inset
-    };
+    let (off_track, off_edge, off_dot) = toggle_colors(&c.p, false, enabled);
+    let (on_track, _, on_dot) = toggle_colors(&c.p, true, enabled);
+    let edge = off_edge.filter(|_| at < 0.5);
+    round_rect(
+        c,
+        &r,
+        Some((mix(off_track, on_track, at), 1.0)),
+        edge,
+        h / 2.0,
+        false,
+    );
+    let from = r.left + inset;
+    let kx = from + (r.right - inset - knob - from) * at;
     let k = rectf(kx, r.top + inset, kx + knob, r.top + inset + knob);
+    let dot = mix(off_dot, on_dot, at);
     round_rect(c, &k, Some((dot, 1.0)), None, knob / 2.0, false);
     r
 }

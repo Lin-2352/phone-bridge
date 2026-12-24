@@ -34,6 +34,19 @@ pub struct SettingsModel {
     pub sub: Page,
     /// The search box text.
     pub query: String,
+    /// What is on its way on this page, for one frame.
+    pub motion: Moving,
+}
+
+/// How far each moving thing of the Settings page has come (0 to 1).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Moving {
+    /// Switches that just changed, by their setting.
+    pub knobs: Vec<(Key, f32)>,
+    /// Switches of the app list that just changed, by place.
+    pub apps: Vec<(usize, f32)>,
+    /// The page just left: the mark glides from it and the new rows come in.
+    pub from: Option<(Page, f32)>,
 }
 
 impl Default for SettingsModel {
@@ -42,6 +55,7 @@ impl Default for SettingsModel {
             rows: Model::default(),
             sub: Page::Devices,
             query: String::new(),
+            motion: Moving::default(),
         }
     }
 }
@@ -570,7 +584,28 @@ fn left_of(il: f32, x: f32, s: f32) -> f32 {
     (x - SPACE[2] * s).max(il)
 }
 
-fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
+/// Where a switch's knob stands (0 off, 1 on), `t` of the way through a change if it just changed.
+fn knob(on: bool, t: Option<f32>) -> f32 {
+    let t = t.unwrap_or(1.0);
+    if on {
+        t
+    } else {
+        1.0 - t
+    }
+}
+
+/// The rectangle `t` of the way from `a` to `b`.
+pub(crate) fn between(a: RectF, b: RectF, t: f32) -> RectF {
+    let at = |a: f32, b: f32| a + (b - a) * t;
+    rectf(
+        at(a.left, b.left),
+        at(a.top, b.top),
+        at(a.right, b.right),
+        at(a.bottom, b.bottom),
+    )
+}
+
+fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grouped: bool) {
     let (s, p) = (c.s, c.p);
     let (il, ir) = inner(card, s);
     let cy = (card.top + card.bottom) / 2.0;
@@ -603,7 +638,8 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             let rgb = if enabled { p.text } else { p.text2 };
             let right = left_of(il, ir - 40.0 * s, s);
             two_lines(c, card, il, right, title, sub, rgb);
-            fluent::toggle(c, ir, cy, m.get(*k), enabled);
+            let t = motion.knobs.iter().find(|n| n.0 == *k).map(|n| n.1);
+            fluent::toggle_at(c, ir, cy, knob(m.get(*k), t), enabled);
         }
         Row::Choice(k, title, labels) => {
             let t = rectf(il, card.top + 12.0 * s, ir, card.top + 38.0 * s);
@@ -625,7 +661,8 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, grouped: bool) {
             let tr = rectf(il, card.top, left_of(il, ir - 40.0 * s, s), card.bottom);
             let rgb = if m.notify { p.text } else { p.text2 };
             text(c, Font::Body, name, tr, rgb, Align::Left);
-            fluent::toggle(c, ir, cy, *shown, m.notify);
+            let t = motion.apps.iter().find(|n| n.0 == *i).map(|n| n.1);
+            fluent::toggle_at(c, ir, cy, knob(*shown, t), m.notify);
         }
         Row::Folder => {
             let (open, change) = folder_buttons(card, s);
@@ -853,27 +890,20 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
         draw_head(c, rectf(l, top, rr, top + 40.0 * s));
     }
     let searching = !m.query.trim().is_empty();
+    // The mark: under the page shown, or on its way there from the one just left.
+    let at = |of: Page| pages().iter().position(|(page, _)| *page == of).map(link);
+    let moving = m.motion.from.filter(|_| !searching);
+    let mark = match moving {
+        Some((from, t)) => at(from).zip(at(m.sub)).map(|(a, b)| between(a, b, t)),
+        None => at(m.sub).filter(|_| !searching),
+    };
+    if let Some(mark) = mark {
+        crate::widgets::draw_selection(c, mark);
+    }
     for (k, (page, name)) in pages().iter().enumerate() {
         let lr = link(k);
         let on = *page == m.sub && !searching;
-        let (fill, ink) = crate::widgets::selected_style(&p);
-        if on {
-            round_rect(c, &lr, Some(fill), None, fluent::row_radius(c), false);
-            let bar = rectf(
-                lr.left,
-                lr.top + 10.0 * s,
-                lr.left + 3.0 * s,
-                lr.bottom - 10.0 * s,
-            );
-            round_rect(
-                c,
-                &bar,
-                Some((p.primary, 1.0)),
-                None,
-                fluent::pill(&bar),
-                false,
-            );
-        }
+        let (_, ink) = crate::widgets::selected_style(&p);
         let t = rectf(lr.left + 16.0 * s, lr.top, lr.right, lr.bottom);
         let rgb = if on { ink } else { p.text2 };
         text(c, Font::Body, name, t, rgb, Align::Left);
@@ -889,7 +919,12 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
         )
     };
-    let items = placed(r, s, m);
+    // The new page's rows rise the last few pixels into place.
+    let mut body = r;
+    let rise = moving.map_or(0.0, |(_, t)| (1.0 - t) * 8.0 * s);
+    body.top += rise;
+    body.bottom += rise;
+    let items = placed(body, s, m);
     // The Relay look groups a run of rows into one section card split by hairlines; the row rects stay the same.
     let grouped = p.frost.is_some();
     if grouped {
@@ -919,7 +954,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             }
             Item::Message(t) => text(c, Font::Body, t, card, p.text2, Align::Left),
             Item::Row(row) => {
-                draw_row(c, &row, card, &m.rows, grouped);
+                draw_row(c, &row, card, &m.rows, &m.motion, grouped);
                 if grouped && n > 0 && !matches!(row, Row::Header(_)) && was_row {
                     let y = card.top - ITEM_GAP * s / 2.0;
                     widgets::row_divider(c, card, y);
@@ -1019,6 +1054,7 @@ mod tests {
             rows,
             sub,
             query: String::new(),
+            motion: Moving::default(),
         }
     }
 

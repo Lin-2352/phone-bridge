@@ -217,32 +217,45 @@ pub const SIDE_OPEN: f32 = 176.0;
 
 /// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
-    let p = c.p;
-    let radius = fluent::row_radius(c);
-    let (fill, ink) = selected_style(&p);
-    // Relay's rows are shorter and lie on a glass panel: a bar of one size, and words in the full text colour.
-    let (quiet, bar_gap) = if p.relay {
-        (p.text, ((r.bottom - r.top) / c.s - 16.0) / 2.0)
-    } else {
-        (p.text2, 16.0)
-    };
     if selected {
-        round_rect(c, &r, Some(fill), None, radius, false);
-        let bar = rectf(
-            r.left,
-            r.top + bar_gap * c.s,
-            r.left + 3.0 * c.s,
-            r.bottom - bar_gap * c.s,
-        );
-        round_rect(
-            c,
-            &bar,
-            Some((p.primary, 1.0)),
-            None,
-            fluent::pill(&bar),
-            false,
-        );
+        draw_selection(c, r);
     }
+    draw_nav_label(c, r, glyph, label, selected);
+}
+
+/// What marks the chosen row: a tonal fill with an accent bar at its start.
+pub fn draw_selection(c: &Canvas, r: RectF) {
+    let p = c.p;
+    let (fill, _) = selected_style(&p);
+    // Relay's rows are shorter and lie on a glass panel: a bar of one size.
+    let bar_gap = if p.relay {
+        ((r.bottom - r.top) / c.s - 16.0) / 2.0
+    } else {
+        16.0
+    };
+    round_rect(c, &r, Some(fill), None, fluent::row_radius(c), false);
+    let bar = rectf(
+        r.left,
+        r.top + bar_gap * c.s,
+        r.left + 3.0 * c.s,
+        r.bottom - bar_gap * c.s,
+    );
+    round_rect(
+        c,
+        &bar,
+        Some((p.primary, 1.0)),
+        None,
+        fluent::pill(&bar),
+        false,
+    );
+}
+
+/// A nav item's icon and word, without the mark behind them.
+pub fn draw_nav_label(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
+    let p = c.p;
+    let (_, ink) = selected_style(&p);
+    // On a glass panel words take the full text colour.
+    let quiet = if p.relay { p.text } else { p.text2 };
     // The side bar folded to icons: the glyph alone, its name in a tooltip.
     if p.relay && r.right - r.left < 49.0 * c.s {
         let ink = if selected { p.primary } else { quiet };
