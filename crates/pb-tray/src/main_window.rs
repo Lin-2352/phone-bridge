@@ -25,7 +25,7 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
-            Direct2D::D2D1_ANTIALIAS_MODE_ALIASED,
+            Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, D2D1_LAYER_PARAMETERS1},
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, InvalidateRect, MonitorFromPoint,
                 ScreenToClient, UpdateWindow, ValidateRect, HDC, HMONITOR, MONITORINFO,
@@ -503,6 +503,8 @@ fn min_size(s: f32) -> (i32, i32) {
 }
 
 struct State {
+    /// The page change in flight.
+    enter: Option<crate::ease::Enter>,
     side: SideBar,
     hwnd: isize,
     page: Page,
@@ -584,6 +586,7 @@ impl State {
     fn animating(&self, now: Instant) -> bool {
         self.nav_fade.iter().any(|a| a.running(now))
             || self.bar_fade.running(now)
+            || self.enter.is_some_and(|e| e.running(now))
             || matches!(self.drag, Some(Drag::Track { .. }))
             || self.scroll.iter().any(|s| s.animating(now))
     }
@@ -687,6 +690,8 @@ fn note_page(hwnd: HWND) {
         return;
     };
     fit_scroll(hwnd);
+    // The new page is on its way in: ask for its frames.
+    sync_timer(hwnd);
     // Someone looks at a phone's state: check it (at most every 30 s; ruling P3).
     if matches!(page, Page::Home | Page::Settings | Page::Devices) {
         if let Some(host) = HOST.get() {
@@ -1382,11 +1387,20 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
     true
 }
 
+/// How far (logical px) a new page rises into place.
+const PAGE_TRAVEL: f32 = 12.0;
+
 fn switch(st: &mut State, page: Page) {
     if st.page == page {
         return;
     }
     st.page = page;
+    st.enter = Some(crate::ease::Enter::start_with(
+        fluent::reduced_motion(),
+        Instant::now(),
+        motion::NORMAL_MS,
+        PAGE_TRAVEL,
+    ));
     st.pressed = None;
     // A focused hit belonged to the old page.
     if st.focus.is_some_and(|id| id >= HIT_BASE) {
@@ -1594,6 +1608,8 @@ struct Snapshot {
     undo: usize,
     /// The search field as this frame draws it, if the page shows one.
     search: Option<search_box::FieldSnap>,
+    /// How far the page has arrived after a change.
+    enter: crate::ease::Fx,
 }
 
 fn paint(hwnd: HWND) {
@@ -1601,6 +1617,7 @@ fn paint(hwnd: HWND) {
     // SAFETY: plain query on our own window.
     let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
     let snap = with(hwnd, |st| Snapshot {
+        enter: st.enter.map_or(crate::ease::Fx::REST, |e| e.fx(now)),
         side: st.side,
         look: fluent::look(),
         page: st.page,
@@ -1797,7 +1814,9 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     }
 
     // The page, clipped to the pane, with an overlay scrollbar.
-    let pr = scrolled(f.content, s, &snap.scroll);
+    let mut pr = scrolled(f.content, s, &snap.scroll);
+    pr.top += snap.enter.dy * s;
+    pr.bottom += snap.enter.dy * s;
     let hits = pages::layout(snap.page, pr, f.pane, s, &snap.model);
     // The combined Home does not scroll, and its dock's lens does not run inside a clip.
     let clipped = !(snap.page == Page::Home && pages::combined::applies(&snap.model.home));
@@ -1807,7 +1826,24 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             c.dc.PushAxisAlignedClip(&f.pane, D2D1_ANTIALIAS_MODE_ALIASED)
         }
     };
+    // Fading in goes through a layer; the combined Home's lens reads the target, so it only slides.
+    let fading = clipped && snap.enter.alpha < 1.0;
+    if fading {
+        let layer = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: f.pane,
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+            maskTransform: windows_numerics::Matrix3x2::identity(),
+            opacity: snap.enter.alpha,
+            ..Default::default()
+        };
+        // SAFETY: popped below, before the clip around it.
+        unsafe { c.dc.PushLayer(&layer, None) };
+    }
     pages::draw(snap.page, c, pr, f.pane, &snap.model, &hits);
+    if fading {
+        // SAFETY: pops the layer pushed above.
+        unsafe { c.dc.PopLayer() };
+    }
     // Hover and pressed fill for any clickable row or button: a tint of the
     // text colour, so it reads on cards, buttons and the page alike.
     if let Some(Target::Hit(id)) = snap.hover {
@@ -2984,6 +3020,7 @@ fn create(page: Page, opened: Instant) {
     SURFACE.with(|cell| *cell.borrow_mut() = Some((hwnd.0 as isize, surface)));
     STATE.with(|cell| {
         *cell.borrow_mut() = Some(State {
+            enter: None,
             side: SideBar {
                 folded: HOST
                     .get()
@@ -3474,8 +3511,30 @@ mod tests {
         search: Option<search_box::FieldSnap>,
         p: fluent::Palette,
     ) -> Vec<u8> {
+        render_of(w, h, page, search, crate::ease::Fx::REST, p)
+    }
+
+    fn render_entering(
+        w: u32,
+        h: u32,
+        page: Page,
+        enter: crate::ease::Fx,
+        p: fluent::Palette,
+    ) -> Vec<u8> {
+        render_of(w, h, page, None, enter, p)
+    }
+
+    fn render_of(
+        w: u32,
+        h: u32,
+        page: Page,
+        search: Option<search_box::FieldSnap>,
+        enter: crate::ease::Fx,
+        p: fluent::Palette,
+    ) -> Vec<u8> {
         let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
         let snap = Snapshot {
+            enter,
             side: Default::default(),
             look: crate::look::Look::Native,
             page,
@@ -3501,6 +3560,20 @@ mod tests {
             draw(&mut c, rectf(0.0, 0.0, w as f32, h as f32), &snap);
         })
         .expect("render")
+    }
+
+    /// A page arriving starts unseen and a little low; a still one is drawn as it always was.
+    #[test]
+    fn a_page_on_its_way_in_is_not_yet_where_it_ends() {
+        let p = fluent::palette_for(crate::look::Look::Native, false);
+        let at = |fx| render_entering(900, 520, Page::Timeline, fx, p);
+        let still = at(crate::ease::Fx::REST);
+        assert!(still == render_main(900, 520, Page::Timeline, None, p));
+        let start = at(crate::ease::Fx {
+            alpha: 0.0,
+            dy: 12.0,
+        });
+        assert!(start != still, "the page was there before it arrived");
     }
 
     #[test]
@@ -3655,6 +3728,7 @@ mod tests {
                 |s| ((1000.0 * s) as u32, (700.0 * s) as u32),
                 |c, area, shot| {
                     let snap = Snapshot {
+                        enter: crate::ease::Fx::REST,
                         side: Default::default(),
                         look: shot.look,
                         page,
@@ -3716,6 +3790,7 @@ mod tests {
                     let mut model = crate::review_samples::main_model();
                     model.set_relay(shot.look == crate::look::Look::Relay);
                     let snap = Snapshot {
+                        enter: crate::ease::Fx::REST,
                         side,
                         look: shot.look,
                         page: Page::Transfers,
@@ -3843,6 +3918,7 @@ mod tests {
                                 c,
                                 area,
                                 &Snapshot {
+                                    enter: crate::ease::Fx::REST,
                                     side: Default::default(),
                                     look: crate::look::Look::Relay,
                                     page,
@@ -4160,6 +4236,7 @@ mod tests {
             let t1 = Instant::now();
             let (w, h) = client_size(hwnd);
             let snap = Snapshot {
+                enter: crate::ease::Fx::REST,
                 side: Default::default(),
                 look: crate::look::Look::Native,
                 page: Page::Home,
@@ -4208,6 +4285,7 @@ mod tests {
         sc.offset = 700.0;
         for (t, look) in [(0.0, Look::Idle), (1.0, Look::Hover), (1.0, Look::Pressed)] {
             let snap = Snapshot {
+                enter: crate::ease::Fx::REST,
                 side: Default::default(),
                 look: crate::look::Look::Native,
                 page: Page::Timeline,
