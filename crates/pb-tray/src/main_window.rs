@@ -617,9 +617,8 @@ struct State {
     cap_pressed: Option<u32>,
     nc_tracking: bool,
     tracking: bool,
-    nav_hover: Option<Page>,
-    /// Hover fade per nav item, indexed like `Page::ALL`.
-    nav_fade: [Anim; 5],
+    /// How strongly each control lights under the pointer: the one it is on rising, the ones it left fading.
+    glow: Vec<(Target, Anim)>,
     pressed: Option<Target>,
     /// Keyboard focus (a focus id); shown as a ring, cleared by the mouse.
     focus: Option<u32>,
@@ -685,7 +684,7 @@ impl State {
     }
 
     fn animating(&self, now: Instant) -> bool {
-        self.nav_fade.iter().any(|a| a.running(now))
+        self.glow.iter().any(|g| g.1.running(now))
             || self.bar_fade.running(now)
             || self.enter.is_some_and(|e| e.running(now))
             // Until the frame that ends it, which puts the bar at its settled width.
@@ -1087,19 +1086,23 @@ fn take_input() {
     }
 }
 
-fn set_nav_hover(st: &mut State, h: Option<Page>, now: Instant) -> bool {
-    if st.nav_hover == h {
-        return false;
-    }
-    st.nav_hover = h;
-    for p in Page::ALL {
-        let target = if h == Some(p) { 1.0 } else { 0.0 };
-        let a = st.nav_fade[p.index()];
+/// Lets the light under the pointer move to `to`: it rises there and fades where it was, at one pace for every
+/// control. True when something changed.
+fn set_glow(glow: &mut Vec<(Target, Anim)>, to: Option<Target>, now: Instant) -> bool {
+    let mut changed = false;
+    for (t, a) in glow.iter_mut() {
+        let target = if to == Some(*t) { 1.0 } else { 0.0 };
         if a.to != target {
-            st.nav_fade[p.index()] = Anim::new(a.value(now), target, now, motion::FAST_MS);
+            *a = Anim::new(a.value(now), target, now, motion::FAST_MS);
+            changed = true;
         }
     }
-    true
+    if let Some(t) = to.filter(|t| !glow.iter().any(|g| g.0 == *t)) {
+        glow.push((t, Anim::new(0.0, 1.0, now, motion::FAST_MS)));
+        changed = true;
+    }
+    glow.retain(|(_, a)| a.to > 0.0 || a.running(now));
+    changed
 }
 
 /// Starts the scrollbar's widen / thin fade when its hover (or drag) changes.
@@ -1125,12 +1128,8 @@ fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
     } else {
         target_at(&f, &hits, search_now(st, &f), x, y)
     };
-    let nav = match t {
-        Some(Target::Nav(p)) => Some(p),
-        _ => None,
-    };
     let hover_changed = std::mem::replace(&mut st.hover, t) != t;
-    set_nav_hover(st, nav, now) | hover_changed
+    set_glow(&mut st.glow, t, now) | hover_changed
 }
 
 #[cfg(test)]
@@ -1841,13 +1840,13 @@ struct Snapshot {
     maximized: bool,
     cap_hover: Option<u32>,
     cap_pressed: Option<u32>,
-    nav_t: [f32; 5],
+    /// Each lit control and how strongly (0 to 1).
+    glow: Vec<(Target, f32)>,
     focus: Option<u32>,
     scroll: Scroll,
     /// Scrollbar fade (0 = thin) and whether the thumb is being dragged.
     bar_t: f32,
     bar_look: Look,
-    hover: Option<Target>,
     pressed: Option<Target>,
     /// Rows waiting for their delete (the undo bar shows).
     undo: usize,
@@ -1871,7 +1870,7 @@ fn paint(hwnd: HWND) {
         maximized,
         cap_hover: st.cap_hover,
         cap_pressed: st.cap_pressed,
-        nav_t: st.nav_fade.map(|a| a.value(now)),
+        glow: st.glow.iter().map(|(t, a)| (*t, a.value(now))).collect(),
         focus: st.focus,
         scroll: st.scroll[st.page.index()].clone(),
         bar_t: st.bar_fade.value(now),
@@ -1882,7 +1881,6 @@ fn paint(hwnd: HWND) {
         } else {
             Look::Idle
         },
-        hover: st.hover,
         pressed: st.pressed,
         undo: st.undo.as_ref().map_or(0, |u| u.count),
         search: None,
@@ -1964,11 +1962,11 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     if let Some(block) = f.side {
         pages::combined::side_draw(c, block, &snap.model, snap.page == Page::Home);
         for h in side_hits(f, s, &snap.model) {
-            if snap.hover == Some(Target::Hit(h.id)) {
+            if let Some(a) = tint(snap, Target::Hit(h.id)) {
                 round_rect(
                     c,
                     &h.r,
-                    Some((p.text, 0.06)),
+                    Some((p.text, a)),
                     None,
                     fluent::shape_radius(c, &h.r),
                     false,
@@ -1982,8 +1980,8 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
 
     if let Some(r) = f.fold {
         let round = fluent::pill(&r);
-        if snap.hover == Some(Target::Fold) {
-            round_rect(c, &r, Some((p.text, 0.06)), None, round, false);
+        if let Some(a) = tint(snap, Target::Fold) {
+            round_rect(c, &r, Some((p.text, a)), None, round, false);
         }
         fluent::icon_sized(c, Font::IconLarge, FOLD_GLYPH, r, p.text);
         if snap.focus == Some(FOLD_FOCUS) {
@@ -1994,15 +1992,23 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     // Nav rail.
     for (r, page) in &f.nav {
         let selected = *page == snap.page;
-        let t = snap.nav_t[page.index()];
-        if !selected && t > 0.0 {
-            round_rect(c, r, Some((p.hover, t)), None, fluent::row_radius(c), false);
+        if let Some(a) = tint(snap, Target::Nav(*page)).filter(|_| !selected) {
+            round_rect(c, r, Some((p.text, a)), None, fluent::row_radius(c), false);
         }
         widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
         if snap.focus == Some(focus_id(Target::Nav(*page))) {
             focus_ring(c, *r);
         }
     }
+}
+
+/// How dark the light under the pointer lays on `t`: none away from it, deeper while it is held down.
+fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
+    let lit = snap.glow.iter().find(|g| g.0 == t).map_or(0.0, |g| g.1);
+    if lit > 0.0 && snap.pressed == Some(t) {
+        return Some(0.12);
+    }
+    (lit > 0.0).then_some(0.06 * lit)
 }
 
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
@@ -2116,32 +2122,32 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // Hover and pressed fill for any clickable row or button: a tint of the
     // text colour, so it reads on cards, buttons and the page alike.
     let hover = |c: &Canvas, head: bool| {
-        let Some(Target::Hit(id)) = snap.hover else {
-            return;
-        };
-        let Some(h) = hits.iter().find(|h| h.id == id && on_head(h) == head) else {
-            return;
-        };
-        let a = if snap.pressed == snap.hover {
-            0.12
-        } else {
-            0.06
-        };
-        // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's. A row of a card stays
-        // clear of the card's round corners.
-        let tall = p.relay && h.r.bottom - h.r.top >= 40.0 * s;
-        let d = if tall && f.head.is_some() {
-            SPACE[0] * s
-        } else {
-            0.0
-        };
-        let r = rectf(h.r.left + d, h.r.top + d, h.r.right - d, h.r.bottom - d);
-        let radius = if tall {
-            fluent::row_radius(c)
-        } else {
-            fluent::shape_radius(c, &r)
-        };
-        round_rect(c, &r, Some((p.text, a)), None, radius, false);
+        for &(t, _) in &snap.glow {
+            let Target::Hit(id) = t else {
+                continue;
+            };
+            let Some(h) = hits.iter().find(|h| h.id == id && on_head(h) == head) else {
+                continue;
+            };
+            let Some(a) = tint(snap, t) else {
+                continue;
+            };
+            // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's. A row of a card stays
+            // clear of the card's round corners.
+            let tall = p.relay && h.r.bottom - h.r.top >= 40.0 * s;
+            let d = if tall && f.head.is_some() {
+                SPACE[0] * s
+            } else {
+                0.0
+            };
+            let r = rectf(h.r.left + d, h.r.top + d, h.r.right - d, h.r.bottom - d);
+            let radius = if tall {
+                fluent::row_radius(c)
+            } else {
+                fluent::shape_radius(c, &r)
+            };
+            round_rect(c, &r, Some((p.text, a)), None, radius, false);
+        }
     };
     let focus = |c: &Canvas, head: bool| {
         if let Some(id) = snap.focus.filter(|&id| id >= HIT_BASE) {
@@ -2771,7 +2777,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_MOUSELEAVE => {
             with(hwnd, |st| {
-                set_nav_hover(st, None, now);
+                set_glow(&mut st.glow, None, now);
                 if st.drag.is_none() {
                     set_bar_hover(st, false, now);
                 }
@@ -3392,8 +3398,8 @@ fn create(page: Page, opened: Instant) {
             cap_pressed: None,
             nc_tracking: false,
             tracking: false,
-            nav_hover: None,
-            nav_fade: [Anim::new(0.0, 0.0, now, 0); 5],
+            hover: None,
+            glow: Vec::new(),
             pressed: None,
             focus: None,
             scroll: std::array::from_fn(|_| Scroll::new(0.0, 0.0)),
@@ -3401,7 +3407,6 @@ fn create(page: Page, opened: Instant) {
             bar_hover: false,
             bar_fade: Anim::new(0.0, 0.0, now, 0),
             drag: None,
-            hover: None,
             tl_base,
             tquery: String::new(),
             hidden: Default::default(),
@@ -4045,12 +4050,11 @@ mod tests {
             maximized: false,
             cap_hover: None,
             cap_pressed: None,
-            nav_t: [0.0; 5],
+            glow: Vec::new(),
             focus: None,
             scroll: Scroll::new(0.0, 0.0),
             bar_t: 0.0,
             bar_look: Look::Idle,
-            hover: None,
             pressed: None,
             undo: 0,
             search,
@@ -4271,7 +4275,7 @@ mod tests {
                 .iter()
                 .filter(|h| h.r.right - h.r.left > 400.0 * s)
                 .find(|h| h.r.top > f.pane.top + 150.0 * s);
-            snap.hover = row.map(|h| Target::Hit(h.id));
+            snap.glow.extend(row.map(|h| (Target::Hit(h.id), 1.0)));
             draw(c, area, &snap);
         });
         // Relay's look with Windows' transparency off: solid panes on a plain ground.
@@ -4292,6 +4296,193 @@ mod tests {
         }
     }
 
+    /// Every control of the main window drawn hovered, pressed and focused, and compared with its drawing at rest.
+    /// Writes what each state changes to `control-states.tsv` and a picture of each hovered and focused control
+    /// into `PB_SNAPSHOT_OUT`. `cargo test -p pb-tray -- --ignored control_states`.
+    #[test]
+    #[ignore]
+    fn control_states() {
+        use std::fmt::Write as _;
+        let dir = crate::d2d::eyes_dir();
+        let kind = crate::look::SurfaceKind::MainWindow;
+        let mut out = String::from("look\twidth\tpage\ttarget\tstate\tcontrol\tchanged\n");
+        let subs = {
+            use settings::Page as P;
+            [
+                P::Devices,
+                P::Clipboard,
+                P::Notifications,
+                P::Camera,
+                P::Apps,
+                P::Files,
+                P::Appearance,
+                P::General,
+            ]
+        };
+        for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+            for w in [1000u32, 640] {
+                let h = 700u32;
+                let pages = Page::ALL.iter().flat_map(|&p| {
+                    let n = if p == Page::Settings { subs.len() } else { 1 };
+                    (0..n).map(move |k| (p, k))
+                });
+                for (page, k) in pages {
+                    let shot = crate::d2d::Shot {
+                        look,
+                        dark: false,
+                        high_contrast: false,
+                        s: 1.0,
+                    };
+                    let make = || {
+                        let mut snap = review_snapshot(page, look);
+                        if page == Page::Settings {
+                            snap.model.settings.sub = subs[k];
+                        }
+                        snap
+                    };
+                    let render = |snap: &Snapshot| {
+                        crate::d2d::render_surface(kind, shot, w, h, |c, area| draw(c, area, snap))
+                    };
+                    let base = make();
+                    let f = frame_with(look, w as f32, h as f32, 1.0, 2, base.side, page);
+                    let mut targets: Vec<(Target, RectF)> = Vec::new();
+                    targets.extend(f.fold.map(|r| (Target::Fold, r)));
+                    targets.extend(f.nav.iter().map(|&(r, p)| (Target::Nav(p), r)));
+                    let mut hits = side_hits(&f, 1.0, &base.model);
+                    let inner = scrolled(f.content, 1.0, &base.scroll);
+                    hits.extend(pages::layout(page, inner, f.pane, 1.0, &base.model));
+                    targets.extend(hits.iter().map(|h| (Target::Hit(h.id), h.r)));
+                    let rest = render(&base);
+                    for (t, r) in targets {
+                        let with = |hover: bool, pressed: bool, focus: bool| {
+                            let mut snap = make();
+                            if hover {
+                                snap.glow.push((t, 1.0));
+                            }
+                            if pressed {
+                                snap.pressed = Some(t);
+                            }
+                            if focus {
+                                snap.focus = Some(focus_id(t));
+                            }
+                            render(&snap)
+                        };
+                        let hover = with(true, false, false);
+                        let press = with(true, true, false);
+                        let focus = with(false, false, true);
+                        let name = format!("{look:?}-{w}-{page:?}{k}-{}", focus_id(t));
+                        let states = [
+                            ("hover", &rest, &hover),
+                            ("press", &hover, &press),
+                            ("focus", &rest, &focus),
+                        ];
+                        for (state, a, b) in states {
+                            let changed = changed_box(a, b, w as usize)
+                                .map_or("none".to_owned(), |(l, t, r, b)| {
+                                    format!("{l},{t},{r},{b}")
+                                });
+                            let _ = writeln!(
+                                out,
+                                "{look:?}\t{w}\t{page:?}{k}\t{t:?}\t{state}\t{},{},{},{}\t{changed}",
+                                r.left, r.top, r.right, r.bottom
+                            );
+                        }
+                        for (state, px) in [("hover", &hover), ("focus", &focus)] {
+                            let l = (r.left - 14.0).max(0.0) as usize;
+                            let t = (r.top - 10.0).clamp(0.0, h as f32 - 1.0) as usize;
+                            let rr = (r.right + 14.0).min(w as f32) as usize;
+                            let b = (r.bottom + 10.0).min(h as f32) as usize;
+                            if rr <= l || b <= t {
+                                continue;
+                            }
+                            let crop: Vec<u8> = (t..b)
+                                .flat_map(|y| {
+                                    px[(y * w as usize + l) * 4..(y * w as usize + rr) * 4]
+                                        .iter()
+                                        .copied()
+                                })
+                                .collect();
+                            let file = dir.join(format!("{name}-{state}.png"));
+                            crate::d2d::write_png(&file, (rr - l) as u32, (b - t) as u32, &crop);
+                        }
+                    }
+                }
+            }
+        }
+        std::fs::write(dir.join("control-states.tsv"), out).expect("report");
+    }
+
+    #[test]
+    fn the_light_under_the_pointer_fades_out_where_it_was() {
+        let now = Instant::now();
+        let later = |ms| now + Duration::from_millis(ms);
+        let mut glow = Vec::new();
+        assert!(set_glow(&mut glow, Some(Target::Fold), now));
+        assert!(
+            !set_glow(&mut glow, Some(Target::Fold), later(10)),
+            "nothing new"
+        );
+        assert!(set_glow(&mut glow, Some(Target::Hit(3)), later(500)));
+        let at = |glow: &[(Target, Anim)], t: Target, ms| {
+            glow.iter().find(|g| g.0 == t).map(|g| g.1.value(later(ms)))
+        };
+        let mid = 500 + u64::from(motion::FAST_MS) / 2;
+        assert!(at(&glow, Target::Fold, mid).is_some_and(|v| v > 0.0 && v < 1.0));
+        assert!(at(&glow, Target::Hit(3), mid).is_some_and(|v| v > 0.0 && v < 1.0));
+        // Once it is dark it is forgotten.
+        assert!(set_glow(&mut glow, None, later(1000)));
+        set_glow(&mut glow, None, later(2000));
+        assert!(glow.is_empty(), "{}", glow.len());
+    }
+
+    /// Owner, 2026-12-24: only page buttons answered a press; the side bar's did not.
+    #[test]
+    fn a_press_shows_on_every_side_bar_control() {
+        let look = crate::look::Look::Relay;
+        let shot = crate::d2d::Shot {
+            look,
+            dark: false,
+            high_contrast: false,
+            s: 1.0,
+        };
+        let f = frame_with(look, 1000.0, 700.0, 1.0, 2, SideBar::default(), Page::Home);
+        let base = review_snapshot(Page::Home, look);
+        let pair = side_hits(&f, 1.0, &base.model);
+        let other = f
+            .nav
+            .iter()
+            .map(|n| n.1)
+            .find(|p| *p != Page::Home)
+            .expect("a page");
+        let targets = [Target::Fold, Target::Nav(other), Target::Hit(pair[0].id)];
+        for t in targets {
+            let render = |pressed| {
+                let mut snap = review_snapshot(Page::Home, look);
+                snap.glow = vec![(t, 1.0)];
+                snap.pressed = pressed;
+                let kind = crate::look::SurfaceKind::MainWindow;
+                crate::d2d::render_surface(kind, shot, 1000, 700, |c, area| draw(c, area, &snap))
+            };
+            assert!(
+                changed_box(&render(None), &render(Some(t)), 1000).is_some(),
+                "{t:?}"
+            );
+        }
+    }
+
+    /// The smallest box of pixels that differ between two pictures of the same size.
+    fn changed_box(a: &[u8], b: &[u8], w: usize) -> Option<(usize, usize, usize, usize)> {
+        let mut found: Option<(usize, usize, usize, usize)> = None;
+        for (i, (p, q)) in a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate() {
+            if p.iter().zip(q).any(|(x, y)| x.abs_diff(*y) > 2) {
+                let (x, y) = (i % w, i / w);
+                let f = found.get_or_insert((x, y, x + 1, y + 1));
+                *f = (f.0.min(x), f.1.min(y), f.2.max(x + 1), f.3.max(y + 1));
+            }
+        }
+        found
+    }
+
     /// The main window on `page` with the review samples, at rest.
     fn review_snapshot(page: Page, look: crate::look::Look) -> Snapshot {
         let mut model = crate::review_samples::main_model();
@@ -4306,12 +4497,11 @@ mod tests {
             maximized: false,
             cap_hover: None,
             cap_pressed: None,
-            nav_t: [0.0; 5],
+            glow: Vec::new(),
             focus: None,
             scroll: Scroll::new(0.0, 0.0),
             bar_t: 0.0,
             bar_look: Look::Idle,
-            hover: None,
             pressed: None,
             undo: 0,
             search: None,
@@ -4567,12 +4757,11 @@ mod tests {
                         maximized: false,
                         cap_hover: None,
                         cap_pressed: None,
-                        nav_t: [0.0; 5],
+                        glow: Vec::new(),
                         focus: None,
                         scroll: Scroll::new(0.0, 0.0),
                         bar_t: 0.0,
                         bar_look: Look::Idle,
-                        hover: None,
                         pressed: None,
                         undo: 0,
                         search: None,
@@ -4695,12 +4884,11 @@ mod tests {
                                 maximized: false,
                                 cap_hover: None,
                                 cap_pressed: None,
-                                nav_t: [0.0; 5],
+                                glow: Vec::new(),
                                 focus: None,
                                 scroll: Scroll::new(0.0, 0.0),
                                 bar_t: 0.0,
                                 bar_look: Look::Idle,
-                                hover: None,
                                 pressed: None,
                                 undo: 0,
                                 search: None,
@@ -5020,12 +5208,11 @@ mod tests {
                 maximized: false,
                 cap_hover: None,
                 cap_pressed: None,
-                nav_t: [0.0; 5],
+                glow: Vec::new(),
                 focus: None,
                 scroll: Scroll::new(0.0, 0.0),
                 bar_t: 0.0,
                 bar_look: Look::Idle,
-                hover: None,
                 pressed: None,
                 undo: 0,
                 search: None,
@@ -5069,12 +5256,12 @@ mod tests {
                 maximized: false,
                 cap_hover: None,
                 cap_pressed: None,
-                nav_t: [0.0; 5],
+                glow: vec![(Target::Hit(1), 1.0)],
                 focus: None,
                 scroll: sc.clone(),
                 bar_t: t,
                 bar_look: look,
-                hover: Some(Target::Hit(1)),
+
                 pressed: None,
                 undo: 0,
                 search: None,
