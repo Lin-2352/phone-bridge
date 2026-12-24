@@ -15,7 +15,7 @@ use crate::{
     pages::{Action, Hit},
     settings::Settings,
     settings_rows, timeline,
-    tokens::{RADIUS, SPACE},
+    tokens::SPACE,
     widgets::{self, InfoKind},
 };
 
@@ -1003,7 +1003,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
     }
     for (q, t) in Quick::ALL.iter().zip(&p.quick) {
         let on = q.on(m);
-        let radius = RADIUS[1] * s;
+        let radius = fluent::row_radius(c);
         let (fill, fg) = if on {
             ((pal.primary, 1.0), pal.on_primary)
         } else if !q.enabled(m) {

@@ -942,7 +942,13 @@ pub fn take_dpi_rect_within_work(
 
 /// The keyboard focus ring: two accent outlines just outside `r` (a card or row, radius 8).
 pub fn focus_ring(c: &Canvas, r: RectF) {
-    focus_ring_around(c, r, crate::tokens::RADIUS[1] * c.s);
+    // In the Relay look a thing no taller than a button is one: its ring is a capsule too.
+    let radius = if c.p.relay && r.bottom - r.top <= 36.0 * c.s {
+        pill(&r)
+    } else {
+        row_radius(c)
+    };
+    focus_ring_around(c, r, radius);
 }
 
 /// The one focus ring (COMPONENTS C6) around a control whose corners have `radius`: 2 px of accent with a
@@ -1047,9 +1053,47 @@ pub fn icon(c: &Canvas, g: char, r: RectF, rgb: u32) {
     icon_sized(c, Font::Icon, g, r, rgb);
 }
 
-/// A glyph centred in `r` in `font` (`Font::Icon` or `Font::IconLarge`).
+/// A glyph in `font` whose drawn shape, not its advance box, stands in the middle of `r`.
 pub fn icon_sized(c: &Canvas, font: Font, g: char, r: RectF, rgb: u32) {
+    let (dx, dy) = ink_shift(font, c.s, g);
+    let r = rectf(r.left + dx, r.top + dy, r.right + dx, r.bottom + dy);
     text(c, font, &g.to_string(), r, rgb, Align::Center);
+}
+
+/// The send plane points right and carries most of its ink on the left: the eye wants it this much further right.
+pub const SEND_LEAN: f32 = 1.0;
+
+/// How far a glyph moves for its ink to be centred, in whole pixels (so its thin strokes stay crisp).
+fn ink_shift(font: Font, s: f32, g: char) -> (f32, f32) {
+    type Shifts = HashMap<(Font, u32, char), (f32, f32)>;
+    thread_local! {
+        static SHIFTS: RefCell<Shifts> = RefCell::new(HashMap::new());
+    }
+    SHIFTS.with(|m| {
+        *m.borrow_mut()
+            .entry((font, s.to_bits(), g))
+            .or_insert_with(|| {
+                let side = 100.0 * s;
+                let Some(f) = format(font, s, Align::Center) else {
+                    return (0.0, 0.0);
+                };
+                let (_, dwrite) = d2d::factories();
+                // SAFETY: a text layout made and measured here.
+                let over = unsafe {
+                    dwrite
+                        .CreateTextLayout(&utf16(&g.to_string()), &f, side, side)
+                        .and_then(|layout| layout.GetOverhangMetrics())
+                };
+                let lean = if g == glyph::SEND { SEND_LEAN * s } else { 0.0 };
+                // The ink reaches from -left to side + right, and likewise down.
+                over.map_or((0.0, 0.0), |o| {
+                    (
+                        ((o.left - o.right) / 2.0 + lean).round(),
+                        ((o.top - o.bottom) / 2.0).round(),
+                    )
+                })
+            })
+    })
 }
 
 fn dash_style(s: f32) -> Option<ID2D1StrokeStyle> {
@@ -1269,7 +1313,7 @@ pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: B
         ButtonKind::Plain => (Some((p.control, 1.0)), Some(p.stroke), p.text),
         ButtonKind::Off => (None, Some(p.stroke), p.off()),
     };
-    round_rect(c, &r, fill, stroke, tokens::RADIUS[0] * c.s, false);
+    round_rect(c, &r, fill, stroke, control_radius(c, &r), false);
     let Some(glyph) = glyph else {
         return text(c, Font::Body, label, r, ink, Align::Center);
     };
@@ -1288,6 +1332,29 @@ pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: B
 /// The radius that makes `r` a pill (or a circle when it is square): half its shorter side.
 pub fn pill(r: &RectF) -> f32 {
     ((r.right - r.left).min(r.bottom - r.top) / 2.0).max(0.0)
+}
+
+// One family of corners (owner, 2026-12-24: no mix of boxy and round). In the Relay look what is pressed or typed in
+// is a capsule (a circle when square), panes are wide and round, and the rows and tiles on them lie between. The
+// Native look keeps Windows' own.
+
+/// A button or a field.
+pub fn control_radius(c: &Canvas, r: &RectF) -> f32 {
+    if c.p.relay {
+        pill(r)
+    } else {
+        tokens::RADIUS[0] * c.s
+    }
+}
+
+/// A row, a tile, a bubble, a message strip.
+pub fn row_radius(c: &Canvas) -> f32 {
+    tokens::RADIUS[if c.p.relay { 2 } else { 1 }] * c.s
+}
+
+/// A pane of the page.
+pub fn pane_radius(c: &Canvas) -> f32 {
+    tokens::RADIUS[if c.p.relay { 3 } else { 2 }] * c.s
 }
 
 /// WM_PAINT through Direct2D: validates the window, sizes the surface to the
@@ -2177,6 +2244,149 @@ mod tests",
                 concat!("pages/home.rs: Bit", "Blt("),
             ]
         );
+    }
+
+    /// Owner, 2026-12-24: an icon stands in the middle of its button, at every scale.
+    #[test]
+    fn an_icon_stands_in_the_middle_of_its_button() {
+        let glyphs = [
+            glyph::SEND,
+            glyph::ADD,
+            glyph::CLIPBOARD,
+            glyph::MORE,
+            glyph::CLOSE,
+            glyph::SETTINGS,
+            glyph::MESSAGE,
+            glyph::PHONE,
+            glyph::RENAME,
+            glyph::SEARCH,
+        ];
+        let mut off = Vec::new();
+        for s in [1.0f32, 1.25, 1.5] {
+            let shot = crate::d2d::Shot {
+                look: crate::look::Look::Relay,
+                dark: false,
+                high_contrast: false,
+                s,
+            };
+            let side = (32.0 * s).round() as usize;
+            let (w, left, top) = (100usize, 20usize, 20usize);
+            for g in glyphs {
+                let mut fill = (0u32, 0u32);
+                let px = crate::d2d::render_surface(
+                    crate::look::SurfaceKind::MainWindow,
+                    shot,
+                    w as u32,
+                    w as u32,
+                    |c, _| {
+                        let r = rectf(
+                            left as f32,
+                            top as f32,
+                            (left + side) as f32,
+                            (top + side) as f32,
+                        );
+                        fill = (c.p.primary, c.p.on_primary);
+                        button_of(c, r, Some(g), "", ButtonKind::Accent);
+                    },
+                );
+                let channel = |v: u32, k: usize| ((v >> (8 * k)) & 0xFF) as f32;
+                // How much of a pixel the icon covers: 0 is the button's fill, 1 the icon's colour (BGRA, so k 0 is blue).
+                let cover = |x: usize, y: usize| {
+                    let i = (y * w + x) * 4;
+                    (0..3)
+                        .map(|k| {
+                            (f32::from(px[i + k]) - channel(fill.0, k))
+                                / (channel(fill.1, k) - channel(fill.0, k)).max(1.0)
+                        })
+                        .fold(0.0f32, f32::max)
+                        .clamp(0.0, 1.0)
+                };
+                let inset = (side / 6).max(4);
+                let inner = |start: usize| start + inset..start + side - inset;
+                // The ink's edges to a fraction of a pixel, along x and then along y.
+                let ends = |along_x: bool| {
+                    let (a, b) = if along_x {
+                        (inner(left), inner(top))
+                    } else {
+                        (inner(top), inner(left))
+                    };
+                    let most: Vec<(usize, f32)> = a
+                        .map(|i| {
+                            (
+                                i,
+                                b.clone()
+                                    .map(|j| if along_x { cover(i, j) } else { cover(j, i) })
+                                    .fold(0.0, f32::max),
+                            )
+                        })
+                        .filter(|(_, m)| *m > 0.05)
+                        .collect();
+                    let (first, last) = (most[0], most[most.len() - 1]);
+                    (first.0 as f32 + 1.0 - first.1, last.0 as f32 + last.1)
+                };
+                let (mid_x, mid_y) = (
+                    left as f32 + side as f32 / 2.0,
+                    top as f32 + side as f32 / 2.0,
+                );
+                let (l, r) = ends(true);
+                let (t, b) = ends(false);
+                let lean = if g == glyph::SEND {
+                    (SEND_LEAN * s).round()
+                } else {
+                    0.0
+                };
+                let (dx, dy) = ((l + r) / 2.0 - mid_x - lean, (t + b) / 2.0 - mid_y);
+                if dx.abs() > 0.6 || dy.abs() > 0.6 {
+                    off.push(format!(
+                        "U+{:04X} at {s}: {dx:+.2} across, {dy:+.2} down",
+                        g as u32
+                    ));
+                }
+            }
+        }
+        assert!(
+            off.is_empty(),
+            "icons off the middle of their buttons: {off:#?}"
+        );
+    }
+
+    /// Owner, 2026-12-24: no boxy buttons beside round panes. Relay's are capsules, Native keeps Windows' 4 px.
+    #[test]
+    fn a_relay_button_is_a_capsule_and_a_native_one_is_not() {
+        for (look, round) in [
+            (crate::look::Look::Relay, true),
+            (crate::look::Look::Native, false),
+        ] {
+            let shot = crate::d2d::Shot {
+                look,
+                dark: false,
+                high_contrast: false,
+                s: 1.0,
+            };
+            let mut fill = 0;
+            let px = crate::d2d::render_surface(
+                crate::look::SurfaceKind::MainWindow,
+                shot,
+                100,
+                100,
+                |c, _| {
+                    fill = c.p.primary;
+                    button_of(
+                        c,
+                        rectf(20.0, 20.0, 80.0, 52.0),
+                        None,
+                        "",
+                        ButtonKind::Accent,
+                    );
+                },
+            );
+            let at = |x: usize, y: usize| {
+                let p = &px[(y * 100 + x) * 4..][..3];
+                u32::from(p[2]) << 16 | u32::from(p[1]) << 8 | u32::from(p[0])
+            };
+            assert_eq!(at(50, 36), fill, "{look:?}: the middle");
+            assert_eq!(at(23, 23) != fill, round, "{look:?}: the corner");
+        }
     }
 
     #[test]

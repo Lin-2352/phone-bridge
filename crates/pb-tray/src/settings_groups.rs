@@ -63,6 +63,7 @@ pub const OPTIONS: &[&str] = &[
     "Paired device",
     "Pair a phone",
     "Remove on both devices",
+    "Pause Relay",
     "About",
 ];
 
@@ -109,7 +110,8 @@ pub fn page_of(option: &str) -> Page {
         | "Play PC audio without asking"
         | "Hello for audio sharing"
         | "Hello for phone control"
-        | "Remove on both devices" => Page::Devices,
+        | "Remove on both devices"
+        | "Pause Relay" => Page::Devices,
         "Share clipboard"
         | "Share images"
         | "Passwords and codes"

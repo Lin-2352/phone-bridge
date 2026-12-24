@@ -81,7 +81,6 @@ pub enum Action {
     /// Resume Relay after a pause (the tray menu's Resume).
     Resume,
     /// Pause Relay (the tray menu's Pause).
-    Pause,
     /// End a running session the way the tray menu does.
     Stop(home::SessionKind),
     /// Remove the paired device at this index (the tray asks first).

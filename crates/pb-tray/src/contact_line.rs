@@ -196,7 +196,11 @@ pub mod draw {
                 ),
                 None,
                 Some(p.outline_strong),
-                crate::tokens::RADIUS[0] * s,
+                if p.relay {
+                    crate::fluent::row_radius(c)
+                } else {
+                    crate::tokens::RADIUS[0] * s
+                },
                 true,
             );
         } else {

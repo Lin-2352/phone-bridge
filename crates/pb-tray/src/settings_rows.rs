@@ -26,6 +26,8 @@ pub enum Key {
     Auto,
     SendTo,
     Startup,
+    /// Nothing connects while on; the tray menu's "Pause Relay".
+    Pause,
     Control,
     Notify,
     NotifyLock,
@@ -78,6 +80,7 @@ impl Key {
             | Key::Auto
             | Key::SendTo
             | Key::Startup
+            | Key::Pause
             | Key::Control
             | Key::KeepHistory => return None,
         };
@@ -154,6 +157,7 @@ pub struct Model {
     pub save_dir: String,
     pub sendto: bool,
     pub startup: bool,
+    pub paused: bool,
     pub control: bool,
     pub keep_history: bool,
     pub keep_logs: bool,
@@ -260,6 +264,7 @@ impl Model {
             Key::Auto => self.auto,
             Key::SendTo => self.sendto,
             Key::Startup => self.startup,
+            Key::Pause => self.paused,
             Key::Control => self.control,
             Key::Notify => self.notify,
             Key::NotifyLock => self.notify_lock,
@@ -537,6 +542,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
     ]);
     v.extend((0..m.devices.len()).map(Row::Device));
     v.push(Row::Pair);
+    v.push(Row::Toggle(
+        Key::Pause,
+        "Pause Relay",
+        "Nothing connects until you turn this off. Your phone stays paired",
+    ));
     v.push(Row::Toggle(
         Key::FollowRemoval,
         "Remove on both devices",

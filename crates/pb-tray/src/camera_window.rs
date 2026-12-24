@@ -327,12 +327,17 @@ fn draw(c: &mut Canvas, v: &View) {
     }
     // Preview: what an app gets (or a hint why not).
     let preview = from_rect(l.preview);
+    let radius = if p.relay {
+        fluent::row_radius(c)
+    } else {
+        tokens::RADIUS[0] * s
+    };
     fluent::round_rect(
         c,
         &preview,
         Some((p.card, 1.0)),
         Some(p.stroke),
-        tokens::RADIUS[0] * s,
+        radius,
         false,
     );
     match v
@@ -373,14 +378,8 @@ fn draw(c: &mut Canvas, v: &View) {
         }
         if v.hover == Some(b) && !accent {
             // GDI took the corner's diameter (6 px); Direct2D the radius.
-            fluent::round_rect(
-                c,
-                &r,
-                Some((p.hover, 1.0)),
-                Some(p.stroke),
-                crate::tokens::RADIUS[0] * s,
-                false,
-            );
+            let radius = fluent::control_radius(c, &r);
+            fluent::round_rect(c, &r, Some((p.hover, 1.0)), Some(p.stroke), radius, false);
             // The label in the same font as the plain button, so it does not jump.
             fluent::text(c, Font::Body, label, r, p.text, Align::Center);
         } else {

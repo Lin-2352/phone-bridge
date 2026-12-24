@@ -215,7 +215,7 @@ pub fn selected_style(p: &fluent::Palette) -> ((u32, f32), u32) {
 /// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {
     let p = c.p;
-    let radius = tokens::RADIUS[1] * c.s;
+    let radius = fluent::row_radius(c);
     let (fill, ink) = selected_style(&p);
     // Relay's rows are shorter and lie on a glass panel: a bar of one size, and words in the full text colour.
     let (quiet, bar_gap) = if p.relay {
@@ -420,20 +420,23 @@ pub fn lead_icon(c: &Canvas, glyph: char, g: RectF, tone: u32, plain: u32) {
         14.0 * c.s,
     );
     let square = rectf(cx - h, cy - h, cx + h, cy + h);
-    round_rect(
-        c,
-        &square,
-        Some((tone, 0.10)),
-        None,
-        tokens::RADIUS[1] * c.s,
-        false,
-    );
+    // The tone behind a glyph is a circle in the Relay look, like every icon button.
+    let radius = if c.p.relay {
+        fluent::pill(&square)
+    } else {
+        fluent::row_radius(c)
+    };
+    round_rect(c, &square, Some((tone, 0.10)), None, radius, false);
     icon(c, glyph, g, tone);
 }
 
 /// Card surface: token card fill and 1 px stroke; in the Relay look a pane with the corners of every other pane.
 pub fn card(c: &Canvas, r: RectF) {
-    let radius = tokens::RADIUS[if c.p.relay { 2 } else { 1 }] * c.s;
+    let radius = if c.p.relay {
+        fluent::pane_radius(c)
+    } else {
+        fluent::row_radius(c)
+    };
     round_rect(
         c,
         &r,
@@ -466,7 +469,7 @@ pub fn info_bar(c: &Canvas, r: RectF, kind: InfoKind, message: &str) {
         InfoKind::Warning => (p.warning, '\u{E7BA}'),
         InfoKind::Error => (p.danger, '\u{EA39}'),
     };
-    let radius = tokens::RADIUS[1] * c.s;
+    let radius = fluent::row_radius(c);
     round_rect(c, &r, Some((rgb, 0.12)), Some(p.stroke), radius, false);
     let pad = SPACE[2] * c.s;
     let g = rectf(r.left + pad, r.top, r.left + pad + 20.0 * c.s, r.bottom);
@@ -558,7 +561,11 @@ fn empty_block(
     let high = empty_height(r.right - r.left, s, title_h, body);
     let top = ((r.top + r.bottom - high) / 2.0).max(r.top).round();
     let square = rectf(cx - icon / 2.0, top, cx + icon / 2.0, top + icon);
-    let radius = tokens::RADIUS[1] * s;
+    let radius = if p.relay {
+        fluent::pill(&square)
+    } else {
+        fluent::row_radius(c)
+    };
     round_rect(c, &square, Some((p.primary, 0.10)), None, radius, false);
     icon_sized(c, Font::IconLarge, glyph, square, p.primary);
     let y = square.bottom + gap;
@@ -600,7 +607,11 @@ pub fn skeleton(c: &Canvas, r: RectF, now: Instant) {
     static START: OnceLock<Instant> = OnceLock::new();
     let start = *START.get_or_init(Instant::now);
     let ms = now.saturating_duration_since(start).as_millis();
-    let radius = tokens::RADIUS[0] * c.s;
+    let radius = if c.p.relay {
+        fluent::row_radius(c)
+    } else {
+        tokens::RADIUS[0] * c.s
+    };
     round_rect(
         c,
         &r,

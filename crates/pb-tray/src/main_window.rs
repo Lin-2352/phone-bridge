@@ -401,7 +401,7 @@ impl Frame {
     /// Top and length of the scroll bar's track: along the content, or on a pane with round corners between them.
     fn track(&self, s: f32) -> (f32, f32) {
         let clear = if self.bar.is_some() {
-            RADIUS[2] * s
+            RADIUS[3] * s
         } else {
             0.0
         };
@@ -1892,19 +1892,28 @@ fn paint(hwnd: HWND) {
 /// The shared accent ring just outside `r`.
 use fluent::focus_ring;
 
+/// The shape of a hover: a small thing is a button and gets its shape, anything taller a row's.
+fn hover_radius(c: &Canvas, r: &RectF) -> f32 {
+    if c.p.relay && r.bottom - r.top <= 36.0 * c.s {
+        fluent::pill(r)
+    } else {
+        fluent::row_radius(c)
+    }
+}
+
 /// The side bar: in Relay's look a panel with the fold button, the phones and the pages; else the rail.
 fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
     // The Relay side bar is a glass panel with the devices above the pages.
     if let Some(panel) = f.bar {
         // Over the page it is solid: the glass would show the page's words through.
-        if f.over || !crate::lens::bar(c, panel, RADIUS[2]) {
+        if f.over || !crate::lens::bar(c, panel, RADIUS[3]) {
             round_rect(
                 c,
                 &panel,
                 Some((if f.over { p.bg } else { p.card }, 1.0)),
                 Some(p.stroke),
-                RADIUS[2] * s,
+                fluent::pane_radius(c),
                 false,
             );
         }
@@ -1913,7 +1922,14 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
         pages::combined::side_draw(c, block, &snap.model, snap.page == Page::Home);
         for h in side_hits(f, s, &snap.model) {
             if snap.hover == Some(Target::Hit(h.id)) {
-                round_rect(c, &h.r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
+                round_rect(
+                    c,
+                    &h.r,
+                    Some((p.text, 0.06)),
+                    None,
+                    hover_radius(c, &h.r),
+                    false,
+                );
             }
             if snap.focus == Some(focus_id(Target::Hit(h.id))) {
                 focus_ring(c, h.r);
@@ -1923,7 +1939,14 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
 
     if let Some(r) = f.fold {
         if snap.hover == Some(Target::Fold) {
-            round_rect(c, &r, Some((p.text, 0.06)), None, RADIUS[1] * s, false);
+            round_rect(
+                c,
+                &r,
+                Some((p.text, 0.06)),
+                None,
+                fluent::row_radius(c),
+                false,
+            );
         }
         fluent::icon_sized(
             c,
@@ -1942,7 +1965,7 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
         let selected = *page == snap.page;
         let t = snap.nav_t[page.index()];
         if !selected && t > 0.0 {
-            round_rect(c, r, Some((p.hover, t)), None, RADIUS[1] * s, false);
+            round_rect(c, r, Some((p.hover, t)), None, fluent::row_radius(c), false);
         }
         widgets::draw_nav_item(c, *r, page.glyph(), page.label(), selected);
         if snap.focus == Some(focus_id(Target::Nav(*page))) {
@@ -1967,7 +1990,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // and bottom edges sit outside the window. Over Mica it is translucent. In the Relay look the page is a pane of
     // its own, whole and beside the side bar.
     let (over, round) = if f.bar.is_some() {
-        (0.0, RADIUS[2])
+        (0.0, RADIUS[3])
     } else {
         (RADIUS[1] * s * 2.0, RADIUS[1])
     };
@@ -2080,8 +2103,12 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             0.0
         };
         let r = rectf(h.r.left + d, h.r.top + d, h.r.right - d, h.r.bottom - d);
-        let radius = RADIUS[usize::from(tall)];
-        round_rect(c, &r, Some((p.text, a)), None, radius * s, false);
+        let radius = if tall {
+            fluent::row_radius(c)
+        } else {
+            hover_radius(c, &r)
+        };
+        round_rect(c, &r, Some((p.text, a)), None, radius, false);
     };
     let focus = |c: &Canvas, head: bool| {
         if let Some(id) = snap.focus.filter(|&id| id >= HIT_BASE) {
@@ -2106,14 +2133,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     }
     if snap.undo > 0 {
         let (bar, button) = undo_rects(&f, s);
-        round_rect(
-            c,
-            &bar,
-            Some((p.card, 1.0)),
-            Some(p.stroke),
-            RADIUS[1] * s,
-            false,
-        );
+        let radius = fluent::control_radius(c, &bar);
+        round_rect(c, &bar, Some((p.card, 1.0)), Some(p.stroke), radius, false);
         let msg = if snap.undo == 1 {
             "Removed from history".to_owned()
         } else {
@@ -2132,7 +2153,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         }
     };
     if let Some(head) = f.head {
-        if !crate::lens::bar(c, head, RADIUS[2]) {
+        if !crate::lens::bar(c, head, RADIUS[3]) {
             widgets::card(c, head);
         }
         let line = widgets::title_line(f.content, f.pane, s, true);
@@ -3825,8 +3846,8 @@ mod tests {
         for s in [1.0, 1.25, 1.5] {
             let f = relay(1000.0, 700.0, s, 1);
             let (top, len) = f.track(s);
-            assert!(near(top - f.pane.top, 12.0 * s));
-            assert!(near(f.pane.bottom - top - len, 12.0 * s));
+            assert!(near(top - f.pane.top, 20.0 * s));
+            assert!(near(f.pane.bottom - top - len, 20.0 * s));
             let f = frame_for(crate::look::Look::Native, 1000.0 * s, 700.0 * s, s, 1);
             assert_eq!(
                 f.track(s),

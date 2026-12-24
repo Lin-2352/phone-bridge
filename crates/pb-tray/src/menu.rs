@@ -257,7 +257,9 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>) {
             continue;
         }
         if hover == Some(i) && item.clickable() {
-            round_rect(c, &r, Some((p.hover, 1.0)), None, RADIUS[0] * s, false);
+            // Inside a menu Windows rounds by 8, so the row under the pointer rounds by 8 too.
+            let radius = RADIUS[usize::from(p.relay)] * s;
+            round_rect(c, &r, Some((p.hover, 1.0)), None, radius, false);
         }
         let ink = if item.disabled.is_some() {
             p.text2

@@ -810,7 +810,7 @@ pub fn draw_frame(c: &mut Canvas, outer: RectF, focused: bool, mark: char) {
         &outer,
         Some((p.card, 1.0)),
         Some(border),
-        c.px(4.0),
+        fluent::control_radius(c, &outer),
         false,
     );
     let left = outer.left + LEFT_INSET * c.s;

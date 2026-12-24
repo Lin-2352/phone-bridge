@@ -462,7 +462,10 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let hov = |h: Hit| snap.hover_t[h.slot()];
     let prs = |h: Hit| snap.press_t[h.slot()];
     let (small, big) = (RADIUS[0] * s, RADIUS[1] * s);
-    let tile_r = if snap.relay { big } else { small };
+    // The Relay look's one family of corners: capsules for buttons, 12 for tiles and the panes of this small window.
+    let tile_r = if snap.relay { RADIUS[2] * s } else { small };
+    let big = if snap.relay { tile_r } else { big };
+    let button_r = |r: &RectF| if snap.relay { fluent::pill(r) } else { small };
 
     // Header: the phone as Home's hero card shows it, settings and close.
     let badge = from_rect(l.badge);
@@ -493,9 +496,14 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         rectf(8.0 * s, 8.0 * s, px(s, W - 8) as f32, 64.0 * s)
     };
     round_rect(c, &band, Some((band_rgb, band_alpha)), None, big, false);
-    let half = (badge.right - badge.left) / 2.0;
-    let badge_r = if snap.relay { big } else { half };
-    round_rect(c, &badge, Some((tint, 0.14)), None, badge_r, false);
+    round_rect(
+        c,
+        &badge,
+        Some((tint, 0.14)),
+        None,
+        fluent::pill(&badge),
+        false,
+    );
     fluent::icon_sized(c, Font::IconLarge, glyph::PHONE, badge, tint);
     let h = from_rect(l.header);
     let tx = badge.right + 12.0 * s;
@@ -521,7 +529,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         (l.close, glyph::CLOSE, Hit::Close),
     ] {
         let r = from_rect(r);
-        states(c, &r, hov(hit), prs(hit), small, (p.hover, p.stroke));
+        states(c, &r, hov(hit), prs(hit), button_r(&r), (p.hover, p.stroke));
         fluent::icon(c, g, r, p.text2);
     }
 
@@ -608,7 +616,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             let over = if t.on { p.on_primary } else { p.stroke };
             let k = 0.2 * hov(Hit::CameraInfo) + 0.2 * prs(Hit::CameraInfo);
             if k > 0.0 {
-                round_rect(c, &ci, Some((over, k)), None, small, false);
+                round_rect(c, &ci, Some((over, k)), None, button_r(&ci), false);
             }
             let cf = if t.enabled { fg } else { p.text2 };
             fluent::icon_sized(c, Font::IconSmall, CHEVRON, ci, cf);
@@ -630,13 +638,20 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         Align::Left,
     );
     let o = from_rect(l.open_relay);
-    round_rect(c, &o, Some((p.card, a)), Some(p.stroke), small, false);
+    round_rect(
+        c,
+        &o,
+        Some((p.card, a)),
+        Some(p.stroke),
+        button_r(&o),
+        false,
+    );
     states(
         c,
         &o,
         hov(Hit::OpenRelay),
         prs(Hit::OpenRelay),
-        small,
+        button_r(&o),
         (p.hover, p.stroke),
     );
     text(c, Font::Body, "Open Relay", o, p.text, Align::Center);

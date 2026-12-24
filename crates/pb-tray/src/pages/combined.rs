@@ -7,7 +7,7 @@ use super::{devices::DevicesModel, Action, Desc, Hit, Page, Role};
 use crate::{
     fluent::{self, rectf, round_rect, text, Align, ButtonKind, Canvas, Font, RectF},
     flyout, timeline,
-    tokens::{RADIUS, SPACE},
+    tokens::SPACE,
     widgets,
 };
 
@@ -37,7 +37,6 @@ fn unpaired() -> super::home::PhoneCard {
 
 const PAIR: u32 = 1;
 
-const PAUSE: u32 = 3;
 const RESUME: u32 = 2;
 const SEND: u32 = 10;
 const CLIP: u32 = 11;
@@ -82,8 +81,9 @@ enum Row {
 
 struct Parts {
     head: RectF,
-    pause: RectF,
-    /// The phone's details, left of `pause`.
+    /// Empty while there is nothing to do.
+    act: RectF,
+    /// The phone's details, at the head's end.
     more: RectF,
     stage: RectF,
     dock: RectF,
@@ -149,12 +149,20 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
         let stage = rectf(r.left, top, r.right, (dock.top - gap).max(top));
         (stage, dock, composer, None)
     };
-    // Pair a phone is the longer word, and the page's one action while there is no phone.
-    let pause_w = if m.phone.is_some() { 88.0 } else { 136.0 } * s;
-    let mut pause = button_strip(head, s);
-    pause.left = pause.right - pause_w;
-    let mut more = pause;
-    more.right = pause.left - SPACE[1] * s;
+    // The head carries a word only where there is something to do: pair a phone, or start again.
+    let act_w = if m.phone.is_none() {
+        136.0
+    } else if m.paused || m.error.is_some() {
+        88.0
+    } else {
+        0.0
+    } * s;
+    let mut act = button_strip(head, s);
+    act.left = act.right - act_w;
+    let mut more = button_strip(head, s);
+    if act_w > 0.0 {
+        more.right = act.left - SPACE[1] * s;
+    }
     more.left = more.right - BUTTON_H * s;
     let strip = button_strip(composer, s);
     let (side, between) = (BUTTON_H * s, SPACE[1] * s);
@@ -169,7 +177,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     );
     Parts {
         head,
-        pause,
+        act,
         more,
         stage,
         dock,
@@ -292,19 +300,11 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
     let p = parts(r, s, m);
     let mut hits = Vec::new();
     if m.phone.is_none() {
-        hits.push(Hit {
-            id: PAIR,
-            r: p.pause,
-        });
+        hits.push(Hit { id: PAIR, r: p.act });
     } else if m.paused || m.error.is_some() {
         hits.push(Hit {
             id: RESUME,
-            r: p.pause,
-        });
-    } else {
-        hits.push(Hit {
-            id: PAUSE,
-            r: p.pause,
+            r: p.act,
         });
     }
     if m.phone.is_some() {
@@ -371,11 +371,6 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         PAIR => (
             crate::strings::PAIR_DEVICE.to_owned(),
             Action::Flyout(flyout::Action::Pair),
-        ),
-        // Also its tooltip: the word alone doesn't say what stops.
-        PAUSE => (
-            "Pause Relay: nothing connects until you resume. Your phone stays paired".to_owned(),
-            Action::Pause,
         ),
         RESUME => (
             format!("{} Relay", resume_label(m)),
@@ -503,7 +498,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
         let here = home && m.devices.default.unwrap_or(0) == i;
         if here {
             let fill = Some((pal.primary, 0.12));
-            round_rect(c, &row, fill, None, RADIUS[1] * s, false);
+            round_rect(c, &row, fill, None, fluent::row_radius(c), false);
         }
         if folded {
             let name = &m.devices.devices[i].0;
@@ -514,7 +509,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
                     &row,
                     Some((pal.primary, 0.12)),
                     None,
-                    RADIUS[1] * s,
+                    fluent::row_radius(c),
                     false,
                 );
             }
@@ -635,7 +630,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
             pane,
             Some((pal.card, 1.0)),
             Some(pal.stroke),
-            RADIUS[2] * s,
+            fluent::pane_radius(c),
             false,
         );
     }
@@ -643,19 +638,17 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     // The device: its name, then its state with a filled or hollow dot.
     let (x, top) = (p.head.left + INSET * s, p.head.top);
     let icon = rectf(x, top + 16.0 * s, x + 32.0 * s, top + 48.0 * s);
-    round_rect(
-        c,
-        &icon,
-        Some((pal.primary, 0.10)),
-        None,
-        RADIUS[1] * s,
-        false,
-    );
+    let radius = if pal.relay {
+        fluent::pill(&icon)
+    } else {
+        fluent::row_radius(c)
+    };
+    round_rect(c, &icon, Some((pal.primary, 0.10)), None, radius, false);
     fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, icon, pal.primary);
     let end = if m.phone.is_some() {
         p.more.left
     } else {
-        p.pause.left
+        p.act.left
     };
     let (x, end) = (icon.right + SPACE[2] * s, end - SPACE[2] * s);
     let name = rectf(x, top + 8.0 * s, end, top + 36.0 * s);
@@ -677,14 +670,11 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     };
     let line = rectf(x + 16.0 * s, top + 36.0 * s, end, top + 56.0 * s);
     text(c, Font::Body, &status, line, pal.text2, Align::Left);
-    let (label, accent) = if m.phone.is_none() {
-        (crate::strings::PAIR_DEVICE, true)
+    if m.phone.is_none() {
+        fluent::button(c, p.act, crate::strings::PAIR_DEVICE, true);
     } else if m.paused || m.error.is_some() {
-        (resume_label(m), true)
-    } else {
-        ("Pause", false)
-    };
-    fluent::button(c, p.pause, label, accent);
+        fluent::button(c, p.act, resume_label(m), true);
+    }
     if m.phone.is_some() {
         fluent::button_of(c, p.more, Some(fluent::glyph::MORE), "", ButtonKind::Plain);
     }
@@ -705,7 +695,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         };
         if let Some(alpha) = fill {
             let fill = Some((pal.primary, alpha));
-            round_rect(c, tile, fill, None, RADIUS[1] * s, false);
+            round_rect(c, tile, fill, None, fluent::row_radius(c), false);
         }
         let line =
             |a: f32, b: f32| rectf(tile.left, tile.top + a * s, tile.right, tile.top + b * s);
@@ -839,7 +829,12 @@ fn stage(c: &mut Canvas, area: RectF, m: &HomeModel) {
     }
     let device = |c: &Canvas, r: RectF, glyph: char| {
         let fill = Some((pal.card, 1.0));
-        round_rect(c, &r, fill, Some(pal.stroke), RADIUS[1] * s, false);
+        let radius = if pal.relay {
+            fluent::pill(&r)
+        } else {
+            fluent::row_radius(c)
+        };
+        round_rect(c, &r, fill, Some(pal.stroke), radius, false);
         fluent::icon_sized(c, Font::IconLarge, glyph, r, pal.primary);
     };
     device(c, d.pc, '\u{E7F8}');
@@ -911,7 +906,7 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
     } else {
         (None, Some(pal.stroke))
     };
-    round_rect(c, &r, fill, stroke, RADIUS[1] * s, false);
+    round_rect(c, &r, fill, stroke, fluent::row_radius(c), false);
     let (left, right) = (r.left + SPACE[2] * s, r.right - SPACE[2] * s);
     let title = rectf(left, r.top + 12.0 * s, right, r.top + 32.0 * s);
     // A kept text is its own title, on one line; else what passed, in words.
@@ -1082,20 +1077,48 @@ mod tests {
         });
     }
 
+    /// Owner, 2026-12-24: the head carries a word only where there is something to do; Pause is in the tray menu and
+    /// Settings.
+    #[test]
+    fn home_has_no_pause_button_and_the_menu_ends_the_head() {
+        everywhere(|at, m, r, s| {
+            let p = parts(r, s, m);
+            let hits = layout(r, s, m);
+            let on_head = |h: &&Hit| h.r.top >= p.head.top && h.r.bottom <= p.head.bottom;
+            if m.phone.is_some() && !m.paused && m.error.is_none() {
+                assert!(near(p.head.right - p.more.right, 16.0 * s), "{at}");
+                assert_eq!(
+                    hits.iter()
+                        .filter(on_head)
+                        .map(|h| h.id)
+                        .collect::<Vec<_>>(),
+                    [MORE],
+                    "{at}"
+                );
+            }
+        });
+    }
+
     #[test]
     fn every_button_on_home_is_a_standard_one_and_sits_even_in_its_bar() {
         everywhere(|at, m, r, s| {
             let p = parts(r, s, m);
             let folders = p.rows.iter().filter_map(|(_, _, acts)| *acts).flatten();
-            for b in [p.pause, p.attach, p.clip, p.send]
+            let act = (p.act.right > p.act.left).then_some(p.act);
+            for b in [p.attach, p.clip, p.send]
                 .into_iter()
+                .chain(act)
                 .chain(folders)
             {
                 assert!(near(b.bottom - b.top, 32.0 * s), "{at}: {b:?}");
             }
-            assert!(near(p.head.right - p.pause.right, 16.0 * s), "{at}");
+            let end = act.unwrap_or(p.more);
+            assert!(
+                m.phone.is_none() && act.is_none() || near(p.head.right - end.right, 16.0 * s),
+                "{at}"
+            );
             for (bar, b) in [
-                (p.head, p.pause),
+                (p.head, end),
                 (p.composer, p.attach),
                 (p.composer, p.field),
                 (p.composer, p.clip),

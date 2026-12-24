@@ -858,7 +858,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
         let on = *page == m.sub && !searching;
         let (fill, ink) = crate::widgets::selected_style(&p);
         if on {
-            round_rect(c, &lr, Some(fill), None, RADIUS[1] * s, false);
+            round_rect(c, &lr, Some(fill), None, fluent::row_radius(c), false);
             let bar = rectf(
                 lr.left,
                 lr.top + 10.0 * s,
@@ -1174,6 +1174,7 @@ mod tests {
             Key::ScreenSharp,
             Key::Auto,
             Key::SendTo,
+            Key::Pause,
             Key::Startup,
             Key::Control,
             Key::UnlockGate,

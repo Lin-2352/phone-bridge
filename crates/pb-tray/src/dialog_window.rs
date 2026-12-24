@@ -51,7 +51,6 @@ use crate::{
     d2d::{Backdrop, Surface},
     ease,
     fluent::{self, from_rect, px, round_rect, text, text_wrapped, Align, Canvas, Font},
-    tokens::RADIUS,
 };
 
 const CLASS: PCWSTR = w!("PhoneBridgeDialog");
@@ -516,16 +515,16 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
             &r,
             Some((p.card, 1.0)),
             Some(p.stroke),
-            RADIUS[1] * s,
+            fluent::row_radius(c),
             false,
         );
         // Spaced like the old GDI card (4 px per character) so the eye can
         // compare it digit by digit with the phone.
         fluent::text_spaced(c, Font::Code, code, r, p.text, Align::Center, 4.0 * s);
     }
-    let radius = RADIUS[0] * s;
     let button = |c: &mut Canvas, b: Button, r: RECT, label: &str, accent: bool| {
         let r = from_rect(r);
+        let radius = fluent::control_radius(c, &r);
         let t = v.hover[idx(b)];
         let down = v.pressed == Some(b);
         let (fill, stroke, ink) = button_style(&p, accent, t, down);

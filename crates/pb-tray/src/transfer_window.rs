@@ -38,7 +38,6 @@ use windows::{
 use crate::{
     d2d::{Backdrop, Surface},
     fluent::{self, from_rect, px, rectf, round_rect, text, text_wrapped, Align, Canvas, Font},
-    tokens::RADIUS,
     transfers::{self, CancelBy, Dir, Row, State},
 };
 
@@ -665,7 +664,7 @@ fn paint_rows(
     hover: Option<(usize, Action)>,
     pressed: Option<(u64, Action)>,
 ) {
-    let (s, p) = (c.s, c.p);
+    let p = c.p;
     for (i, (row, l)) in rows.iter().zip(layouts).enumerate() {
         let arrow = match row.dir {
             Dir::Send => "\u{2191} ",
@@ -747,7 +746,8 @@ fn paint_rows(
                 };
                 (f, Some(p.stroke), p.text)
             };
-            round_rect(c, &r, Some((fill, 1.0)), stroke, RADIUS[0] * s, false);
+            let radius = crate::fluent::control_radius(c, &r);
+            round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
             text(c, Font::Body, a.label(), r, ink, Align::Center);
         }
     }

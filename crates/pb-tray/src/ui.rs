@@ -756,7 +756,6 @@ fn page_action(a: crate::pages::Action) {
         // The page only offers Resume while paused, so the menu's toggle resumes.
         // Set, not toggled: a page drawn before the state changed cannot flip it back.
         Action::Resume => post_command(raw, ID_RESUME_SET),
-        Action::Pause => post_command(raw, ID_PAUSE_SET),
         Action::Stop(SessionKind::Screen) => post_command(raw, ID_SCREEN_HIDE),
         Action::Stop(SessionKind::Camera) => post_command(raw, ID_CAMERA_STOP),
         Action::Stop(SessionKind::Control) => post_command(raw, ID_CONTROL_STOP),
@@ -2787,6 +2786,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
         sendto: facts.sendto,
         startup: facts.startup,
+        paused: st.settings.lock().is_ok_and(|s| s.paused),
         log_dir: crate::applog::dir().display().to_string(),
         log_bytes: facts.log_bytes,
         update_note,
@@ -3064,6 +3064,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 },
             );
         }
+        Action::Toggle(Key::Pause) => post_command(hwnd.0 as isize, crate::menu_model::ID_PAUSE),
         Action::Toggle(Key::Startup) => {
             if let Err(e) = set_startup(!startup_enabled()) {
                 balloon(hwnd, "Relay", &format!("Couldn't change startup: {e}"));
