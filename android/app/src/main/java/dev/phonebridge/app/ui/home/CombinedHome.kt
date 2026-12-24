@@ -139,8 +139,7 @@ class Passing(val outgoing: Boolean, val done: Float?)
 val HOME_MARGIN = Spacing.lg
 
 /** The corner the head and the bar at the bottom share. */
-// The head and the bottom panel hold capsules 8 dp in, so they are round enough to run beside them.
-val HOME_CORNER = Radius.hero + Spacing.sm
+val HOME_CORNER = Radius.hero
 
 /** The most history rows the conversation holds; History has the rest. */
 private const val ROWS = 30
