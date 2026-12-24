@@ -1,8 +1,8 @@
 //! Fluent-style flyout opened by left-clicking the tray icon: a header with
 //! the phone's name and status (the Home hero card's builder), a drop zone
 //! for files, Quick Settings style toggle tiles (Camera, Phone screen,
-//! Phone audio, Clipboard, Send files, Control phone or Pair a phone) under small group
-//! captions, a status line with "Open Relay", plus settings and close.
+//! Phone audio, Clipboard, Send files, Control phone or Pair a phone) in one even grid,
+//! a status line with "Open Relay", plus settings and close.
 //! Drawn with Direct2D over Mica (opaque token surface when Mica is
 //! unavailable). Hover and press fade in and out (`ease`). It stays open
 //! when another window is clicked, so files can be dragged in from
@@ -53,7 +53,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS: PCWSTR = w!("PhoneBridgeFlyout");
 /// Logical (96-dpi) size of the flyout.
 const W: i32 = 360;
-const H: i32 = 412;
+const H: i32 = 360;
 /// Logical width of the "Open Relay" button.
 const OPEN_W: i32 = 112;
 /// Characters the status line keeps before it is clipped with an ellipsis.
@@ -141,7 +141,6 @@ enum Hit {
 }
 
 const SLOTS: usize = 11;
-const CAPTIONS: [&str; 3] = ["Camera, screen & audio", "Files", "Connection"];
 
 impl Hit {
     fn slot(self) -> usize {
@@ -193,10 +192,8 @@ struct Layout {
     settings: RECT,
     close: RECT,
     drop: RECT,
-    /// Group captions, in the order of `CAPTIONS`.
-    captions: [RECT; 3],
-    /// Horizontal rules between the tile rows and above the status line.
-    dividers: [RECT; 2],
+    /// The rule above the status line (Native).
+    divider: RECT,
     /// Indexed like `Hit::slot` minus one: Camera, Screen, Audio, Clipboard,
     /// SendFile, Pair.
     tiles: [RECT; 6],
@@ -209,18 +206,18 @@ fn tile_index(k: TileKind) -> usize {
     Hit::Tile(k).slot() - 1
 }
 
-/// The flyout's lines from top to bottom, logical px: header, header buttons, drop zone, first caption, tiles, second
-/// caption, tiles, footer. Relay: 16 all round, 12 between the parts, 8 under a caption, nothing ruled off.
-const fn lines(relay: bool) -> [i32; 8] {
+/// The flyout's lines from top to bottom, logical px: header, header buttons, drop zone, tiles, tiles, footer.
+/// Relay: 16 all round, 12 between the parts, 8 between the tiles both ways, nothing ruled off.
+const fn lines(relay: bool) -> [i32; 6] {
     if relay {
-        [16, 28, 84, 146, 172, 254, 280, 364]
+        [16, 28, 84, 148, 228, 312]
     } else {
-        [16, 20, 72, 136, 158, 256, 276, 364]
+        [16, 20, 72, 136, 220, 312]
     }
 }
 
 fn layout(s: f32, relay: bool) -> Layout {
-    let [head, head_btn, drop, cap1, row1, cap2, row2, foot] = lines(relay);
+    let [head, head_btn, drop, row1, row2, foot] = lines(relay);
     // A tile, and how far the header's own content stands in from its edge.
     let (tile_h, pad) = if relay { (72, 8) } else { (76, 0) };
     let p = |v: i32| px(s, v);
@@ -246,12 +243,6 @@ fn layout(s: f32, relay: bool) -> Layout {
         right: col(c) + tw,
         bottom: p(top + tile_h),
     };
-    let caption = |c: i32, span: i32, top: i32| RECT {
-        left: col(c),
-        top: p(top),
-        right: col(c + span - 1) + tw,
-        bottom: p(top + 18),
-    };
     let camera = cell(0, row1);
     let settings = sq(W - 16 - pad - 32 - 36, head_btn, 32);
     let open_relay = RECT {
@@ -269,12 +260,7 @@ fn layout(s: f32, relay: bool) -> Layout {
         settings,
         close: sq(W - 16 - pad - 32, head_btn, 32),
         drop: row(drop, drop + 52),
-        captions: [
-            caption(0, 3, cap1),
-            caption(0, 2, cap2),
-            caption(2, 1, cap2),
-        ],
-        dividers: [row(246, 247), row(354, 355)],
+        divider: row(304, 305),
         tiles: [
             camera,
             cell(1, row1),
@@ -551,14 +537,15 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     fluent::icon_sized(c, Font::IconLarge, glyph::UPLOAD, ic, p.text2);
     text(c, Font::Caption, &label, lr, p.text2, Align::Left);
 
-    // Group captions and dividers.
-    for (r, cap) in l.captions.iter().zip(CAPTIONS) {
-        text(c, Font::Caption, cap, from_rect(*r), p.text2, Align::Left);
-    }
     if !snap.relay {
-        for r in &l.dividers {
-            round_rect(c, &from_rect(*r), Some((p.stroke, 1.0)), None, 0.0, false);
-        }
+        round_rect(
+            c,
+            &from_rect(l.divider),
+            Some((p.stroke, 1.0)),
+            None,
+            0.0,
+            false,
+        );
     }
 
     // Tiles.
@@ -1414,7 +1401,7 @@ mod tests {
             let l = layout(s, true);
             let near = |a: i32, b: i32| (a - px(s, b)).abs() <= 1;
             let (left, right) = (px(s, 16), px(s, W - 16));
-            for r in [l.drop, l.tiles[0], l.tiles[3], l.captions[0]] {
+            for r in [l.drop, l.tiles[0], l.tiles[3]] {
                 assert_eq!(r.left, left, "{s}");
             }
             for r in [l.drop, l.tiles[2], l.tiles[5], l.open_relay] {
@@ -1424,11 +1411,14 @@ mod tests {
             assert!(near(right - l.close.right, 8));
             for (above, below) in [
                 (l.badge.bottom + px(s, 8), l.drop.top),
-                (l.tiles[0].bottom, l.captions[1].top + px(s, 2)),
+                (l.drop.bottom, l.tiles[0].top),
                 (l.tiles[3].bottom, l.open_relay.top),
             ] {
                 assert!(near(below - above, 12), "{s}: {}", below - above);
             }
+            // The two rows of tiles stand as far apart as the columns: one even grid, no headings.
+            assert!(near(l.tiles[3].top - l.tiles[0].bottom, 8), "{s}");
+            assert!(near(l.tiles[1].left - l.tiles[0].right, 8), "{s}");
             assert!(near(px(s, H) - l.open_relay.bottom, 16));
         }
     }
