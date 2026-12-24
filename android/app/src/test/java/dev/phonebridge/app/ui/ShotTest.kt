@@ -48,6 +48,8 @@ class ShotTest {
         val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
         val info = android.app.ActivityManager.MemoryInfo().apply { totalMem = 8L shl 30 }
         org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.ActivityManager::class.java)).setMemoryInfo(info)
+        // Every sheet and question hides other apps' overlays while it shows.
+        org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
     }
 
     @Test
@@ -268,6 +270,67 @@ class ShotTest {
     }
 
     /** A still screen asks for no frames. */
+    /** The sheets and questions that open over a page: each in its own window, so the whole screen is pictured. */
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+    @Test
+    fun sheets_and_dialogs() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        ThemeChoice.look.intValue = 1
+        val icon = dev.phonebridge.app.ui.home.SessionKind.Screen.icon
+        val rows = listOf(
+            dev.phonebridge.app.ui.PickerRow("a", "Studio PC", "Connected", true, true),
+            dev.phonebridge.app.ui.PickerRow("b", "Living room laptop with a long name", "Not connected", false, false),
+        )
+        val scenes = listOf<Pair<String, @androidx.compose.runtime.Composable () -> Unit>>(
+            "consent" to { dev.phonebridge.app.ConsentDialog("Let Studio PC see this screen?", "Everything on it, until you stop.", icon, {}, {}, {}) },
+            "consent-once" to { dev.phonebridge.app.ConsentDialog("Let Studio PC use the camera?", "Until you stop it.", icon, {}, {}) },
+            "remove" to { dev.phonebridge.app.RelayDialog("Remove Studio PC?", {}, "Remove", dismissText = "Cancel", destructive = true) { Text("It can no longer reach this phone.") } },
+            "three" to { dev.phonebridge.app.RelayDialog("Send to Studio PC?", {}, "Send", dismissText = "Cancel", extraText = "Change PC") { Text("3 files, 12 MB") } },
+            "notice" to { dev.phonebridge.app.RelayDialog("Camera in use", {}, null, dismissText = "Close") { Text("Another app has it.") } },
+            "picker" to { dev.phonebridge.app.ui.DevicePickerSheet(rows, {}, {}) },
+            "new-pc" to { dev.phonebridge.app.ui.settings.NewPcSheet("pc", "Studio PC") {} },
+        )
+        val scene = androidx.compose.runtime.mutableStateOf(0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            androidx.compose.runtime.key(scene.value) { RelayTheme { Box(Modifier.fillMaxSize()) { scenes[scene.value].second() } } }
+        }
+        for ((i, s) in scenes.withIndex()) {
+            for ((mode, name) in listOf(1 to "light", 2 to "dark")) {
+                change { ThemeChoice.mode.intValue = mode; scene.value = i }
+                // Twice: a sheet asks for its window in the first and slides into it in the second.
+                repeat(2) { compose.mainClock.advanceTimeBy(2_000); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
+                com.github.takahirom.roborazzi.captureScreenRoboImage("$dir/over-${s.first}-$name.png")
+            }
+        }
+    }
+
+    /** The screens that are activities of their own: started as Android starts them. */
+    @OptIn(com.github.takahirom.roborazzi.ExperimentalRoborazziApi::class)
+    @Test
+    fun the_screens_that_are_activities() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        ThemeChoice.look.intValue = 1
+        val bridge = dev.phonebridge.app.Bridge
+        bridge.pcs.value = dev.phonebridge.app.Pcs(listOf(uniffi.pb_ffi.PbPeer("pc", "Studio PC", "4f2a 91c0")), mapOf("pc" to "Studio PC"), "pc")
+        compose.mainClock.autoAdvance = false
+        val shown = listOf("quick-panel" to dev.phonebridge.app.QuickPanelActivity::class.java, "scanner" to dev.phonebridge.app.ScanActivity::class.java, "touchpad" to dev.phonebridge.app.TouchpadActivity::class.java)
+        for ((name, activity) in shown) {
+            for ((mode, theme) in listOf(1 to "light", 2 to "dark")) {
+                // These load the stored choice as they start.
+                val prefs = dev.phonebridge.app.Prefs(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+                prefs.themeLook = 1
+                prefs.theme = mode
+                val running = org.robolectric.Robolectric.buildActivity(activity).setup()
+                compose.mainClock.advanceTimeBy(2_000)
+                com.github.takahirom.roborazzi.captureScreenRoboImage("$dir/$name-$theme.png")
+                running.pause().stop().destroy()
+            }
+        }
+    }
+
     @Test
     fun the_relay_look_comes_to_rest() {
         ThemeChoice.look.intValue = 1

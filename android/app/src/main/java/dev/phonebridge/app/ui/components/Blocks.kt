@@ -210,10 +210,14 @@ fun SectionHeader(title: String) {
     )
 }
 
+/** The one corner of a surface in this look; Relay's is rounder. */
+@Composable
+fun paneCorner() = if (LocalLit.current) Radius.hero else Radius.card
+
 /** A filled, rounded surface that holds a section's rows. No outline: the tone carries the edge. */
 @Composable
 fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
-    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs).pane(if (LocalLit.current) Radius.hero else Radius.card)) { content() }
+    Column(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs).pane(paneCorner())) { content() }
 }
 
 /** A hairline between two rows, inset to line up with the text. */

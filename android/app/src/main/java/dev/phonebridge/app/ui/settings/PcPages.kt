@@ -264,20 +264,21 @@ fun PcShares(id: String) {
         val on = remember(id, Bridge.answersChanged.intValue) { prefs.pcFlag(id, key) }
         // As on the Notifications page: without access nothing is sent, so the switch is not on.
         val needsAccess = key == "notifications" && !access
+        val choose = { v: Boolean ->
+            val apply = { prefs.setPcFlag(id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
+            // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
+            val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }
+            if (gate != null) ctx.flipSwitch(gate, v) { apply() } else apply()
+            if (key == "notifications" && v && !access) opener(SpecialAccess.Notifications)
+        }
         RelayRow(
             title = title,
             supporting = if (needsAccess && on) "Needs notification access. Tap to turn it on" else line,
             checked = on && !needsAccess,
             trailing = if (needsAccess && on) ({
-                TextButton(onClick = { prefs.setPcFlag(id, key, false); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                TextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }) else null,
-            onChecked = { v ->
-                val apply = { prefs.setPcFlag(id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
-                // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
-                val gate = when (key) { "clipboard_sync" -> SwitchKey.ShareClipboard; "auto_accept" -> SwitchKey.AcceptAutomatically; else -> null }
-                if (gate != null) ctx.flipSwitch(gate, v) { apply() } else apply()
-                if (key == "notifications" && v && !access) opener(SpecialAccess.Notifications)
-            },
+            onChecked = choose,
         )
     }
 }

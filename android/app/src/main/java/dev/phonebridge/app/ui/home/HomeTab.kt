@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -35,7 +34,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
@@ -67,6 +65,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.phonebridge.app.ui.components.paneCorner
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.AudioShare
 import dev.phonebridge.app.Bridge
@@ -442,10 +441,12 @@ private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit)
         }
         return
     }
-    Column(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
+    // No space of its own below: the card's and the button's touch area already leave as much as there is beside it.
+    Column(Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
         Text(title, style = MaterialTheme.typography.bodyLarge)
         Text(body, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
-        FilledTonalButton(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+        // Filled: a tonal button is the card's own colour and could not be seen.
+        Button(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }
     }
 }
 
@@ -463,8 +464,6 @@ private fun QuickGrid(tiles: List<QuickTile>, running: Boolean, paired: Boolean,
                         if (tile.enabled) onTap(tile.quick) else say(tileDisabledReason(running, paired))
                     }
                 }
-                // Alone in its row it fills it in the Relay look, so no hole is left beside it.
-                if (row.size == 1 && !dev.phonebridge.app.ui.components.LocalLit.current) Spacer(Modifier.weight(1f))
             }
         }
     }
@@ -487,9 +486,9 @@ private fun QuickCard(tile: QuickTile, modifier: Modifier, onClick: () -> Unit) 
     }
     Card(
         onClick = onClick,
-        shape = RoundedCornerShape(Radius.card),
+        shape = RoundedCornerShape(paneCorner()),
         colors = colors,
-        modifier = modifier.then(if (tile.on) Modifier else Modifier.pane(Radius.card)).animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
+        modifier = modifier.then(if (tile.on) Modifier else Modifier.pane(paneCorner())).animateContentSize().alpha(if (tile.enabled) 1f else 0.5f)
             .semantics { if (!tile.enabled) stateDescription = "Unavailable" },
     ) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -524,7 +523,7 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
 /** What only the PC can start, in one card: there is nothing here to tap, so nothing answers with a toast. */
 @Composable
 private fun StartFromPcCard() {
-    Card(shape = RoundedCornerShape(Radius.card), colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().pane(Radius.card)) {
+    Card(shape = RoundedCornerShape(paneCorner()), colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().pane(paneCorner())) {
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
             Text(START_FROM_PC_TITLE, style = MaterialTheme.typography.titleMedium)
             startFromPcRows().forEach { row ->

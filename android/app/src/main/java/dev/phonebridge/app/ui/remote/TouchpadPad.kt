@@ -87,6 +87,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.phonebridge.app.ui.components.paneCorner
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.Radius
@@ -329,12 +330,13 @@ private fun MouseButton(session: TouchpadSession, label: String, button: Int, mo
     // presses, so it gets its own click; touch still sends exactly one.
     val a11y = "$label mouse button"
     val lit = LocalLit.current
+    val corner = paneCorner()
     FilledTonalButton(
         onClick = {},
         interactionSource = source,
-        shape = RoundedCornerShape(Radius.card),
+        shape = RoundedCornerShape(corner),
         colors = if (lit) ButtonDefaults.filledTonalButtonColors(Color.Transparent, MaterialTheme.colorScheme.onSurface) else ButtonDefaults.filledTonalButtonColors(),
-        modifier = modifier.fillMaxSize().then(if (lit) Modifier.pane(Radius.card) else Modifier).clearAndSetSemantics {
+        modifier = modifier.fillMaxSize().then(if (lit) Modifier.pane(corner) else Modifier).clearAndSetSemantics {
             role = Role.Button
             contentDescription = a11y
             onClick(label = "Click") { session.click(button); true }
@@ -443,7 +445,7 @@ private fun Pad(session: TouchpadSession, speed: Float, modifier: Modifier) {
     ) {
         // The card: same gutter, radius and tonal surface as the cards on the other tabs.
         Box(
-            Modifier.fillMaxSize().pane(Radius.card),
+            Modifier.fillMaxSize().pane(paneCorner()),
             contentAlignment = Alignment.Center,
         ) {
             Text(

@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import dev.phonebridge.app.ui.components.paneCorner
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.RelayDialog
 import dev.phonebridge.app.Spacing
@@ -269,7 +270,7 @@ fun EntryRow(
     Row(
         modifier.fillMaxWidth()
             // In the Relay look the row is a piece of its day's card.
-            .then(if (LocalLit.current) Modifier else Modifier.pane(Radius.card))
+            .then(if (LocalLit.current) Modifier else Modifier.pane(paneCorner()))
             .combinedClickable(
                 onClickLabel = if (tapAction(e) == TapAction.Open) "Open" else "Show details",
                 onClick = onTap,
