@@ -1555,9 +1555,12 @@ mod tests {
         let l = measure(1.0, &d);
         let (w, h) = (px(1.0, WIDTH), l.height);
         let mut off = crate::d2d::Offscreen::new(w as u32, h as u32).expect("offscreen");
-        for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
             let mut picture = |hover: [f32; 3], pressed, focus| {
-                let p = fluent::palette_for(look, false);
+                let p = fluent::palette_for(look, dark);
                 let v = View {
                     dialog: &d,
                     layout: l,
@@ -1586,16 +1589,18 @@ mod tests {
                     ("press", picture([0.0; 3], Some(b), None)),
                     ("focus", picture([0.0; 3], None, Some(b))),
                 ] {
-                    let changed: Vec<(i32, i32)> = rest
-                        .chunks(4)
-                        .zip(seen.chunks(4))
-                        .enumerate()
-                        .filter(|(_, (a, b))| a != b)
-                        .map(|(i, _)| (i as i32 % w, i as i32 / w))
-                        .collect();
+                    let changed = crate::d2d::seen_changes(&rest, &seen, w);
+                    // A fill covers most of its button; a ring runs at least half way round it.
+                    let (bw, bh) = (r.right - r.left, r.bottom - r.top);
+                    let wanted = if state == "focus" {
+                        bw + bh
+                    } else {
+                        bw * bh / 2
+                    };
                     assert!(
-                        !changed.is_empty(),
-                        "{b:?} {state} ({look:?}) shows nothing"
+                        changed.len() >= wanted as usize,
+                        "{b:?} {state} ({look:?}, dark {dark}) barely shows: {} of {wanted}",
+                        changed.len()
                     );
                     let out = changed
                         .iter()

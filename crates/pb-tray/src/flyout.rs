@@ -602,8 +602,8 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             // The camera status window stays reachable even while the
             // tile itself is dimmed.
             let ci = from_rect(l.camera_info);
-            let over = if t.on { p.on_primary } else { p.stroke };
-            let k = 0.2 * hov(Hit::CameraInfo) + 0.2 * prs(Hit::CameraInfo);
+            let over = if t.on { p.on_primary } else { p.text };
+            let k = 0.12 * hov(Hit::CameraInfo) + 0.18 * prs(Hit::CameraInfo);
             if k > 0.0 {
                 round_rect(c, &ci, Some((over, k)), None, button_r(&ci), false);
             }
@@ -1778,54 +1778,59 @@ mod tests {
             let (w, h) = (W as u32, H as u32);
             let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
             let l = layout(1.0, relay);
-            let mut picture = |focus: Option<Hit>, hover_t: [f32; SLOTS], press_t: [f32; SLOTS]| {
-                let p = fluent::palette_for(look, false);
-                let snap = Snapshot {
-                    relay,
-                    model: paired("Pixel 8"),
-                    focus,
-                    hover_t,
-                    press_t,
-                };
-                off.render(|dc| {
-                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
-                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
-                    let mut c = fluent::Canvas { dc, s: 1.0, p };
-                    draw(&mut c, &snap, 1.0);
-                })
-                .expect("render")
-            };
-            let rest = picture(None, [0.0; SLOTS], [0.0; SLOTS]);
-            for hit in tab_order(&paired("Pixel 8")) {
-                let mut on = [0.0; SLOTS];
-                on[hit.slot()] = 1.0;
-                for (state, seen) in [
-                    ("hover", picture(None, on, [0.0; SLOTS])),
-                    ("press", picture(None, [0.0; SLOTS], on)),
-                    ("focus", picture(Some(hit), [0.0; SLOTS], [0.0; SLOTS])),
-                ] {
-                    let changed: Vec<(i32, i32)> = rest
-                        .chunks(4)
-                        .zip(seen.chunks(4))
-                        .enumerate()
-                        .filter(|(_, (a, b))| a != b)
-                        .map(|(i, _)| (i as i32 % W, i as i32 / W))
-                        .collect();
-                    assert!(
-                        !changed.is_empty(),
-                        "{hit:?} {state} (relay {relay}) shows nothing"
-                    );
-                    let r = rect_of(&l, hit);
-                    let out = changed
-                        .iter()
-                        .filter(|(x, y)| {
-                            *x < r.left - 4
-                                || *x > r.right + 4
-                                || *y < r.top - 4
-                                || *y > r.bottom + 4
+            for dark in [false, true] {
+                let mut picture =
+                    |focus: Option<Hit>, hover_t: [f32; SLOTS], press_t: [f32; SLOTS]| {
+                        let p = fluent::palette_for(look, dark);
+                        let snap = Snapshot {
+                            relay,
+                            model: paired("Pixel 8"),
+                            focus,
+                            hover_t,
+                            press_t,
+                        };
+                        off.render(|dc| {
+                            // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                            unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                            let mut c = fluent::Canvas { dc, s: 1.0, p };
+                            draw(&mut c, &snap, 1.0);
                         })
-                        .count();
-                    assert_eq!(out, 0, "{hit:?} {state} (relay {relay}) spills past {r:?}");
+                        .expect("render")
+                    };
+                let rest = picture(None, [0.0; SLOTS], [0.0; SLOTS]);
+                for hit in tab_order(&paired("Pixel 8")) {
+                    let mut on = [0.0; SLOTS];
+                    on[hit.slot()] = 1.0;
+                    for (state, seen) in [
+                        ("hover", picture(None, on, [0.0; SLOTS])),
+                        ("press", picture(None, [0.0; SLOTS], on)),
+                        ("focus", picture(Some(hit), [0.0; SLOTS], [0.0; SLOTS])),
+                    ] {
+                        let changed = crate::d2d::seen_changes(&rest, &seen, W);
+                        let r = rect_of(&l, hit);
+                        // A fill covers most of its control; a ring runs at least half way round it.
+                        let (bw, bh) = (r.right - r.left, r.bottom - r.top);
+                        let wanted = if state == "focus" {
+                            bw + bh
+                        } else {
+                            bw * bh / 2
+                        };
+                        assert!(
+                        changed.len() >= wanted as usize,
+                        "{hit:?} {state} (relay {relay}, dark {dark}) barely shows: {} of {wanted}",
+                        changed.len()
+                    );
+                        let out = changed
+                            .iter()
+                            .filter(|(x, y)| {
+                                *x < r.left - 4
+                                    || *x > r.right + 4
+                                    || *y < r.top - 4
+                                    || *y > r.bottom + 4
+                            })
+                            .count();
+                        assert_eq!(out, 0, "{hit:?} {state} (relay {relay}) spills past {r:?}");
+                    }
                 }
             }
         }

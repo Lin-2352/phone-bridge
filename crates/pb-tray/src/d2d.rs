@@ -1301,6 +1301,17 @@ pub(crate) fn write_png(path: &std::path::Path, w: u32, h: u32, bgra: &[u8]) {
         .expect("png data");
 }
 
+/// The pixels of a `w`-wide picture that differ enough between `a` and `b` to be seen.
+#[cfg(test)]
+pub(crate) fn seen_changes(a: &[u8], b: &[u8], w: i32) -> Vec<(i32, i32)> {
+    a.chunks(4)
+        .zip(b.chunks(4))
+        .enumerate()
+        .filter(|(_, (a, b))| a.iter().zip(*b).any(|(x, y)| x.abs_diff(*y) > 4))
+        .map(|(i, _)| (i as i32 % w, i as i32 / w))
+        .collect()
+}
+
 /// One review render's conditions: the look, the theme, high contrast and the scale.
 #[cfg(test)]
 #[derive(Clone, Copy)]
