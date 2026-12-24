@@ -5,14 +5,21 @@
 // Win32 calls only, each with its reason.
 #![allow(unsafe_code)]
 use std::sync::{Condvar, Mutex};
-use windows::Win32::{
-    Foundation::{HWND, LPARAM, WPARAM},
-    Graphics::Dwm::DwmFlush,
-    UI::WindowsAndMessaging::PostMessageW,
+use windows::{
+    core::{s, w, BOOL},
+    Win32::{
+        Foundation::{HWND, LPARAM, WPARAM},
+        Graphics::Dwm::DwmFlush,
+        System::LibraryLoader::{GetProcAddress, LoadLibraryW},
+        UI::WindowsAndMessaging::PostMessageW,
+    },
 };
 
 /// The next screen frame has started (posted to a window that asked).
 pub const WM_FRAME: u32 = windows::Win32::UI::WindowsAndMessaging::WM_APP + 0x50;
+
+/// Longer than any gap between two frames of one movement, shorter than a person's next action.
+const REST: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// The windows waiting for the next frame.
 struct Clock {
@@ -38,13 +45,22 @@ impl Clock {
     }
 
     /// Sleeps until a window asks, waits for the frame, and tells each window that asked by then.
-    fn tick(&self, wait: impl Fn(), post: impl Fn(isize)) {
+    /// `moving(false)` once nobody has asked for `REST`, `moving(true)` when someone does again.
+    fn tick(&self, wait: impl Fn(), post: impl Fn(isize), moving: impl Fn(bool)) {
         let waiting = self.waiting.lock().unwrap_or_else(|p| p.into_inner());
-        drop(
-            self.asked
+        let (mut waiting, rest) = self
+            .asked
+            .wait_timeout_while(waiting, REST, |w| w.is_empty())
+            .unwrap_or_else(|p| p.into_inner());
+        if rest.timed_out() && waiting.is_empty() {
+            moving(false);
+            waiting = self
+                .asked
                 .wait_while(waiting, |w| w.is_empty())
-                .unwrap_or_else(|p| p.into_inner()),
-        );
+                .unwrap_or_else(|p| p.into_inner());
+        }
+        drop(waiting);
+        moving(true);
         wait();
         let told = std::mem::take(&mut *self.waiting.lock().unwrap_or_else(|p| p.into_inner()));
         told.into_iter().for_each(post);
@@ -57,13 +73,24 @@ pub fn request(hwnd: HWND) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| {
+            let boost = boost();
+            let on = std::cell::Cell::new(false);
             loop {
-                CLOCK.tick(vblank, |w| {
-                    // SAFETY: posting to a window that may be gone only fails.
-                    let _ = unsafe {
-                        PostMessageW(Some(HWND(w as *mut _)), WM_FRAME, WPARAM(0), LPARAM(0))
-                    };
-                });
+                CLOCK.tick(
+                    vblank,
+                    |w| {
+                        // SAFETY: posting to a window that may be gone only fails.
+                        let _ = unsafe {
+                            PostMessageW(Some(HWND(w as *mut _)), WM_FRAME, WPARAM(0), LPARAM(0))
+                        };
+                    },
+                    |moving| {
+                        // Asked for once per movement, not once per frame.
+                        if on.replace(moving) != moving {
+                            boost(moving);
+                        }
+                    },
+                );
             }
         });
     });
@@ -80,6 +107,26 @@ fn vblank() {
     }
 }
 
+/// Asks Windows to compose at the screen's full rate while something moves: left alone, it showed this
+/// app's frames at 60 Hz on a 240 Hz screen. Windows 11 has the call; before it there is nothing to ask.
+fn boost() -> impl Fn(bool) {
+    type Boost = unsafe extern "system" fn(BOOL) -> i32;
+    // SAFETY: a system library that stays loaded; the signature is the documented one of
+    // DCompositionBoostCompositorClock.
+    let call: Option<Boost> = unsafe {
+        LoadLibraryW(w!("dcomp.dll")).ok().and_then(|lib| {
+            GetProcAddress(lib, s!("DCompositionBoostCompositorClock"))
+                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Boost>(f))
+        })
+    };
+    move |on| {
+        if let Some(call) = call {
+            // SAFETY: a plain call; each on is matched by the off at rest.
+            unsafe { call(BOOL::from(on)) };
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -92,16 +139,33 @@ mod tests {
         clock.request(1);
         clock.request(1);
         // One that asks while the frame is being waited for is told in that frame.
-        clock.tick(|| clock.request(2), |w| told.borrow_mut().push(w));
+        clock.tick(|| clock.request(2), |w| told.borrow_mut().push(w), |_| {});
         assert_eq!(*told.borrow(), [1, 2]);
         clock.request(1);
         told.borrow_mut().clear();
-        clock.tick(|| {}, |w| told.borrow_mut().push(w));
+        clock.tick(|| {}, |w| told.borrow_mut().push(w), |_| {});
         assert_eq!(
             *told.borrow(),
             [1],
             "a frame is told only to those who asked for it"
         );
+    }
+
+    #[test]
+    fn the_screen_is_asked_to_speed_up_only_while_something_moves() {
+        let clock = Clock::new();
+        let said = RefCell::new(Vec::new());
+        let frame = || clock.tick(|| {}, |_| {}, |m| said.borrow_mut().push(m));
+        clock.request(1);
+        frame();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                std::thread::sleep(REST * 2);
+                clock.request(1);
+            });
+            frame();
+        });
+        assert_eq!(*said.borrow(), [true, false, true]);
     }
 
     /// What the frame wait really does on this machine now:
