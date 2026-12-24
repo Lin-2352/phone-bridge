@@ -5362,10 +5362,38 @@ mod tests {
                     let area = rectf(0.0, 0.0, w as f32, h as f32);
                     let mut snap = review_snapshot(Page::Settings, look);
                     snap.model = model.clone();
-                    let t = (at / 7.0 % 1.0).clamp(0.0, 1.0);
+                    let t = at / 7.0 / 69.0;
                     snap.moving = vec![(Motion::Sub(6.0), t)];
                     snap.model.settings.motion = settings_motion(&snap.moving);
                     snap.mark = Some(rectf(16.0, 300.0 - 80.0 * t, 190.0, 336.0 - 80.0 * t));
+                    draw(c, area, &snap);
+                });
+                // A day opening: the rows on the way are drawn under cuts. The list is History's newest day.
+                let mut exp = model.timeline.exp.clone();
+                exp.toggle(&model.timeline.days(), model.timeline.groups[0].day);
+                let closed = std::sync::Arc::new(model.timeline.with_expansion(&exp));
+                run("History, a day opening", 0.0, &|c, at| {
+                    let area = rectf(0.0, 0.0, w as f32, h as f32);
+                    let mut snap = review_snapshot(Page::Timeline, look);
+                    snap.model = model.clone();
+                    snap.model.was = Some(pages::Was {
+                        timeline: Some(closed.clone()),
+                        transfers: None,
+                        shift: 0.0,
+                        t: at / 7.0 / 69.0,
+                    });
+                    draw(c, area, &snap);
+                });
+                run("History, the undo bar rising", 0.0, &|c, at| {
+                    let area = rectf(0.0, 0.0, w as f32, h as f32);
+                    let mut snap = review_snapshot(Page::Timeline, look);
+                    snap.model = model.clone();
+                    snap.undo = 1;
+                    let rising = Motion::Undo {
+                        count: 1,
+                        leaving: false,
+                    };
+                    snap.moving = vec![(rising, at / 7.0 / 69.0)];
                     draw(c, area, &snap);
                 });
                 run("a new width in every frame", 1.0, &|_, _| {});
