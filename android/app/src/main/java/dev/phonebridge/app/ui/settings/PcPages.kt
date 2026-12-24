@@ -260,12 +260,12 @@ fun PcShares(id: String) {
     ).forEachIndexed { i, (key, title, line) ->
         if (i > 0) RowDivider()
         val on = remember(id, Bridge.answersChanged.intValue) { prefs.pcFlag(id, key) }
-        val ungranted = key == "notifications" && on && !access
+        // As on the Notifications page: without access nothing is sent, so the switch is not on.
+        val needsAccess = key == "notifications" && !access
         RelayRow(
             title = title,
-            supporting = if (ungranted) "Not allowed yet. Tap here, then turn on $APP_NAME" else line,
-            onClick = if (ungranted) ({ opener(SpecialAccess.Notifications) }) else null,
-            checked = on,
+            supporting = if (needsAccess && on) "Needs notification access. Tap to turn it on" else line,
+            checked = on && !needsAccess,
             onChecked = { v ->
                 val apply = { prefs.setPcFlag(id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
                 // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.

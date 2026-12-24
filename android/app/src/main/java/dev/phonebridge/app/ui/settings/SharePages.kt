@@ -396,24 +396,23 @@ private fun NotificationsOnPc() {
             !paired -> PAIR_FIRST
             !on && !prefs.notifyToPc -> "Off"
             !access && needsRestrictedSettingsHelp(Build.VERSION.SDK_INT, packageSource(ctx), false) ->
-                "Not allowed yet. Tap Grant and turn on $APP_NAME. If Android says “Restricted setting”: App info › ⋮ › Allow restricted settings first"
-            !access -> "Not allowed yet. Tap Grant, then turn on $APP_NAME"
+                "Needs notification access. Tap to turn it on. If Android says “Restricted setting”: App info › ⋮ › Allow restricted settings first"
+            !access -> "Needs notification access. Tap to turn it on"
             !NotifyListener.connected.value -> "Allowed, but Android hasn't connected it yet. Turn it off and on if this stays"
             !on -> "On for some PCs"
             // Android 15+ hides one-time codes from notification listeners (A2).
             Build.VERSION.SDK_INT >= 35 -> "Showing on your PC. Android hides one-time codes from apps like this one"
             else -> "Showing on your PC"
         },
-        checked = on,
+        // On only while it happens: without access nothing is sent, so turning it on leads to Android's page.
+        checked = on && access,
         switchEnabled = paired,
         onChecked = { v ->
             on = v
             prefs.notifyToPc = v
             Bridge.node?.setNotifyEnabled(v)
-            if (v) NotifyListener.instance?.seedAll()
+            if (v && !access) openAccess() else if (v) NotifyListener.instance?.seedAll()
         },
-        onClick = if (on && !access) openAccess else null,
-        trailing = if (on && !access) ({ TextButton(onClick = openAccess, modifier = Modifier.heightIn(min = 48.dp)) { Text("Grant") } }) else null,
     )
 }
 
