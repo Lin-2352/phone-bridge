@@ -2786,7 +2786,6 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
         sendto: facts.sendto,
         startup: facts.startup,
-        paused: st.settings.lock().is_ok_and(|s| s.paused),
         log_dir: crate::applog::dir().display().to_string(),
         log_bytes: facts.log_bytes,
         update_note,

@@ -942,9 +942,8 @@ pub fn take_dpi_rect_within_work(
 
 /// The keyboard focus ring: two accent outlines just outside `r` (a card or row, radius 8).
 pub fn focus_ring(c: &Canvas, r: RectF) {
-    // In the Relay look a thing no taller than a button is one: its ring is a capsule too.
-    let radius = if c.p.relay && r.bottom - r.top <= 36.0 * c.s {
-        pill(&r)
+    let radius = if c.p.relay {
+        shape_radius(c, &r)
     } else {
         row_radius(c)
     };
@@ -1344,6 +1343,15 @@ pub fn control_radius(c: &Canvas, r: &RectF) -> f32 {
         pill(r)
     } else {
         tokens::RADIUS[0] * c.s
+    }
+}
+
+/// The shape of a hover or a focus ring: a thing no taller than a button is one (a side link, 36 px, is a row).
+pub fn shape_radius(c: &Canvas, r: &RectF) -> f32 {
+    if r.bottom - r.top <= 33.0 * c.s {
+        control_radius(c, r)
+    } else {
+        row_radius(c)
     }
 }
 

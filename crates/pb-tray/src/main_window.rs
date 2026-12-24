@@ -1892,15 +1892,6 @@ fn paint(hwnd: HWND) {
 /// The shared accent ring just outside `r`.
 use fluent::focus_ring;
 
-/// The shape of a hover: a small thing is a button and gets its shape, anything taller a row's.
-fn hover_radius(c: &Canvas, r: &RectF) -> f32 {
-    if c.p.relay && r.bottom - r.top <= 36.0 * c.s {
-        fluent::pill(r)
-    } else {
-        fluent::row_radius(c)
-    }
-}
-
 /// The side bar: in Relay's look a panel with the fold button, the phones and the pages; else the rail.
 fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
@@ -1927,7 +1918,7 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
                     &h.r,
                     Some((p.text, 0.06)),
                     None,
-                    hover_radius(c, &h.r),
+                    fluent::shape_radius(c, &h.r),
                     false,
                 );
             }
@@ -2106,7 +2097,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         let radius = if tall {
             fluent::row_radius(c)
         } else {
-            hover_radius(c, &r)
+            fluent::shape_radius(c, &r)
         };
         round_rect(c, &r, Some((p.text, a)), None, radius, false);
     };
@@ -2118,12 +2109,16 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             }
         }
     };
-    hover(c, false);
     // The search of a list page is on its head; a name is typed in its row.
     let field_on_head = f.head.is_some() && f.page != Page::Devices;
     if let Some(field) = snap.search.as_ref().filter(|_| !field_on_head) {
         search_box::draw_field(c, field);
+        if f.page == Page::Home {
+            pages::combined::over_field(c, f.content, &snap.model.home);
+        }
     }
+    // After the field: a button inside it shows its hover.
+    hover(c, false);
     if let Some(head) = f.head.filter(|_| p.frost.is_some()) {
         let gap = widgets::grid(true).first * s;
         crate::still::fade(
@@ -2133,7 +2128,11 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     }
     if snap.undo > 0 {
         let (bar, button) = undo_rects(&f, s);
-        let radius = fluent::control_radius(c, &bar);
+        let radius = if p.relay {
+            fluent::pill(&bar)
+        } else {
+            fluent::row_radius(c)
+        };
         round_rect(c, &bar, Some((p.card, 1.0)), Some(p.stroke), radius, false);
         let msg = if snap.undo == 1 {
             "Removed from history".to_owned()

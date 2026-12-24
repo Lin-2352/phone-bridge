@@ -64,7 +64,7 @@ const BAR: f32 = 64.0;
 const GAP: f32 = SPACE[2];
 /// From the edge of a pane to what is in it.
 const INSET: f32 = SPACE[3];
-const BUTTON_H: f32 = 32.0;
+pub(crate) const BUTTON_H: f32 = 32.0;
 /// Start tiles grow with their bar up to this width, then stay together in its middle.
 const TILE_MAX: f32 = 96.0;
 
@@ -168,13 +168,10 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     let (side, between) = (BUTTON_H * s, SPACE[1] * s);
     let square = |left: f32| rectf(left, strip.top, left + side, strip.bottom);
     let (attach, send) = (square(strip.left), square(strip.right - side));
+    // The clipboard sits in the message's end, so the bar has one button on each side. `field` is the text's part:
+    // the frame runs on over the clipboard (`search_box::draw_field`).
     let clip = square(send.left - between - side);
-    let field = rectf(
-        attach.right + between,
-        strip.top,
-        clip.left - between,
-        strip.bottom,
-    );
+    let field = rectf(attach.right + between, strip.top, clip.left, strip.bottom);
     Parts {
         head,
         act,
@@ -294,6 +291,23 @@ pub fn can_send_text(m: &HomeModel) -> bool {
 /// Where the message is typed; nowhere while no phone is paired.
 pub fn field(r: RectF, s: f32, m: &HomeModel) -> Option<RectF> {
     m.phone.as_ref().map(|_| parts(r, s, m).field)
+}
+
+/// The clipboard at the message's end: a mark, the frame around it is the button's edge.
+fn clip_mark(c: &Canvas, r: RectF, m: &HomeModel) {
+    let ink = if Quick::Clipboard.enabled(m) {
+        c.p.text
+    } else {
+        c.p.off()
+    };
+    fluent::icon(c, fluent::glyph::CLIPBOARD, r, ink);
+}
+
+/// What lies on the live message field, which is drawn over the page.
+pub fn over_field(c: &Canvas, r: RectF, m: &HomeModel) {
+    if m.phone.is_some() {
+        clip_mark(c, parts(r, c.s, m).clip, m);
+    }
 }
 
 pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
@@ -722,20 +736,16 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         }
     }
 
-    for (r, glyph, q) in [
-        (p.attach, fluent::glyph::ADD, Quick::SendFile),
-        (p.clip, fluent::glyph::CLIPBOARD, Quick::Clipboard),
-    ] {
-        let kind = if q.enabled(m) {
-            ButtonKind::Plain
-        } else {
-            ButtonKind::Off
-        };
-        fluent::button_of(c, r, Some(glyph), "", kind);
-    }
+    let kind = if Quick::SendFile.enabled(m) {
+        ButtonKind::Plain
+    } else {
+        ButtonKind::Off
+    };
+    fluent::button_of(c, p.attach, Some(fluent::glyph::ADD), "", kind);
     if m.phone.is_some() {
         crate::search_box::draw_resting(c, p.field, &format!("Message {}", card.name));
     }
+    clip_mark(c, p.clip, m);
     let kind = if can_send_text(m) {
         ButtonKind::Accent
     } else {
@@ -1132,9 +1142,14 @@ mod tests {
             for b in [p.attach, p.clip, p.send] {
                 assert!(near(b.right - b.left, 32.0 * s), "{at}: a square button");
             }
-            for (a, b) in [(p.attach, p.field), (p.field, p.clip), (p.clip, p.send)] {
+            // `+`, the message with the clipboard at its end, send: one button each side, equal gaps.
+            for (a, b) in [(p.attach, p.field), (p.clip, p.send)] {
                 assert!(near(b.left - a.right, 8.0 * s), "{at}: {a:?} {b:?}");
             }
+            assert!(
+                near(p.clip.left, p.field.right),
+                "{at}: the clipboard is apart from the message"
+            );
             assert!(
                 near(
                     p.attach.left - p.composer.left,

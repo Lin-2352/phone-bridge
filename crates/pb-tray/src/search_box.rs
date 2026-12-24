@@ -831,7 +831,12 @@ fn fill(c: &Canvas, r: RectF, rgb: u32) {
 /// The whole field: frame, then the placeholder or the text (scrolled), the selection with its text in
 /// the accent's text colour, and the caret. Clipped to the text box.
 pub fn draw_field(c: &mut Canvas, f: &FieldSnap) {
-    draw_frame(c, f.outer, f.view.focused, f.glyph);
+    // A message's frame runs on past its text, over the button at its end.
+    let mut frame = f.outer;
+    if f.glyph == fluent::glyph::MESSAGE {
+        frame.right += crate::pages::combined::BUTTON_H * c.s;
+    }
+    draw_frame(c, frame, f.view.focused, f.glyph);
     let p = c.p;
     let tr = edit_rect(f.outer, c.s);
     // SAFETY: clip push/pop pair inside the surface's BeginDraw/EndDraw.

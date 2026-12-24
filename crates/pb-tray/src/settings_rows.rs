@@ -209,6 +209,7 @@ impl Model {
         Self {
             theme: s.theme,
             look: s.look,
+            paused: s.paused,
             unlock_gate: s.unlock_gate,
             gate_files: s.gate_files,
             gate_audio: s.gate_audio,
