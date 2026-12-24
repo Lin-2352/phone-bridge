@@ -522,6 +522,48 @@ fn session_flags() -> (bool, bool, bool, bool, bool) {
     )
 }
 
+/// The sessions that belong to a phone other than `shown`, with that phone's name.
+fn elsewhere(
+    st: &State,
+    shown: Option<pb_identity::PeerId>,
+) -> Vec<(crate::pages::home::SessionKind, String)> {
+    use crate::audio_state::Dir;
+    use crate::core::{session_phone, CAMERA_PHONE, CONTROL_PHONE, SCREEN_PHONE};
+    use crate::pages::home::SessionKind;
+    let audio = |d| {
+        (crate::audio::phase(d) != Default::default())
+            .then(|| crate::audio::peer(d))
+            .flatten()
+    };
+    let owners = [
+        (
+            SessionKind::Screen,
+            session_phone(SCREEN_PHONE).filter(|_| crate::screen_window::is_open()),
+        ),
+        (
+            SessionKind::Camera,
+            session_phone(CAMERA_PHONE).filter(|_| crate::camera::is_running()),
+        ),
+        (
+            SessionKind::Control,
+            session_phone(CONTROL_PHONE).filter(|_| crate::control::is_active()),
+        ),
+        (SessionKind::PhoneAudio, audio(Dir::PhoneToPc)),
+        (SessionKind::PcAudio, audio(Dir::PcToPhone)),
+    ];
+    let Ok(peers) = st.peers.lock() else {
+        return Vec::new();
+    };
+    owners
+        .into_iter()
+        .filter(|(_, id)| *id != shown)
+        .filter_map(|(kind, id)| {
+            let name = peers.iter().find(|(p, _)| Some(*p) == id)?.1.clone();
+            Some((kind, name))
+        })
+        .collect()
+}
+
 /// The paired phone as Home's builder takes it.
 fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::PhoneIn {
     let c = crate::core::contact(&id);
@@ -561,7 +603,28 @@ fn flyout_phone(st: &State) -> (Option<String>, Option<crate::pages::home::Phone
         crate::audio::phase(crate::audio_state::Dir::PhoneToPc),
         crate::audio::phase(crate::audio_state::Dir::PcToPhone),
     ];
-    let live = home::sessions_live(screen, screen_live, camera, camera_live, control, audio);
+    let other = elsewhere(st, first.as_ref().map(|p| p.0));
+    let ours = |kind| !other.iter().any(|(k, _)| *k == kind);
+    use home::SessionKind as K;
+    let live = home::sessions_live(
+        screen && ours(K::Screen),
+        screen_live,
+        camera && ours(K::Camera),
+        camera_live,
+        control && ours(K::Control),
+        [
+            if ours(K::PhoneAudio) {
+                audio[0]
+            } else {
+                Default::default()
+            },
+            if ours(K::PcAudio) {
+                audio[1]
+            } else {
+                Default::default()
+            },
+        ],
+    );
     let name = first.as_ref().map(|(_, n)| n.clone());
     (name, first.map(|p| home::phone_card(phone_in(p), live)))
 }
@@ -1035,6 +1098,7 @@ fn page_model(st: &State) -> crate::pages::Model {
     };
     let now = crate::timeline::now_unix();
     let (timeline, recent) = timeline_model(settings.keep_history, now);
+    let elsewhere = elsewhere(st, phone.as_ref().map(|p| p.0));
     let phone = phone.map(phone_in);
     let mut home_model = home::build(home::Inputs {
         phone,
@@ -1052,6 +1116,7 @@ fn page_model(st: &State) -> crate::pages::Model {
             ),
             crate::audio::phase(crate::audio_state::Dir::PcToPhone),
         ],
+        elsewhere,
         notes: &notes,
         settings: &settings,
         locked,
@@ -2484,10 +2549,7 @@ fn end_control(hwnd: HWND, why: &str, via: &str) {
     }
     // Control ran until now (every caller ends a session that was set up):
     // that was contact with the phone, whether or not Home is open.
-    if let Some((id, _)) = STATE
-        .get()
-        .and_then(|st| st.peers.lock().ok().and_then(|g| g.first().cloned()))
-    {
+    if let Some(id) = crate::core::session_phone(crate::core::CONTROL_PHONE) {
         crate::core::touch(&id);
     }
     crate::control::stop();

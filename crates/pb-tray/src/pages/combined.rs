@@ -608,6 +608,13 @@ fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
     if STARTS.iter().any(|(q, _)| q.waiting(m)) {
         return say("Asking", "Answer on your phone");
     }
+    if let Some((_, name)) = m.elsewhere.first() {
+        return (
+            format!("On {name}"),
+            "A share is running\nwith that phone",
+            None,
+        );
+    }
     if m.sessions
         .iter()
         .any(|x| x.kind == SessionKind::PhoneAudio && x.live)

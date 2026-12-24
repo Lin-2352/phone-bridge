@@ -94,6 +94,11 @@ pub fn stalled() -> bool {
 }
 
 /// What this direction is doing now (the menu, Home and the flyout read it).
+/// The phone the direction was last asked of.
+pub fn peer(d: Dir) -> Option<PeerId> {
+    PEERS.lock().unwrap_or_else(|p| p.into_inner())[d.index()]
+}
+
 pub fn phase(d: Dir) -> Phase {
     track(|t| t.phase(d))
 }

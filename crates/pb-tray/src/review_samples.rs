@@ -150,6 +150,7 @@ pub(crate) fn main_model() -> Model {
         camera_pending: false,
         screen_pending: false,
         audio: Default::default(),
+        elsewhere: Vec::new(),
         notes: &[],
         settings: &settings,
         locked: false,

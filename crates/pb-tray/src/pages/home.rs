@@ -80,6 +80,8 @@ pub struct HomeModel {
     pub tz: i64,
     pub phone: Option<PhoneCard>,
     pub sessions: Vec<Session>,
+    /// Sessions running with a phone other than the one shown, and its name.
+    pub elsewhere: Vec<(SessionKind, String)>,
     pub notes: Vec<NoteRow>,
     /// Some notifications are held back because the PC is locked.
     pub notes_hidden: bool,
@@ -135,6 +137,8 @@ pub struct Inputs<'a> {
     pub screen_pending: bool,
     /// What each audio direction is doing.
     pub audio: [crate::audio_state::Phase; 2],
+    /// Sessions running with a phone other than `phone`, and its name.
+    pub elsewhere: Vec<(SessionKind, String)>,
     /// Mirrored phone notifications, newest first.
     pub notes: &'a [Notification],
     pub settings: &'a Settings,
@@ -213,13 +217,25 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
 }
 
 pub fn build(i: Inputs) -> HomeModel {
+    // Only this phone's sessions say anything about its connection.
+    let ours = |kind| !i.elsewhere.iter().any(|(k, _)| *k == kind);
+    let audio = |d: usize, kind| {
+        if ours(kind) {
+            i.audio[d]
+        } else {
+            Default::default()
+        }
+    };
     let live = sessions_live(
-        i.screen,
+        i.screen && ours(SessionKind::Screen),
         i.screen_live,
-        i.camera,
+        i.camera && ours(SessionKind::Camera),
         i.camera_live,
-        i.control,
-        i.audio,
+        i.control && ours(SessionKind::Control),
+        [
+            audio(0, SessionKind::PhoneAudio),
+            audio(1, SessionKind::PcAudio),
+        ],
     );
     let phone = i.phone.map(|p| phone_card(p, live));
     let sessions = [
@@ -286,6 +302,7 @@ pub fn build(i: Inputs) -> HomeModel {
         tz: 0,
         phone,
         sessions,
+        elsewhere: i.elsewhere,
         notes,
         notes_hidden,
         recent: i.recent.iter().take(RECENT).cloned().collect(),
@@ -507,6 +524,16 @@ impl Quick {
             Quick::PhoneAudio => running(SessionKind::PhoneAudio),
             Quick::PcAudio => running(SessionKind::PcAudio),
             Quick::SendFile | Quick::Clipboard => false,
+        }
+    }
+}
+
+impl HomeModel {
+    /// A session row's second line: whose it is when it is not the shown phone's.
+    fn meta(&self, s: &Session) -> String {
+        match self.elsewhere.iter().find(|(k, _)| *k == s.kind) {
+            Some((_, name)) => format!("On {name}"),
+            None => s.text().2.to_owned(),
         }
     }
 }
@@ -1001,9 +1028,10 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
         heading(c, h, "Live now");
         widgets::card(c, card);
         for (x, (row, b)) in m.sessions.iter().zip(&p.stops) {
-            let (glyph, title, meta) = x.text();
+            let (glyph, title, _) = x.text();
+            let meta = m.meta(x);
             let text_row = rectf(row.left, row.top, b.left, row.bottom);
-            widgets::row(c, text_row, glyph, title, meta, "", false);
+            widgets::row(c, text_row, glyph, title, &meta, "", false);
             fluent::button(c, *b, "Stop", false);
         }
     }
@@ -1159,6 +1187,7 @@ mod tests {
             camera_pending: false,
             screen_pending: false,
             audio: Default::default(),
+            elsewhere: Vec::new(),
             notes,
             settings,
             locked: false,
@@ -1393,6 +1422,19 @@ mod tests {
             assert!(!m.sessions[0].live);
             assert_eq!(m.sessions[0].text().2, "Reconnecting\u{2026}");
         }
+    }
+
+    #[test]
+    fn a_session_with_another_phone_is_not_this_phones() {
+        let s = Settings::default();
+        let mut i = inputs(&s, &[]);
+        i.phone = Some(phone(false, false));
+        (i.screen, i.screen_live) = (true, true);
+        i.elsewhere = vec![(SessionKind::Screen, "Galaxy S9".into())];
+        let m = build(i);
+        assert!(!m.phone.as_ref().unwrap().connected);
+        assert_eq!(m.sessions.len(), 1, "it can still be stopped");
+        assert_eq!(m.meta(&m.sessions[0]), "On Galaxy S9");
     }
 
     #[test]

@@ -1191,6 +1191,20 @@ fn default_target(peers: &Peers, settings: &SharedSettings) -> Option<(PeerId, S
     crate::devices::default_position(&ids, &saved).and_then(|i| g.get(i).cloned())
 }
 
+/// The phone each screen, camera and control session was asked of (audio keeps its own).
+static SESSION_PHONE: Mutex<[Option<PeerId>; 3]> = Mutex::new([None, None, None]);
+pub const SCREEN_PHONE: usize = 0;
+pub const CAMERA_PHONE: usize = 1;
+pub const CONTROL_PHONE: usize = 2;
+
+pub fn session_phone(which: usize) -> Option<PeerId> {
+    SESSION_PHONE.lock().unwrap_or_else(|p| p.into_inner())[which]
+}
+
+fn set_session_phone(which: usize, id: PeerId) {
+    SESSION_PHONE.lock().unwrap_or_else(|p| p.into_inner())[which] = Some(id);
+}
+
 /// Paired devices, readable by the UI to build its menu.
 pub type Peers = Arc<Mutex<Vec<(PeerId, String)>>>;
 
@@ -2248,6 +2262,7 @@ pub async fn run(
                     }
                     let (node, log, settings) = (node.clone(), log.clone(), settings.clone());
                     let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = ui.clone();
+                    set_session_phone(SCREEN_PHONE, id);
                     *request = Some(
                         tokio::spawn(show_screen(node, id, name, log, ui, settings, false))
                             .abort_handle(),
@@ -2272,6 +2287,7 @@ pub async fn run(
                     }
                     let (node, log) = (node.clone(), log.clone());
                     let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = ui.clone();
+                    set_session_phone(CAMERA_PHONE, id);
                     *request = Some(tokio::spawn(show_camera(node, id, name, log, ui, false)).abort_handle());
                 }
                 Some(Cmd::StopCamera) => {
@@ -2287,7 +2303,7 @@ pub async fn run(
                     }
                     log.line("CAMERA stopped by the user");
                     if crate::camera::is_streaming() {
-                        if let Some((id, _)) = default_target(&peers, &settings) {
+                        if let Some(id) = session_phone(CAMERA_PHONE) {
                             touch(&id);
                         }
                     }
@@ -2342,6 +2358,7 @@ pub async fn run(
                         ui(UiEvent::Info("Pair a phone first".into()));
                         continue;
                     };
+                    set_session_phone(CONTROL_PHONE, id);
                     ui(UiEvent::Info(format!(
                         "Connecting to {name}\u{2026} Ctrl+Alt+P cancels"
                     )));
