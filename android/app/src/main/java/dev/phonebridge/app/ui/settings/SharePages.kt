@@ -387,6 +387,14 @@ private fun NotificationsOnPc() {
     // Before the first pairing there is nobody to show them to, whatever the stored choice says.
     val paired = Bridge.pcs.value.peers.isNotEmpty()
     var on by remember(resumed, paired) { mutableStateOf(paired && prefs.notifyToPcAll) }
+    // Chosen for at least one PC, whether or not Android lets it happen yet.
+    var wanted by remember(resumed, paired) { mutableStateOf(paired && prefs.notifyToPc) }
+    val choose = { v: Boolean ->
+        on = v
+        wanted = v
+        prefs.notifyToPc = v
+        Bridge.node?.setNotifyEnabled(v)
+    }
     val access = remember(resumed) { hasNotifyAccess(ctx) }
     val opener = rememberAccessOpener()
     val openAccess = { opener(SpecialAccess.Notifications) }
@@ -408,11 +416,10 @@ private fun NotificationsOnPc() {
         checked = on && access,
         switchEnabled = paired,
         onChecked = { v ->
-            on = v
-            prefs.notifyToPc = v
-            Bridge.node?.setNotifyEnabled(v)
+            choose(v)
             if (v && !access) openAccess() else if (v) NotifyListener.instance?.seedAll()
         },
+        trailing = if (wanted && !access) ({ TextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") } }) else null,
     )
 }
 

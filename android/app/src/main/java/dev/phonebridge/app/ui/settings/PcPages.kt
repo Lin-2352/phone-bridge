@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -266,6 +268,9 @@ fun PcShares(id: String) {
             title = title,
             supporting = if (needsAccess && on) "Needs notification access. Tap to turn it on" else line,
             checked = on && !needsAccess,
+            trailing = if (needsAccess && on) ({
+                TextButton(onClick = { prefs.setPcFlag(id, key, false); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+            }) else null,
             onChecked = { v ->
                 val apply = { prefs.setPcFlag(id, key, v); Bridge.answersChanged.intValue++; Bridge.applyPeerSwitches(ctx); if (key == "clipboard_sync") dev.phonebridge.app.requestClipboardOverlay(ctx, v) }
                 // One PC's own switch asks for the same unlock as the all-PCs one (gateFor); Notifications is not gated.
