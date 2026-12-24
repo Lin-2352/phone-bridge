@@ -22,8 +22,8 @@ use windows::{
                 PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
                 HWND_TOPMOST, IDC_ARROW, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
                 SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -183,6 +183,8 @@ struct State {
     owner: isize,
     items: Vec<Item>,
     hover: Option<usize>,
+    /// The mouse button is held down.
+    down: bool,
     tracking: bool,
 }
 
@@ -220,13 +222,13 @@ fn paint(hwnd: HWND) {
     let snap = CURRENT.lock().ok().and_then(|g| {
         g.as_ref()
             .filter(|st| st.hwnd == hwnd.0 as isize)
-            .map(|st| (st.items.clone(), st.hover))
+            .map(|st| (st.items.clone(), st.hover, st.down))
     });
     let painted = SURFACE.with(|cell| {
         let mut slot = cell.borrow_mut();
         match (snap, slot.as_mut()) {
-            (Some((items, hover)), Some((h, surface))) if *h == hwnd.0 as isize => {
-                fluent::paint_with(surface, hwnd, |c, _| draw(c, &items, hover));
+            (Some((items, hover, down)), Some((h, surface))) if *h == hwnd.0 as isize => {
+                fluent::paint_with(surface, hwnd, |c, _| draw(c, &items, hover, down));
                 true
             }
             _ => false,
@@ -239,7 +241,7 @@ fn paint(hwnd: HWND) {
     }
 }
 
-fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>) {
+fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>, down: bool) {
     let (s, p) = (c.s, c.p);
     for (i, (item, r)) in items.iter().zip(rows(s, items)).enumerate() {
         let r = from_rect(r);
@@ -261,7 +263,12 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>) {
         if hover == Some(i) && item.clickable() {
             // Inside a menu Windows rounds by 8, so the row under the pointer rounds by 8 too.
             let radius = RADIUS[usize::from(p.relay)] * s;
-            round_rect(c, &r, Some((p.hover, 1.0)), None, radius, false);
+            let fill = if down {
+                fluent::mix(p.hover, p.stroke, 0.5)
+            } else {
+                p.hover
+            };
+            round_rect(c, &r, Some((fill, 1.0)), None, radius, false);
         }
         let ink = if item.disabled.is_some() {
             p.text2
@@ -344,6 +351,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if let Ok(mut g) = CURRENT.lock() {
                 if let Some(st) = g.as_mut() {
                     st.hover = None;
+                    st.down = false;
                     st.tracking = false;
                 }
             }
@@ -351,7 +359,24 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => {
+            if let Ok(mut g) = CURRENT.lock() {
+                if let Some(st) = g.as_mut() {
+                    st.down = true;
+                }
+            }
+            // SAFETY: repaint our own window.
+            let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+            LRESULT(0)
+        }
         WM_LBUTTONUP => {
+            if let Ok(mut g) = CURRENT.lock() {
+                if let Some(st) = g.as_mut() {
+                    st.down = false;
+                }
+            }
+            // SAFETY: repaint our own window.
+            let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
             let (x, y) = xy();
             if let Some(i) = hit(hwnd, x, y) {
                 let target = CURRENT
@@ -526,6 +551,7 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
                 owner: owner.0 as isize,
                 items,
                 hover,
+                down: false,
                 tracking: false,
                 slide: None,
             });
@@ -632,6 +658,33 @@ pub fn close() {
 mod tests {
     use super::*;
 
+    /// `cargo test -p pb-tray -- --ignored write_menu_pngs`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_menu_pngs() {
+        let mut on = Item::new(' ', "Share clipboard", 1);
+        on.checked = Some(true);
+        let mut off = Item::new('\u{E7F4}', "Show screen", 3);
+        off.disabled = Some("Phone not connected".into());
+        let items = [
+            Item::heading("Pixel 8"),
+            on,
+            Item::new('\u{E72D}', "Send file", 2),
+            off,
+            Item::separator(),
+            Item::new('\u{E7E8}', "Quit", 4),
+        ];
+        for (stem, down) in [("menu-hover", false), ("menu-pressed", true)] {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::Menu,
+                stem,
+                |s| (px(s, W) as u32, height(s, &items) as u32),
+                |c, _, _| draw(c, &items, Some(2), down),
+            );
+        }
+    }
+
     #[test]
     fn a_menu_starts_nearer_its_button_than_it_ends() {
         // Hanging below the click it comes down; standing above the tray icon it comes up.
@@ -674,7 +727,7 @@ mod tests {
                         // SAFETY: a clear inside the render's BeginDraw/EndDraw.
                         unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
                         let mut c = Canvas { dc, s: 1.0, p };
-                        draw(&mut c, items, Some(1));
+                        draw(&mut c, items, Some(1), false);
                     })
                     .expect("render");
                 let mode = if dark { "dark" } else { "light" };
@@ -778,7 +831,7 @@ mod tests {
                     s: 1.5,
                     p: fluent::palette(),
                 };
-                draw(&mut c, &items(), Some(0));
+                draw(&mut c, &items(), Some(0), false);
             })
             .expect("draw");
         drop(surface);

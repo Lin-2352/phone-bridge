@@ -744,7 +744,7 @@ fn wake_frames(hwnd: HWND) {
 /// A button's fill, boundary and label colour. The primary button is the only one filled with the accent;
 /// a secondary button has a control boundary (`outline_strong`, 3:1 on the dialog surface) and its label
 /// in the text colour. `hover` is 0..=1; `down` while pressed.
-fn button_style(
+pub(crate) fn button_style(
     p: &fluent::Palette,
     accent: bool,
     hover: f32,

@@ -1,6 +1,7 @@
 //! The transfer window: a small topmost window (never takes focus) that
 //! appears when a file transfer starts and lists every transfer with its
 //! progress, speed, ETA, "n of m", Cancel, Retry, Open and Show in folder.
+//! Its buttons fade under the pointer and, once the window is clicked, Tab and the arrows walk them.
 //!
 //! It draws from `transfers::rows()` on a 250 ms timer; the transport's
 //! progress callback only stores numbers, so a transfer never floods the
@@ -11,6 +12,7 @@
 use std::{
     cell::RefCell,
     sync::atomic::{AtomicBool, AtomicIsize, Ordering},
+    time::Instant,
 };
 
 use windows::{
@@ -20,16 +22,20 @@ use windows::{
         Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect},
         System::LibraryLoader::GetModuleHandleW,
         UI::{
-            Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE},
+            Input::KeyboardAndMouse::{
+                GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
+                TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+                VK_TAB,
+            },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
                 RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
-                IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WM_APP, WM_CAPTURECHANGED,
-                WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND,
-                WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-                WS_OVERLAPPED, WS_SYSMENU,
+                IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE,
+                WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
+                WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -37,6 +43,7 @@ use windows::{
 
 use crate::{
     d2d::{Backdrop, Surface},
+    ease,
     fluent::{self, from_rect, px, rectf, round_rect, text, text_wrapped, Align, Canvas, Font},
     transfers::{self, CancelBy, Dir, Row, State},
 };
@@ -46,9 +53,14 @@ const TIMER: usize = 1;
 const WM_POKE: u32 = WM_APP + 7;
 const WIDTH: i32 = 440;
 const MARGIN: i32 = 16;
-const ROW_H: i32 = 116;
+/// Between one file's buttons and the next file's name.
+const ROW_GAP: i32 = 20;
 const MAX_ROWS: usize = 4;
 const BUTTON_H: i32 = 32;
+const WM_MOUSELEAVE: u32 = 0x02A3;
+
+/// A button, named by its transfer so that it stays the same one while rows come and go.
+type Key = (u64, Action);
 
 pub(crate) static HWND_RAW: AtomicIsize = AtomicIsize::new(0);
 static OPENING: AtomicBool = AtomicBool::new(false);
@@ -145,7 +157,8 @@ pub struct RowLayout {
     pub name: RECT,
     pub label: RECT,
     pub status: RECT,
-    pub bar: RECT,
+    /// Only while the file is waiting or moving.
+    pub bar: Option<RECT>,
     pub buttons: Vec<(Action, RECT)>,
 }
 
@@ -156,13 +169,27 @@ pub fn layout(s: f32, rows: &[Row]) -> (Vec<RowLayout>, i32) {
     let shown = rows.len().min(MAX_ROWS);
     let first = rows.len() - shown;
     let mut out = Vec::new();
-    for (i, row) in rows[first..].iter().enumerate() {
-        let top = m + i as i32 * px(s, ROW_H);
+    let mut top = m;
+    let mut end = m;
+    for row in &rows[first..] {
         let name = rect(m, top, w - m - px(s, 70), top + px(s, 22));
         let label = rect(w - m - px(s, 64), top, w - m, top + px(s, 22));
-        let status = rect(m, top + px(s, 26), w - m, top + px(s, 62));
-        let bar = rect(m, top + px(s, 66), w - m, top + px(s, 70));
-        let by = top + px(s, 76);
+        // A reason why it failed may need a second line.
+        let lines = if row.status_line().chars().count() > 60 {
+            2
+        } else {
+            1
+        };
+        let status = rect(m, top + px(s, 24), w - m, top + px(s, 24 + 18 * lines));
+        let bar = matches!(row.state, State::Waiting | State::Active).then(|| {
+            rect(
+                m,
+                status.bottom + px(s, 6),
+                w - m,
+                status.bottom + px(s, 10),
+            )
+        });
+        let by = bar.map_or(status.bottom, |b| b.bottom) + px(s, 12);
         let mut x = m;
         let mut buttons = Vec::new();
         for a in buttons_for(row) {
@@ -183,8 +210,10 @@ pub fn layout(s: f32, rows: &[Row]) -> (Vec<RowLayout>, i32) {
             bar,
             buttons,
         });
+        end = by + px(s, BUTTON_H);
+        top = end + px(s, ROW_GAP);
     }
-    (out, m * 2 + shown as i32 * px(s, ROW_H) - px(s, 8))
+    (out, end + m)
 }
 
 /// The (row index within the shown rows, action) under a point.
@@ -213,9 +242,15 @@ fn shown_rows() -> Vec<Row> {
 
 #[derive(Default)]
 struct Ui {
-    hover: Option<(usize, Action)>,
+    hover: Option<Key>,
     /// By transfer id: rows can be pruned between press and release.
-    pressed: Option<(u64, Action)>,
+    pressed: Option<Key>,
+    /// Keyboard focus, shown as a ring.
+    focus: Option<Key>,
+    /// How far each button's hover has faded in.
+    fade: Vec<(Key, f32)>,
+    /// The previous fade step, while one is under way.
+    last_tick: Option<Instant>,
     /// The person dragged the window: ticks resize it and leave its place.
     dragged: bool,
     /// The person is dragging the window right now.
@@ -501,7 +536,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             place(hwnd, false);
             if let Some(p) = client_pt(hwnd) {
                 let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
-                UI.with(|u| u.borrow_mut().hover = hit(&l, p.x, p.y));
+                point_at(hwnd, target(&shown_rows(), &l, p.x, p.y));
             }
             repaint();
             LRESULT(0)
@@ -511,13 +546,34 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 (lparam.0 & 0xffff) as i16 as i32,
                 ((lparam.0 >> 16) & 0xffff) as i16 as i32,
             );
-            let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
-            let h = hit(&l, x, y);
-            let changed = UI.with(|u| std::mem::replace(&mut u.borrow_mut().hover, h) != h);
-            if changed {
-                repaint();
-            }
+            let rows = shown_rows();
+            let (l, _) = layout(fluent::scale(hwnd), &rows);
+            point_at(hwnd, target(&rows, &l, x, y));
+            let mut t = TRACKMOUSEEVENT {
+                cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                dwFlags: TME_LEAVE,
+                hwndTrack: hwnd,
+                dwHoverTime: 0,
+            };
+            // SAFETY: asks for WM_MOUSELEAVE on our own window.
+            let _ = unsafe { TrackMouseEvent(&mut t) };
             LRESULT(0)
+        }
+        // Without this the last button stayed lit after the pointer had gone.
+        WM_MOUSELEAVE => {
+            point_at(hwnd, None);
+            LRESULT(0)
+        }
+        crate::frame_clock::WM_FRAME => {
+            fade_step(hwnd);
+            LRESULT(0)
+        }
+        // The ring goes when the window stops being the one typed into.
+        WM_ACTIVATE if (wparam.0 & 0xffff) as u32 == WA_INACTIVE => {
+            UI.with(|u| u.borrow_mut().focus = None);
+            repaint();
+            // SAFETY: default handling.
+            unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
         }
         WM_SETCURSOR => {
             let over = UI.with(|u| u.borrow().hover.is_some());
@@ -536,7 +592,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let rows = shown_rows();
             let (l, _) = layout(fluent::scale(hwnd), &rows);
             let h = target(&rows, &l, x, y);
-            UI.with(|u| u.borrow_mut().pressed = h);
+            UI.with(|u| {
+                let mut u = u.borrow_mut();
+                u.pressed = h;
+                // The ring is for the keyboard.
+                u.focus = None;
+            });
             if h.is_some() {
                 // SAFETY: capture so the release is ours.
                 unsafe { SetCapture(hwnd) };
@@ -590,9 +651,29 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_KEYDOWN => {
-            if wparam.0 as u16 == VK_ESCAPE.0 {
+            let vk = wparam.0 as u16;
+            if vk == VK_ESCAPE.0 {
                 // SAFETY: closing our own window through its own handler.
                 let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+            }
+            let back = vk == VK_LEFT.0
+                // SAFETY: plain key state read on this thread.
+                || (vk == VK_TAB.0 && unsafe { GetKeyState(i32::from(VK_SHIFT.0)) } < 0);
+            if vk == VK_TAB.0 || vk == VK_LEFT.0 || vk == VK_RIGHT.0 {
+                let rows = shown_rows();
+                UI.with(|u| {
+                    let mut u = u.borrow_mut();
+                    u.focus = step_focus(&rows, u.focus, back);
+                });
+                repaint();
+            }
+            if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
+                if let Some((id, a)) = UI.with(|u| u.borrow().focus) {
+                    if let Some(row) = shown_rows().iter().find(|r| r.id == id) {
+                        act(row, a);
+                    }
+                    repaint();
+                }
             }
             LRESULT(0)
         }
@@ -626,12 +707,62 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
 }
 
-fn mix(a: u32, b: u32, t: f32) -> u32 {
-    let ch = |sh: u32| {
-        let (x, y) = (((a >> sh) & 0xff) as f32, ((b >> sh) & 0xff) as f32);
-        ((x + (y - x) * t.clamp(0.0, 1.0)).round() as u32) << sh
-    };
-    ch(0) | ch(8) | ch(16)
+/// The pointer is over `key` now: starts the fade towards it and away from the last one.
+fn point_at(hwnd: HWND, key: Option<Key>) {
+    let start = UI.with(|u| {
+        let mut u = u.borrow_mut();
+        if u.hover == key {
+            return false;
+        }
+        u.hover = key;
+        if let Some(k) = key {
+            if !u.fade.iter().any(|f| f.0 == k) {
+                u.fade.push((k, 0.0));
+            }
+        }
+        u.last_tick.replace(Instant::now()).is_none()
+    });
+    if start {
+        crate::frame_clock::request(hwnd);
+    }
+}
+
+fn fade_step(hwnd: HWND) {
+    let moving = UI.with(|u| {
+        let mut u = u.borrow_mut();
+        let now = Instant::now();
+        let was = u.last_tick.unwrap_or(now);
+        let dt = now.duration_since(was).as_millis().clamp(1, 100) as u32;
+        let hover = u.hover;
+        let mut moving = false;
+        for (k, t) in &mut u.fade {
+            let to = if hover == Some(*k) { 1.0 } else { 0.0 };
+            *t = ease::approach(*t, to, dt);
+            moving |= !ease::settled(*t, to);
+        }
+        u.fade.retain(|(k, t)| hover == Some(*k) || *t > 0.01);
+        u.last_tick = moving.then_some(now);
+        moving
+    });
+    // SAFETY: repaint our own window.
+    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+    if moving {
+        crate::frame_clock::request(hwnd);
+    }
+}
+
+/// The button Tab goes to after `at` (before it when `back`), row by row, left to right.
+fn step_focus(rows: &[Row], at: Option<Key>, back: bool) -> Option<Key> {
+    let order: Vec<Key> = rows
+        .iter()
+        .skip(rows.len().saturating_sub(MAX_ROWS))
+        .flat_map(|r| buttons_for(r).into_iter().map(|a| (r.id, a)))
+        .collect();
+    let ids: Vec<u32> = (0..order.len() as u32).collect();
+    let at = at
+        .and_then(|k| order.iter().position(|o| *o == k))
+        .map(|i| i as u32);
+    crate::focus::next(&ids, at, back).map(|i| order[i as usize])
 }
 
 fn draw(hwnd: HWND) {
@@ -643,11 +774,11 @@ fn draw(hwnd: HWND) {
         fluent::paint_with(surface, hwnd, |c, _| {
             let rows = shown_rows();
             let (l, _) = layout(c.s, &rows);
-            let (hover, pressed) = UI.with(|u| {
+            let (fade, pressed, focus) = UI.with(|u| {
                 let u = u.borrow();
-                (u.hover, u.pressed)
+                (u.fade.clone(), u.pressed, u.focus)
             });
-            paint_rows(c, &rows, &l, hover, pressed);
+            paint_rows(c, &rows, &l, &fade, pressed, focus);
         });
         true
     });
@@ -661,11 +792,12 @@ fn paint_rows(
     c: &mut Canvas,
     rows: &[Row],
     layouts: &[RowLayout],
-    hover: Option<(usize, Action)>,
-    pressed: Option<(u64, Action)>,
+    fade: &[(Key, f32)],
+    pressed: Option<Key>,
+    focus: Option<Key>,
 ) {
     let p = c.p;
-    for (i, (row, l)) in rows.iter().zip(layouts).enumerate() {
+    for (row, l) in rows.iter().zip(layouts) {
         let arrow = match row.dir {
             Dir::Send => "\u{2191} ",
             Dir::Receive => "\u{2193} ",
@@ -700,53 +832,46 @@ fn paint_rows(
             status_ink,
             Align::Left,
         );
-        // The bar: track, then the done part (indeterminate-looking at 0 %).
-        let bar = from_rect(l.bar);
-        round_rect(
-            c,
-            &bar,
-            Some((p.stroke, 1.0)),
-            None,
-            fluent::pill(&bar),
-            false,
-        );
-        let frac = f32::from(row.percent() as u16) / 100.0;
-        if frac > 0.0 {
-            let fill = rectf(
-                bar.left,
-                bar.top,
-                bar.left + (bar.right - bar.left) * frac,
-                bar.bottom,
+        // The bar: track, then the part already across.
+        if let Some(bar) = l.bar {
+            let bar = from_rect(bar);
+            round_rect(
+                c,
+                &bar,
+                Some((p.stroke, 1.0)),
+                None,
+                fluent::pill(&bar),
+                false,
             );
-            let ink = match row.state {
-                State::Failed(_) | State::Cancelled(_) => p.text2,
-                State::Done => p.success,
-                _ => p.primary,
-            };
-            round_rect(c, &fill, Some((ink, 1.0)), None, fluent::pill(&bar), false);
+            let frac = f32::from(row.percent() as u16) / 100.0;
+            if frac > 0.0 {
+                let fill = rectf(
+                    bar.left,
+                    bar.top,
+                    bar.left + (bar.right - bar.left) * frac,
+                    bar.bottom,
+                );
+                round_rect(
+                    c,
+                    &fill,
+                    Some((p.primary, 1.0)),
+                    None,
+                    fluent::pill(&bar),
+                    false,
+                );
+            }
         }
         for (a, r) in &l.buttons {
             let r = from_rect(*r);
-            let key = Some((i, *a));
-            let t = if hover == key { 1.0 } else { 0.0 };
-            let down = pressed == Some((row.id, *a));
+            let key = (row.id, *a);
+            let t = fade.iter().find(|f| f.0 == key).map_or(0.0, |f| f.1);
             let accent = matches!(a, Action::Retry | Action::Open);
-            let (fill, stroke, ink) = if accent {
-                let f = if down {
-                    mix(p.primary, p.on_primary, 0.25)
-                } else {
-                    mix(p.primary, p.on_primary, t * 0.12)
-                };
-                (f, None, p.on_primary)
-            } else {
-                let f = if down {
-                    mix(p.hover, p.stroke, 0.5)
-                } else {
-                    mix(p.card, p.hover, t)
-                };
-                (f, Some(p.stroke), p.text)
-            };
+            let (fill, stroke, ink) =
+                crate::dialog_window::button_style(&p, accent, t, pressed == Some(key));
             let radius = crate::fluent::control_radius(c, &r);
+            if focus == Some(key) {
+                fluent::focus_ring_around(c, r, radius);
+            }
             round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
             text(c, Font::Body, a.label(), r, ink, Align::Center);
         }
@@ -784,6 +909,67 @@ mod tests {
             "gap {}",
             l[1].name.top - b.bottom
         );
+    }
+
+    /// `cargo test -p pb-tray -- --ignored write_transfer_window_pngs`: one button each focused, hovered and held.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_transfer_window_pngs() {
+        let (mut a, mut b, mut d) = (row_in("active"), row_in("failed"), row_in("done"));
+        (a.id, b.id, d.id) = (1, 2, 3);
+        let rows = [a, b, d];
+        crate::d2d::write_review(
+            crate::look::SurfaceKind::Transfers,
+            "transfers-window",
+            |s| (px(s, WIDTH) as u32, layout(s, &rows).1 as u32),
+            |c, _, _| {
+                let (l, _) = layout(c.s, &rows);
+                let key = |row: usize, n: usize| (rows[row].id, l[row].buttons[n].0);
+                let hover = [(key(1, 0), 1.0)];
+                paint_rows(c, &rows, &l, &hover, Some(key(2, 0)), Some(key(0, 0)));
+            },
+        );
+    }
+
+    /// Owner, 2026-12-24: uneven spacing. Buttons sat nearer the next file's name than their own progress.
+    #[test]
+    fn a_rows_buttons_belong_to_their_own_row() {
+        let rows = [row_in("active"), row_in("done"), row_in("failed")];
+        let (l, h) = layout(1.0, &rows);
+        for (i, row) in l.iter().enumerate() {
+            let button = row.buttons[0].1;
+            let above = button.top - row.status.bottom;
+            assert!(
+                (12..=22).contains(&above),
+                "row {i}: {above} under its words"
+            );
+            match l.get(i + 1) {
+                Some(next) => assert_eq!(next.name.top - button.bottom, 20, "row {i}"),
+                None => assert_eq!(
+                    h - button.bottom,
+                    MARGIN,
+                    "as far from the edge as the first name"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn tab_walks_every_button_and_wraps() {
+        let (mut a, mut b) = (row_in("active"), row_in("failed"));
+        (a.id, b.id) = (7, 8);
+        let rows = [a, b];
+        let first = step_focus(&rows, None, false);
+        assert_eq!(first, Some((7, Action::Cancel)));
+        let second = step_focus(&rows, first, false);
+        assert_eq!(second.map(|k| k.0), Some(8));
+        assert_eq!(
+            step_focus(&rows, first, true).map(|k| k.0),
+            Some(8),
+            "back from the first wraps"
+        );
+        assert_eq!(step_focus(&[], first, false), None);
     }
 
     /// Alt+Tab or a UAC prompt in the middle of a press left the button drawn pressed.
