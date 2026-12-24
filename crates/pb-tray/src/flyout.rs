@@ -1766,6 +1766,71 @@ mod tests {
         assert!(order.contains(&Hit::Close));
     }
 
+    /// Every control of the flyout answers the pointer, the press and the keyboard, on itself only.
+    #[test]
+    fn each_control_shows_hover_press_and_focus_on_itself() {
+        for relay in [true, false] {
+            let look = if relay {
+                crate::look::Look::Relay
+            } else {
+                crate::look::Look::Native
+            };
+            let (w, h) = (W as u32, H as u32);
+            let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
+            let l = layout(1.0, relay);
+            let mut picture = |focus: Option<Hit>, hover_t: [f32; SLOTS], press_t: [f32; SLOTS]| {
+                let p = fluent::palette_for(look, false);
+                let snap = Snapshot {
+                    relay,
+                    model: paired("Pixel 8"),
+                    focus,
+                    hover_t,
+                    press_t,
+                };
+                off.render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    let mut c = fluent::Canvas { dc, s: 1.0, p };
+                    draw(&mut c, &snap, 1.0);
+                })
+                .expect("render")
+            };
+            let rest = picture(None, [0.0; SLOTS], [0.0; SLOTS]);
+            for hit in tab_order(&paired("Pixel 8")) {
+                let mut on = [0.0; SLOTS];
+                on[hit.slot()] = 1.0;
+                for (state, seen) in [
+                    ("hover", picture(None, on, [0.0; SLOTS])),
+                    ("press", picture(None, [0.0; SLOTS], on)),
+                    ("focus", picture(Some(hit), [0.0; SLOTS], [0.0; SLOTS])),
+                ] {
+                    let changed: Vec<(i32, i32)> = rest
+                        .chunks(4)
+                        .zip(seen.chunks(4))
+                        .enumerate()
+                        .filter(|(_, (a, b))| a != b)
+                        .map(|(i, _)| (i as i32 % W, i as i32 / W))
+                        .collect();
+                    assert!(
+                        !changed.is_empty(),
+                        "{hit:?} {state} (relay {relay}) shows nothing"
+                    );
+                    let r = rect_of(&l, hit);
+                    let out = changed
+                        .iter()
+                        .filter(|(x, y)| {
+                            *x < r.left - 4
+                                || *x > r.right + 4
+                                || *y < r.top - 4
+                                || *y > r.bottom + 4
+                        })
+                        .count();
+                    assert_eq!(out, 0, "{hit:?} {state} (relay {relay}) spills past {r:?}");
+                }
+            }
+        }
+    }
+
     fn paired(name: &str) -> Model {
         Model {
             peer: Some(name.into()),
