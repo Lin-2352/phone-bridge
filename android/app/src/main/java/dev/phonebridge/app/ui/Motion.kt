@@ -12,6 +12,11 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.Column
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -71,4 +76,15 @@ fun comesIn(side: Int, modes: Modes): EnterTransition {
 fun leaves(side: Int, modes: Modes): ExitTransition {
     val fade = fadeOut(tween(Tokens.Motion.FAST_MS))
     return if (modes.reducedMotion || modes.lite) fade else fade + slideOutHorizontally(tokenSpec(Tokens.Springs.Standard, modes)) { side * it / SLIDE }
+}
+
+/** Rows that a choice above them brings: the group opens to take them and closes over them, instead of jumping. */
+@Composable
+fun Reveal(visible: Boolean, content: @Composable () -> Unit) {
+    val travels = moves()
+    AnimatedVisibility(
+        visible,
+        enter = if (travels) expandVertically(motion(Tokens.Springs.Standard), Alignment.Top) + fadeIn(tween(Tokens.Motion.NORMAL_MS)) else EnterTransition.None,
+        exit = if (travels) shrinkVertically(motion(Tokens.Springs.Standard), Alignment.Top) + fadeOut(tween(Tokens.Motion.FAST_MS)) else ExitTransition.None,
+    ) { Column { content() } }
 }

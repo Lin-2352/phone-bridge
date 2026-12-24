@@ -138,7 +138,8 @@ private fun TransferRow(t: TransferItem) {
         if (running && t.size > 0) {
             // It glides from one report to the next: they come about once a second.
             val done by animateFloatAsState(t.done.toFloat() / t.size, motion(Tokens.Springs.Emphasised), label = "done")
-            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm))
+            // One plain track: Material's gap and end dot read as something stray on it.
+            LinearProgressIndicator(progress = { done }, modifier = Modifier.fillMaxWidth().padding(end = Spacing.sm), gapSize = 0.dp, drawStopIndicator = {})
         }
     }
 }

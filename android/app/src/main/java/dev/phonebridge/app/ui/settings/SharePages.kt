@@ -51,6 +51,7 @@ import dev.phonebridge.app.packageSource
 import dev.phonebridge.app.security.SwitchKey
 import dev.phonebridge.app.security.flipSwitch
 import dev.phonebridge.app.ui.LocalResumeCount
+import dev.phonebridge.app.ui.Reveal
 import dev.phonebridge.app.ui.components.Mark
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayRow
@@ -267,7 +268,7 @@ internal fun AudioToPc() {
             dev.phonebridge.app.audio.VolumeJobs.shared.submit { PhoneSpeaker.settingChanged(app) }
         },
     )
-    if (silence) {
+    Reveal(silence) {
         var keysEverywhere by remember { mutableStateOf(prefs.audioKeysViaControl) }
         // Read again when the user comes back from Android's Accessibility page.
         val back = LocalResumeCount.current
@@ -287,7 +288,7 @@ internal fun AudioToPc() {
                 if (v && !ControlService.enabledInSettings(ctx)) ctx.startActivity(controlSettingsIntent(ctx))
             },
         )
-        if (keysEverywhere && !controlOn) {
+        Reveal(keysEverywhere && !controlOn) {
             RowDivider()
             RelayRow(
                 title = "Open $APP_NAME control settings",
