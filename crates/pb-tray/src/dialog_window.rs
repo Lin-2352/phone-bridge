@@ -1542,6 +1542,76 @@ mod tests {
         assert!(l.height < px(s, 500));
     }
 
+    /// Every dialog button answers the pointer, the press and the keyboard, on itself only.
+    #[test]
+    fn each_button_shows_hover_press_and_focus_on_itself() {
+        let d = Dialog::consent(
+            "Allow?".into(),
+            "Body.".into(),
+            "Allow once",
+            "Always allow",
+            "No",
+        );
+        let l = measure(1.0, &d);
+        let (w, h) = (px(1.0, WIDTH), l.height);
+        let mut off = crate::d2d::Offscreen::new(w as u32, h as u32).expect("offscreen");
+        for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+            let mut picture = |hover: [f32; 3], pressed, focus| {
+                let p = fluent::palette_for(look, false);
+                let v = View {
+                    dialog: &d,
+                    layout: l,
+                    hover,
+                    focus,
+                    pressed,
+                    confirming: false,
+                };
+                off.render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    paint_dialog(&mut fluent::Canvas { dc, s: 1.0, p }, &v);
+                })
+                .expect("render")
+            };
+            let rest = picture([0.0; 3], None, None);
+            for (b, r) in [
+                (Button::Primary, l.primary),
+                (Button::Secondary, l.secondary.unwrap()),
+                (Button::Tertiary, l.tertiary.unwrap()),
+            ] {
+                let mut on = [0.0; 3];
+                on[idx(b)] = 1.0;
+                for (state, seen) in [
+                    ("hover", picture(on, None, None)),
+                    ("press", picture([0.0; 3], Some(b), None)),
+                    ("focus", picture([0.0; 3], None, Some(b))),
+                ] {
+                    let changed: Vec<(i32, i32)> = rest
+                        .chunks(4)
+                        .zip(seen.chunks(4))
+                        .enumerate()
+                        .filter(|(_, (a, b))| a != b)
+                        .map(|(i, _)| (i as i32 % w, i as i32 / w))
+                        .collect();
+                    assert!(
+                        !changed.is_empty(),
+                        "{b:?} {state} ({look:?}) shows nothing"
+                    );
+                    let out = changed
+                        .iter()
+                        .filter(|(x, y)| {
+                            *x < r.left - 4
+                                || *x > r.right + 4
+                                || *y < r.top - 4
+                                || *y > r.bottom + 4
+                        })
+                        .count();
+                    assert_eq!(out, 0, "{b:?} {state} ({look:?}) spills past {r:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn two_buttons_split_the_width_and_one_sits_right() {
         let l = layout(1.0, 20, 36, false, 2);
