@@ -1,4 +1,4 @@
-# The final Relay theme (Part 22, 2026-12-22; layout rules added in Part 23, 2026-12-23)
+# The final Relay theme (Part 22, 2026-12-22; layout rules Part 23, 2026-12-23; wallpaper and glass Part 26, 2026-12-24)
 
 Relay look only. Native keeps the system's look, byte for byte. The research behind each value is in `local/wiki/theme/raw/2026-12-22-windows.md` and `2026-12-22-android-reactbits.md`.
 
@@ -62,6 +62,18 @@ The owner's screenshot of 2026-12-22 showed panes that did not line up and butto
 7. **Headings are left-aligned.**
 
 The Native look keeps its own pictures.
+
+## Glass (Part 26, 2026-12-24)
+The owner: "there is still no ios style frosted glass look in both phone's and pc's ui as well and no eye pleasing background pattern at all". This section replaces rule 1's "content casts no shadow", rule 8's "glass on the floating bars only" and its rejection of animated backgrounds as a reason to have no background, the calm light of Part 21 and the corner sizes of layout rule 6 on the phone. Relay look only.
+
+- **The wallpaper.** Behind every window and screen lie a ground colour, two ripples of five round sheets each (one from the PC at the top left, one from the phone at the bottom right) and one small warm ball between them. Each sheet has more of its ripple's colour than the one below, throws a soft shadow on it and catches light on its rim. Nothing moves by itself.
+- **The colours are the state.** Connected: blue and teal. While a file moves only the phone's ripple turns amber. Connecting: paler. Paused: grey-blue. Off: grey. The phone brings a new state's wallpaper in over 900 ms; the PC changes at once.
+- **Frost.** A pane shows the wallpaper behind it blurred (26 px on the PC, 26 dp on the phone) with its colour gathered 1.7 times, under one tint: white at 0.70, or #161C38 at 0.58. The PC's side bar and message bar are clearer (0.63 and 0.52): their words are few. The phone's floating bar blurs what scrolls under it and tints that at 0.55 (light) or 0.72 (dark).
+- **Edge and shadow.** A 1 px light edge, brightest at two opposite corners (0.95 and 0.40 light, 0.34 and 0.08 dark), a faint gloss along the top, and the one `[surface]` shadow: on the PC under every pane of the main window (half in small windows), on the phone full under the floating bar and half under cards.
+- **Words stand on panes only.** Short section headings in full ink are the exception. Text holds 4.5:1 on a pane over every state's wallpaper (`frost::` tests on the PC, `FrostTest` on the phone).
+- **Without glass.** With Windows' transparency off, the PC keeps the wallpaper and paints panes and bars solid. On the phone, "reduce transparency" and Lite mode (its row says "No blur") give the plain look. High contrast paints neither on both.
+- **One floating bar on the phone.** It holds Home's message box and the tabs; rows run on under it on every tab. Wide cards have one corner of 28 dp.
+- **Code.** PC: `frost.rs` (wallpaper and glass values), `still.rs` (painted once and kept), `fluent::pane`, `lens.rs`. Phone: `ui/components/Wallpaper.kt`, `Glass.kt`, `Lens.kt`, `UnderBar.kt`.
 
 ## Values in code
 - The values are generated from `design/tokens.toml` `[surface]` into `tokens.rs` and `Tokens.kt`, so the PC and the phone cannot drift apart. The phone already used `#102068` for the light shadow while the PC used black.

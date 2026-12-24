@@ -5,16 +5,16 @@ How Relay looks and moves, and the checklist every screen is held to. Decisions 
 ## The anti-AI-look checklist
 A screen fails review if it breaks any line. The first six are the SPEC's; 7 to 12 come from the research (RESEARCH.md, "Anti-AI-look checklist").
 
-1. No generic purple-blue gradients, no emoji icons, no row of identical rounded cards.
+1. No generic purple-blue gradients, no emoji icons, no row of identical rounded cards. The Relay look's wallpaper is not a gradient wash: it is the two ripples of THEME-FINAL, "Glass", in the state's colours.
 2. Real copy: say what happens, in the user's words. No marketing adjectives, placeholder names or repeated labels.
 3. A 4/8-pt grid with optical alignment. Every spacing, radius and size comes from the token scale; section gaps are visibly larger than item gaps.
 4. One accent colour (see "Colour" below).
 5. Hierarchy from size and weight, not from boxes or colour.
 6. Motion only where it means something (spatial continuity, state feedback, a changed value). No looping ornament.
-7. No gradient text, no glow halos, no gradient surfaces.
+7. No gradient text, no glow halos, no gradient surfaces. The light on a wallpaper sheet's rim and on a pane's edge is not one of these.
 8. One icon family per platform and one weight; no icon tile above a heading.
 9. No card inside a card; prefer rows and lists to card grids. One elevation style per surface (a border or a shadow, not both).
-10. Glass only where it solves layering (the tray flyout, sheets and menus), never as decoration. Body text sits on opaque layers.
+10. Native look: glass only where it solves layering (the tray flyout, sheets and menus). Relay look (owner, 2026-12-24): every pane is frosted glass over the wallpaper, and text holds 4.5:1 on it (THEME-FINAL, "Glass").
 11. Left-aligned content. Status is stated in words plus an icon, never by colour alone.
 12. Every control has a Narrator or TalkBack label.
 
