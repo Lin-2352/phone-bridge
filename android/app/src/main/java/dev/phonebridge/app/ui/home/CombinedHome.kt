@@ -403,6 +403,7 @@ private fun Composer(
 ) {
     // The field stands 56 dp at one line: the buttons sit at its middle, and at its foot as it grows.
     val button = Modifier.padding(bottom = Spacing.xs).size(48.dp)
+    // One button each side; the clipboard sits in the message's end.
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.Bottom) {
         IconButton(onClick = sendFiles, enabled = canSend, modifier = button) { Icon(Icons.Filled.Add, "Send files") }
         TextField(
@@ -419,9 +420,9 @@ private fun Composer(
                 focusedIndicatorColor = Color.Transparent,
                 unfocusedIndicatorColor = Color.Transparent,
             ),
+            trailingIcon = { IconButton(onClick = sendClipboard, enabled = canSend) { Icon(Icons.Filled.ContentPaste, "Send clipboard") } },
             modifier = Modifier.weight(1f).heightIn(min = 48.dp),
         )
-        IconButton(onClick = sendClipboard, enabled = canSend, modifier = button) { Icon(Icons.Filled.ContentPaste, "Send clipboard") }
         FilledIconButton(onClick = send, enabled = canSend && draft.isNotBlank(), modifier = button) {
             Icon(Icons.AutoMirrored.Filled.Send, "Send message")
         }

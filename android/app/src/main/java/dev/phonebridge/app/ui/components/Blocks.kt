@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.Radius
+import dev.phonebridge.app.ui.home.HOME_CORNER
 import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.ui.Look
 import dev.phonebridge.app.ui.ThemeChoice
@@ -122,7 +123,7 @@ fun RelayTopBar(
     if (LocalLit.current) {
         CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) {
             Row(
-                Modifier.statusBarsPadding().padding(horizontal = Spacing.lg).padding(top = Spacing.sm).fillMaxWidth().pane(Radius.hero)
+                Modifier.statusBarsPadding().padding(horizontal = Spacing.lg).padding(top = Spacing.sm).fillMaxWidth().pane(HOME_CORNER)
                     .heightIn(min = 72.dp).padding(horizontal = Spacing.sm),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -393,6 +394,6 @@ fun PillSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifie
             unfocusedIndicatorColor = Color.Transparent,
             disabledIndicatorColor = Color.Transparent,
         ),
-        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).then(if (LocalLit.current) Modifier.pane(Radius.hero) else Modifier).heightIn(min = 48.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).then(if (LocalLit.current) Modifier.pane(HOME_CORNER) else Modifier).heightIn(min = 48.dp),
     )
 }
