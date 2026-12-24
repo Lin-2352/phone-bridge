@@ -726,14 +726,11 @@ fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool, turn: f32) {
     text(c, Font::Caption, &n, cnt, pal.text2, Align::Right);
 }
 
-/// A row's "..." button; the Relay look has the system's icon for it, centred like every other icon.
+/// A row's "..." button: the system's icon for it, centred like every other icon (a text ellipsis sits on the
+/// baseline, low in its button).
 fn more_button(c: &Canvas, r: RectF) {
-    if c.p.relay {
-        fluent::button(c, r, "", false);
-        fluent::icon(c, '\u{E712}', r, c.p.text);
-    } else {
-        fluent::button(c, r, "\u{2026}", false);
-    }
+    fluent::button(c, r, "", false);
+    fluent::icon(c, fluent::glyph::MORE, r, c.p.text);
 }
 
 /// The title and, once there are rows, the control that opens or closes every day.
@@ -799,6 +796,16 @@ fn draw_item(
     }
 }
 
+/// The card of the day whose heading is item `head`: the one that starts before the next heading.
+fn card_of(m: &TimelineModel, head: usize) -> Option<(u32, u32)> {
+    let next = m.items[head + 1..]
+        .iter()
+        .position(|i| matches!(i, Item::Day(_)))
+        .map_or(u32::MAX, |n| m.tops[head + 1 + n]);
+    let from = m.tops[head];
+    m.cards.iter().copied().find(|c| c.0 >= from && c.0 < next)
+}
+
 pub fn draw(
     c: &mut Canvas,
     r: RectF,
@@ -828,7 +835,6 @@ pub fn draw(
     }
     // The cards of the days in view (one per day, so at most about 30).
     let top = list_top(r, s, m.relay);
-    let (from, to) = (m.tops[range.start], m.tops[range.end - 1] + ROW_H);
     // While the rows are on their way: where each stood before, as what is left to go.
     let old = was.and_then(|w| w.timeline.as_deref().map(|o| (o, w)));
     let reach = view.bottom - view.top;
@@ -838,32 +844,47 @@ pub fn draw(
         let (then, now) = (o.tops[i] as f32 * s, m.tops[k] as f32 * s);
         Some(super::left_to_go(then, now, w.shift, w.t, reach))
     };
-    // Where each card ends in this frame, by the top of its day.
+    // Where each card ends in this frame, by the top of its day. A day's card may start below its heading (Native)
+    // and may be going away, so it is measured from the heading, then and now.
     let mut card_ends = Vec::new();
-    for &(a, b) in m.cards.iter().filter(|(a, b)| *b > from && *a < to) {
-        let left = r.left + g.side * s;
-        // A card goes with its day's header, and grows or closes to its new end.
-        let head = m.tops.binary_search(&a).ok();
-        let (mut dy, mut grow) = (head.and_then(left_of).unwrap_or(0.0), 0.0);
-        if let Some(((o, w), head)) = old.zip(head) {
-            let then = o.items.iter().position(|i| same_item(i, &m.items[head]));
-            let then = then.and_then(|i| o.cards.iter().find(|c| c.0 == o.tops[i]));
-            if let Some(&(_, then)) = then {
-                let (then, now) = (then as f32 * s, b as f32 * s);
-                let end = super::left_to_go(then, now, w.shift, w.t, reach);
-                grow = end - dy;
-            } else {
-                dy = 0.0;
-            }
+    let heads: Vec<usize> = (0..m.items.len())
+        .filter(|&k| matches!(m.items[k], Item::Day(_)))
+        .collect();
+    for (n, &h) in heads.iter().enumerate() {
+        let next = heads.get(n + 1).copied().unwrap_or(m.items.len());
+        if next <= range.start || h >= range.end {
+            continue;
         }
+        let new = card_of(m, h);
+        let was_here = old.and_then(|(o, _)| {
+            let i = o.items.iter().position(|i| same_item(i, &m.items[h]))?;
+            Some((o.tops[i], card_of(o, i)))
+        });
+        let then = was_here.and_then(|(head, card)| card.map(|c| (c.0 - head, c.1 - head)));
+        // How far below its heading the card starts.
+        let Some(lead) = new.map(|c| c.0 - m.tops[h]).or(then.map(|c| c.0)) else {
+            continue;
+        };
+        let ends = new.map_or(lead, |c| c.1 - m.tops[h]);
+        let dy = left_of(h).unwrap_or(0.0);
+        let bottom = match (old, was_here) {
+            (Some((_, w)), Some((head, _))) => {
+                let was_end = then.map_or(lead, |c| c.1);
+                let (a, b) = ((head + was_end) as f32 * s, (m.tops[h] + ends) as f32 * s);
+                top + b + super::left_to_go(a, b, w.shift, w.t, reach)
+            }
+            _ => top + (m.tops[h] + ends) as f32 * s + dy,
+        };
         let card = rectf(
-            left,
-            top + a as f32 * s + dy,
-            (r.right - g.side * s).max(left),
-            top + b as f32 * s + dy + grow,
+            r.left + g.side * s,
+            top + (m.tops[h] + lead) as f32 * s + dy,
+            (r.right - g.side * s).max(r.left + g.side * s),
+            bottom,
         );
-        widgets::card(c, card);
-        card_ends.push((a, card.bottom));
+        if card.bottom - card.top > s {
+            widgets::card(c, card);
+        }
+        card_ends.push((m.tops[h], card.bottom));
     }
     for k in range {
         let mut ir = item_rect(r, s, m, k);
@@ -1132,6 +1153,48 @@ mod days_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The ellipsis was a text character, so it sat on the baseline, low in its button.
+    #[cfg(windows)]
+    #[test]
+    fn the_more_dots_stand_in_the_middle_of_their_button() {
+        use crate::look::Look;
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let shot = crate::d2d::Shot {
+                look,
+                dark,
+                high_contrast: false,
+                s: 1.25,
+            };
+            let paint = |dots: bool| {
+                crate::d2d::render_surface(
+                    crate::look::SurfaceKind::MainWindow,
+                    shot,
+                    80,
+                    80,
+                    |c, _| {
+                        let r = rectf(20.0, 20.0, 60.0, 60.0);
+                        if dots {
+                            more_button(c, r);
+                        } else {
+                            fluent::button(c, r, "", false);
+                        }
+                    },
+                )
+            };
+            let ink = crate::d2d::seen_changes(&paint(false), &paint(true), 80);
+            let top = ink.iter().map(|p| p.1).min().expect("the dots are drawn");
+            let bottom = ink.iter().map(|p| p.1).max().unwrap() + 1;
+            let middle = (top + bottom) as f32 / 2.0;
+            assert!(
+                (middle - 40.0).abs() <= 1.0,
+                "{look:?} dark {dark}: ink {top}..{bottom}"
+            );
+        }
+    }
     use crate::timeline::{self, Dir};
 
     /// Fri 15 Jan 2027 00:00 UTC.

@@ -825,7 +825,13 @@ mod tests {
                 let hover = picture(looked_at(Some(b), None));
                 let press = picture(looked_at(Some(b), Some(b)));
                 for (state, a, z) in [("hover", &rest, &hover), ("press", &hover, &press)] {
-                    let n = crate::d2d::seen_changes(a, z, w).len();
+                    let changed = crate::d2d::seen_changes(a, z, w);
+                    let out = changed
+                        .iter()
+                        .filter(|&&(x, y)| !fluent::inside(r, x, y))
+                        .count();
+                    assert_eq!(out, 0, "{b:?} {state} {look:?} dark {dark}: outside");
+                    let n = changed.len();
                     assert!(
                         n >= half,
                         "{b:?} {state} {look:?} dark {dark}: {n} of {half}"

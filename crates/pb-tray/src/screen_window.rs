@@ -1788,7 +1788,13 @@ mod looks {
                     let hover = picture(view(touch, Some(t), None));
                     let press = picture(view(touch, Some(t), Some(t)));
                     for (state, a, b) in [("hover", &rest, &hover), ("press", &hover, &press)] {
-                        let n = crate::d2d::seen_changes(a, b, W).len();
+                        let changed = crate::d2d::seen_changes(a, b, W);
+                        let out = changed
+                            .iter()
+                            .filter(|&&(x, y)| !crate::fluent::inside(&r, x, y))
+                            .count();
+                        assert_eq!(out, 0, "{t:?} {state} {look:?} dark {dark}: outside");
+                        let n = changed.len();
                         let at = format!("{t:?} {state} {look:?} dark {dark} touch {touch}: {n}");
                         if works {
                             assert!(n >= half, "{at} of {half}");

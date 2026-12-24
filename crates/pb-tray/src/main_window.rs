@@ -2304,6 +2304,7 @@ fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // While the side bar slides, its glass and the page's change size in every frame.
     crate::still::moving(snap.side.width.is_some());
+    fluent::forget_filled();
     let (s, p) = (c.s, c.p);
     let f = frame_with(
         snap.look,
@@ -2410,7 +2411,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // What is on the head is marked after it is drawn.
     let on_head = |h: &Hit| f.head.is_some() && pages::on_head(f.page, h.id);
     // Hover and pressed fill for any clickable row or button: a tint of the
-    // text colour, so it reads on cards, buttons and the page alike.
+    // text colour, so it reads on cards, buttons and the page alike; on an
+    // accent fill, of its own ink, at a dialog button's strength.
     let hover = |c: &Canvas, head: bool| {
         for &(t, _) in &snap.glow {
             let Target::Hit(id) = t else {
@@ -2436,7 +2438,12 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             } else {
                 fluent::shape_radius(c, &r)
             };
-            round_rect(c, &r, Some((p.text, a)), None, radius, false);
+            let (rgb, a) = if fluent::is_filled(&h.r) {
+                (p.on_primary, a * 2.0)
+            } else {
+                (p.text, a)
+            };
+            round_rect(c, &r, Some((rgb, a)), None, radius, false);
         }
     };
     let focus = |c: &Canvas, head: bool| {
@@ -4629,6 +4636,88 @@ mod tests {
         }
     }
 
+    /// A wash of the text colour over an accent fill could not be seen: white on lavender in the dark, black on deep
+    /// blue in the light.
+    #[test]
+    fn a_filled_control_shows_the_pointer_and_the_press() {
+        let kind = crate::look::SurfaceKind::MainWindow;
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let mut seen = 0;
+            use settings::Page as P;
+            let subs = [
+                P::Devices,
+                P::Clipboard,
+                P::Notifications,
+                P::Camera,
+                P::Apps,
+                P::Files,
+                P::Appearance,
+                P::General,
+            ];
+            let pages = Page::ALL
+                .iter()
+                .filter(|&&p| p != Page::Settings)
+                .map(|&p| (p, None))
+                .chain(subs.map(|sub| (Page::Settings, Some(sub))));
+            for (page, sub) in pages {
+                let shot = crate::d2d::Shot {
+                    look,
+                    dark,
+                    high_contrast: false,
+                    s: 1.0,
+                };
+                let make = || {
+                    let mut snap = review_snapshot(page, look);
+                    if let Some(sub) = sub {
+                        snap.model.settings.sub = sub;
+                    }
+                    snap
+                };
+                let render = |snap: &Snapshot| {
+                    crate::d2d::render_surface(kind, shot, 1000, 700, |c, area| draw(c, area, snap))
+                };
+                let base = make();
+                let f = frame_with(look, 1000.0, 700.0, 1.0, 2, base.side, page);
+                let inner = scrolled(f.content, 1.0, &base.scroll);
+                let rest = render(&base);
+                let primary = fluent::palette_for(look, dark).primary;
+                // The picture is BGRA, so byte 0 is blue.
+                let want = primary.to_le_bytes();
+                for hit in pages::layout(page, inner, f.pane, 1.0, &base.model) {
+                    let r = hit.r;
+                    let (x, y) = (r.left as usize + 6, ((r.top + r.bottom) / 2.0) as usize);
+                    let at = (y * 1000 + x) * 4;
+                    let filled =
+                        y < 700 && x < 1000 && (0..3).all(|k| rest[at + k].abs_diff(want[k]) <= 8);
+                    if !filled || r.right - r.left < 24.0 {
+                        continue;
+                    }
+                    seen += 1;
+                    let mut snap = make();
+                    snap.glow = vec![(Target::Hit(hit.id), 1.0)];
+                    let hover = render(&snap);
+                    snap.pressed = Some(Target::Hit(hit.id));
+                    let press = render(&snap);
+                    let half = ((r.right - r.left) * (r.bottom - r.top) / 2.0) as usize;
+                    for (state, a, b) in [("hover", &rest, &hover), ("press", &hover, &press)] {
+                        let n = crate::d2d::seen_changes(a, b, 1000).len();
+                        assert!(
+                            n >= half,
+                            "{look:?} dark {dark} {page:?} {r:?}: {state} changes {n} of {half}"
+                        );
+                    }
+                }
+            }
+            assert!(
+                seen >= 2,
+                "{look:?} dark {dark}: {seen} filled controls found"
+            );
+        }
+    }
+
     /// Every control of the main window drawn hovered, pressed and focused, and compared with its drawing at rest.
     /// Writes what each state changes to `control-states.tsv` and a picture of each hovered and focused control
     /// into `PB_SNAPSHOT_OUT`. `cargo test -p pb-tray -- --ignored control_states`.
@@ -4652,7 +4741,10 @@ mod tests {
                 P::General,
             ]
         };
-        for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
             for w in [1000u32, 640] {
                 let h = 700u32;
                 let pages = Page::ALL.iter().flat_map(|&p| {
@@ -4662,7 +4754,7 @@ mod tests {
                 for (page, k) in pages {
                     let shot = crate::d2d::Shot {
                         look,
-                        dark: false,
+                        dark,
                         high_contrast: false,
                         s: 1.0,
                     };
@@ -4703,20 +4795,25 @@ mod tests {
                         let hover = with(true, false, false);
                         let press = with(true, true, false);
                         let focus = with(false, false, true);
-                        let name = format!("{look:?}-{w}-{page:?}{k}-{}", focus_id(t));
+                        let name = format!("{look:?}-{dark}-{w}-{page:?}{k}-{}", focus_id(t));
                         let states = [
                             ("hover", &rest, &hover),
                             ("press", &hover, &press),
                             ("focus", &rest, &focus),
                         ];
                         for (state, a, b) in states {
-                            let changed = changed_box(a, b, w as usize)
-                                .map_or("none".to_owned(), |(l, t, r, b)| {
-                                    format!("{l},{t},{r},{b}")
-                                });
+                            // Only what an eye can see counts.
+                            let seen = crate::d2d::seen_changes(a, b, w as i32);
+                            let changed = seen.iter().fold(None, |m, &(x, y)| {
+                                let (l, t, r, b) = m.unwrap_or((x, y, x, y));
+                                Some((l.min(x), t.min(y), r.max(x), b.max(y)))
+                            });
+                            let changed = changed.map_or("none".to_owned(), |(l, t, r, b)| {
+                                format!("{l},{t},{},{}", r + 1, b + 1)
+                            });
                             let _ = writeln!(
                                 out,
-                                "{look:?}\t{w}\t{page:?}{k}\t{t:?}\t{state}\t{},{},{},{}\t{changed}",
+                                "{look:?}-{dark}\t{w}\t{page:?}{k}\t{t:?}\t{state}\t{},{},{},{}\t{changed}",
                                 r.left, r.top, r.right, r.bottom
                             );
                         }
@@ -4935,62 +5032,71 @@ mod tests {
     /// A day closing, a day opening and a removed file: the rows below go there, they are not just there.
     #[test]
     fn list_rows_glide_to_their_new_places() {
-        let look = crate::look::Look::Relay;
-        let history = review_snapshot(Page::Timeline, look).model.timeline;
-        let mut exp = history.exp.clone();
-        exp.toggle(&history.days(), history.groups[0].day);
-        let closed = std::sync::Arc::new(history.with_expansion(&exp));
-        let files = review_snapshot(Page::Transfers, look).model.transfers;
-        for (name, was_history, now_history) in [
-            ("a day closing", Some(&history), &closed),
-            ("a day opening", Some(&closed), &history),
-            ("a file removed", None, &history),
-        ] {
-            let mut snap = review_snapshot(Page::Timeline, look);
-            snap.model.timeline = now_history.clone();
-            if was_history.is_none() {
-                snap = review_snapshot(Page::Transfers, look);
-                snap.model.transfers.rows.remove(0);
-            }
-            let rest = picture(&snap);
-            // The list as it stood: what the first frame of the glide has to look like, below the page's title.
-            let mut old = review_snapshot(Page::Timeline, look);
-            if let Some(was) = was_history {
-                old.model.timeline = was.clone();
-            } else {
-                old = review_snapshot(Page::Transfers, look);
-            }
-            let old = picture(&old);
-            let mut at = |t| {
-                snap.model.was = Some(pages::Was {
-                    timeline: was_history.cloned(),
-                    transfers: was_history
-                        .is_none()
-                        .then(|| std::sync::Arc::new(files.clone())),
-                    shift: 0.0,
-                    t,
-                });
-                picture(&snap)
-            };
-            let (start, mid, end) = (at(0.0), at(0.5), at(1.0));
-            assert_eq!(changed_box(&rest, &end, 1000), None, "{name} arrives");
-            // Not the title's button, which says what it will do next, nor the arrow, which turns.
-            let list_only = |p: &[u8]| {
-                let mut p = p.to_vec();
-                for (i, px) in p.chunks_mut(4).enumerate() {
-                    if i / 1000 < 100 || (232..268).contains(&(i % 1000)) {
-                        px.fill(0);
-                    }
+        use crate::look::Look;
+        for (look, arrows, title) in [(Look::Relay, 232..268, 100), (Look::Native, 125..170, 130)] {
+            let history = review_snapshot(Page::Timeline, look).model.timeline;
+            let mut exp = history.exp.clone();
+            exp.toggle(&history.days(), history.groups[0].day);
+            let closed = std::sync::Arc::new(history.with_expansion(&exp));
+            let files = review_snapshot(Page::Transfers, look).model.transfers;
+            for (name, was_history, now_history) in [
+                ("a day closing", Some(&history), &closed),
+                ("a day opening", Some(&closed), &history),
+                ("a file removed", None, &history),
+            ] {
+                let mut snap = review_snapshot(Page::Timeline, look);
+                snap.model.timeline = now_history.clone();
+                if was_history.is_none() {
+                    snap = review_snapshot(Page::Transfers, look);
+                    snap.model.transfers.rows.remove(0);
                 }
-                p
-            };
-            let off = changed_box(&list_only(&old), &list_only(&start), 1000);
-            assert_eq!(off, None, "{name} sets off from the list as it was");
-            assert!(changed_box(&start, &mid, 1000).is_some(), "{name} left");
-            assert!(
-                changed_box(&mid, &end, 1000).is_some(),
-                "{name} is on its way"
-            );
+                let rest = picture(&snap);
+                // The list as it stood: what the first frame of the glide has to look like, below the page's title.
+                let mut old = review_snapshot(Page::Timeline, look);
+                if let Some(was) = was_history {
+                    old.model.timeline = was.clone();
+                } else {
+                    old = review_snapshot(Page::Transfers, look);
+                }
+                let old = picture(&old);
+                let mut at = |t| {
+                    snap.model.was = Some(pages::Was {
+                        timeline: was_history.cloned(),
+                        transfers: was_history
+                            .is_none()
+                            .then(|| std::sync::Arc::new(files.clone())),
+                        shift: 0.0,
+                        t,
+                    });
+                    picture(&snap)
+                };
+                let (start, mid, end) = (at(0.0), at(0.5), at(1.0));
+                assert_eq!(
+                    changed_box(&rest, &end, 1000),
+                    None,
+                    "{look:?}: {name} arrives"
+                );
+                // Not the title's button, which says what it will do next, nor the arrow, which turns.
+                let list_only = |p: &[u8]| {
+                    let mut p = p.to_vec();
+                    for (i, px) in p.chunks_mut(4).enumerate() {
+                        if i / 1000 < title || arrows.contains(&(i % 1000)) {
+                            px.fill(0);
+                        }
+                    }
+                    p
+                };
+                let off = changed_box(&list_only(&old), &list_only(&start), 1000);
+                assert_eq!(
+                    off, None,
+                    "{look:?}: {name} sets off from the list as it was"
+                );
+                assert!(changed_box(&start, &mid, 1000).is_some(), "{name} left");
+                assert!(
+                    changed_box(&mid, &end, 1000).is_some(),
+                    "{name} is on its way"
+                );
+            }
         }
     }
 

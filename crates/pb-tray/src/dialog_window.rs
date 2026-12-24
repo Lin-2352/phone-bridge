@@ -527,11 +527,12 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         let radius = fluent::control_radius(c, &r);
         let t = v.hover[idx(b)];
         let down = v.pressed == Some(b);
-        let (fill, stroke, ink) = button_style(&p, accent, t, down);
+        let (fill, stroke, ink, wash) = button_style(&p, accent, t, down);
         if v.focus == Some(b) {
             fluent::focus_ring_around(c, r, radius);
         }
         round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
+        fluent::wash(c, &r, radius, wash);
         text(c, Font::Body, label, r, ink, Align::Center);
     };
     button(c, Button::Primary, l.primary, &d.primary, !v.confirming);
@@ -741,29 +742,27 @@ fn wake_frames(hwnd: HWND) {
     crate::frame_clock::request(hwnd);
 }
 
-/// A button's fill, boundary and label colour. The primary button is the only one filled with the accent;
-/// a secondary button has a control boundary (`outline_strong`, 3:1 on the dialog surface) and its label
-/// in the text colour. `hover` is 0..=1; `down` while pressed.
+/// A button's fill, boundary, label colour and the tint the pointer lays on it. The primary button is the
+/// only one filled with the accent; a secondary button has a control boundary (`outline_strong`, 3:1 on the
+/// dialog surface) and its label in the text colour. A secondary button's surface never changes under the
+/// pointer (a changed fill turns the Relay look's glass into a flat one): it is washed with the text colour.
+/// `hover` is 0..=1; `down` while pressed.
 pub(crate) fn button_style(
     p: &fluent::Palette,
     accent: bool,
     hover: f32,
     down: bool,
-) -> (u32, Option<u32>, u32) {
+) -> (u32, Option<u32>, u32, f32) {
     if accent {
         let fill = if down {
             mix(p.primary, p.on_primary, 0.25)
         } else {
             mix(p.primary, p.on_primary, hover * 0.12)
         };
-        (fill, None, p.on_primary)
+        (fill, None, p.on_primary, 0.0)
     } else {
-        let fill = if down {
-            p.held()
-        } else {
-            mix(p.card, p.hover, hover)
-        };
-        (fill, Some(p.outline_strong), p.text)
+        let wash = if down { 0.16 } else { hover * 0.08 };
+        (p.card, Some(p.outline_strong), p.text, wash)
     }
 }
 
@@ -778,8 +777,8 @@ pub(crate) fn live_button(
     down: bool,
 ) {
     let hover = if over { 1.0 } else { 0.0 };
-    let (fill, stroke, ink) = button_style(&c.p, accent, hover, down);
-    fluent::paint_button(c, r, glyph, label, Some((fill, 1.0)), stroke, ink);
+    let (fill, stroke, ink, wash) = button_style(&c.p, accent, hover, down);
+    fluent::paint_button(c, r, glyph, label, (Some((fill, 1.0)), stroke, ink, wash));
 }
 
 fn tick(hwnd: HWND) {
@@ -1270,7 +1269,7 @@ mod tests {
             let p = fluent::palette_for(look, dark);
             for hover in [0.0, 1.0] {
                 // The secondary button: a boundary in the control colour, 3:1 on the dialog surface.
-                let (fill, stroke, ink) = button_style(&p, false, hover, false);
+                let (fill, stroke, ink, _) = button_style(&p, false, hover, false);
                 let stroke = stroke.expect("a secondary button has a boundary");
                 assert_eq!(stroke, p.outline_strong);
                 assert!(contrast(stroke, p.bg) >= 3.0, "dark {dark}");
@@ -1278,9 +1277,41 @@ mod tests {
                 assert_ne!(fill, p.primary, "only the primary button is primary-filled");
             }
             // The primary button is filled with the accent and needs no boundary.
-            let (fill, stroke, ink) = button_style(&p, true, 0.0, false);
+            let (fill, stroke, ink, _) = button_style(&p, true, 0.0, false);
             assert_eq!((fill, stroke, ink), (p.primary, None, p.on_primary));
             assert!(contrast(ink, fill) >= 4.5, "dark {dark}");
+        }
+    }
+
+    /// The pointer only tints: a button that swapped its fill or edge under it changed material (glass to flat).
+    #[test]
+    fn a_secondary_button_keeps_its_surface_under_the_pointer() {
+        use crate::look::Look;
+        for (look, dark) in [Look::Native, Look::Relay]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let p = fluent::palette_for(look, dark);
+            let rest = button_style(&p, false, 0.0, false);
+            let mut washes = vec![rest.3];
+            for (hover, down) in [(1.0, false), (1.0, true)] {
+                let s = button_style(&p, false, hover, down);
+                assert_eq!(
+                    (s.0, s.1, s.2),
+                    (rest.0, rest.1, rest.2),
+                    "{look:?} dark {dark}"
+                );
+                washes.push(s.3);
+            }
+            assert!(
+                washes[0] == 0.0 && washes[1] > 0.0 && washes[2] > washes[1],
+                "{washes:?}"
+            );
+            // The label stays readable on the deepest tint.
+            assert!(
+                contrast(rest.2, mix(rest.0, p.text, washes[2])) >= 4.5,
+                "dark {dark}"
+            );
         }
     }
 

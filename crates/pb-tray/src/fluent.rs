@@ -1143,6 +1143,24 @@ fn dash_style(s: f32) -> Option<ID2D1StrokeStyle> {
     })
 }
 
+/// The text colour laid over `r` at `alpha`: what the pointer does to a surface without changing it.
+pub fn wash(c: &Canvas, r: &RectF, radius: f32, alpha: f32) {
+    if alpha <= 0.0 {
+        return;
+    }
+    let q = D2D1_ROUNDED_RECT {
+        rect: *r,
+        radiusX: radius.min(pill(r)),
+        radiusY: radius.min(pill(r)),
+    };
+    // SAFETY: one brush inside the surface's BeginDraw/EndDraw.
+    unsafe {
+        if let Ok(b) = c.dc.CreateSolidColorBrush(&color(c.p.text, alpha), None) {
+            c.dc.FillRoundedRectangle(&q, &b);
+        }
+    }
+}
+
 /// A plain rounded outline in `rgb` at `alpha`, `width` px wide, inside `r`. Inside the surface's BeginDraw/EndDraw.
 pub fn outline(c: &Canvas, r: &RectF, radius: f32, rgb: u32, alpha: f32, width: f32) {
     let half = width / 2.0;
@@ -1159,6 +1177,29 @@ pub fn outline(c: &Canvas, r: &RectF, radius: f32, rgb: u32, alpha: f32, width: 
     }
 }
 
+thread_local! {
+    /// What this frame filled with the accent, for [`is_filled`].
+    static FILLED: std::cell::RefCell<Vec<RectF>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// A new frame: nothing is filled yet.
+pub fn forget_filled() {
+    FILLED.with(|f| f.borrow_mut().clear());
+}
+
+/// Whether `r` is an accent-filled control of this frame. What the pointer lays on one has to be the control's own
+/// ink: the text colour cannot be seen on the accent.
+pub fn is_filled(r: &RectF) -> bool {
+    let area = |x: &RectF| (x.right - x.left) * (x.bottom - x.top);
+    FILLED.with(|f| {
+        f.borrow().iter().any(|a| {
+            let w = (a.right.min(r.right) - a.left.max(r.left)).max(0.0);
+            let h = (a.bottom.min(r.bottom) - a.top.max(r.top)).max(0.0);
+            w * h >= 0.8 * area(r) && area(a) <= 1.25 * area(r)
+        })
+    })
+}
+
 /// Rounded rectangle, anti-aliased. `fill` is a colour with its alpha
 /// (0..=1), `stroke` a 1 px outline drawn inside the edge. `radius` is the
 /// corner radius in pixels.
@@ -1173,6 +1214,9 @@ pub fn round_rect(
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if w <= 0.0 || h <= 0.0 {
         return;
+    }
+    if fill.is_some_and(|(rgb, alpha)| rgb == c.p.primary && alpha >= 1.0) {
+        FILLED.with(|f| f.borrow_mut().push(*r));
     }
     let rounded = |inset: f32| {
         let rad = radius
@@ -1417,7 +1461,7 @@ pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: B
         ButtonKind::Plain => (Some((p.control, 1.0)), Some(p.stroke), p.text),
         ButtonKind::Off => (None, Some(p.stroke), p.off()),
     };
-    paint_button(c, r, glyph, label, fill, stroke, ink);
+    paint_button(c, r, glyph, label, (fill, stroke, ink, 0.0));
 }
 
 /// A button's shape and words in the colours given.
@@ -1426,11 +1470,11 @@ pub fn paint_button(
     r: RectF,
     glyph: Option<char>,
     label: &str,
-    fill: Option<(u32, f32)>,
-    stroke: Option<u32>,
-    ink: u32,
+    (fill, stroke, ink, tint): (Option<(u32, f32)>, Option<u32>, u32, f32),
 ) {
-    round_rect(c, &r, fill, stroke, control_radius(c, &r), false);
+    let radius = control_radius(c, &r);
+    round_rect(c, &r, fill, stroke, radius, false);
+    wash(c, &r, radius, tint);
     let Some(glyph) = glyph else {
         return text(c, Font::Body, label, r, ink, Align::Center);
     };

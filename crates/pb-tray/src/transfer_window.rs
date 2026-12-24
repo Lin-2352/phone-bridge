@@ -173,15 +173,19 @@ pub fn layout(s: f32, rows: &[Row]) -> (Vec<RowLayout>, i32) {
     for row in &rows[first..] {
         let name = rect(m, top, w - m - px(s, 70), top + px(s, 22));
         let label = rect(w - m - px(s, 64), top, w - m, top + px(s, 22));
-        // Only why a file failed runs to more than a line, and the longest reasons take three.
-        let lines = match row.state {
-            State::Failed(_) => row.status_line().chars().count().div_ceil(60).clamp(1, 4) as i32,
-            _ => 1,
+        // Only why a file failed runs to more than a line: as tall as its words really wrap.
+        let (tall, line) = match row.state {
+            State::Failed(_) => {
+                fluent::wrapped_height(Font::Caption, s, &row.status_line(), (w - 2 * m) as f32)
+            }
+            _ => (0.0, 0.0),
         };
-        let status = rect(m, top + px(s, 24), w - m, top + px(s, 24 + 18 * lines));
+        let one = tall <= line * 1.5;
+        let high = if one { px(s, 18) } else { tall.ceil() as i32 };
+        let status = rect(m, top + px(s, 24), w - m, top + px(s, 24) + high);
         // Every one-line row keeps room for the bar, so nothing moves when a file finishes. A longer reason
         // takes that room.
-        let (gap, thick) = if lines == 1 { (6, 4) } else { (0, 0) };
+        let (gap, thick) = if one { (6, 4) } else { (0, 0) };
         let bar_top = status.bottom + px(s, gap);
         let bar = rect(m, bar_top, w - m, bar_top + px(s, thick));
         let by = bar.bottom + px(s, 12);
@@ -851,13 +855,14 @@ fn paint_rows(
             let key = (row.id, *a);
             let t = fade.iter().find(|f| f.0 == key).map_or(0.0, |f| f.1);
             let accent = matches!(a, Action::Retry | Action::Open);
-            let (fill, stroke, ink) =
+            let (fill, stroke, ink, wash) =
                 crate::dialog_window::button_style(&p, accent, t, pressed == Some(key));
             let radius = crate::fluent::control_radius(c, &r);
             if focus == Some(key) {
                 fluent::focus_ring_around(c, r, radius);
             }
             round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
+            crate::fluent::wash(c, &r, radius, wash);
             text(c, Font::Body, a.label(), r, ink, Align::Center);
         }
     }
@@ -986,6 +991,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A reason takes the lines it wraps to, no more: no hole above its buttons.
+    #[cfg(windows)]
+    #[test]
+    fn a_long_reason_leaves_no_hole_above_its_buttons() {
+        let mut row = row_in("failed");
+        row.state = State::Failed(Failure {
+            title: "Couldn't save IMG_20261224_101112_portrait.jpg in Downloads".into(),
+            hint: "Check the folder exists and can be written to, or choose another in Settings, \
+                   then send it again from the phone."
+                .into(),
+        });
+        let (l, _) = layout(1.0, std::slice::from_ref(&row));
+        let status = l[0].status;
+        let (tall, _) = fluent::wrapped_height(
+            Font::Caption,
+            1.0,
+            &row.status_line(),
+            (status.right - status.left) as f32,
+        );
+        assert!(tall > 30.0, "it wraps");
+        let spare = l[0].buttons[0].1.top - status.top - tall.ceil() as i32;
+        assert!((0..=14).contains(&spare), "spare {spare}");
     }
 
     #[test]
