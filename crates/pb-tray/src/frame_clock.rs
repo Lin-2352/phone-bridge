@@ -5,14 +5,10 @@
 // Win32 calls only, each with its reason.
 #![allow(unsafe_code)]
 use std::sync::{Condvar, Mutex};
-use windows::{
-    core::{s, w},
-    Win32::{
-        Foundation::{HANDLE, HWND, LPARAM, WPARAM},
-        Graphics::Dwm::DwmFlush,
-        System::LibraryLoader::{GetProcAddress, LoadLibraryW},
-        UI::WindowsAndMessaging::PostMessageW,
-    },
+use windows::Win32::{
+    Foundation::{HWND, LPARAM, WPARAM},
+    Graphics::Dwm::DwmFlush,
+    UI::WindowsAndMessaging::PostMessageW,
 };
 
 /// The next screen frame has started (posted to a window that asked).
@@ -61,9 +57,8 @@ pub fn request(hwnd: HWND) {
     static STARTED: std::sync::Once = std::sync::Once::new();
     STARTED.call_once(|| {
         std::thread::spawn(|| {
-            let wait = vblank();
             loop {
-                CLOCK.tick(&wait, |w| {
+                CLOCK.tick(vblank, |w| {
                     // SAFETY: posting to a window that may be gone only fails.
                     let _ = unsafe {
                         PostMessageW(Some(HWND(w as *mut _)), WM_FRAME, WPARAM(0), LPARAM(0))
@@ -75,28 +70,13 @@ pub fn request(hwnd: HWND) {
     CLOCK.request(hwnd.0 as isize);
 }
 
-/// How to wait for the next screen frame: the compositor's clock where Windows has it (11 on), which follows a
-/// screen that changes its rate; else `DwmFlush`. A wait that fails sleeps a frame, so nothing spins.
-fn vblank() -> impl Fn() {
-    type Wait = unsafe extern "system" fn(u32, *const HANDLE, u32) -> u32;
-    // SAFETY: a system library that stays loaded; the signature is the documented one of
-    // DCompositionWaitForCompositorClock.
-    let compositor: Option<Wait> = unsafe {
-        LoadLibraryW(w!("dcomp.dll")).ok().and_then(|lib| {
-            GetProcAddress(lib, s!("DCompositionWaitForCompositorClock"))
-                .map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Wait>(f))
-        })
-    };
-    move || {
-        let waited = match compositor {
-            // SAFETY: no extra handles; returns at the next frame or after 100 ms.
-            Some(wait) => unsafe { wait(0, std::ptr::null(), 100) == 0 },
-            // SAFETY: plain call.
-            None => unsafe { DwmFlush() }.is_ok(),
-        };
-        if !waited {
-            std::thread::sleep(std::time::Duration::from_millis(16));
-        }
+/// Waits for the screen's next frame. `DwmFlush`, not the compositor clock of Windows 11
+/// (`DCompositionWaitForCompositorClock`): on the owner's 240 Hz screen that one ticked every 16.6 ms and this
+/// one every 4.2 ms (`how_far_apart_the_frames_are`). A wait that fails sleeps, so nothing spins.
+fn vblank() {
+    // SAFETY: plain call.
+    if unsafe { DwmFlush() }.is_err() {
+        std::thread::sleep(std::time::Duration::from_millis(16));
     }
 }
 
@@ -122,5 +102,22 @@ mod tests {
             [1],
             "a frame is told only to those who asked for it"
         );
+    }
+
+    /// What the frame wait really does on this machine now:
+    /// `cargo test -p pb-tray -- --ignored how_far_apart --nocapture`. No window is opened.
+    #[test]
+    #[ignore]
+    fn how_far_apart_the_frames_are() {
+        let mut last = std::time::Instant::now();
+        let gaps: Vec<String> = (0..24)
+            .map(|_| {
+                vblank();
+                let gap = last.elapsed().as_secs_f64() * 1000.0;
+                last = std::time::Instant::now();
+                format!("{gap:.1}")
+            })
+            .collect();
+        println!("FRAMES {} ms", gaps.join(" "));
     }
 }
