@@ -630,6 +630,7 @@ fn open_flyout(hwnd: HWND, st: &State) {
 /// posts: the caller may be inside another window's procedure.
 fn flyout_action(raw: isize, _cmds: &UnboundedSender<Cmd>, a: crate::flyout::Action) {
     match a {
+        crate::flyout::Action::Restart => restart_app(raw),
         crate::flyout::Action::ToggleClipboard => post_command(raw, ID_TOGGLE_CLIP),
         crate::flyout::Action::SendFiles => post_command(raw, ID_SEND_FILES),
         crate::flyout::Action::Pair => post_command(raw, ID_PAIR),

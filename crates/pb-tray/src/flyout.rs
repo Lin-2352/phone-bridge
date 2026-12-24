@@ -95,6 +95,8 @@ pub struct Model {
 /// User actions the flyout reports back to the UI thread.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
+    /// Start Relay again after its core stopped.
+    Restart,
     ToggleClipboard,
     SendFiles,
     Pair,
@@ -164,7 +166,8 @@ fn clickable(m: &Model, h: Hit) -> bool {
     match h {
         Hit::Tile(k) => tiles(m).iter().any(|t| t.kind == k && t.enabled),
         // Like the dimmed Send files tile: nothing to send to without a phone.
-        Hit::Drop => m.peer.is_some() && !m.paused && !m.stopped,
+        // Stopped, it is the Restart button.
+        Hit::Drop => m.stopped || (m.peer.is_some() && !m.paused),
         _ => true,
     }
 }
@@ -463,7 +466,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
 
     // Header: the phone as Home's hero card shows it, settings and close.
     let badge = from_rect(l.badge);
-    let (title, sub, sub_rgb, tint) = match &m.phone {
+    let (title, sub, sub_rgb, tint) = match m.phone.as_ref().filter(|_| !m.stopped) {
         Some(card) => {
             let tint = if card.connected { p.primary } else { p.text2 };
             // Only the reinstalled-phone note replaces the status line here; Home shows the other notes under it.
@@ -477,12 +480,10 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
                 ),
             }
         }
-        None => (
-            "No phone paired".to_owned(),
-            "Pair a phone to start".to_owned(),
-            p.text2,
-            p.text2,
-        ),
+        None => {
+            let (title, sub) = header_words(m).unwrap_or_default();
+            (title.to_owned(), sub.to_owned(), p.text2, p.text2)
+        }
     };
     let (band_rgb, band_alpha) = header_fill(&p);
     let band = if snap.relay {
@@ -645,10 +646,21 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     }
 }
 
+/// The header's two lines when they are not the phone's: Relay stopped, or no phone.
+fn header_words(m: &Model) -> Option<(&'static str, &'static str)> {
+    if m.stopped {
+        Some(("Relay stopped", "Nothing works until it restarts"))
+    } else if m.phone.is_none() {
+        Some(("No phone paired", "Pair a phone to start"))
+    } else {
+        None
+    }
+}
+
 /// The drop zone's hint.
 fn drop_label(m: &Model) -> String {
     if m.stopped {
-        return "Relay stopped".to_owned();
+        return "Restart Relay".to_owned();
     }
     if m.paused {
         return "Relay is paused".to_owned();
@@ -672,7 +684,14 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
 /// What is under client point (`x`, `y`); `None` is drag area.
 /// Runs what a click or Enter on `target` asks for.
 fn activate(hwnd: HWND, target: Option<Hit>, paired: bool) {
+    let stopped = CURRENT
+        .lock()
+        .is_ok_and(|g| g.as_ref().is_some_and(|st| st.model.stopped));
     match target {
+        Some(Hit::Drop) if stopped => {
+            act(Action::Restart);
+            close();
+        }
         Some(Hit::Tile(TileKind::Clipboard)) => {
             act(Action::ToggleClipboard);
             if let Ok(mut g) = CURRENT.lock() {
@@ -1718,6 +1737,19 @@ mod tests {
         assert!(!status_line(&m, STATUS_CHARS).contains("RMX3561"));
         // The same model again changes nothing (no repaint).
         assert!(!apply(&mut m, Model::default()));
+    }
+
+    #[test]
+    fn a_stopped_relay_says_so_and_offers_the_restart() {
+        let m = Model {
+            stopped: true,
+            ..Default::default()
+        };
+        assert_eq!(header_words(&m).map(|w| w.0), Some("Relay stopped"));
+        assert_eq!(drop_label(&m), "Restart Relay");
+        assert!(clickable(&m, Hit::Drop), "the one thing left to do");
+        assert!(!clickable(&m, Hit::Tile(TileKind::Pair)));
+        assert!(header_words(&Model::default()).is_none_or(|w| w.0 == "No phone paired"));
     }
 
     #[test]
