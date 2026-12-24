@@ -437,3 +437,4 @@ Built on the owner's PC; nothing here is installed yet, so all of it is owed.
 - [ ] A phone's row in the side bar opens its conversation; the `...` button opens its details.
 - [ ] Movement at the screen's full rate, judged by eye: the measured runs showed 60 frames a second with the PC unattended, not explained.
 - Not run: `pb-platform-win`'s two clipboard tests (the PC was locked, "Access is denied"; 1761 others pass), the desktop-session suites, the Linux clippy, `cargo deny`.
+- [ ] Rename a phone (pencil on its page): Enter saves, clicking away gives up, its history stays in its conversation, a new file from it shows under the new name.
