@@ -293,7 +293,7 @@ fun TouchpadPad(title: String, onBack: (() -> Unit)? = null) {
             // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
             Pad(session, SPEEDS[speed].second, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
             Column(Modifier.padding(horizontal = Spacing.lg)) {
-                Row(Modifier.fillMaxWidth().height(56.dp).padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     MouseButton(session, "Left", 0, Modifier.weight(1f))
                     MouseButton(session, "Right", 1, Modifier.weight(1f))
                 }
@@ -427,7 +427,7 @@ private fun Pad(session: TouchpadSession, speed: Float, modifier: Modifier) {
                     }
                 }
             }
-            .padding(horizontal = Spacing.lg, vertical = Spacing.xs)
+            .padding(horizontal = Spacing.lg, vertical = Spacing.sm)
             // TalkBack cannot swipe a pointer: the same moves and clicks as actions.
             .semantics {
                 contentDescription = "Touchpad. Use the actions menu to move the pointer, click, right-click and scroll."

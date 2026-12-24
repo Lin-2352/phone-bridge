@@ -376,7 +376,9 @@ internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> U
         else CardDefaults.cardColors(containerColor = needsContainer(needs), contentColor = needsContent(needs)),
         modifier = modifier.fillMaxWidth().then(if (plain) Modifier.pane(Radius.hero) else Modifier).animateContentSize(),
     ) {
-        Column(Modifier.padding(vertical = if (dev.phonebridge.app.ui.components.LocalLit.current) Spacing.sm else Spacing.md)) {
+        val lit = dev.phonebridge.app.ui.components.LocalLit.current
+        // Two warnings stand apart; a row of the Native look brings its own space above.
+        Column(Modifier.padding(vertical = if (lit) Spacing.sm else Spacing.md), verticalArrangement = Arrangement.spacedBy(if (lit) Spacing.sm else 0.dp)) {
             // In the Relay look each row says it with its mark.
             if (!dev.phonebridge.app.ui.components.LocalLit.current) Text("Needs attention", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = Spacing.lg))
             needs.forEach { need ->

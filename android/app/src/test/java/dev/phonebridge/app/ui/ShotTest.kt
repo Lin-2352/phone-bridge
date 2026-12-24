@@ -365,6 +365,38 @@ class ShotTest {
         dev.phonebridge.app.ui.Transfers.items.clear()
     }
 
+    /** History with rows in both looks, and Native's Home with more than one thing to fix. */
+    @Test
+    fun history_rows_and_two_needs() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        dev.phonebridge.app.Timeline.init(app)
+        val at = java.time.LocalDate.now().minusDays(1).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPhone, "Studio PC", at - 90_000_000, "Invoice-October.pdf", 340_000))
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.ClipText, dev.phonebridge.app.TlDir.ToPc, "Studio PC", at - 600_000, chars = 14))
+        dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPc, "Studio PC", at - 60_000, "IMG_2041.jpg", 2_100_000))
+        val prefs = dev.phonebridge.app.Prefs(app)
+        prefs.notifyToPc = true
+        prefs.shareScreenshots = true
+        val choice = ThemeChoice
+        val tab = androidx.compose.runtime.mutableStateOf(Tab.Timeline)
+        compose.mainClock.autoAdvance = false
+        compose.setContent { RelayTheme { RelayNavHost(tab.value, tab.value.ordinal) } }
+        for ((look, lookName) in listOf(1 to "lit", 0 to "native")) {
+            for (t in listOf(Tab.Timeline, Tab.Home)) {
+                change { choice.look.intValue = look; tab.value = t }
+                for ((mode, name) in listOf(1 to "light", 2 to "dark")) {
+                    change { choice.mode.intValue = mode }
+                    compose.mainClock.advanceTimeBy(2_000)
+                    compose.onRoot().captureRoboImage("$dir/filled-$lookName-${t.name.lowercase()}-$name.png")
+                }
+            }
+        }
+        dev.phonebridge.app.Timeline.clear()
+        prefs.shareScreenshots = false
+    }
+
     /** With the clock driven by hand, a change is only seen once it is made on the UI thread and announced. */
     private fun change(block: () -> Unit) {
         compose.runOnUiThread {
