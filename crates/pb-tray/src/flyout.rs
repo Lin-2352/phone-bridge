@@ -28,10 +28,10 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect,
                 LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
-                HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
-                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE,
-                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+                SW_SHOW, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETOBJECT,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+                WM_SIZE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -126,6 +126,8 @@ struct State {
     /// The animation timer runs; `last_tick` is its previous step.
     animating: bool,
     last_tick: Instant,
+    /// While it slides up into place after opening.
+    slide: Option<ease::Slide>,
     on_action: Box<dyn Fn(Action) + Send>,
 }
 
@@ -837,8 +839,38 @@ fn animate(hwnd: HWND) {
     repaint(hwnd);
 }
 
+/// One step of the slide into place.
+fn slide_on(hwnd: HWND) {
+    let step = CURRENT.lock().ok().and_then(|mut g| {
+        let st = g.as_mut()?;
+        let (x, y, running) = st.slide?.at(Instant::now());
+        if !running {
+            st.slide = None;
+        }
+        Some((x, y, running))
+    });
+    if let Some((x, y, running)) = step {
+        // SAFETY: moves our own window.
+        let _ = unsafe {
+            SetWindowPos(
+                hwnd,
+                None,
+                x,
+                y,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+            )
+        };
+        if running {
+            crate::frame_clock::request(hwnd);
+        }
+    }
+}
+
 /// One animation step, drawn at once; asks for the next frame until every value is settled.
 fn tick(hwnd: HWND) {
+    slide_on(hwnd);
     let mut moving = false;
     if let Ok(mut g) = CURRENT.lock() {
         if let Some(st) = g.as_mut() {
@@ -1195,6 +1227,7 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
             press_t: [0.0; SLOTS],
             animating: false,
             last_tick: Instant::now(),
+            slide: None,
             on_action,
         });
     }
@@ -1215,12 +1248,22 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
         if let Some(wa) = work_area(x + w / 2, y + h / 2) {
             (x, y) = clamp_to(wa, x, y, w, h);
         }
-        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
+        // It comes up out of the tray icon (or down from above it).
+        let from = crate::menu::rise(y, pt.y, px(s, 8));
+        let slide = ease::Slide::new(fluent::reduced_motion(), x, y, from, Instant::now());
+        let start = slide.map_or(y, |sl| sl.start());
+        if let Ok(mut g) = CURRENT.lock() {
+            if let Some(st) = g.as_mut() {
+                st.slide = slide;
+            }
+        }
+        let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, start, w, h, SWP_NOACTIVATE);
         fluent::frame(hwnd, false);
         DragAcceptFiles(hwnd, true);
         fluent::register_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+        crate::frame_clock::request(hwnd);
     }
 }
 

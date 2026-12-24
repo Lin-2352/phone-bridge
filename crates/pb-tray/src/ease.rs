@@ -314,6 +314,42 @@ pub fn spring_anim(
     crate::tokens_rules::spring_or_cut(spring, modes).map(|s| SpringAnim::new(from, to, s))
 }
 
+/// A popup window on its short way into place, from `from` pixels below (negative: above) where it stays.
+#[derive(Clone, Copy)]
+pub struct Slide {
+    anim: Anim,
+    x: i32,
+    y: i32,
+    from: i32,
+}
+
+impl Slide {
+    /// None under reduced motion: the window is put in its place at once.
+    pub fn new(reduced: bool, x: i32, y: i32, from: i32, now: Instant) -> Option<Self> {
+        let anim = Anim::new_with(reduced, 0.0, 1.0, now, crate::tokens::motion::FAST_MS);
+        (!reduced).then_some(Self { anim, x, y, from })
+    }
+
+    pub fn start(&self) -> i32 {
+        self.y + self.from
+    }
+
+    /// Where the window is at `now`, and whether it is still on its way.
+    pub fn at(&self, now: Instant) -> (i32, i32, bool) {
+        let running = self.anim.running(now);
+        let left = if running {
+            1.0 - self.anim.value(now)
+        } else {
+            0.0
+        };
+        (
+            self.x,
+            self.y + (self.from as f32 * left).round() as i32,
+            running,
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -519,5 +555,18 @@ mod tests {
     fn a_frame_timer_runs_only_while_something_animates() {
         assert!(needs_frame_timer(true));
         assert!(!needs_frame_timer(false));
+    }
+
+    #[test]
+    fn a_slide_sets_off_beside_its_place_and_ends_in_it() {
+        let now = Instant::now();
+        let s = Slide::new(false, 10, 100, 8, now).unwrap();
+        assert_eq!((s.start(), s.at(now)), (108, (10, 108, true)));
+        let later = now + Duration::from_millis(crate::tokens::motion::FAST_MS as u64);
+        assert_eq!(s.at(later), (10, 100, false));
+        assert!(
+            Slide::new(true, 10, 100, 8, now).is_none(),
+            "reduced motion: it is just there"
+        );
     }
 }

@@ -178,8 +178,8 @@ pub fn navigate(items: &[Item], current: Option<usize>, nav: Nav) -> Option<usiz
 
 struct State {
     hwnd: isize,
-    /// While it slides into place from its button: how far, where it ends, and how far off it started.
-    slide: Option<(crate::ease::Anim, i32, i32, i32)>,
+    /// While it slides into place from its button.
+    slide: Option<crate::ease::Slide>,
     owner: isize,
     items: Vec<Item>,
     hover: Option<usize>,
@@ -542,12 +542,9 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
         };
         // It comes out of the button it was opened from: down when it hangs below, up when it stands above.
         let from = rise(y, pt.y, px(s, 8));
-        let slide = (!fluent::reduced_motion()).then(|| {
-            let now = std::time::Instant::now();
-            let ms = crate::tokens::motion::FAST_MS;
-            (crate::ease::Anim::new(0.0, 1.0, now, ms), x, y, from)
-        });
-        let start = y + slide.as_ref().map_or(0, |_| from);
+        let now = std::time::Instant::now();
+        let slide = crate::ease::Slide::new(fluent::reduced_motion(), x, y, from, now);
+        let start = slide.map_or(y, |s| s.start());
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, start, w, h, SWP_NOACTIVATE);
         if let Ok(mut g) = CURRENT.lock() {
             if let Some(st) = g.as_mut() {
@@ -563,7 +560,7 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
 }
 
 /// Where a menu starts, as an offset from its place `y`: `by` pixels towards the point it was opened from.
-fn rise(y: i32, anchor: i32, by: i32) -> i32 {
+pub(crate) fn rise(y: i32, anchor: i32, by: i32) -> i32 {
     if y >= anchor {
         -by
     } else {
@@ -576,13 +573,11 @@ fn slide_on(hwnd: HWND) {
     let now = std::time::Instant::now();
     let step = CURRENT.lock().ok().and_then(|mut g| {
         let st = g.as_mut().filter(|s| s.hwnd == hwnd.0 as isize)?;
-        let (anim, x, y, from) = st.slide?;
-        let running = anim.running(now);
+        let (x, y, running) = st.slide?.at(now);
         if !running {
             st.slide = None;
         }
-        let left = if running { 1.0 - anim.value(now) } else { 0.0 };
-        Some((x, y + (from as f32 * left).round() as i32, running))
+        Some((x, y, running))
     });
     let Some((x, y, running)) = step else {
         return;
