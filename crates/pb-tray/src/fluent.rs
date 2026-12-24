@@ -228,6 +228,14 @@ pub fn mix(base: u32, over: u32, alpha: f32) -> u32 {
     one(16) | one(8) | one(0)
 }
 
+impl Palette {
+    /// The fill of something held down: a step past hover, which shows in light and dark. (The divider colour,
+    /// used before, is the same as the hover in Relay's dark.)
+    pub fn held(&self) -> u32 {
+        mix(self.hover, self.text, 0.10)
+    }
+}
+
 /// COMPONENTS C6.2: hover is the text colour at this alpha over the control's fill.
 pub const HOVER_ALPHA: f32 = 0.06;
 

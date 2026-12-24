@@ -109,8 +109,8 @@ pub fn draw(
         let (fill, mut glyph_rgb) = match (pressed == Some(ht), hover == Some(ht)) {
             (true, _) if is_close => (Some((CLOSE_RED, 0.8)), 0xFFFFFF),
             (_, true) if is_close && pressed.is_none() => (Some((CLOSE_RED, 1.0)), 0xFFFFFF),
-            (true, _) => (Some((c.p.stroke, 0.9)), c.p.text),
-            (_, true) if pressed.is_none() => (Some((c.p.stroke, 0.6)), c.p.text),
+            (true, _) => (Some((c.p.text, 0.16)), c.p.text),
+            (_, true) if pressed.is_none() => (Some((c.p.text, 0.08)), c.p.text),
             _ => (None, c.p.text),
         };
         if !active && fill.is_none() {

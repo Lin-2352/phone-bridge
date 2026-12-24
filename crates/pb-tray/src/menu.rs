@@ -263,11 +263,7 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>, down: bool) {
         if hover == Some(i) && item.clickable() {
             // Inside a menu Windows rounds by 8, so the row under the pointer rounds by 8 too.
             let radius = RADIUS[usize::from(p.relay)] * s;
-            let fill = if down {
-                fluent::mix(p.hover, p.stroke, 0.5)
-            } else {
-                p.hover
-            };
+            let fill = if down { p.held() } else { p.hover };
             round_rect(c, &r, Some((fill, 1.0)), None, radius, false);
         }
         let ink = if item.disabled.is_some() {
@@ -681,6 +677,37 @@ mod tests {
                 stem,
                 |s| (px(s, W) as u32, height(s, &items) as u32),
                 |c, _, _| draw(c, &items, Some(2), down),
+            );
+        }
+    }
+
+    /// A press comes over a hover, so that is what it has to show against.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_row_looks_held() {
+        let items = [Item::new(' ', "Send file", 1), Item::new(' ', "Quit", 2)];
+        let (w, h) = (W, height(1.0, &items));
+        let mut off = crate::d2d::Offscreen::new(w as u32, h as u32).expect("offscreen");
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            let mut picture = |down| {
+                let p = fluent::palette_for(look, dark);
+                off.render(|dc| {
+                    // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                    unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                    draw(&mut Canvas { dc, s: 1.0, p }, &items, Some(0), down);
+                })
+                .expect("render")
+            };
+            let changed = crate::d2d::seen_changes(&picture(false), &picture(true), w);
+            let row = rows(1.0, &items)[0];
+            let half = (row.right - row.left) * (row.bottom - row.top) / 2;
+            assert!(
+                changed.len() >= half as usize,
+                "{look:?} dark {dark}: {} of {half}",
+                changed.len()
             );
         }
     }

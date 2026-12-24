@@ -955,6 +955,43 @@ mod tests {
         }
     }
 
+    /// A press comes over a hover, so that is what it has to show against.
+    #[cfg(windows)]
+    #[test]
+    fn a_held_button_looks_held() {
+        let rows = [row_in("active"), row_in("failed")];
+        let (l, h) = layout(1.0, &rows);
+        let mut off = crate::d2d::Offscreen::new(WIDTH as u32, h as u32).expect("offscreen");
+        for (look, dark) in [crate::look::Look::Relay, crate::look::Look::Native]
+            .into_iter()
+            .flat_map(|l| [(l, false), (l, true)])
+        {
+            for (row, place) in rows.iter().zip(&l) {
+                for &(a, r) in &place.buttons {
+                    let key = (row.id, a);
+                    let mut picture = |held| {
+                        let p = fluent::palette_for(look, dark);
+                        off.render(|dc| {
+                            // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+                            unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+                            let mut c = Canvas { dc, s: 1.0, p };
+                            paint_rows(&mut c, &rows, &l, &[(key, 1.0)], held, None);
+                        })
+                        .expect("render")
+                    };
+                    let (before, after) = (picture(None), picture(Some(key)));
+                    let changed = crate::d2d::seen_changes(&before, &after, WIDTH);
+                    let half = (r.right - r.left) * (r.bottom - r.top) / 2;
+                    assert!(
+                        changed.len() >= half as usize,
+                        "{a:?} {look:?} dark {dark}: {} of {half}",
+                        changed.len()
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn tab_walks_every_button_and_wraps() {
         let (mut a, mut b) = (row_in("active"), row_in("failed"));

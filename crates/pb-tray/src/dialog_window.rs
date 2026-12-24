@@ -759,7 +759,7 @@ pub(crate) fn button_style(
         (fill, None, p.on_primary)
     } else {
         let fill = if down {
-            mix(p.hover, p.stroke, 0.5)
+            p.held()
         } else {
             mix(p.card, p.hover, hover)
         };
@@ -1584,12 +1584,15 @@ mod tests {
             ] {
                 let mut on = [0.0; 3];
                 on[idx(b)] = 1.0;
+                // A press comes over a hover, so that is what it has to show against.
+                let hovered = picture(on, None, None);
                 for (state, seen) in [
                     ("hover", picture(on, None, None)),
-                    ("press", picture([0.0; 3], Some(b), None)),
+                    ("press", picture(on, Some(b), None)),
                     ("focus", picture([0.0; 3], None, Some(b))),
                 ] {
-                    let changed = crate::d2d::seen_changes(&rest, &seen, w);
+                    let before = if state == "press" { &hovered } else { &rest };
+                    let changed = crate::d2d::seen_changes(before, &seen, w);
                     // A fill covers most of its button; a ring runs at least half way round it.
                     let (bw, bh) = (r.right - r.left, r.bottom - r.top);
                     let wanted = if state == "focus" {

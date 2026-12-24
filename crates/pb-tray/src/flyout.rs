@@ -517,7 +517,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         (l.close, glyph::CLOSE, Hit::Close),
     ] {
         let r = from_rect(r);
-        states(c, &r, hov(hit), prs(hit), button_r(&r), (p.hover, p.stroke));
+        states(c, &r, hov(hit), prs(hit), button_r(&r), (p.hover, p.held()));
         fluent::icon(c, g, r, p.text2);
     }
 
@@ -530,7 +530,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         hov(Hit::Drop),
         prs(Hit::Drop),
         big,
-        (p.hover, p.stroke),
+        (p.hover, p.held()),
     );
     round_rect(c, &drop, None, Some(p.text2), big, true);
     let label = drop_label(m);
@@ -584,7 +584,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
                 tile_r,
                 false,
             );
-            states(c, &r, hov(hit), prs(hit), tile_r, (p.hover, p.stroke));
+            states(c, &r, hov(hit), prs(hit), tile_r, (p.hover, p.held()));
             p.text
         };
         let g = match t.kind {
@@ -641,7 +641,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         hov(Hit::OpenRelay),
         prs(Hit::OpenRelay),
         button_r(&o),
-        (p.hover, p.stroke),
+        (p.hover, p.held()),
     );
     text(c, Font::Body, "Open Relay", o, p.text, Align::Center);
     // Last, so no tile or button covers it.
@@ -1801,12 +1801,15 @@ mod tests {
                 for hit in tab_order(&paired("Pixel 8")) {
                     let mut on = [0.0; SLOTS];
                     on[hit.slot()] = 1.0;
+                    // A press comes over a hover, so that is what it has to show against.
+                    let hovered = picture(None, on, [0.0; SLOTS]);
                     for (state, seen) in [
                         ("hover", picture(None, on, [0.0; SLOTS])),
-                        ("press", picture(None, [0.0; SLOTS], on)),
+                        ("press", picture(None, on, on)),
                         ("focus", picture(Some(hit), [0.0; SLOTS], [0.0; SLOTS])),
                     ] {
-                        let changed = crate::d2d::seen_changes(&rest, &seen, W);
+                        let before = if state == "press" { &hovered } else { &rest };
+                        let changed = crate::d2d::seen_changes(before, &seen, W);
                         let r = rect_of(&l, hit);
                         // A fill covers most of its control; a ring runs at least half way round it.
                         let (bw, bh) = (r.right - r.left, r.bottom - r.top);
