@@ -1147,3 +1147,9 @@ fn a_focused_history_rows_ring_stays_inside_its_card() {
     }
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+#[test]
+fn an_empty_transfers_page_says_its_whole_hint() {
+    let bad = faults(|name| name.starts_with("Transfers-empty"));
+    assert!(bad.is_empty(), "{bad:#?}");
+}

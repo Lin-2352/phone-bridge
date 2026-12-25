@@ -501,14 +501,19 @@ pub fn empty_state(c: &Canvas, r: RectF, glyph: char, title: &str, body: &str) {
     if p.relay {
         return draw_empty_page(c, &empty_page(r, c.s, body, 0.0), glyph, title, body);
     }
-    let (ih, th, bh, gap) = (32.0 * c.s, 24.0 * c.s, 20.0 * c.s, SPACE[1] * c.s);
+    let (ih, th, gap) = (32.0 * c.s, 24.0 * c.s, SPACE[1] * c.s);
+    // The hint wraps, clear of the pane's sides: a narrow window cuts none of it.
+    let (l, rr) = (r.left + SPACE[3] * c.s, r.right - SPACE[3] * c.s);
+    let bh = fluent::wrapped_height(Font::Body, c.s, body, rr - l)
+        .0
+        .max(20.0 * c.s);
     let top = (r.top + r.bottom - (ih + gap + th + bh)) / 2.0;
     let g = rectf(r.left, top, r.right, top + ih);
     icon_sized(c, Font::IconLarge, glyph, g, p.text2);
     let t = rectf(r.left, g.bottom + gap, r.right, g.bottom + gap + th);
     text(c, Font::BodyStrong, title, t, p.text, Align::Center);
-    let b = rectf(r.left, t.bottom, r.right, t.bottom + bh);
-    text(c, Font::Body, body, b, p.text2, Align::Center);
+    let b = rectf(l, t.bottom, rr, t.bottom + bh);
+    fluent::text_wrapped(c, Font::Body, body, b, p.text2, Align::Center);
 }
 
 /// An empty list page of the Relay look: the words and, under them, the button that gets it going, centred as one
