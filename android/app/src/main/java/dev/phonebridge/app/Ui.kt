@@ -11,8 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -116,6 +116,9 @@ fun RelayDialog(
     )
 }
 
+/** The line round the consent answers that are not the filled one. */
+internal fun consentEdge(s: androidx.compose.material3.ColorScheme) = s.outline
+
 /**
  * The consent prompt shared by camera, screen, control and phone audio: the kind's mark, what is asked for which PC,
  * one line on what that means, then the answers under each other, each as wide and as plain to tap as the next.
@@ -132,6 +135,7 @@ fun ConsentDialog(
 ) {
     val answers = dev.phonebridge.app.devices.consentAnswers(alwaysOffered = onAlways != null)
     val wide = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+    val edge = androidx.compose.foundation.BorderStroke(1.dp, consentEdge(MaterialTheme.colorScheme))
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDeny,
         modifier = Modifier.widthIn(max = 320.dp),
@@ -147,9 +151,9 @@ fun ConsentDialog(
         confirmButton = {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.sm)) {
                 Button(onClick = onAllow, modifier = wide) { Text(answers[1]) }
-                if (onAlways != null) FilledTonalButton(onClick = onAlways, modifier = wide) { Text(answers[2]) }
+                if (onAlways != null) OutlinedButton(onClick = onAlways, modifier = wide, border = edge) { Text(answers[2]) }
                 // Deny is the one answer a covered tap may still give below Android 12 ([honoursCoveredTap]).
-                FilledTonalButton(onClick = onDeny, modifier = safeTapArea().then(wide)) { Text(answers[0]) }
+                OutlinedButton(onClick = onDeny, modifier = safeTapArea().then(wide), border = edge) { Text(answers[0]) }
             }
         },
     )

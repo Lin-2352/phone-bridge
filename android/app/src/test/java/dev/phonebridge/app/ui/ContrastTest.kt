@@ -35,6 +35,14 @@ class ContrastTest {
     /** Every scheme the app builds, in `Tokens.Materials` order. */
     private fun schemes() = listOf(nativeLightScheme(), nativeDarkScheme(), relayLightScheme(), relayDarkScheme())
 
+    /** P3: "Always allow" and "Deny" have a shape of their own on the question's surface. */
+    @Test fun consent_answers_have_an_edge_of_3_to_1() {
+        for (s in schemes()) {
+            val r = ratio(dev.phonebridge.app.consentEdge(s), s.surfaceContainerHigh)
+            assertTrue("edge of an answer: $r", r >= 3.0)
+        }
+    }
+
     @Test fun native_light_contrast() = check("native light", nativeLightScheme())
     @Test fun native_dark_contrast() = check("native dark", nativeDarkScheme())
     @Test fun relay_light_contrast() = check("relay light", relayLightScheme())
