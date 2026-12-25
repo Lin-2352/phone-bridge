@@ -1153,3 +1153,11 @@ fn an_empty_transfers_page_says_its_whole_hint() {
     let bad = faults(|name| name.starts_with("Transfers-empty"));
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// Every control of every page: its light holds its words and icons with room, stays inside its card and off
+/// its neighbours, and no words are cut.
+#[test]
+fn every_highlight_has_room_and_stays_in_its_card() {
+    let bad = faults(|_| true);
+    assert!(bad.is_empty(), "{} faults: {bad:#?}", bad.len());
+}
