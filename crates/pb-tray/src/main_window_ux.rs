@@ -1106,3 +1106,44 @@ fn a_history_rows_light_stays_clear_of_its_cards_edge() {
     let bad = faults(|name| name.starts_with(&format!("{:?}", Page::Timeline)));
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// The keyboard's ring goes round the light, so on a row it stays inside the card as the light does.
+#[test]
+fn a_focused_history_rows_ring_stays_inside_its_card() {
+    use crate::fluent::seen::{record, Ink};
+    let mut bad = Vec::new();
+    for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+        for mut k in cases(look, &[(1000.0, 700.0, 1.0)]) {
+            if k.snap.page != Page::Timeline {
+                continue;
+            }
+            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
+            let (_, hits) = controls(&k);
+            for (t, r, _) in hits {
+                if r.bottom - r.top < 40.0 || !matches!(t, Target::Hit(_)) {
+                    continue;
+                }
+                k.snap.focus = Some(focus_id(t));
+                let ink = record(|| {
+                    picture(&k, &mut off, false);
+                });
+                for i in &ink {
+                    let Ink::Ring(ring) = i else { continue };
+                    for c in &ink {
+                        let Ink::Card(card) = c else { continue };
+                        let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+                        if cx > card.left
+                            && cx < card.right
+                            && cy > card.top
+                            && cy < card.bottom
+                            && meet(*ring, *card) != *ring
+                        {
+                            bad.push(format!("{} {t:?}: {ring:?} leaves {card:?}", k.name));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}

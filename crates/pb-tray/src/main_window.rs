@@ -3027,7 +3027,11 @@ fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
 /// and History's in both looks) keeps 4 px clear of them.
 fn highlight(relay: bool, has_head: bool, page: Page, s: f32, r: RectF) -> RectF {
     let tall = r.bottom - r.top >= 40.0 * s;
-    let in_card = if relay { has_head } else { page == Page::Timeline };
+    let in_card = if relay {
+        has_head
+    } else {
+        page == Page::Timeline
+    };
     let d = if tall && in_card { SPACE[0] * s } else { 0.0 };
     rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
 }
@@ -3182,7 +3186,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         if let Some(id) = snap.focus.filter(|&id| id >= HIT_BASE) {
             let mut on = hits.iter().filter(|h| on_head(h) == head);
             if let Some(h) = on.find(|h| focus_id(Target::Hit(h.id)) == id) {
-                focus_ring(c, h.r);
+                focus_ring(c, highlight(p.relay, f.head.is_some(), snap.page, s, h.r));
             }
         }
     };
