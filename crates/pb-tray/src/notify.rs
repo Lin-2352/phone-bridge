@@ -448,6 +448,15 @@ impl Mirror {
         self.by_tag.get(&tag(&e.peer, &e.key))?.note.as_deref()
     }
 
+    /// The kept content of `peer`'s notifications, newest first; none while no phone is shown.
+    pub fn notes_of(&self, peer: Option<PeerId>) -> Vec<Notification> {
+        self.recent(usize::MAX)
+            .into_iter()
+            .filter(|e| Some(e.peer) == peer)
+            .filter_map(|e| self.note(e).cloned())
+            .collect()
+    }
+
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.by_tag.is_empty()
@@ -938,6 +947,22 @@ mod tests {
         // Removed, then posted again: new.
         m.remove_key(&peer(1), "a");
         assert!(is_new_event(&m, &a, false));
+    }
+
+    /// Home lists the shown phone's notifications only.
+    #[test]
+    fn notifications_are_the_shown_phones_only() {
+        let mut m = Mirror::default();
+        for (p, k) in [(1, "a"), (2, "b")] {
+            m.insert(tag(&peer(p), k), entry(peer(p), k, "p"));
+            let mut n = note();
+            n.key = k.into();
+            m.set_note(&tag(&peer(p), k), n);
+        }
+        let keys = |p| -> Vec<String> { m.notes_of(p).into_iter().map(|n| n.key).collect() };
+        assert_eq!(keys(Some(peer(1))), ["a"]);
+        assert_eq!(keys(Some(peer(2))), ["b"]);
+        assert!(keys(None).is_empty());
     }
 
     #[test]

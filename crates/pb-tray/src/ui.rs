@@ -1272,19 +1272,13 @@ fn page_model(st: &State) -> crate::pages::Model {
         .ok()
         .and_then(|g| home::shown_phone(&g, &settings.default_device));
     let (screen, screen_live, camera, camera_live, control) = session_flags();
+    let shown = phone.as_ref().map(|p| p.0);
     let (notes, locked) = {
         let ns = notify_ui();
-        let notes: Vec<pb_protocol::control::Notification> = ns
-            .mirror
-            .recent(usize::MAX)
-            .into_iter()
-            .filter_map(|e| ns.mirror.note(e).cloned())
-            .collect();
-        (notes, ns.locked)
+        (ns.mirror.notes_of(shown), ns.locked)
     };
     let now = crate::timeline::now_unix();
     let (timeline, recent) = timeline_model(settings.keep_history, now);
-    let shown = phone.as_ref().map(|p| p.0);
     let elsewhere = elsewhere(st, shown);
     let phone = phone.map(phone_in);
     let mut home_model = home::build(home::Inputs {
