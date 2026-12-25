@@ -182,7 +182,7 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
     fun controlIsOff(peer: String) {
         Log.i(TAG, "CONTROL request from $peer: Relay control is off, sending the user to its settings")
         val settings = controlSettingsIntent(svc)
-        val n = Notification.Builder(svc, CH_CONTROL)
+        val n = Notification.Builder(svc, askChannel(svc.getSystemService(NotificationManager::class.java)))
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("$peer wants to control this phone")
             .setContentText("Tap, then turn on \u201c$APP_NAME control\u201d")
@@ -290,7 +290,7 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         val noteId = askNoteId(kind, id)
         // A phone-audio question ends with its own event, not with AskEnded.
         if (kind != ConsentKind.Audio) askNotes[id] = AskNote(noteId, kind)
-        val n = Notification.Builder(svc, CH_CONTROL)
+        val n = Notification.Builder(svc, askChannel(svc.getSystemService(NotificationManager::class.java)))
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(title)
             .setContentText(text)
@@ -303,6 +303,10 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         runCatching { svc.startActivity(ask) }.onFailure { Log.i(TAG, "${kind.key.uppercase()} ask window not allowed: $it") }
     }
 }
+
+/** Where a PC's question is posted: with "Control requests" turned off it would be dropped, and the request with it. */
+fun askChannel(nm: NotificationManager): String =
+    if (nm.getNotificationChannel(CH_CONTROL)?.importance == NotificationManager.IMPORTANCE_NONE) CH_EVENTS else CH_CONTROL
 
 /** What a node that is shutting down may not start: nothing could update or answer it. */
 fun dropsWhileStopping(e: PbEvent): Boolean = e is PbEvent.TransferProgress || e is PbEvent.IncomingOffer ||
