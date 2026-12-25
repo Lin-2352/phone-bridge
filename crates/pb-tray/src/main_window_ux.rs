@@ -730,3 +730,373 @@ fn smooth_run() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// One picture of the window: a page, its state and the window's size.
+struct Case {
+    name: String,
+    w: f32,
+    h: f32,
+    s: f32,
+    snap: Snapshot,
+}
+
+fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
+    use crate::settings_groups::Page as Sub;
+    let relay = look == crate::look::Look::Relay;
+    let mut all = Vec::new();
+    let mut states: Vec<(String, Page, pages::Model)> = Vec::new();
+    let base = |relay: bool| {
+        let mut m = crate::review_samples::main_model();
+        m.set_relay(relay);
+        m.fill_home();
+        m
+    };
+    for page in Page::ALL {
+        if page != Page::Settings {
+            states.push((format!("{page:?}"), page, base(relay)));
+        }
+    }
+    for sub in [
+        Sub::Devices,
+        Sub::Clipboard,
+        Sub::Notifications,
+        Sub::Camera,
+        Sub::Apps,
+        Sub::Files,
+        Sub::Appearance,
+        Sub::General,
+    ] {
+        let mut m = base(relay);
+        m.settings.sub = sub;
+        m.settings.open = true;
+        states.push((format!("Settings-{sub:?}"), Page::Settings, m));
+    }
+    let mut ticked = base(relay);
+    ticked.transfers.selected = ticked
+        .transfers
+        .rows
+        .iter()
+        .take(2)
+        .map(|r| crate::pages::transfers::SelKey::Transfer(r.id))
+        .collect();
+    states.push(("Transfers-ticked".into(), Page::Transfers, ticked));
+    let mut empty = pages::Model::default();
+    empty.set_relay(relay);
+    for page in [Page::Home, Page::Timeline, Page::Devices, Page::Transfers] {
+        states.push((format!("{page:?}-empty"), page, empty.clone()));
+    }
+    for &(w, h, s) in sizes {
+        for (name, page, model) in &states {
+            let mut snap = super::tests::review_snapshot(*page, look);
+            snap.model = model.clone();
+            let (pw, ph) = (w * s, h * s);
+            home_flags(pw, s, false, &mut snap.model);
+            if *page == Page::Home {
+                let f = frame_with(
+                    look,
+                    pw,
+                    ph,
+                    s,
+                    snap.model.devices.devices.len(),
+                    snap.side,
+                    *page,
+                );
+                let area = pages::combined::scroll_area(f.content, s, &snap.model.home);
+                follow_end(
+                    &mut snap.scroll,
+                    (area.bottom - area.top) / s,
+                    pages::combined::content_height(&snap.model.home),
+                );
+            }
+            all.push(Case {
+                name: format!("{name}-{look:?}-{w}x{h}-x{s}"),
+                w: pw,
+                h: ph,
+                s,
+                snap,
+            });
+        }
+    }
+    all
+}
+
+/// The controls of a frame, as `draw` places them: what lights up, where, and whether it is on the page (and so
+/// cut by the pane).
+fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
+    let (snap, s) = (&k.snap, k.s);
+    let f = frame_with(
+        snap.look,
+        k.w,
+        k.h,
+        s,
+        snap.model.devices.devices.len(),
+        snap.side,
+        snap.page,
+    );
+    let relay = snap.look == crate::look::Look::Relay;
+    let mut out: Vec<(Target, RectF, RectF)> = Vec::new();
+    for (r, page) in &f.nav {
+        out.push((Target::Nav(*page), *r, *r));
+    }
+    for h in side_hits(&f, s, &snap.model) {
+        out.push((Target::Hit(h.id), h.r, pages::combined::mark_of(h.r, s)));
+    }
+    let pr = scrolled(f.content, s, &snap.scroll);
+    for h in pages::layout(snap.page, pr, view_of(snap.page, &f), s, &snap.model) {
+        let on_head = f.head.is_some() && pages::on_head(snap.page, h.id);
+        let lit = highlight(relay, f.head.is_some(), s, h.r);
+        let shown = if on_head || snap.page == Page::Home {
+            h.r
+        } else {
+            meet(h.r, f.pane)
+        };
+        if shown.bottom > shown.top && shown.right > shown.left {
+            out.push((Target::Hit(h.id), h.r, lit));
+        }
+    }
+    (f, out)
+}
+
+fn meet(a: RectF, b: RectF) -> RectF {
+    rectf(
+        a.left.max(b.left),
+        a.top.max(b.top),
+        a.right.min(b.right),
+        a.bottom.min(b.bottom),
+    )
+}
+
+fn picture(k: &Case, off: &mut crate::d2d::Offscreen, dark: bool) -> Vec<u8> {
+    let p = fluent::palette_for(k.snap.look, dark);
+    off.render(|dc| {
+        // SAFETY: a clear inside the render's BeginDraw/EndDraw.
+        unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
+        let mut c = Canvas { dc, s: k.s, p };
+        draw(&mut c, rectf(0.0, 0.0, k.w, k.h), &k.snap);
+    })
+    .expect("render")
+}
+
+/// What is wrong with the pictures whose name passes `keep`: a light that crowds its words, leaves its card or
+/// lies on a neighbour, and words that are cut. Rows cut by the window's bottom edge are not judged there.
+fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
+    use crate::fluent::seen::{record, Ink};
+    let mut bad = std::collections::BTreeSet::new();
+    for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+        // Tall, so that everything below the fold is laid out too.
+        for k in cases(
+            look,
+            &[
+                (640.0, 480.0, 1.0),
+                (640.0, 2400.0, 1.0),
+                (1000.0, 700.0, 1.0),
+                (1000.0, 2400.0, 1.0),
+                (640.0, 2400.0, 1.5),
+                (1000.0, 2400.0, 1.5),
+            ],
+        ) {
+            if !keep(&k.name) {
+                continue;
+            }
+            let s = k.s;
+            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
+            let ink = record(|| {
+                picture(&k, &mut off, false);
+            });
+            let (_, hits) = controls(&k);
+            // A Settings row shows its whole line in a hint; nowhere else may words be cut.
+            for i in &ink {
+                if let Ink::Text {
+                    s: t, cut: true, ..
+                } = i
+                {
+                    if !k.name.starts_with("Settings") {
+                        bad.insert(format!("{}: \"{t}\" is cut", k.name));
+                    }
+                }
+            }
+            for (at, (t, r, lit)) in hits.iter().enumerate() {
+                let id = format!("{} {t:?}", k.name);
+                let area = |x: &RectF| (x.right - x.left) * (x.bottom - x.top);
+                let whole = lit.bottom < k.h - 0.5;
+                for i in &ink {
+                    let (ir, what) = match i {
+                        Ink::Text { r, s, .. } => (r, s),
+                        Ink::Card(card) => {
+                            let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+                            let holds = cx > card.left
+                                && cx < card.right
+                                && cy > card.top
+                                && cy < card.bottom
+                                && area(card) > area(r);
+                            let room = (lit.left - card.left)
+                                .min(card.right - lit.right)
+                                .min(lit.top - card.top)
+                                .min(card.bottom - lit.bottom);
+                            if whole && holds && room < 4.0 * s - 0.5 {
+                                bad.insert(format!("{id}: {room:.0} px from its card's edge"));
+                            }
+                            continue;
+                        }
+                        Ink::Ring(_) => continue,
+                    };
+                    let (cx, cy) = ((ir.left + ir.right) / 2.0, (ir.top + ir.bottom) / 2.0);
+                    if !(cx > r.left && cx < r.right && cy > r.top && cy < r.bottom) {
+                        continue;
+                    }
+                    // The send arrow leans on purpose, so that it looks centred (`fluent::SEND_LEAN`).
+                    let lean = what.starts_with(fluent::glyph::SEND);
+                    let (l, rr) = (ir.left - lit.left, lit.right - ir.right);
+                    if l.min(rr) < 8.0 * s - 0.5 && !(lean && l.min(rr) >= 6.0 * s) {
+                        bad.insert(format!("{id}: \"{what}\" has {l:.0} left, {rr:.0} right"));
+                    }
+                    if whole && (ir.top < lit.top - 0.5 || ir.bottom > lit.bottom + 0.5) {
+                        bad.insert(format!("{id}: \"{what}\" leaves the light above or below"));
+                    }
+                }
+                for (u, q, other) in &hits[at + 1..] {
+                    let o = meet(*lit, *other);
+                    // A row's own buttons stand on it.
+                    let nested = meet(*r, *q) == *r || meet(*r, *q) == *q;
+                    if o.right - o.left > 0.5 && o.bottom - o.top > 0.5 && !nested {
+                        bad.insert(format!("{id} overlaps {u:?}"));
+                    }
+                }
+            }
+        }
+    }
+    bad.into_iter().collect()
+}
+
+/// Contact sheets of every control, hovered and then focused: `ui-{case}-{mode}.png` in `PB_SNAPSHOT_OUT` or
+/// `local/plan-2026-12-25/shots-ui`. `cargo test -p pb-tray -- --ignored write_every_control`.
+fn write_every_control(look: crate::look::Look, s: f32) {
+    let dir = std::env::var_os("PB_SNAPSHOT_OUT").map_or_else(
+        || {
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../../../plan-2026-12-25/shots-ui")
+        },
+        std::path::PathBuf::from,
+    );
+    std::fs::create_dir_all(&dir).expect("out dir");
+    let sizes = [(640.0, 480.0, s), (1000.0, 700.0, s)];
+    // The side bar is the same on every page: its controls are pictured once.
+    let mut pictured = std::collections::BTreeSet::new();
+    for dark in [false, true] {
+        for mut k in cases(look, &sizes) {
+            // Dark repeats the geometry: one size of it is enough for the colours.
+            if dark && !k.name.ends_with("1000x700-x1") {
+                continue;
+            }
+            let mode = if dark { "dark" } else { "light" };
+            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
+            let whole = picture(&k, &mut off, dark);
+            crate::d2d::write_png(
+                &dir.join(format!("ui-{}-{mode}.png", k.name)),
+                k.w as u32,
+                k.h as u32,
+                &whole,
+            );
+            let (f, hits) = controls(&k);
+            let mut tiles = Vec::new();
+            for (t, r, _) in hits {
+                let shared = matches!(t, Target::Nav(_)) || r.right <= f.pane.left;
+                if shared && !pictured.insert((format!("{t:?}"), k.w as u32, dark)) {
+                    continue;
+                }
+                let crop = meet(
+                    rectf(
+                        r.left - 24.0 * k.s,
+                        r.top - 24.0 * k.s,
+                        r.right + 24.0 * k.s,
+                        r.bottom + 24.0 * k.s,
+                    ),
+                    rectf(0.0, 0.0, k.w, k.h),
+                );
+                if crop.right - crop.left < 1.0 || crop.bottom - crop.top < 1.0 {
+                    continue;
+                }
+                for focused in [false, true] {
+                    k.snap.glow = if focused { Vec::new() } else { vec![(t, 1.0)] };
+                    k.snap.focus = focused.then(|| focus_id(t));
+                    tiles.push(cut_out(&picture(&k, &mut off, dark), k.w as usize, crop));
+                }
+            }
+            sheet(&dir.join(format!("hits-{}-{mode}.png", k.name)), &tiles);
+        }
+    }
+}
+
+/// Contact sheets of every control, hovered and then focused, into `PB_SNAPSHOT_OUT` or
+/// `local/plan-2026-12-25/shots-ui`. One test a look and scale, each short enough for one run:
+/// `cargo test -p pb-tray -- --ignored write_controls_native_1x --test-threads=1`.
+#[test]
+#[ignore]
+fn write_controls_native_1x() {
+    write_every_control(crate::look::Look::Native, 1.0);
+}
+
+#[test]
+#[ignore]
+fn write_controls_native_15x() {
+    write_every_control(crate::look::Look::Native, 1.5);
+}
+
+#[test]
+#[ignore]
+fn write_controls_relay_1x() {
+    write_every_control(crate::look::Look::Relay, 1.0);
+}
+
+#[test]
+#[ignore]
+fn write_controls_relay_15x() {
+    write_every_control(crate::look::Look::Relay, 1.5);
+}
+
+type Tile = (usize, usize, Vec<u8>);
+
+fn cut_out(px: &[u8], w: usize, r: RectF) -> Tile {
+    let (x, y) = (r.left as usize, r.top as usize);
+    let (cw, ch) = (r.right as usize - x, r.bottom as usize - y);
+    let mut out = Vec::with_capacity(cw * ch * 4);
+    for row in y..y + ch {
+        out.extend_from_slice(&px[(row * w + x) * 4..(row * w + x + cw) * 4]);
+    }
+    (cw, ch, out)
+}
+
+/// The tiles in rows on a grey ground.
+fn sheet(path: &std::path::Path, tiles: &[Tile]) {
+    const W: usize = 1600;
+    const GAP: usize = 8;
+    let (mut x, mut y, mut tall) = (GAP, GAP, 0);
+    let mut at = Vec::new();
+    for (w, h, _) in tiles {
+        if x + w + GAP > W && x > GAP {
+            (x, y, tall) = (GAP, y + tall + GAP, 0);
+        }
+        at.push((x, y));
+        x += w + GAP;
+        tall = tall.max(*h);
+    }
+    if tiles.is_empty() {
+        return;
+    }
+    let h = y + tall + GAP;
+    let mut px = [128u8, 0, 255, 255].repeat(W * h);
+    for ((w, th, t), (x, y)) in tiles.iter().zip(at) {
+        let w = (*w).min(W - x);
+        for row in 0..*th {
+            let to = ((y + row) * W + x) * 4;
+            px[to..to + w * 4].copy_from_slice(&t[row * t.len() / th..][..w * 4]);
+        }
+    }
+    crate::d2d::write_png(path, W as u32, h as u32, &px);
+}
+
+#[test]
+fn the_clipboard_switch_rows_light_has_room_around_its_words() {
+    let bad = faults(|name| name.starts_with("Devices-"));
+    assert!(bad.is_empty(), "{bad:#?}");
+}

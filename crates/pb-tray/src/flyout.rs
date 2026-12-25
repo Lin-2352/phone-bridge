@@ -1804,6 +1804,38 @@ mod tests {
     }
 
     /// Review renders of the flyout for a connected phone, both looks, light and dark:
+    /// Every control of the tray window hovered and focused: `flyout-every-*.png`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_every_flyout_control() {
+        let model = paired("Pixel 8");
+        for (i, hit) in tab_order(&model).into_iter().enumerate() {
+            for (state, focused) in [("hover", false), ("focus", true)] {
+                crate::d2d::write_review(
+                    crate::look::SurfaceKind::Flyout,
+                    &format!("flyout-every-{i}-{state}"),
+                    |s| (px(s, W) as u32, px(s, H) as u32),
+                    |c, _, shot| {
+                        let mut hover_t = [0.0; SLOTS];
+                        if !focused {
+                            hover_t[hit.slot()] = 1.0;
+                        }
+                        let snap = Snapshot {
+                            relay: shot.look == crate::look::Look::Relay,
+                            dragging: false,
+                            model: model.clone(),
+                            focus: focused.then_some(hit),
+                            hover_t,
+                            press_t: [0.0; SLOTS],
+                        };
+                        draw(c, &snap, 1.0);
+                    },
+                );
+            }
+        }
+    }
+
     /// `cargo test -p pb-tray -- --ignored review_pngs`.
     #[cfg(windows)]
     #[test]

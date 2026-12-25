@@ -447,6 +447,8 @@ pub fn lead_icon(c: &Canvas, glyph: char, g: RectF, tone: u32, plain: u32) {
 
 /// Card surface: token card fill and 1 px stroke; in the Relay look a pane with the corners of every other pane.
 pub fn card(c: &Canvas, r: RectF) {
+    #[cfg(test)]
+    fluent::seen::push(fluent::seen::Ink::Card(r));
     let radius = if c.p.relay {
         fluent::pane_radius(c)
     } else {

@@ -2030,6 +2030,35 @@ mod looks {
         }
     }
 
+    /// Every button of the phone screen window under the pointer: `screen-every-*.png`.
+    #[test]
+    #[ignore]
+    fn write_every_screen_button() {
+        let targets = [
+            Target::Touch,
+            Target::Pin,
+            Target::Dim,
+            Target::Back,
+            Target::Home,
+            Target::Recents,
+        ];
+        for (i, t) in targets.into_iter().enumerate() {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::ScreenBars,
+                &format!("screen-every-{i}"),
+                |s| (px(s, W) as u32, px(s, H) as u32),
+                |c, _, _| {
+                    let client = RECT {
+                        right: px(c.s, W),
+                        bottom: px(c.s, H),
+                        ..CLIENT
+                    };
+                    draw_bars(c, client, &view(true, Some(t), None));
+                },
+            );
+        }
+    }
+
     #[test]
     #[ignore]
     fn write_screen_bar_pngs() {

@@ -81,9 +81,12 @@ const BUTTON_H: f32 = 32.0;
 /// The line under a device's row with its clipboard switch.
 const SHARE_H: f32 = 40.0;
 
+/// How far the switch row's hit reaches past its words and switch. Relay's light stands 4 px inside the hit.
+const SHARE_PAD: f32 = SPACE[2];
+
 /// Inside the switch row's hit and highlight: where its words start and its switch ends.
 fn share_content(hit: RectF, s: f32) -> RectF {
-    let pad = SPACE[1] * s;
+    let pad = SHARE_PAD * s;
     rectf(hit.left + pad, hit.top, hit.right - pad, hit.bottom)
 }
 
@@ -194,10 +197,10 @@ fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
             let row = rectf(left, y, right, y + h);
             y = row.bottom;
             // The highlight reaches a little past the words and the switch, and clears the card's edge below.
-            let pad = SPACE[1] * s;
+            let pad = SHARE_PAD * s;
             let share =
                 (k < m.phones.len()).then(|| rectf(words - pad, y, end + pad, y + SHARE_H * s));
-            y = share.map_or(y, |r| r.bottom + pad);
+            y = share.map_or(y, |r| r.bottom + SPACE[1] * s);
             let cy = (row.top + row.bottom) / 2.0;
             // The words are centred as one block, whichever height they have.
             let mid = cy - (lines - 18.0 * s) / 2.0;

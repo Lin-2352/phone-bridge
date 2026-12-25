@@ -1081,6 +1081,32 @@ mod tests {
         );
     }
 
+    /// Every button of the transfer card hovered and focused: `transfers-every-*.png`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_every_transfer_button() {
+        let rows = [row_in("active"), row_in("done"), row_in("failed")];
+        let (places, _) = layout(1.0, &rows);
+        for (row, place) in places.iter().enumerate() {
+            for n in 0..place.buttons.len() {
+                for (state, focused) in [("hover", false), ("focus", true)] {
+                    crate::d2d::write_review(
+                        crate::look::SurfaceKind::Transfers,
+                        &format!("transfers-every-{row}-{n}-{state}"),
+                        |s| (px(s, WIDTH) as u32, layout(s, &rows).1 as u32),
+                        |c, _, _| {
+                            let (l, _) = layout(c.s, &rows);
+                            let key = (rows[row].id, l[row].buttons[n].0);
+                            let hover = if focused { vec![] } else { vec![(key, 1.0)] };
+                            paint_rows(c, &rows, &l, &hover, None, focused.then_some(key));
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     /// Owner, 2026-12-24: uneven spacing. Buttons sat nearer the next file's name than their own progress.
     #[test]
     fn a_rows_buttons_belong_to_their_own_row() {

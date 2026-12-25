@@ -3023,6 +3023,13 @@ fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
     (lit > 0.0).then_some(0.06 * lit)
 }
 
+/// Where the pointer's light lies on a control at `r`.
+fn highlight(relay: bool, has_head: bool, s: f32, r: RectF) -> RectF {
+    let tall = relay && r.bottom - r.top >= 40.0 * s;
+    let d = if tall && has_head { SPACE[0] * s } else { 0.0 };
+    rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
+}
+
 fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     // While the side bar slides, its glass and the page's change size in every frame.
     crate::still::moving(snap.side.width.is_some());
@@ -3155,12 +3162,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's. A row of a card stays
             // clear of the card's round corners.
             let tall = p.relay && h.r.bottom - h.r.top >= 40.0 * s;
-            let d = if tall && f.head.is_some() {
-                SPACE[0] * s
-            } else {
-                0.0
-            };
-            let r = rectf(h.r.left + d, h.r.top + d, h.r.right - d, h.r.bottom - d);
+            let r = highlight(p.relay, f.head.is_some(), s, h.r);
             let radius = if tall {
                 fluent::row_radius(c)
             } else {
@@ -6215,7 +6217,7 @@ mod tests {
     }
 
     /// The main window on `page` with the review samples, at rest.
-    fn review_snapshot(page: Page, look: crate::look::Look) -> Snapshot {
+    pub(super) fn review_snapshot(page: Page, look: crate::look::Look) -> Snapshot {
         let mut model = crate::review_samples::main_model();
         model.set_relay(look == crate::look::Look::Relay);
         Snapshot {

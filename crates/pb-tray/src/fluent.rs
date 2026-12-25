@@ -563,6 +563,74 @@ fn utf16(s: &str) -> Vec<u16> {
     s.encode_utf16().collect()
 }
 
+/// What a test sees of a frame: where each string's ink landed and whether it was cut, and where the cards are.
+#[cfg(test)]
+pub(crate) mod seen {
+    use super::RectF;
+    #[derive(Clone, Debug)]
+    pub enum Ink {
+        Text {
+            r: RectF,
+            s: String,
+            cut: bool,
+        },
+        Card(RectF),
+        /// The outer edge of a focus ring.
+        Ring(RectF),
+    }
+    thread_local!(pub static SEEN: std::cell::RefCell<Option<Vec<Ink>>> = const { std::cell::RefCell::new(None) });
+    thread_local!(pub static CLIPS: std::cell::RefCell<Vec<RectF>> = const { std::cell::RefCell::new(Vec::new()) });
+    pub fn push(mut i: Ink) {
+        if let Ink::Text { r, .. } = &mut i {
+            for c in CLIPS.with(|c| c.borrow().clone()) {
+                (r.left, r.right) = (r.left.max(c.left), r.right.min(c.right));
+                (r.top, r.bottom) = (r.top.max(c.top), r.bottom.min(c.bottom));
+            }
+            if r.right <= r.left || r.bottom <= r.top {
+                return;
+            }
+        }
+        SEEN.with(|s| {
+            if let Some(v) = s.borrow_mut().as_mut() {
+                v.push(i);
+            }
+        });
+    }
+    /// Records what `draw` puts down.
+    pub fn record(draw: impl FnOnce()) -> Vec<Ink> {
+        SEEN.with(|s| *s.borrow_mut() = Some(Vec::new()));
+        draw();
+        SEEN.with(|s| s.borrow_mut().take()).unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+fn saw_text(c: &Canvas, font: Font, s: &str, r: RectF, align: Align) {
+    let Some(f) = format(font, c.s, align) else {
+        return;
+    };
+    let (_, dwrite) = d2d::factories();
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    // SAFETY: a text layout made and measured here.
+    let over = unsafe {
+        dwrite
+            .CreateTextLayout(&utf16(s), &f, w, h)
+            .and_then(|l| l.GetOverhangMetrics())
+    };
+    let Ok(o) = over else { return };
+    let ink = rectf(
+        (r.left - o.left).max(r.left),
+        r.top - o.top,
+        (r.right + o.right).min(r.right),
+        r.bottom + o.bottom,
+    );
+    seen::push(seen::Ink::Text {
+        r: ink,
+        s: s.to_owned(),
+        cut: text_width(c, font, s) > w + 0.5,
+    });
+}
+
 /// One line of `s` in `r`, centred vertically, cut with "…" if it does not fit.
 pub fn text(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32, align: Align) {
     if s.is_empty() || r.right <= r.left || r.bottom <= r.top {
@@ -571,6 +639,8 @@ pub fn text(c: &Canvas, font: Font, s: &str, r: RectF, rgb: u32, align: Align) {
     let Some(f) = format(font, c.s, align) else {
         return;
     };
+    #[cfg(test)]
+    saw_text(c, font, s, r, align);
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
     unsafe {
         let Ok(brush) = c.dc.CreateSolidColorBrush(&color(rgb, 1.0), None) else {
@@ -969,6 +1039,13 @@ pub fn focus_ring(c: &Canvas, r: RectF) {
 /// The one focus ring (COMPONENTS C6) around a control whose corners have `radius`: 2 px of accent with a
 /// 1 px gap, so it also shows around an accent-filled button.
 pub fn focus_ring_around(c: &Canvas, r: RectF, radius: f32) {
+    #[cfg(test)]
+    seen::push(seen::Ink::Ring(rectf(
+        r.left - 3.0,
+        r.top - 3.0,
+        r.right + 3.0,
+        r.bottom + 3.0,
+    )));
     for grow in [3.0, 2.0] {
         let o = rectf(r.left - grow, r.top - grow, r.right + grow, r.bottom + grow);
         round_rect(c, &o, None, Some(c.p.primary), radius + grow, false);
@@ -1072,7 +1149,11 @@ pub fn icon(c: &Canvas, g: char, r: RectF, rgb: u32) {
 pub fn clipped(c: &Canvas, r: RectF, draw: impl FnOnce()) {
     // SAFETY: a clip pushed and popped round `draw`, inside the surface's BeginDraw/EndDraw.
     unsafe { c.dc.PushAxisAlignedClip(&r, D2D1_ANTIALIAS_MODE_ALIASED) };
+    #[cfg(test)]
+    seen::CLIPS.with(|k| k.borrow_mut().push(r));
     draw();
+    #[cfg(test)]
+    seen::CLIPS.with(|k| k.borrow_mut().pop());
     // SAFETY: pops the clip pushed above.
     unsafe { c.dc.PopAxisAlignedClip() };
 }

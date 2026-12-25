@@ -1525,6 +1525,47 @@ mod tests {
         }
     }
 
+    /// Every button of a question hovered and focused: `dialog-every-*.png`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_every_dialog_button() {
+        let d = Dialog::consent(
+            "Let Pixel 8 control this PC?".into(),
+            "It can move the pointer and type until you stop it.".into(),
+            "Allow once",
+            "Always allow",
+            "Don't allow",
+        );
+        for (i, b) in [Button::Primary, Button::Secondary, Button::Tertiary]
+            .into_iter()
+            .enumerate()
+        {
+            for (state, focused) in [("hover", false), ("focus", true)] {
+                crate::d2d::write_review(
+                    crate::look::SurfaceKind::Dialog,
+                    &format!("dialog-every-{i}-{state}"),
+                    |s| (px(s, WIDTH) as u32, measure(s, &d).height as u32),
+                    |c, _, _| {
+                        let mut hover = [0.0; 3];
+                        if !focused {
+                            hover[idx(b)] = 1.0;
+                        }
+                        let view = View {
+                            dialog: &d,
+                            layout: measure(c.s, &d),
+                            hover,
+                            focus: focused.then_some(b),
+                            pressed: None,
+                            confirming: false,
+                        };
+                        paint_dialog(c, &view);
+                    },
+                );
+            }
+        }
+    }
+
     fn lum(rgb: u32) -> f64 {
         let ch = |sh: u32| {
             let c = ((rgb >> sh) & 0xFF) as f64 / 255.0;

@@ -1049,6 +1049,26 @@ mod tests {
         );
     }
 
+    /// Every button of the camera window hovered and focused: `camera-every-*.png`.
+    #[test]
+    #[ignore]
+    fn write_every_camera_button() {
+        for (i, b) in shown_buttons(false).into_iter().enumerate() {
+            for (state, focused) in [("hover", false), ("focus", true)] {
+                crate::d2d::write_review(
+                    crate::look::SurfaceKind::Camera,
+                    &format!("camera-every-{i}-{state}"),
+                    |s| (px(s, W) as u32, px(s, H) as u32),
+                    |c, _, _| {
+                        let mut view = looked_at((!focused).then_some(b), None);
+                        view.focus = focused.then_some(b);
+                        draw(c, &view);
+                    },
+                );
+            }
+        }
+    }
+
     /// Every part of the window draws on a Direct2D canvas: rows, a
     /// picture (alpha byte 0, as the camera gives it), hover and the hint.
     #[cfg(windows)]

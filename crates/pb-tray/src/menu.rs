@@ -687,6 +687,30 @@ mod tests {
         }
     }
 
+    /// Every row of a menu under the pointer (the keyboard's mark is the same): `menu-every-*.png`.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn write_every_menu_row() {
+        let mut on = Item::new('\u{E8C8}', "Share clipboard", 1);
+        on.checked = Some(true);
+        let items = [
+            Item::heading("Pixel 8"),
+            on,
+            Item::new('\u{E72D}', "Send file", 2),
+            Item::separator(),
+            Item::new('\u{E7E8}', "Quit", 4),
+        ];
+        for (i, _) in items.iter().enumerate().filter(|(_, it)| it.clickable()) {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::Menu,
+                &format!("menu-every-{i}"),
+                |s| (px(s, W) as u32, height(s, &items) as u32),
+                |c, _, _| draw(c, &items, Some(i), false),
+            );
+        }
+    }
+
     /// A press comes over a hover, so that is what it has to show against.
     #[cfg(windows)]
     #[test]
