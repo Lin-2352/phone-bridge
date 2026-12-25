@@ -52,7 +52,6 @@ use crate::{
     camera_status::{button, offer_repair, rows, CameraButton, Inputs, Mark, Row},
     d2d::{Backdrop, Surface},
     fluent::{self, from_rect, glyph, px, rectf, Align, Canvas, Font, RectF, GROUP_GAP},
-    tokens,
 };
 
 /// Not in the `windows` crate's messaging module.
@@ -337,11 +336,7 @@ fn draw(c: &mut Canvas, v: &View) {
     }
     // Preview: what an app gets (or a hint why not).
     let preview = from_rect(l.preview);
-    let radius = if p.relay {
-        fluent::row_radius(c)
-    } else {
-        tokens::RADIUS[0] * s
-    };
+    let radius = fluent::row_radius(c);
     fluent::round_rect(
         c,
         &preview,
@@ -774,6 +769,19 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
+    /// Owner, 2026-12-24: boxy corners. A card is 12 in the Relay look and 8 in Native, never square or 4.
+    #[test]
+    fn every_card_uses_the_one_corner() {
+        let code = |src: &'static str| src.split("mod tests {").next().unwrap_or("");
+        let camera = code(include_str!("camera_window.rs"));
+        assert!(!camera.contains("tokens::RADIUS[0]"), "camera preview");
+        let code_card = code(include_str!("qr_window.rs"));
+        assert!(code_card.contains("fluent::row_radius(c)"), "pairing code");
+        assert!(!code_card.contains("FillRectangle(\n                &rectf(px(off_x)"));
+        let tray = code(include_str!("flyout.rs"));
+        assert!(tray.contains("let tile_r = fluent::row_radius(c);"), "tray tiles");
+    }
+
     use super::*;
 
     fn looked_at(hover: Option<Button>, pressed: Option<Button>) -> View {

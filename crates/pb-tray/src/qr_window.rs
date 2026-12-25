@@ -247,15 +247,18 @@ fn draw(c: &mut Canvas, client: RectF) {
     let px = |v: i32| v as f32;
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
     unsafe {
+        // The white card has the corner every card has; the quiet zone keeps it clear of the code.
+        fluent::round_rect(
+            c,
+            &rectf(px(off_x), px(off_y), px(off_x + side), px(off_y + side)),
+            Some((fill, 1.0)),
+            None,
+            fluent::row_radius(c),
+            false,
+        );
         // Always dark on white with its quiet zone, whatever the theme (`qr_colours`). Aliased on whole
         // pixels, so the modules meet without seams.
         c.dc.SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
-        if let Ok(white) = c.dc.CreateSolidColorBrush(&color(fill, 1.0), None) {
-            c.dc.FillRectangle(
-                &rectf(px(off_x), px(off_y), px(off_x + side), px(off_y + side)),
-                &white,
-            );
-        }
         if let Ok(black) = c.dc.CreateSolidColorBrush(&color(ink, 1.0), None) {
             for y in 0..s.matrix.size {
                 for x in 0..s.matrix.size {

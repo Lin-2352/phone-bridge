@@ -459,7 +459,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let prs = |h: Hit| snap.press_t[h.slot()];
     let (small, big) = (RADIUS[0] * s, RADIUS[1] * s);
     // The Relay look's one family of corners: capsules for buttons, 12 for tiles and the panes of this small window.
-    let tile_r = if snap.relay { RADIUS[2] * s } else { small };
+    let tile_r = fluent::row_radius(c);
     let big = if snap.relay { tile_r } else { big };
     let button_r = |r: &RectF| if snap.relay { fluent::pill(r) } else { small };
 
