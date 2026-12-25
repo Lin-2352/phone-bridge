@@ -703,3 +703,28 @@ fn a_failed_reach_names_this_pcs_own_vpn_when_it_routes_the_phone_away() {
     assert!(vpn.starts_with(&plain), "{vpn}");
     assert!(vpn.contains("VPN on this PC"), "{vpn}");
 }
+
+/// Only the transfer window ticked the meters: with it hidden, every other reader saw a moving file as stalled.
+#[test]
+fn reading_rows_keeps_the_speed_alive() {
+    let t0 = Instant::now();
+    let mut r = Registry::new();
+    let (id, _) = r.add(
+        NewTransfer {
+            dir: Dir::Send,
+            peer_id: "phone-1".into(),
+            peer: "Pixel 8".into(),
+            name: "a.zip".into(),
+            size: 100_000_000,
+            path: None,
+            batch: None,
+        },
+        t0,
+    );
+    let mut speed = None;
+    for n in 1..=40u64 {
+        r.set_progress(id, n * 1_000_000, 100_000_000);
+        speed = r.rows(t0 + Duration::from_millis(250 * n))[0].speed;
+    }
+    assert!(speed.is_some_and(|v| v > 0.0), "{speed:?}");
+}

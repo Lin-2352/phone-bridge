@@ -682,7 +682,9 @@ impl Registry {
         self.rows.is_empty()
     }
 
-    pub fn rows(&self, now: Instant) -> Vec<Row> {
+    pub fn rows(&mut self, now: Instant) -> Vec<Row> {
+        // Whoever reads moves the meters: the transfer window's timer does not run while it is hidden.
+        self.tick(now);
         self.rows.iter().map(|e| row_of(e, now)).collect()
     }
 
