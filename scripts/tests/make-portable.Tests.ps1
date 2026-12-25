@@ -8,7 +8,7 @@ try {
     & "$PSScriptRoot\..\make-portable.ps1" -OutDir $out -BinDir $bin -Zip
     $dir = Join-Path $out "Relay"
     $fail = @()
-    foreach ($f in "Relay.exe", "README.txt", "LICENSE-APACHE", "LICENSE-MIT") {
+    foreach ($f in "Relay.exe", "README.txt", "LICENSE-APACHE", "LICENSE-MIT", "THIRD_PARTY.txt") {
         if (-not (Test-Path (Join-Path $dir $f))) { $fail += "missing $f" }
     }
     if (-not (Test-Path (Join-Path $dir "data") -PathType Container)) { $fail += "missing data folder" }
@@ -21,7 +21,7 @@ try {
         } finally {
             $archive.Dispose()
         }
-        foreach ($n in "Relay/Relay.exe", "Relay/LICENSE-APACHE", "Relay/LICENSE-MIT") {
+        foreach ($n in "Relay/Relay.exe", "Relay/LICENSE-APACHE", "Relay/LICENSE-MIT", "Relay/THIRD_PARTY.txt") {
             if ($names -notcontains $n) { $fail += "zip lacks $n" }
         }
     }
