@@ -128,9 +128,23 @@ impl Key {
 
 /// What Windows Hello must confirm before this change is made, and the words it asks with: every change that lets a
 /// phone do more, or that makes Relay ask less.
+/// `Include` of this id lets every paired phone in.
+pub const EVERY_PHONE: &str = "";
+
+pub fn clipboard_tile_action(lit: bool, some: bool) -> Action {
+    if some && !lit {
+        Action::Include(EVERY_PHONE.into())
+    } else {
+        Action::Toggle(Key::Share)
+    }
+}
+
 pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
     match a {
         Action::Toggle(Key::Share) if !s.universal_clipboard => {
+            Some((Guarded::AlwaysAllow, "Share the clipboard with my phones"))
+        }
+        Action::Include(id) if id == EVERY_PHONE => {
             Some((Guarded::AlwaysAllow, "Share the clipboard with my phones"))
         }
         Action::Include(_) | Action::PhoneClipboard(_, true) => {
@@ -752,6 +766,26 @@ mod tests {
     }
 
     #[test]
+    fn a_click_on_the_no_phone_tile_lets_the_phones_in_behind_hello() {
+        let on = Settings {
+            universal_clipboard: true,
+            unlock_gate: true,
+            ..Default::default()
+        };
+        // Unlit with a phone left out is "No phone": the switch stays on and the phones are let in.
+        let click = clipboard_tile_action(false, true);
+        assert_eq!(click, Action::Include(EVERY_PHONE.into()));
+        assert_eq!(
+            asks_hello(&on, &click).map(|a| a.0),
+            Some(Guarded::AlwaysAllow)
+        );
+        // Every other tile state is the global switch, as before.
+        for (lit, some) in [(true, false), (true, true), (false, false)] {
+            assert_eq!(clipboard_tile_action(lit, some), Action::Toggle(Key::Share));
+        }
+    }
+
+    #[test]
     fn turning_clipboard_sharing_on_asks_hello_and_off_does_not() {
         let off = Settings {
             universal_clipboard: false,
@@ -806,7 +840,7 @@ mod tests {
             };
             let tiles = crate::flyout_tiles::tiles(&crate::flyout::Model {
                 clipboard_some: crate::flyout_tiles::clipboard_some(&reach),
-                clipboard_on: crate::flyout_tiles::clipboard_lit(&reach),
+                clipboard_on: crate::flyout_tiles::clipboard_lit(&reach, 2),
                 paused: reach == Reach::Paused,
                 ..Default::default()
             });

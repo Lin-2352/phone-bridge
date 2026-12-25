@@ -66,9 +66,13 @@ pub fn desc(t: &Tile) -> Desc {
 }
 
 /// Whether the Clipboard tile is lit: only while copies really go somewhere.
-pub fn clipboard_lit(r: &crate::clip_access::Reach) -> bool {
+pub fn clipboard_lit(r: &crate::clip_access::Reach, phones: usize) -> bool {
     use crate::clip_access::Reach;
-    matches!(r, Reach::On | Reach::OnExcept(_))
+    match r {
+        Reach::On => true,
+        Reach::OnExcept(out) => out.len() < phones,
+        Reach::Off | Reach::Paused => false,
+    }
 }
 
 /// Whether the tile says a phone is left out.
@@ -142,10 +146,10 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
         },
         Tile {
             kind: TileKind::Clipboard,
-            label: if m.clipboard_some {
-                "Some phones"
-            } else {
-                "Clipboard"
+            label: match (m.clipboard_some, m.clipboard_on) {
+                (true, true) => "Some phones",
+                (true, false) => "No phone",
+                (false, _) => "Clipboard",
             }
             .to_owned(),
             on: m.clipboard_on,
@@ -265,6 +269,28 @@ mod tests {
                 TileKind::Pair,
             ]
         );
+    }
+
+    #[test]
+    fn with_every_phone_left_out_the_clipboard_tile_is_unlit_and_says_no_phone() {
+        use crate::clip_access::Reach;
+        let tile = |out: &[&str]| {
+            let r = Reach::OnExcept(out.iter().map(|n| (*n).to_owned()).collect());
+            let t = tiles(&Model {
+                clipboard_on: clipboard_lit(&r, 2),
+                clipboard_some: clipboard_some(&r),
+                ..paired()
+            })
+            .into_iter()
+            .find(|t| t.kind == TileKind::Clipboard)
+            .expect("the clipboard tile");
+            (t.label, t.on, t.enabled)
+        };
+        assert_eq!(
+            tile(&["Pixel 8", "Galaxy"]),
+            ("No phone".into(), false, true)
+        );
+        assert_eq!(tile(&["Galaxy"]), ("Some phones".into(), true, true));
     }
 
     fn audio_tile(m: &Model) -> Tile {

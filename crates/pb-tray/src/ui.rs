@@ -684,7 +684,7 @@ fn flyout_model(st: &State) -> crate::flyout::Model {
         peer,
         phone,
         now: minute_now(),
-        clipboard_on: crate::flyout_tiles::clipboard_lit(&reach),
+        clipboard_on: crate::flyout_tiles::clipboard_lit(&reach, paired_ids(st).len()),
         clipboard_some: crate::flyout_tiles::clipboard_some(&reach),
         screen_on: crate::screen_window::is_open(),
         camera_on: crate::camera::is_running(),
@@ -3035,6 +3035,14 @@ fn set_phone_clipboard(hwnd: HWND, st: &State, id: &str, on: bool) {
     refresh_flyout(st);
 }
 
+/// The tray tile's "No phone": every paired phone is let in, the global switch stays as it is.
+fn include_every_phone(hwnd: HWND, st: &State) {
+    crate::core::set_all_perms(&st.settings, &paired_ids(st), |p| p.clipboard = true);
+    st.log.line("SETTING clipboard every phone on=true");
+    sync_away_timer(hwnd, st);
+    refresh_flyout(st);
+}
+
 /// Where this PC's copies go now.
 fn clipboard_reach(st: &State) -> crate::clip_access::Reach {
     let phones = st.peers.lock().map(|g| g.clone()).unwrap_or_default();
@@ -3257,6 +3265,9 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         Action::Toggle(_) => {}
         Action::OpenFolder => command(hwnd, st, ID_OPEN_FOLDER),
         Action::Remove(i) => command(hwnd, st, ID_UNPAIR_BASE + i),
+        Action::Include(id) if id == crate::settings_rows::EVERY_PHONE => {
+            include_every_phone(hwnd, st)
+        }
         Action::Include(id) => set_phone_clipboard(hwnd, st, &id, true),
         Action::PhoneClipboard(id, on) => set_phone_clipboard(hwnd, st, &id, on),
         Action::Pair => command(hwnd, st, ID_PAIR),
@@ -3582,8 +3593,14 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         }
         // Through the same door as Settings, so turning it on asks Windows Hello here too.
         ID_TOGGLE_CLIP => {
-            use crate::settings_rows::{Action, Key};
-            apply_settings_action(hwnd, st, Action::Toggle(Key::Share));
+            let reach = clipboard_reach(st);
+            let lit = crate::flyout_tiles::clipboard_lit(&reach, paired_ids(st).len());
+            let some = crate::flyout_tiles::clipboard_some(&reach);
+            apply_settings_action(
+                hwnd,
+                st,
+                crate::settings_rows::clipboard_tile_action(lit, some),
+            );
             // The tile flipped itself on the click: show what is so, also while Hello is still asking.
             refresh_flyout(st);
             post_settings_action(hwnd.0 as isize);

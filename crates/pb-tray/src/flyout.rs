@@ -1769,6 +1769,7 @@ mod tests {
             "Stop audio",
             "Clipboard",
             "Some phones",
+            "No phone",
             "Send files",
             "Control",
             "Pair a phone",
