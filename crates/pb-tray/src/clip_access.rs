@@ -1,5 +1,38 @@
 //! Clipboard authority is per peer; an explicit text action may bypass the global sync switch.
 
+/// What the screens say about where this PC's copies go.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Reach {
+    Off,
+    Paused,
+    On,
+    /// On, but not for these phones.
+    OnExcept(Vec<String>),
+}
+
+/// `phones`: each paired phone's name and whether a copy may go to it.
+pub fn reach<'a>(
+    sharing: bool,
+    paused: bool,
+    phones: impl Iterator<Item = (&'a str, bool)>,
+) -> Reach {
+    if !sharing {
+        return Reach::Off;
+    }
+    if paused {
+        return Reach::Paused;
+    }
+    let out: Vec<String> = phones
+        .filter(|(_, included)| !included)
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    if out.is_empty() {
+        Reach::On
+    } else {
+        Reach::OnExcept(out)
+    }
+}
+
 pub struct Access {
     pub sharing: bool,
     pub peer: bool,
@@ -76,5 +109,17 @@ mod tests {
         assert_eq!(writes, 0);
         pending.clear();
         assert!(!pending.is_pending());
+    }
+
+    #[test]
+    fn a_phone_paired_later_is_named_as_left_out() {
+        let phones = [("Pixel 8", true), ("Galaxy", false)];
+        let at = |sharing, paused| reach(sharing, paused, phones.into_iter());
+        assert_eq!(at(true, false), Reach::OnExcept(vec!["Galaxy".to_owned()]));
+        assert_eq!(at(true, true), Reach::Paused);
+        assert_eq!(at(false, false), Reach::Off);
+        assert_eq!(at(false, true), Reach::Off);
+        assert_eq!(reach(true, false, [("Pixel 8", true)].into_iter()), Reach::On);
+        assert_eq!(reach(true, false, std::iter::empty()), Reach::On);
     }
 }

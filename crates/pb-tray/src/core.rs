@@ -461,6 +461,87 @@ fn seen(node: &Node, id: &PeerId) {
     seen_at(id, addr);
 }
 
+/// What the PC does after a pairing: asks once about sharing the clipboard, or only says what happened.
+fn after_pairing(id: PeerId, name: &str, sharing: bool, included: bool) -> UiEvent {
+    if sharing && !included {
+        UiEvent::AskShareClipboard {
+            id,
+            name: name.to_owned(),
+        }
+    } else {
+        UiEvent::Info(paired_notice(name, sharing))
+    }
+}
+
+/// Whether the phone took an automatic or typed send of a copy, and only then does it go in History. A refusal is
+/// said once per phone until it takes one again; `said` holds those already told.
+fn copy_taken(
+    said: &mut Vec<PeerId>,
+    id: PeerId,
+    name: &str,
+    picture: bool,
+    r: &Result<(), pb_transport::Error>,
+    ui: &(impl Fn(UiEvent) + ?Sized),
+) -> bool {
+    match r {
+        Ok(()) => said.retain(|p| *p != id),
+        Err(pb_transport::Error::Declined) if !said.contains(&id) => {
+            said.push(id);
+            // A phone refuses a picture for either switch.
+            let why = if picture {
+                "the picture. Share clipboard or Share images is off on the phone"
+            } else {
+                "the copy. Share clipboard is off for this PC on the phone"
+            };
+            ui(UiEvent::Pill(format!("{name} didn't take {why}"), 8));
+        }
+        Err(_) => {}
+    }
+    r.is_ok()
+}
+
+/// The phones already told about a refusal.
+static REFUSED: Mutex<Vec<PeerId>> = Mutex::new(Vec::new());
+
+fn refused() -> std::sync::MutexGuard<'static, Vec<PeerId>> {
+    REFUSED.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// Includes one phone in Share clipboard; the others keep what they had.
+pub fn include_clipboard(id: &PeerId) {
+    let key = id.to_string();
+    update_devices(|d| {
+        let mut p = d.perms(&key);
+        p.clipboard = true;
+        d.set_perms(&key, &p)
+    });
+}
+
+/// Where this PC's copies go now, for Settings, the tray window and the tray menu.
+#[allow(dead_code)] // shown by those screens from task 1.6
+pub fn clipboard_reach(
+    settings: &SharedSettings,
+    phones: &[(PeerId, String)],
+) -> crate::clip_access::Reach {
+    let (sharing, paused) = settings
+        .lock()
+        .map(|s| (s.universal_clipboard, s.paused))
+        .unwrap_or((false, false));
+    crate::clip_access::reach(
+        sharing,
+        paused,
+        phones.iter().map(|(id, name)| {
+            let included = clipboard_allowed(settings, &id.to_string(), false, false);
+            (name.as_str(), included)
+        }),
+    )
+}
+
+/// The words for a send this PC will not make because the phone is left out.
+fn not_shared_with(name: &str) -> String {
+    format!("Clipboard isn't shared with {name}. Include it in Settings, Clipboard")
+}
+
 /// What a linked phone is told about this PC.
 fn told_state(
     path: &crate::netpath::Path,
@@ -918,6 +999,11 @@ pub enum Cmd {
 }
 
 pub enum UiEvent {
+    /// A phone just paired while Share clipboard is on: share with it too?
+    AskShareClipboard {
+        id: PeerId,
+        name: String,
+    },
     /// The person removed this PC on that phone; `removed`: the phone is removed here too.
     RemovedByPhone {
         id: PeerId,
@@ -1235,12 +1321,11 @@ pub fn perms_of(_settings: &SharedSettings, id: &str) -> crate::devices::DeviceP
         .unwrap_or_default()
 }
 
-/// What the PC tells its user right after a pairing. A phone paired now starts with the clipboard closed (see
-/// THREAT_MODEL "Fresh devices start closed"); the only control that opens it is the Share clipboard switch, which
-/// grants every paired phone when it is turned on.
+/// What the PC tells its user right after a pairing it does not have to ask about (see [`after_pairing`]). A phone
+/// paired now starts with the clipboard closed (THREAT_MODEL "Fresh devices start closed").
 pub fn paired_notice(name: &str, share_clipboard_on: bool) -> String {
     if share_clipboard_on {
-        format!("Paired with {name}. Share clipboard is on, but not yet for this phone: turn Share clipboard off and on again to include it, and allow it for this PC on the phone")
+        format!("Paired with {name}.")
     } else {
         format!("Paired with {name}. Share clipboard is off: turn it on to include this phone, and allow it for this PC on the phone")
     }
@@ -1908,7 +1993,8 @@ pub async fn run(
                                     refresh(&node, &peers);
                                     tell_phones();
                                     let sharing = settings.lock().map(|s| s.universal_clipboard).unwrap_or(false);
-                                    ui(UiEvent::Info(paired_notice(&peer.name, sharing)));
+                                    let included = perms_of(&settings, &peer.id.to_string()).clipboard;
+                                    ui(after_pairing(peer.id, &peer.name, sharing, included));
                                 }
                                 Err(e) => {
                                     log.line(&format!("PAIRING not completed: {e}"));
@@ -2240,7 +2326,7 @@ pub async fn run(
                     if !clipboard_allowed(&settings, &id.to_string(), !auto, false) {
                         log.line("PULL skipped: clipboard is off, paused, or not allowed for this phone");
                         if !auto {
-                            ui(UiEvent::Pill("Turn on Share clipboard for this phone in Devices first".into(), 6));
+                            ui(UiEvent::Pill(not_shared_with(&name), 6));
                         }
                         continue;
                     }
@@ -2334,28 +2420,34 @@ pub async fn run(
                             continue;
                         }
                     }
-                    let (node, log, clip, settings) =
-                        (node.clone(), log.clone(), clip.clone(), settings.clone());
+                    let (node, log, clip, settings, ui) =
+                        (node.clone(), log.clone(), clip.clone(), settings.clone(), ui.clone());
                     let text = Arc::new(text);
                     tokio::spawn(async move {
                         let errors = crate::clip_fanout::send_all(targets, |(id, name)| {
-                            let (node, log, clip, settings, text) =
-                                (node.clone(), log.clone(), clip.clone(), settings.clone(), text.clone());
+                            let (node, log, clip, settings, text, ui) =
+                                (node.clone(), log.clone(), clip.clone(), settings.clone(), text.clone(), ui.clone());
                             async move {
                                 if !clipboard_allowed(&settings, &id.to_string(), false, false) {
                                     clip.lock().unwrap_or_else(|p| p.into_inner()).text.send_failed(h);
                                     return;
                                 }
-                                let r = async {
-                                    let s = dial(&node, &id, node.connect(&id)).await?;
-                                    if !clipboard_allowed(&settings, &id.to_string(), false, false) {
-                                        return Err(pb_transport::Error::Declined);
+                                let r = match dial(&node, &id, node.connect(&id)).await {
+                                    Ok(s) => {
+                                        // Switched off here while dialling: not the phone's refusal.
+                                        if !clipboard_allowed(&settings, &id.to_string(), false, false) {
+                                            clip.lock().unwrap_or_else(|p| p.into_inner()).text.send_failed(h);
+                                            return;
+                                        }
+                                        async {
+                                            s.send(ControlMsg::ClipboardUpdate(ClipboardUpdate { text: (*text).clone(), hash: h.to_vec(), sensitive })).await?;
+                                            s.finish().await
+                                        }
+                                        .await
                                     }
-                                    s.send(ControlMsg::ClipboardUpdate(ClipboardUpdate { text: (*text).clone(), hash: h.to_vec(), sensitive })).await?;
-                                    s.finish().await
-                                }
-                                .await;
-                                if r.is_ok() {
+                                    Err(e) => Err(e),
+                                };
+                                if copy_taken(&mut refused(), id, &name, false, &r, &*ui) {
                                     seen(&node, &id);
                                     record(
                                         &settings,
@@ -2395,19 +2487,21 @@ pub async fn run(
                     let Some(h) = clip.lock().unwrap_or_else(|p| p.into_inner()).image.should_send(&png) else {
                         continue;
                     };
-                    let (node, log, clip, settings) =
-                        (node.clone(), log.clone(), clip.clone(), settings.clone());
+                    let (node, log, clip, settings, ui) =
+                        (node.clone(), log.clone(), clip.clone(), settings.clone(), ui.clone());
                     let png: Arc<[u8]> = png.into();
                     tokio::spawn(async move {
                         let errors = crate::clip_fanout::send_all(targets, |(id, name)| {
-                            let (node, log, clip, settings, png) =
-                                (node.clone(), log.clone(), clip.clone(), settings.clone(), png.clone());
+                            let (node, log, clip, settings, png, ui) =
+                                (node.clone(), log.clone(), clip.clone(), settings.clone(), png.clone(), ui.clone());
                             async move {
                                 if !clipboard_allowed(&settings, &id.to_string(), false, true) {
                                     clip.lock().unwrap_or_else(|p| p.into_inner()).image.send_failed(h);
                                     return;
                                 }
-                                match dial(&node, &id, node.send_clipboard_image(&id, png.clone())).await {
+                                let r = dial(&node, &id, node.send_clipboard_image(&id, png.clone())).await;
+                                copy_taken(&mut refused(), id, &name, true, &r, &*ui);
+                                match r {
                                     Ok(()) => {
                                         seen(&node, &id);
                                         record(
@@ -2631,22 +2725,29 @@ pub async fn run(
                             }
                         };
                         if !clipboard_allowed(&settings, &id.to_string(), true, false) {
-                            ui(UiEvent::Info("Turn on Share clipboard for this phone in Devices first".into()));
+                            ui(UiEvent::Info(not_shared_with(&name)));
                             return;
                         }
                         if text.len() > MAX_CLIPBOARD_TEXT {
                             ui(UiEvent::Info("Clipboard text is too large to send".into()));
                             return;
                         }
-                        let result = async {
-                            let s = dial(&node, &id, node.connect(&id)).await?;
-                            if !clipboard_allowed(&settings, &id.to_string(), true, false) {
-                                return Err(pb_transport::Error::Declined);
+                        let result = match dial(&node, &id, node.connect(&id)).await {
+                            Ok(s) => {
+                                if !clipboard_allowed(&settings, &id.to_string(), true, false) {
+                                    ui(UiEvent::Info(not_shared_with(&name)));
+                                    return;
+                                }
+                                async {
+                                    s.send(ControlMsg::ClipboardText(ClipboardText { text: text.clone(), sensitive: false })).await?;
+                                    s.finish().await
+                                }
+                                .await
                             }
-                            s.send(ControlMsg::ClipboardText(ClipboardText { text: text.clone(), sensitive: false })).await?;
-                            s.finish().await
-                        }
-                        .await;
+                            Err(e) => Err(e),
+                        };
+                        refused().retain(|p| *p != id);
+                        copy_taken(&mut refused(), id, &name, false, &result, &*ui);
                         match result {
                             Ok(()) => {
                                 seen(&node, &id);
@@ -2659,7 +2760,10 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("SEND failed: {e}"));
-                                ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
+                                // A refusal has been said already.
+                                if !matches!(e, pb_transport::Error::Declined) {
+                                    ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
+                                }
                             }
                         }
                     });
@@ -4297,7 +4401,6 @@ mod tests {
     fn the_pairing_notice_names_a_control_that_exists() {
         let on = super::paired_notice("Pixel", true);
         assert!(on.starts_with("Paired with Pixel."), "{on}");
-        assert!(on.contains("off and on again"), "{on}");
         assert!(!on.contains("Devices"), "{on}");
         let off = super::paired_notice("Pixel", false);
         assert!(
@@ -4699,5 +4802,59 @@ mod tests {
         ] {
             assert_eq!(super::told_state(&path, None, false).network, None, "{path:?}");
         }
+    }
+
+    #[test]
+    fn a_new_phone_is_asked_about_once_and_starts_closed() {
+        use super::UiEvent;
+        let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
+        let key = id.to_string();
+        let mut devices = crate::devices::DeviceStore::default();
+        devices.mark_new(&key);
+        let included = |d: &crate::devices::DeviceStore| d.perms(&key).clipboard;
+        assert!(!included(&devices), "a new phone starts closed");
+        assert!(matches!(
+            super::after_pairing(id, "Pixel 8", true, included(&devices)),
+            UiEvent::AskShareClipboard { name, .. } if name == "Pixel 8"
+        ));
+        assert!(matches!(
+            super::after_pairing(id, "Pixel 8", false, false),
+            UiEvent::Info(t) if t.contains("Share clipboard is off")
+        ));
+        // Paired again with the answer kept: not asked a second time.
+        let mut p = devices.perms(&key);
+        p.clipboard = true;
+        devices.set_perms(&key, &p);
+        devices.mark_new(&key);
+        assert!(matches!(
+            super::after_pairing(id, "Pixel 8", true, included(&devices)),
+            UiEvent::Info(t) if t == "Paired with Pixel 8."
+        ));
+    }
+
+    #[test]
+    fn a_refused_copy_is_not_in_history() {
+        use super::UiEvent;
+        let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
+        let pills = std::sync::Mutex::new(Vec::new());
+        let ui = |e: UiEvent| {
+            if let UiEvent::Pill(t, _) = e {
+                pills.lock().unwrap().push(t);
+            }
+        };
+        let mut said = Vec::new();
+        let mut taken = |r| super::copy_taken(&mut said, id, "Pixel 8", false, &r, &ui);
+        let refused = || Err(pb_transport::Error::Declined);
+        assert!(!taken(refused()), "nothing for History");
+        assert!(!taken(refused()));
+        assert_eq!(
+            *pills.lock().unwrap(),
+            ["Pixel 8 didn't take the copy. Share clipboard is off for this PC on the phone"],
+            "said once"
+        );
+        assert!(!taken(Err(pb_transport::Error::Timeout)));
+        assert!(taken(Ok(())));
+        assert!(!taken(refused()));
+        assert_eq!(pills.lock().unwrap().len(), 2, "said again after it changed");
     }
 }

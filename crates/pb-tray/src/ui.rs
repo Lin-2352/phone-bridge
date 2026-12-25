@@ -1606,6 +1606,31 @@ pub fn post_event(hwnd_raw: isize, e: UiEvent) {
 
 fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
     match e {
+        UiEvent::AskShareClipboard { id, name } => {
+            let (peers, log) = (st.peers.clone(), st.log.clone());
+            crate::dialog_window::ask_guarded(
+                Dialog::question(
+                    format!("Share clipboard with {name}?"),
+                    "What you copy on this PC is sent to it, and what it sends is put on this PC. The phone has its own switch for this PC.".into(),
+                    "Share",
+                    "Not now",
+                ),
+                // Letting one more phone in asks Windows Hello, like everything that lets a phone do more.
+                crate::unlock::gate(
+                    crate::unlock::Guarded::AlwaysAllow,
+                    st.settings.clone(),
+                    "Share the clipboard with a new phone",
+                ),
+                // The question goes with the phone.
+                move || peers.lock().is_ok_and(|g| g.iter().any(|(p, _)| *p == id)),
+                move |a| {
+                    log.line(&format!("PAIRING clipboard question answered {a:?}"));
+                    if a.is_yes() {
+                        crate::core::include_clipboard(&id);
+                    }
+                },
+            );
+        }
         UiEvent::Ready { fingerprint, note } => {
             if let Ok(mut f) = MY_FINGERPRINT.lock() {
                 *f = fingerprint[..9].to_owned();
