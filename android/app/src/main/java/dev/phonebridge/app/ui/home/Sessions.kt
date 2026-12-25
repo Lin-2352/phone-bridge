@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.home
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -87,6 +89,6 @@ internal fun SessionLine(s: LiveSession) {
             Text(s.title, style = MaterialTheme.typography.titleSmall)
             Text(s.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = s.onStop) { Text("Stop") }
+        TextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") }
     }
 }

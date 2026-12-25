@@ -156,4 +156,18 @@ class SettingsTruthTest {
         }
         a.pause().stop().destroy()
     }
+
+    /** P13: nothing on the quick panel is a button without a name. */
+    @Test
+    fun every_button_of_the_quick_panel_has_a_name() {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS)
+        Prefs(app).enabled = false
+        node(studio)
+        val a = Robolectric.buildActivity(dev.phonebridge.app.QuickPanelActivity::class.java).setup()
+        compose.waitForIdle()
+        val unnamed = compose.onAllNodes(androidx.compose.ui.test.hasClickAction()).fetchSemanticsNodes()
+            .filter { SemanticsProperties.Text !in it.config && SemanticsProperties.ContentDescription !in it.config }
+        assertEquals(unnamed.map { it.boundsInRoot }.toString(), 0, unnamed.size)
+        a.pause().stop().destroy()
+    }
 }

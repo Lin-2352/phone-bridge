@@ -82,7 +82,6 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -322,8 +321,8 @@ private fun Link(mood: Mood, passing: () -> Passing?) {
     val at = animateFloatAsState(now?.let { p -> (p.done ?: 0.5f).let { if (p.outgoing) 1f - it else it } } ?: 1f, motion(Tokens.Springs.Standard), label = "file")
     val body = colors.onSurface
     val ink = if (connected) colors.primary else colors.outline
-    val label = if (connected) "Connected" else "Not connected"
-    Canvas(Modifier.size(64.dp, 40.dp).semantics { contentDescription = label }) {
+    // A drawing of the words beside it: a screen reader hears those, never a second, older version of them.
+    Canvas(Modifier.size(64.dp, 40.dp)) {
         val wide = 2.dp.toPx()
         fun box(x: Float, y: Float, w: Float, h: Float, r: Float) = drawRoundRect(body, Offset(x + wide / 2, y + wide / 2), Size(w - wide, h - wide), CornerRadius(r), style = Stroke(wide))
         val u = 1.dp.toPx()

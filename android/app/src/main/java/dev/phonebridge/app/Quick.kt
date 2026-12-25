@@ -1,5 +1,9 @@
 package dev.phonebridge.app
 
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
 import android.app.Activity
 import android.app.PendingIntent
 import android.content.ClipDescription
@@ -225,13 +229,15 @@ class QuickPanelActivity : FragmentActivity() {
         }
         setContent {
             RelayTheme {
-                Box(
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 0.35f))
-                        .clickable(remember { MutableInteractionSource() }, null) { finish() },
-                    contentAlignment = Alignment.Center,
-                ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // Beside the panel, not round it: round it, this would take every word in it for its own name.
+                    Box(
+                        Modifier
+                            .fillMaxSize()
+                            .background(Color.Black.copy(alpha = 0.35f))
+                            .clickable(remember { MutableInteractionSource() }, null) { finish() }
+                            .semantics { contentDescription = "Close" },
+                    )
                     Panel()
                 }
             }
@@ -266,7 +272,8 @@ class QuickPanelActivity : FragmentActivity() {
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(32.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
-                .clickable(remember { MutableInteractionSource() }, null) {}
+                // A tap on the panel stays on it, without being a button.
+                .pointerInput(Unit) { detectTapGestures {} }
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = Spacing.lg),
         ) {

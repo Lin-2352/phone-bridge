@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.home
 
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -87,5 +88,18 @@ class HomeWithoutPcTest {
     fun while_it_starts_the_turn_on_button_stays_and_is_disabled() {
         open(running = true, ready = false)
         compose.onNode(hasText("Turn on Relay") and hasClickAction()).assertIsNotEnabled()
+    }
+
+    /** P13: a screen reader hears what Stop stops, and the drawing of the link adds nothing to the words. */
+    @Test
+    fun stop_names_what_it_stops_and_the_drawing_is_silent() {
+        Bridge.controlledBy.value = "Desk PC"
+        try {
+            open(running = true, ready = true)
+            compose.onNode(hasContentDescription("Stop. ", substring = true) and hasClickAction()).assertExists()
+            compose.onAllNodes(hasContentDescription("Not connected")).assertCountEquals(0)
+        } finally {
+            Bridge.controlledBy.value = null
+        }
     }
 }
