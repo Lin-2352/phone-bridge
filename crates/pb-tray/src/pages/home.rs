@@ -380,6 +380,11 @@ pub fn build(i: Inputs) -> HomeModel {
         })
         .take(CONVERSATION)
         .collect();
+    // A question waiting with another phone is that phone's: this one must neither show nor cancel it.
+    let camera_pending = i.camera_pending && !i.camera && ours(SessionKind::Camera);
+    let screen_pending = i.screen_pending && !i.screen && ours(SessionKind::Screen);
+    let audio_pending = [(0, SessionKind::PhoneAudio), (1, SessionKind::PcAudio)]
+        .map(|(d, kind)| audio(d, kind) == crate::audio_state::Phase::Asking);
     HomeModel {
         relay: false,
         beside: false,
@@ -400,12 +405,9 @@ pub fn build(i: Inputs) -> HomeModel {
         recent: i.recent.iter().take(RECENT).cloned().collect(),
         now: i.now,
         paused: i.settings.paused,
-        camera_pending: i.camera_pending && !i.camera,
-        screen_pending: i.screen_pending && !i.screen,
-        audio_pending: [
-            i.audio[0] == crate::audio_state::Phase::Asking,
-            i.audio[1] == crate::audio_state::Phase::Asking,
-        ],
+        camera_pending,
+        screen_pending,
+        audio_pending,
         error: None,
     }
 }
@@ -906,6 +908,29 @@ mod tests {
             crate::pages::combined::share_meta(&m, &m.sessions[0]),
             "On Galaxy S9"
         );
+    }
+
+    /// A question waiting with another phone is not this phone's: no "Asking your phone", no Cancel for it.
+    #[test]
+    fn another_phones_waiting_question_is_not_this_phones() {
+        use crate::audio_state::Phase;
+        let s = Settings::default();
+        let mut i = inputs(&s, &[]);
+        (i.screen_pending, i.camera_pending) = (true, true);
+        i.audio = [Phase::Asking, Phase::Idle];
+        i.elsewhere = [
+            SessionKind::Screen,
+            SessionKind::Camera,
+            SessionKind::PhoneAudio,
+        ]
+        .map(|k| (k, "Galaxy".to_owned()))
+        .into();
+        let m = build(i);
+        assert!(!m.screen_pending && !m.camera_pending);
+        assert_eq!(m.audio_pending, [false, false]);
+        for q in [Quick::Screen, Quick::Camera, Quick::PhoneAudio] {
+            assert!(!q.waiting(&m) && !q.enabled(&m), "{q:?}");
+        }
     }
 
     #[test]

@@ -668,11 +668,13 @@ fn elsewhere(
     let owners = [
         (
             SessionKind::Screen,
-            session_phone(SCREEN_PHONE).filter(|_| crate::screen_window::is_open()),
+            session_phone(SCREEN_PHONE)
+                .filter(|_| crate::screen_window::is_open() || crate::core::screen_pending()),
         ),
         (
             SessionKind::Camera,
-            session_phone(CAMERA_PHONE).filter(|_| crate::camera::is_running()),
+            session_phone(CAMERA_PHONE)
+                .filter(|_| crate::camera::is_running() || crate::camera::pending()),
         ),
         (
             SessionKind::Control,
