@@ -50,8 +50,10 @@ pub enum Dir {
     ToPc,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Entry {
+    /// Which row this is while Relay runs: given when the entry is made or loaded, never saved.
+    pub id: u32,
     pub kind: Kind,
     pub dir: Dir,
     pub peer: String,
@@ -67,6 +69,23 @@ pub struct Entry {
     pub said: Option<std::sync::Arc<str>>,
 }
 
+/// Two entries are the same record whatever row each is.
+impl PartialEq for Entry {
+    fn eq(&self, o: &Self) -> bool {
+        (self.kind, self.dir, self.at, &self.peer, &self.name, &self.path)
+            == (o.kind, o.dir, o.at, &o.peer, &o.name, &o.path)
+            && (self.size, self.chars, self.dims, &self.app, &self.said)
+                == (o.size, o.chars, o.dims, &o.app, &o.said)
+    }
+}
+
+impl Eq for Entry {}
+
+pub(crate) fn next_id() -> u32 {
+    static LAST: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    LAST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+}
+
 pub fn now_unix() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -76,6 +95,7 @@ pub fn now_unix() -> u64 {
 
 fn blank(kind: Kind, dir: Dir, peer: &str) -> Entry {
     Entry {
+        id: next_id(),
         kind,
         dir,
         peer: peer.to_owned(),
@@ -311,6 +331,7 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         _ => return Err("half a size".into()),
     };
     Ok(Entry {
+        id: next_id(),
         kind,
         dir,
         at: f[2].parse().map_err(|_| "bad time".to_string())?,
@@ -582,6 +603,7 @@ impl Store {
         for e in self.entries.iter_mut().filter(|e| e.peer == old) {
             e.peer = new.to_owned();
             self.dirty = true;
+            self.version += 1;
         }
     }
 

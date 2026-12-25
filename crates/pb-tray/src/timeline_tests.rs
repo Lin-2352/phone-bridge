@@ -530,11 +530,32 @@ fn a_renamed_phone_keeps_its_history() {
     let mut s = Store::open(&d, Box::new(Plain));
     s.add(clip_text_entry("Pixel 8", Dir::ToPhone, "a", false));
     s.add(clip_text_entry("Other", Dir::ToPhone, "b", false));
+    let was = s.version();
+    let keys = |s: &Store| {
+        s.entries()
+            .iter()
+            .map(crate::pages::timeline::entry_key)
+            .collect::<Vec<_>>()
+    };
+    let before = keys(&s);
+    s.relabel("Nobody", "Work phone");
+    assert_eq!(s.version(), was, "nothing renamed, nothing to redraw");
     s.relabel("Pixel 8", "Work phone");
+    assert_ne!(s.version(), was, "History is redrawn with the new name");
+    assert_eq!(keys(&s), before, "a row keeps its key");
     let names: Vec<&str> = s.entries().iter().map(|e| e.peer.as_str()).collect();
     assert!(names.contains(&"Work phone") && names.contains(&"Other"));
     assert!(!names.contains(&"Pixel 8"));
     s.flush();
     let back = Store::open(&d, Box::new(Plain));
     assert!(back.entries().iter().any(|e| e.peer == "Work phone"));
+}
+
+#[test]
+fn two_notifications_in_one_second_have_their_own_keys() {
+    let one = notification_entry("Pixel 8", "Chat");
+    let mut two = notification_entry("Pixel 8", "Mail");
+    two.at = one.at;
+    let key = crate::pages::timeline::entry_key;
+    assert_ne!(key(&one), key(&two));
 }

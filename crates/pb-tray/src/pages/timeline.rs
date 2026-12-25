@@ -288,22 +288,9 @@ fn item_h(i: &Item, relay: bool) -> u32 {
     }
 }
 
-/// 30 bits of a hash of the entry's fields, so `HIT_BASE + 2 * key + 2`
-/// stays far inside u32.
+/// The entry's own number, kept to 30 bits so `HIT_BASE + 2 * key + 2` stays far inside u32.
 pub fn entry_key(e: &Entry) -> u32 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    (
-        e.at,
-        e.kind as u8,
-        e.dir as u8,
-        &e.peer,
-        &e.name,
-        e.size,
-        &e.path,
-    )
-        .hash(&mut h);
-    (h.finish() & 0x3FFF_FFFF) as u32
+    e.id & 0x3FFF_FFFF
 }
 
 fn row(e: &Entry, tz_offset_s: i64) -> RowModel {

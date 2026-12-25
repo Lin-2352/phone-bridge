@@ -22,6 +22,7 @@ pub(crate) const NOW: u64 = 1_800_000_000;
 
 fn entry(kind: timeline::Kind, dir: Dir, name: Option<&str>, size: Option<u64>, at: u64) -> Entry {
     Entry {
+        id: timeline::next_id(),
         kind,
         dir,
         peer: "Pixel 8".into(),
