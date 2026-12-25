@@ -1472,12 +1472,17 @@ pub fn button(c: &Canvas, r: RectF, label: &str, accent: bool) {
     button_of(c, r, None, label, kind);
 }
 
+/// The edge of every button that can be pressed: the control boundary colour.
+pub fn button_edge(p: &Palette) -> u32 {
+    p.outline_strong
+}
+
 /// The one painter of a button, with an icon before the label if it has one.
 pub fn button_of(c: &Canvas, r: RectF, glyph: Option<char>, label: &str, kind: ButtonKind) {
     let p = c.p;
     let (fill, stroke, ink) = match kind {
         ButtonKind::Accent => (Some((p.primary, 1.0)), None, p.on_primary),
-        ButtonKind::Plain => (Some((p.control, 1.0)), Some(p.stroke), p.text),
+        ButtonKind::Plain => (Some((p.control, 1.0)), Some(button_edge(&p)), p.text),
         ButtonKind::Off => (None, Some(p.stroke), p.off()),
     };
     paint_button(c, r, glyph, label, (fill, stroke, ink, 0.0));

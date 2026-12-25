@@ -639,7 +639,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         c,
         &o,
         Some((p.card, a)),
-        Some(p.stroke),
+        Some(fluent::button_edge(&p)),
         button_r(&o),
         false,
     );
@@ -1501,6 +1501,20 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn a_buttons_edge_reaches_three_to_one() {
+        for p in palettes() {
+            let edge = fluent::button_edge(&p);
+            for under in [p.card, p.bg, p.control] {
+                assert!(
+                    contrast(edge, under) >= 3.0,
+                    "{edge:06x} on {under:06x}: {}",
+                    contrast(edge, under)
+                );
             }
         }
     }
