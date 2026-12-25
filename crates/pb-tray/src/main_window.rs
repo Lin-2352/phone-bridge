@@ -46,6 +46,7 @@ use windows::{
                 PostMessageW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
                 SetWindowPos, ShowWindow, TranslateMessage, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
                 HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM,
+                IDC_SIZEWE,
                 MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE,
                 SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
@@ -92,9 +93,10 @@ const RAIL_W: f32 = 80.0;
 const FOLD_W: f32 = 64.0;
 /// The Relay side bar names its pages beside the icons from the window width where the page still holds two columns
 /// next to it: `MARGIN` left and right of the bar and right of the page.
-const SIDE_W: f32 = 192.0;
+/// Its narrowest open width, and the one it starts with; dragging its edge widens it (`settings::SIDE_WIDTHS`).
+const SIDE_W: f32 = 200.0;
 const MARGIN: f32 = SPACE[2];
-const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + PAGE_BESIDE;
+const SIDE_FROM: f32 = 3.0 * MARGIN + PAGE_BESIDE;
 /// The narrowest page the named side bar stands beside (logical px).
 const PAGE_BESIDE: f32 = 752.0;
 /// One-shot: the undo time of a History delete is over.
@@ -487,6 +489,19 @@ struct SideBar {
     over: bool,
     /// The bar's width (logical px) while it slides between folded and open.
     width: Option<f32>,
+    /// The open width the person dragged it to; 0 before they did.
+    wide: f32,
+}
+
+impl SideBar {
+    fn open_width(&self) -> f32 {
+        self.wide.max(SIDE_W)
+    }
+
+    /// The window width (logical px) from which the open bar stands beside the page.
+    fn fits_from(&self) -> f32 {
+        SIDE_FROM + self.open_width()
+    }
 }
 
 /// `phones`: how many are paired. The Relay side bar lists them above the pages, so whoever draws, clicks or reads the
@@ -581,9 +596,9 @@ fn bar_pages(phones: usize) -> &'static [Page] {
 fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: SideBar) -> Frame {
     let (margin, inset, gap) = (MARGIN * s, SPACE[1] * s, SPACE[0] * s);
     // Beside the page only where it keeps two columns; else folded, and opened over the page on request.
-    let fits = w >= SIDE_FROM * s;
+    let fits = w >= chosen.fits_from() * s;
     let open = if fits { !chosen.folded } else { chosen.over };
-    let settled = if open { SIDE_W } else { FOLD_W };
+    let settled = if open { chosen.open_width() } else { FOLD_W };
     let bar_w = (chosen.width.unwrap_or(settled) * s).round();
     let row = pages::combined::SIDE_ROW * s;
     let top = cap.close.bottom;
@@ -665,6 +680,19 @@ impl Frame {
     fn on_head(&self, x: f32, y: f32) -> bool {
         self.head.is_some_and(|r| within(&r, x, y))
     }
+}
+
+/// Whether (x, y) is on the edge that drags the open side bar wider: the gap between it and the page.
+fn on_side_edge(f: &Frame, side: SideBar, s: f32, x: f32, y: f32) -> bool {
+    f.bar.is_some_and(|r| {
+        !f.over
+            && !side.folded
+            && r.right - r.left > FOLD_W * s + 1.0
+            && x >= r.right - SPACE[0] * s
+            && x < r.right + MARGIN * s
+            && y >= r.top
+            && y < r.bottom
+    })
 }
 
 fn within(r: &RectF, x: f32, y: f32) -> bool {
@@ -931,6 +959,8 @@ enum Drag {
     Track { y: f32, next: Instant },
     /// A press in the search field's text: the selection follows the pointer.
     Select,
+    /// The side bar's edge is held: its width follows the pointer.
+    Side,
 }
 
 impl State {
@@ -963,6 +993,10 @@ impl State {
                     .unwrap_or(false),
                 over: false,
                 width: None,
+                wide: HOST
+                    .get()
+                    .and_then(|h| h.settings.lock().ok().map(|s| s.side_width as f32))
+                    .unwrap_or(0.0),
             },
             hwnd: hwnd.0 as isize,
             page,
@@ -2335,7 +2369,7 @@ fn toggle_side(hwnd: HWND) {
         if fluent::look() != crate::look::Look::Relay {
             return None;
         }
-        if w >= SIDE_FROM * st.scale {
+        if w >= st.side.fits_from() * st.scale {
             let folded = !st.side.folded;
             slide_side(st, w, h, |side| side.folded = folded);
             Some(folded)
@@ -3450,6 +3484,21 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 with_search(|sb| sb.drag_to(x - left));
                 return LRESULT(0);
             }
+            let widened = with(hwnd, |st| {
+                if !matches!(st.drag, Some(Drag::Side)) {
+                    return false;
+                }
+                let wide = (x / st.scale - MARGIN).round();
+                let (from, to) = (*crate::settings::SIDE_WIDTHS.start(), *crate::settings::SIDE_WIDTHS.end());
+                st.side.wide = wide.clamp(from as f32, to as f32);
+                true
+            });
+            if widened == Some(true) {
+                fit_scroll(hwnd);
+                sync_search(hwnd);
+                repaint(hwnd);
+                return LRESULT(0);
+            }
             with(hwnd, |st| {
                 // Windows also sends a move when a window appears under a resting pointer.
                 if st.pointer.replace((x, y)) != Some((x, y)) {
@@ -3520,6 +3569,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if closed {
                 sync_search(hwnd);
                 repaint(hwnd);
+                return LRESULT(0);
+            }
+            let edge = with(hwnd, |st| {
+                let (w, h) = client_size(hwnd);
+                let f = st.frame(w, h);
+                let on = on_side_edge(&f, st.side, st.scale, x, y);
+                if on {
+                    st.drag = Some(Drag::Side);
+                }
+                on
+            });
+            if edge == Some(true) {
+                // SAFETY: capture on our own window until the button comes up.
+                unsafe {
+                    SetCapture(hwnd);
+                }
                 return LRESULT(0);
             }
             // The scrollbar first: its hit area is wider than what is drawn.
@@ -3617,6 +3682,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_LBUTTONUP => {
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
+            let wide = with(hwnd, |st| matches!(st.drag, Some(Drag::Side)).then(|| st.side.open_width() as u32));
+            if let (Some(wide), Some(host)) = (wide.flatten(), HOST.get()) {
+                if let Ok(mut s) = host.settings.lock() {
+                    s.side_width = wide;
+                }
+                let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
+            }
             if with(hwnd, |st| st.drag.is_some()).unwrap_or(false) {
                 // After the borrow: this sends WM_CAPTURECHANGED.
                 // SAFETY: releases our own capture.
@@ -3666,6 +3738,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // The pointer is a hand over anything clickable, an arrow elsewhere
         // (including the scrollbar).
         WM_SETCURSOR if lo(lparam.0) as u32 == HTCLIENT => {
+            let sizing = with(hwnd, |st| {
+                matches!(st.drag, Some(Drag::Side))
+                    || cursor_client(hwnd).is_some_and(|(x, y)| {
+                        let (w, h) = client_size(hwnd);
+                        on_side_edge(&st.frame(w, h), st.side, st.scale, x, y)
+                    })
+            });
             let (hand, ibeam) = with(hwnd, |st| {
                 let ibeam = cursor_client(hwnd).is_some_and(|(x, y)| {
                     let (w, h) = client_size(hwnd);
@@ -3677,7 +3756,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 (st.hover.is_some(), ibeam)
             })
             .unwrap_or((false, false));
-            let shape = if ibeam {
+            let shape = if sizing == Some(true) {
+                IDC_SIZEWE
+            } else if ibeam {
                 IDC_IBEAM
             } else if hand {
                 IDC_HAND
@@ -4345,8 +4426,8 @@ mod tests {
     #[test]
     fn the_side_bar_and_the_page_share_their_edges_and_one_margin() {
         let f = relay(1000.0, 700.0, 1.0, 1);
-        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 204.0, 688.0)));
-        assert_eq!(f.pane, rectf(216.0, 40.0, 988.0, 688.0));
+        assert_eq!(f.bar, Some(rectf(12.0, 40.0, 212.0, 688.0)));
+        assert_eq!(f.pane, rectf(224.0, 40.0, 988.0, 688.0));
         let f = relay(640.0, 480.0, 1.0, 1);
         assert_eq!(f.bar, Some(rectf(12.0, 40.0, 76.0, 468.0)));
         assert_eq!(f.pane, rectf(88.0, 40.0, 628.0, 468.0));
@@ -4387,6 +4468,7 @@ mod tests {
                 folded,
                 over,
                 width: None,
+                wide: 0.0,
             };
             frame_with(
                 crate::look::Look::Relay,
@@ -4400,12 +4482,12 @@ mod tests {
         };
         let width = |f: &Frame| f.bar.map(|b| b.right - b.left).unwrap();
         // Wide: open unless folded by hand, and the page follows.
-        for (folded, bar, pane) in [(false, 192.0, 216.0), (true, 64.0, 88.0)] {
+        for (folded, bar, pane) in [(false, 200.0, 224.0), (true, 64.0, 88.0)] {
             let f = side(1000.0, folded, false);
             assert_eq!((width(&f), f.pane.left), (bar, pane), "folded {folded}");
         }
         // Narrow: folded whatever was chosen; opened, it lies over the page, which stays put.
-        for (over, bar) in [(false, 64.0), (true, 192.0)] {
+        for (over, bar) in [(false, 64.0), (true, 200.0)] {
             let f = side(640.0, false, over);
             assert_eq!((width(&f), f.pane.left), (bar, 88.0), "over {over}");
         }
@@ -4432,6 +4514,7 @@ mod tests {
                     folded,
                     over: false,
                     width: None,
+                    wide: 0.0,
                 };
                 let look = crate::look::Look::Relay;
                 let f = frame_with(look, 1000.0 * s, 700.0 * s, s, 2, chosen, Page::Home);
@@ -4459,6 +4542,7 @@ mod tests {
                 folded: true,
                 over: false,
                 width: Some(120.0),
+                wide: 0.0,
             };
             let look = crate::look::Look::Relay;
             let f = frame_with(look, w, 480.0, 1.0, 2, chosen, Page::Home);
@@ -4477,6 +4561,7 @@ mod tests {
                 folded: true,
                 over: false,
                 width: None,
+                wide: 0.0,
             };
             let look = crate::look::Look::Relay;
             let f = frame_with(look, 1000.0 * s, 700.0 * s, s, 2, chosen, Page::Home);
@@ -5324,6 +5409,7 @@ mod tests {
             folded: true,
             over: false,
             width: None,
+            wide: 0.0,
         };
         let render = |chosen| {
             let mut snap = review_snapshot(Page::Transfers, look);
@@ -5668,6 +5754,7 @@ mod tests {
             folded: true,
             over: false,
             width: None,
+            wide: 0.0,
         };
         let general = settings::place_of(settings::Page::General).expect("listed") as f32;
         let sub = Some(Motion::Sub(general));
@@ -6034,6 +6121,7 @@ mod tests {
                     folded: true,
                     over: false,
                     width: None,
+                    wide: 0.0,
                 },
             ),
             (
@@ -6043,6 +6131,7 @@ mod tests {
                     folded: true,
                     over: false,
                     width: Some(120.0),
+                    wide: 0.0,
                 },
             ),
             ("narrow", 640.0, SideBar::default()),
@@ -6053,6 +6142,7 @@ mod tests {
                     folded: false,
                     over: true,
                     width: None,
+                    wide: 0.0,
                 },
             ),
         ] {

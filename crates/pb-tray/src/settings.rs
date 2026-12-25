@@ -101,6 +101,8 @@ pub struct Settings {
     pub timeline_days: String,
     /// The main window's side bar is folded to icons.
     pub side_folded: bool,
+    /// How wide the open side bar was dragged (logical px, [`SIDE_WIDTHS`]).
+    pub side_width: u32,
     /// Hint cards on buttons ("Show hints").
     pub hints: bool,
     /// The settings file's format version (`version=` on its first line).
@@ -164,6 +166,7 @@ impl Default for Settings {
             main_window_rect: None,
             timeline_days: String::new(),
             side_folded: false,
+            side_width: *SIDE_WIDTHS.start(),
             hints: true,
             version: SETTINGS_VERSION,
             extra: Vec::new(),
@@ -233,6 +236,9 @@ fn default_log_dir(settings_file: &Path) -> PathBuf {
         .join("logs")
 }
 
+/// The widths the open side bar can be dragged to (logical px); it starts at the narrowest.
+pub const SIDE_WIDTHS: std::ops::RangeInclusive<u32> = 200..=320;
+
 fn parse_bool(v: &str) -> Option<bool> {
     match v {
         "true" | "1" | "on" => Some(true),
@@ -262,7 +268,11 @@ impl Settings {
         };
         let Some(text) = text else {
             if !cx.existing_install {
-                let s = Self::load(path);
+                // A new install starts in the Relay look; one that was there before and never chose keeps Native.
+                let s = Self {
+                    look: 1,
+                    ..Self::load(path)
+                };
                 let _ = s.save(path);
                 return s;
             }
@@ -400,6 +410,11 @@ impl Settings {
                 "paused" => s.paused = parse_bool(v).unwrap_or(s.paused),
                 "pause_until" => s.pause_until = v.trim().parse().unwrap_or(0),
                 "side_folded" => s.side_folded = v == "on",
+                "side_width" => {
+                    if let Ok(w) = v.parse::<u32>() {
+                        s.side_width = w.clamp(*SIDE_WIDTHS.start(), *SIDE_WIDTHS.end());
+                    }
+                }
                 "hints" => s.hints = parse_bool(v).unwrap_or(s.hints),
                 "timeline_days" => s.timeline_days = v.chars().take(4096).collect(),
                 "log_dir" => {
@@ -520,6 +535,9 @@ gate_control={}
         );
         if self.side_folded {
             text += "side_folded=on\n";
+        }
+        if self.side_width != *SIDE_WIDTHS.start() {
+            text += &format!("side_width={}\n", self.side_width);
         }
         if !self.hints {
             text += "hints=off\n";
@@ -694,6 +712,30 @@ mod tests {
         std::fs::write(&f, "theme=dark\n").unwrap();
         let s = Settings::load_and_migrate(&f, &cx(false));
         assert_ne!(s.save_dir, phone_bridge_dir());
+    }
+
+    #[test]
+    fn a_new_install_starts_in_the_relay_look() {
+        let d = mig_dir("newlook");
+        let f = d.join("settings.txt");
+        assert_eq!(Settings::load_and_migrate(&f, &cx(false)).look, 1);
+        assert_eq!(Settings::load_and_migrate(&f, &cx(true)).look, 1);
+    }
+
+    #[test]
+    fn the_side_bar_width_is_remembered_within_its_bounds() {
+        let d = mig_dir("sidewidth");
+        let f = d.join("settings.txt");
+        let s = Settings {
+            side_width: 260,
+            ..Settings::default()
+        };
+        s.save(&f).unwrap();
+        assert_eq!(Settings::load(&f).side_width, 260);
+        for (kept, read) in [("40", 200), ("900", 320), ("wide", 200)] {
+            std::fs::write(&f, format!("version={SETTINGS_VERSION}\nside_width={kept}\n")).unwrap();
+            assert_eq!(Settings::load(&f).side_width, read, "{kept}");
+        }
     }
 
     #[test]
@@ -1172,6 +1214,7 @@ pause_until=soon
         let path = dir.join("settings.txt");
         let s = Settings {
             side_folded: true,
+            side_width: 240,
             hints: false,
             universal_clipboard: true,
             skip_private: false,
