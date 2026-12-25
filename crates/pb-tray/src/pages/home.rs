@@ -289,11 +289,20 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
     }
 }
 
-/// The newest entries Home's conversation holds: the phone `only`'s, or everyone's.
-pub fn conversation(entries: &[timeline::Entry], only: Option<&str>) -> Vec<timeline::Entry> {
+/// The newest entries Home's conversation holds: one phone's, or everyone's. `only` is its id (hex), and its name
+/// when no other paired phone has it, for entries saved without an id.
+pub fn conversation(
+    entries: &[timeline::Entry],
+    only: Option<(&str, Option<&str>)>,
+) -> Vec<timeline::Entry> {
     entries
         .iter()
-        .filter(|e| only.is_none_or(|n| e.peer == n))
+        .filter(|e| {
+            only.is_none_or(|(id, name)| match &e.peer_id {
+                Some(of) => of == id,
+                None => name == Some(e.peer.as_str()),
+            })
+        })
         .take(CONVERSATION)
         .cloned()
         .collect()
@@ -978,10 +987,27 @@ mod tests {
                 e
             })
             .collect();
-        let pixel = conversation(&all, Some("Pixel 8"));
+        let pixel = conversation(&all, Some(("p", Some("Pixel 8"))));
         assert_eq!(pixel.len(), CONVERSATION);
         assert_eq!(pixel, all[100..100 + CONVERSATION]);
         assert_eq!(conversation(&all, None), all[..CONVERSATION]);
+    }
+
+    /// Two phones may share a name, and a removed phone's history must not show under another.
+    #[test]
+    fn the_conversation_is_matched_by_phone_id() {
+        use timeline::{clip_text_entry, Dir};
+        let entry = |id: Option<&str>, at| timeline::Entry {
+            peer_id: id.map(str::to_owned),
+            at,
+            ..clip_text_entry("Pixel 8", Dir::ToPhone, "x", false)
+        };
+        let all = [entry(Some("a"), 3), entry(Some("gone"), 2), entry(None, 1)];
+        let at = |only| -> Vec<u64> { conversation(&all, only).iter().map(|e| e.at).collect() };
+        assert_eq!(at(Some(("a", Some("Pixel 8")))), [3, 1]);
+        // Another paired phone has the name too: an entry without an id could be either's.
+        assert_eq!(at(Some(("a", None))), [3]);
+        assert_eq!(at(Some(("b", None))), [] as [u64; 0]);
     }
 
     #[test]

@@ -474,6 +474,7 @@ async fn run(
     ));
     crate::core::record(
         &settings,
+        &peer,
         crate::timeline::audio_entry(&name, timeline_dir(d), d.title(), secs),
     );
     if let Some(text) = st::ended_text(d, &name, &end) {

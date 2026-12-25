@@ -57,6 +57,8 @@ pub struct Entry {
     pub kind: Kind,
     pub dir: Dir,
     pub peer: String,
+    /// Which phone, as hex: two can share a name. None in entries saved before this was kept.
+    pub peer_id: Option<String>,
     /// Unix seconds.
     pub at: u64,
     pub name: Option<String>,
@@ -77,6 +79,7 @@ impl PartialEq for Entry {
         ) == (o.kind, o.dir, o.at, &o.peer, &o.name, &o.path)
             && (self.size, self.chars, self.dims, &self.app, &self.said)
                 == (o.size, o.chars, o.dims, &o.app, &o.said)
+            && self.peer_id == o.peer_id
     }
 }
 
@@ -100,6 +103,7 @@ fn blank(kind: Kind, dir: Dir, peer: &str) -> Entry {
         kind,
         dir,
         peer: peer.to_owned(),
+        peer_id: None,
         at: now_unix(),
         name: None,
         size: None,
@@ -243,7 +247,7 @@ fn parse_opt_n<T: std::str::FromStr>(f: &str) -> Result<Option<T>, String> {
 }
 
 /// `tl1` header, then one tab-separated line per entry:
-/// kind, dir, at, peer, name, size, path, chars, width, height, app.
+/// kind, dir, at, peer, name, size, path, chars, width, height, app, then the phone's id when it is known.
 pub fn encode(v: &[Entry]) -> Vec<u8> {
     let mut o = String::from(HEADER);
     o.push('\n');
@@ -273,6 +277,10 @@ pub fn encode(v: &[Entry]) -> Vec<u8> {
             opt_s(&e.app),
         ];
         o.push_str(&cols.join("\t"));
+        if let Some(id) = &e.peer_id {
+            o.push('\t');
+            o.push_str(&esc(id));
+        }
         o.push('\n');
     }
     o.into_bytes()
@@ -310,7 +318,7 @@ pub fn parse_lossy(b: &[u8]) -> Result<(Vec<Entry>, Vec<String>), String> {
 
 fn parse_line(line: &str) -> Result<Entry, String> {
     let f: Vec<&str> = line.split('\t').collect();
-    if f.len() != 11 {
+    if !(11..=12).contains(&f.len()) {
         return Err("wrong field count".into());
     }
     let kind = match f[0] {
@@ -337,6 +345,7 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         dir,
         at: f[2].parse().map_err(|_| "bad time".to_string())?,
         peer: unesc(f[3])?,
+        peer_id: f.get(11).map(|id| unesc(id)).transpose()?,
         name: parse_opt_s(f[4])?,
         size: parse_opt_n(f[5])?,
         path: parse_opt_s(f[6])?,
@@ -345,6 +354,20 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         app: parse_opt_s(f[10])?,
         said: None,
     })
+}
+
+#[cfg(test)]
+mod peer_id_tests {
+    use super::*;
+
+    #[test]
+    fn the_phones_id_is_saved_and_older_lines_still_load() {
+        let mut e = clip_text_entry("Pixel 8", Dir::ToPc, "x", false);
+        e.peer_id = Some("ab12".into());
+        assert_eq!(parse(&encode(&[e.clone()])).unwrap(), [e]);
+        let old = parse(b"tl1\nT\tc\t5\tPixel 8\t\t\t\t1\t\t\t\n").unwrap();
+        assert_eq!(old[0].peer_id, None);
+    }
 }
 
 /// Drops entries older than 30 days, then keeps the newest 1,000 (newest first).

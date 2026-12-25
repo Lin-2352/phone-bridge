@@ -1245,10 +1245,10 @@ fn timeline_model(
         m.relay = relay;
         let m = Arc::new(m);
         // Kept for Home's conversation: no more than it can show of each phone, not the whole history again.
-        let mut held = std::collections::HashMap::<String, usize>::new();
+        let mut held = std::collections::HashMap::<(Option<String>, String), usize>::new();
         let mut entries = entries;
         entries.retain(|e| {
-            let n = held.entry(e.peer.clone()).or_default();
+            let n = held.entry((e.peer_id.clone(), e.peer.clone())).or_default();
             *n += 1;
             *n <= crate::pages::home::CONVERSATION
         });
@@ -1316,13 +1316,19 @@ fn page_model(st: &State) -> crate::pages::Model {
     let relay = crate::fluent::look() == crate::look::Look::Relay;
     // High contrast keeps the plain page: the drawn phone and glass have colours of their own.
     let drawn_home = relay && !crate::fluent::high_contrast();
-    // With two phones the conversation is the shown one's; History holds all of it.
-    let only = home_model
-        .phone
-        .as_ref()
-        .filter(|_| st.peers.lock().is_ok_and(|g| g.len() > 1))
-        .map(|p| p.name.clone());
-    home_model.recent = home::conversation(&recent, only.as_deref());
+    // The conversation is the shown phone's, also with one paired (a removed one's is not its); History holds all.
+    let only = shown.zip(home_model.phone.as_ref()).map(|(id, p)| {
+        let alone = st
+            .peers
+            .lock()
+            .is_ok_and(|g| g.iter().filter(|(_, n)| *n == p.name).count() == 1);
+        (id.to_string(), alone.then(|| p.name.clone()))
+    });
+    home_model.recent = home::conversation(
+        &recent,
+        only.as_ref()
+            .map(|(id, name)| (id.as_str(), name.as_deref())),
+    );
     home_model.tz = local_offset_s();
     let started = *SINCE.lock().unwrap_or_else(|p| p.into_inner());
     for s in &mut home_model.sessions {
@@ -2689,6 +2695,7 @@ fn show_phone_notification(
         if is_new && !crate::notify::from_before(n.when_ms, before) {
             crate::core::record(
                 &st.settings,
+                &peer,
                 crate::timeline::notification_entry(crate::timeline::notification_peer(from), &app),
             );
         }

@@ -28,8 +28,9 @@ pub type SharedSettings = Arc<Mutex<Settings>>;
 
 /// Adds an entry to the PC timeline when "Keep history" is on. Metadata only:
 /// callers build the entry with the `timeline::*_entry` helpers.
-pub fn record(settings: &SharedSettings, mut e: crate::timeline::Entry) {
+pub fn record(settings: &SharedSettings, peer: &PeerId, mut e: crate::timeline::Entry) {
     e.peer = shown_name(&e.peer);
+    e.peer_id = Some(peer.to_string());
     if settings.lock().map(|s| s.keep_history).unwrap_or(false) {
         crate::timeline::with(|t| t.add(e));
         crate::ui::wake_timeline();
@@ -2601,6 +2602,7 @@ pub async fn run(
                                     seen(&node, &id);
                                     record(
                                         &settings,
+                                        &id,
                                         crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, sensitive),
                                     );
                                 }
@@ -2656,6 +2658,7 @@ pub async fn run(
                                         seen(&node, &id);
                                         record(
                                             &settings,
+                                            &id,
                                             crate::timeline::clip_image_entry(&name, crate::timeline::Dir::ToPhone, &png),
                                         );
                                         log.line(&format!("CLIPSYNC sent an image ({} bytes) to \"{name}\"", png.len()))
@@ -2849,6 +2852,7 @@ pub async fn run(
                                 if !link {
                                     record(
                                         &settings,
+                                        &id,
                                         crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false).saying(&text),
                                     );
                                 }
@@ -2909,6 +2913,7 @@ pub async fn run(
                                 seen(&node, &id);
                                 record(
                                     &settings,
+                                    &id,
                                     crate::timeline::clip_text_entry(&name, crate::timeline::Dir::ToPhone, &text, false).saying(&text),
                                 );
                                 log.line(&format!("SENT {} bytes to \"{name}\"", text.len()));
@@ -3425,6 +3430,7 @@ async fn send_one_file(
             ));
             record(
                 settings,
+                id,
                 crate::timeline::file_entry(
                     name,
                     crate::timeline::Dir::ToPhone,
@@ -3707,6 +3713,7 @@ async fn pump_session(
                 }
                 record(
                     &settings,
+                    &s.peer,
                     crate::timeline::clip_text_entry(
                         &s.peer_name,
                         crate::timeline::Dir::ToPc,
@@ -3768,6 +3775,7 @@ async fn pump_session(
                 }
                 record(
                     &settings,
+                    &s.peer,
                     crate::timeline::clip_text_entry(
                         &s.peer_name,
                         crate::timeline::Dir::ToPc,
@@ -3993,6 +4001,7 @@ async fn pump_session(
                             .unwrap_or_else(|| "file".into());
                         record(
                             &settings,
+                            &s.peer,
                             crate::timeline::file_entry(
                                 &from,
                                 crate::timeline::Dir::ToPc,
@@ -4017,6 +4026,7 @@ async fn pump_session(
                     Ok(Received::Text(t)) => {
                         record(
                             &settings,
+                            &s.peer,
                             crate::timeline::clip_text_entry(
                                 &from,
                                 crate::timeline::Dir::ToPc,
@@ -4053,6 +4063,7 @@ async fn pump_session(
                             ));
                             record(
                                 &settings,
+                                &s.peer,
                                 crate::timeline::clip_image_entry(
                                     &from,
                                     crate::timeline::Dir::ToPc,
