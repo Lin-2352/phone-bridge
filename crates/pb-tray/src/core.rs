@@ -1521,6 +1521,13 @@ pub fn declined(shown: PeerId, now: u64) -> Option<(SessionKind, u64)> {
     )
 }
 
+pub(crate) fn clear_declined(kind: SessionKind) {
+    DECLINED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take_if(|d| d.1 == kind);
+}
+
 fn set_session_phone(which: usize, id: PeerId) {
     // A new start of the same kind takes the old refusal back.
     let kind = [
@@ -1528,10 +1535,7 @@ fn set_session_phone(which: usize, id: PeerId) {
         SessionKind::Camera,
         SessionKind::Control,
     ][which];
-    DECLINED
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .take_if(|d| d.1 == kind);
+    clear_declined(kind);
     SESSION_PHONE.lock().unwrap_or_else(|p| p.into_inner())[which] = Some(id);
 }
 

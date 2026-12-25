@@ -359,6 +359,10 @@ async fn run(
         }
     }
 
+    if !retry {
+        crate::core::clear_declined(session_kind(d));
+    }
+
     // 2. Ask the phone (it asks its own user for its audio).
     let req = AudioStart {
         id: 0,
@@ -828,18 +832,20 @@ async fn send_test_tone(
 
 /// Home says "Declined on the phone" for a refused audio start, as for screen, camera and control.
 fn note_refusal(peer: pb_identity::PeerId, d: Dir, e: &pb_transport::Error) {
-    use crate::pages::home::SessionKind;
     let declined = matches!(
         e,
         pb_transport::Error::Declined
             | pb_transport::Error::AudioRefused(pb_protocol::control::AudioReason::Declined)
     );
     if declined {
-        let kind = match d {
-            Dir::PhoneToPc => SessionKind::PhoneAudio,
-            Dir::PcToPhone => SessionKind::PcAudio,
-        };
-        crate::core::note_declined(peer, kind);
+        crate::core::note_declined(peer, session_kind(d));
+    }
+}
+
+fn session_kind(d: Dir) -> crate::pages::home::SessionKind {
+    match d {
+        Dir::PhoneToPc => crate::pages::home::SessionKind::PhoneAudio,
+        Dir::PcToPhone => crate::pages::home::SessionKind::PcAudio,
     }
 }
 

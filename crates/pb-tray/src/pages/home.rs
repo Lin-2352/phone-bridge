@@ -378,7 +378,7 @@ pub fn build(i: Inputs) -> HomeModel {
                 app,
             })
         })
-        .take(RECENT)
+        .take(CONVERSATION)
         .collect();
     HomeModel {
         relay: false,

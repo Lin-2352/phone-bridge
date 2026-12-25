@@ -328,7 +328,13 @@ fn reason(card: &PhoneCard) -> Option<String> {
     if card.changed {
         return Some("This phone was reset. Remove it and pair again".to_owned());
     }
-    warning(card)
+    let remedy = warning(card)?;
+    // The head says only "Not connected" then, so a VPN's sentence names the cause too.
+    Some(if card.own_vpn {
+        format!("A VPN on this PC routes the phone's address away. {remedy}")
+    } else {
+        remedy
+    })
 }
 
 fn quick_of(kind: SessionKind) -> Quick {
@@ -940,9 +946,15 @@ fn side_state(m: &super::Model, i: usize) -> String {
     let Some(live) = m.devices.live.get(i) else {
         return "Paired".to_owned();
     };
+    if m.home.error.is_some() || m.home.paused {
+        return "Not connected".to_owned();
+    }
     // Home knows more about the phone it describes: whether a session proves contact, and when it was last seen.
     match m.home.phone.as_ref().filter(|p| p.id == Some(live.id)) {
         Some(p) if p.connected => "Connected".to_owned(),
+        Some(p) if p.link == Some(pb_transport::presence::Link::Connecting) => {
+            "Connecting\u{2026}".to_owned()
+        }
         Some(p) => match p.last_seen {
             Some(at) => format!("Seen {}", super::home::ago(at, m.home.now)),
             None => "Not connected".to_owned(),
@@ -1634,6 +1646,30 @@ mod tests {
         m.devices.default = Some(1);
         let (rows, _) = side_parts(rectf(0.0, 0.0, 192.0, 200.0), 1.0, &m.devices);
         assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn the_side_bar_says_what_the_head_says() {
+        let mut m = crate::review_samples::main_model();
+        m.fill_home();
+        m.home.paused = true;
+        assert_eq!(side_state(&m, 0), "Not connected");
+        m.home.paused = false;
+        let card = m.home.phone.as_mut().expect("phone");
+        card.connected = false;
+        card.link = Some(pb_transport::presence::Link::Connecting);
+        assert_eq!(side_state(&m, 0), "Connecting\u{2026}");
+    }
+
+    #[test]
+    fn a_vpn_on_this_pc_is_named_with_its_remedy() {
+        let mut m = base();
+        let card = m.phone.as_mut().expect("phone");
+        card.connected = false;
+        card.link = Some(pb_transport::presence::Link::CantReach);
+        card.own_vpn = true;
+        let said = reason(card).expect("a sentence");
+        assert!(said.starts_with("A VPN on this PC routes") && said.contains("Allow LAN"));
     }
 
     #[test]

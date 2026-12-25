@@ -100,7 +100,8 @@ const FOLD_W: f32 = 64.0;
 /// Its narrowest open width, and the one it starts with; dragging its edge widens it (`settings::SIDE_WIDTHS`).
 const SIDE_W: f32 = 200.0;
 const MARGIN: f32 = SPACE[2];
-const SIDE_FROM: f32 = 3.0 * MARGIN + PAGE_BESIDE;
+/// By the narrowest open width: dragging the bar wider takes room from the page, it never folds the bar.
+const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + PAGE_BESIDE;
 /// The narrowest page the named side bar stands beside (logical px).
 const PAGE_BESIDE: f32 = 752.0;
 /// One-shot: the undo time of a History delete is over.
@@ -501,11 +502,6 @@ impl SideBar {
     fn open_width(&self) -> f32 {
         self.wide.max(SIDE_W)
     }
-
-    /// The window width (logical px) from which the open bar stands beside the page.
-    fn fits_from(&self) -> f32 {
-        SIDE_FROM + self.open_width()
-    }
 }
 
 /// `phones`: how many are paired. The Relay side bar lists them above the pages, so whoever draws, clicks or reads the
@@ -600,7 +596,7 @@ fn bar_pages(phones: usize) -> &'static [Page] {
 fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: SideBar) -> Frame {
     let (margin, inset, gap) = (MARGIN * s, SPACE[1] * s, SPACE[0] * s);
     // Beside the page only where it keeps two columns; else folded, and opened over the page on request.
-    let fits = w >= chosen.fits_from() * s;
+    let fits = w >= SIDE_FROM * s;
     let open = if fits { !chosen.folded } else { chosen.over };
     let settled = if open { chosen.open_width() } else { FOLD_W };
     let bar_w = (chosen.width.unwrap_or(settled) * s).round();
@@ -2280,7 +2276,11 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             activate(hwnd, t);
             return true;
         }
-        Some(Out::Cleared) => {}
+        Some(Out::Cleared) => {
+            // A closed panel gives the message box back.
+            fit_scroll(hwnd);
+            sync_search(hwnd);
+        }
         _ => return false,
     }
     sync_timer(hwnd);
@@ -2387,7 +2387,7 @@ fn toggle_side(hwnd: HWND) {
         if fluent::look() != crate::look::Look::Relay {
             return None;
         }
-        if w >= st.side.fits_from() * st.scale {
+        if w >= SIDE_FROM * st.scale {
             let folded = !st.side.folded;
             slide_side(st, w, h, |side| side.folded = folded);
             Some(folded)
@@ -2721,7 +2721,7 @@ fn draw_pictures(c: &Canvas, pr: RectF, view: RectF, content: RectF, model: &pag
             let k = ((r.right - r.left) / p.w as f32).min((r.bottom - r.top) / p.h as f32);
             let (w, h) = ((p.w as f32 * k).round(), (p.h as f32 * k).round());
             let to = rectf(r.left, r.top, r.left + w, r.top + h);
-            round_rect(c, &r, Some((c.p.card, 1.0)), None, 0.0, false);
+            round_rect(c, &to, Some((c.p.card, 1.0)), None, 0.0, false);
             let size = D2D_SIZE_U {
                 width: p.w,
                 height: p.h,
@@ -4389,6 +4389,7 @@ fn create(page: Page, opened: Instant) {
     // `register_window` keeps it and the last window to close gives it back.
     let _ = pb_platform_win::power::set_thread_eco_exempt(true);
     let mut model = (host.model)();
+    model.fill_home();
     let tl_base = model.timeline.clone();
     // The days the user opened or closed last time.
     let days = host
@@ -4946,6 +4947,21 @@ mod tests {
         held.put("picture-0.jpg", None);
         assert!(held.take("picture-0.jpg").is_err());
         assert_eq!(held.len(), 12);
+    }
+
+    #[test]
+    fn dragging_the_side_bar_wider_never_folds_it() {
+        for wide in [200.0, 260.0, 320.0] {
+            let side = SideBar {
+                wide,
+                ..Default::default()
+            };
+            let relay = crate::look::Look::Relay;
+            let f = frame_with(relay, 996.0, 700.0, 1.0, 1, side, Page::Home);
+            let bar = f.bar.expect("a bar");
+            assert_eq!((bar.right - bar.left, f.over), (wide, false), "{wide}");
+            assert_eq!(f.pane.left, bar.right + MARGIN);
+        }
     }
 
     #[test]
@@ -6474,9 +6490,18 @@ mod tests {
         use crate::look::Look as Ui;
         use crate::pages::home::{Failed, Moving, NoteRow, Session, SessionKind, Way};
         type Change = fn(&mut pages::Model);
-        let states: [(&str, Change); 15] = [
+        let states: [(&str, Change); 16] = [
             ("on", |_| {}),
-            ("no-phone", |m| m.home.phone = None),
+            ("no-phone", |m| {
+                m.home.phone = None;
+                m.devices = Default::default();
+            }),
+            ("own-vpn", |m| {
+                let p = m.home.phone.as_mut().expect("phone");
+                p.connected = false;
+                p.link = Some(pb_transport::presence::Link::CantReach);
+                p.own_vpn = true;
+            }),
             ("empty", |m| m.home.recent.clear()),
             ("moving", |m| {
                 m.home.moving = vec![Moving {
