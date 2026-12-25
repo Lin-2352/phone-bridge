@@ -1,5 +1,17 @@
 package dev.phonebridge.app.ui
 
+import android.os.SystemClock
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import org.junit.After
+import org.junit.Assert.assertNotEquals
+import org.junit.Rule
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.shadows.ShadowSystemClock
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -45,5 +57,33 @@ class TransferRowsTest {
     @Test
     fun empty_list_text() {
         assertEquals("No transfers yet", emptyTransfersText())
+    }
+}
+
+/** P6: a file that stalls still has its speed and time left counted on. */
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = [34])
+class TransferClockTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    @After
+    fun forget() = Transfers.items.clear()
+
+    @Test
+    fun the_time_left_moves_on_without_progress() {
+        ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(100))
+        Transfers.items.add(
+            TransferItem(1, 1, "p", "Pixel 8", "a.mp4", 10_000_000, 2_000_000, true, TransferState.Running, startedAt = SystemClock.elapsedRealtime() - 2_000),
+        )
+        compose.mainClock.autoAdvance = false
+        compose.setContent { RelayTheme { TransfersScreen {} } }
+        compose.mainClock.advanceTimeBy(100)
+        fun status() = compose.onNode(hasText("left", substring = true), useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString()
+        val before = status()
+        ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(10))
+        compose.mainClock.advanceTimeBy(1_500)
+        assertNotEquals(before, status())
     }
 }

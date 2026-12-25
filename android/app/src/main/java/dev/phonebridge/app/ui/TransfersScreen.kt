@@ -27,10 +27,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -59,6 +62,7 @@ import dev.phonebridge.app.ui.timeline.EntryMark
 import dev.phonebridge.app.ui.timeline.isOpenable
 import dev.phonebridge.app.ui.timeline.openSavedFile
 import dev.phonebridge.app.ui.timeline.shareSavedFile
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.pb_ffi.PbEvent
 
@@ -107,8 +111,11 @@ fun TransfersScreen(onBack: () -> Unit) {
 private fun TransferRow(t: TransferItem) {
     val app = LocalContext.current.applicationContext
     val colors = MaterialTheme.colorScheme
-    val r = transferRow(t, SystemClock.elapsedRealtime())
     val running = t.state == TransferState.Running
+    // A stalled file reports nothing, so a running row counts the seconds itself.
+    var second by remember { mutableIntStateOf(0) }
+    LaunchedEffect(running) { while (running) { delay(1_000); second++ } }
+    val r = remember(t, second) { transferRow(t, SystemClock.elapsedRealtime()) }
     val scope = rememberCoroutineScope()
     // A received file that is saved: a tap opens it.
     val saved = t.uri?.takeIf { t.state == TransferState.Done && isOpenable(true, it) }
