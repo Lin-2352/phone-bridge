@@ -1,8 +1,8 @@
-//! The combined Home of the Relay look: the device bar, the two devices with the wire between them, the start tiles,
-//! the send buttons, and what passed between the devices as a conversation. One `parts` places what is painted and
-//! what is clicked. The Native look keeps the page in `home.rs`.
+//! Home, in both looks: under each other the phone's head, the five starts, what passed with the phone and the
+//! message box, and in a wide window (or over the page) a panel with what runs and the phone's notifications. One
+//! `parts` places what is painted and what is clicked. The looks differ only in their corners and colours.
 
-use super::home::{contact, resume_label, status_text, HomeModel, Quick, SessionKind};
+use super::home::{status_text, warning, HomeModel, PhoneCard, Quick, SessionKind};
 use super::{devices::DevicesModel, Action, Desc, Hit, Page, Role};
 use crate::{
     fluent::{self, rectf, round_rect, text, Align, ButtonKind, Canvas, Font, RectF},
@@ -11,46 +11,29 @@ use crate::{
     widgets,
 };
 
-/// A full conversation, for the layout tests.
-#[cfg(test)]
-pub const LINE_ROWS: usize = 12;
-
-/// Whether Home is the combined screen: the Relay look. With no phone paired it shows the same stage with the
-/// wire open and Pair a phone where Pause is.
-pub fn applies(m: &HomeModel) -> bool {
-    m.relay
-}
-
-/// The card the head draws while nothing is paired.
-fn unpaired() -> super::home::PhoneCard {
-    super::home::PhoneCard {
-        name: "No phone yet".to_owned(),
-        fingerprint: String::new(),
-        connected: false,
-        last_seen: None,
-        path: super::home::Path::Network,
-        changed: false,
-        link: None,
-        here: false,
-        own_vpn: false,
-        id: None,
-        battery: None,
-    }
-}
-
 const PAIR: u32 = 1;
-
 const RESUME: u32 = 2;
+const REMOVE: u32 = 3;
+const PANEL: u32 = 4;
+const SEE_ALL: u32 = 5;
+const CHOOSE: u32 = 6;
+/// Cancel on a waiting start's row, by its place in the dock: two can wait at once.
+const ASK_CANCEL: u32 = 60;
 const SEND: u32 = 10;
 const CLIP: u32 = 11;
 const MESSAGE: u32 = 12;
 const MORE: u32 = 13;
 const DOCK: u32 = 70;
-/// Open and Show in folder are keyed by the entry, so a row that arrives between press and release cannot
+/// Stop in the panel, by kind: a share that ends cannot hand its button to the next one.
+const STOP: u32 = 80;
+/// A row's buttons are keyed by the entry or the transfer, so a row that arrives between press and release cannot
 /// change which file a click means.
 const OPEN: u32 = 0x4000_0000;
 const FOLDER: u32 = 0x5000_0000;
 const COPY: u32 = 0x6000_0000;
+const CANCEL: u32 = 0x7000_0000;
+const RETRY: u32 = 0x1000_0000;
+const DEQUEUE: u32 = 0x2000_0000;
 const KEY: u32 = 0x0FFF_FFFF;
 
 /// The start actions, in the dock's order.
@@ -62,7 +45,7 @@ const DOCKED: [Quick; 5] = [
     Quick::Control,
 ];
 
-/// The device bar, the start bar and the send box are one height, so what stands side by side lines up (logical px).
+/// The head, the starts and the message box are one height (logical px).
 const BAR: f32 = 64.0;
 const GAP: f32 = SPACE[2];
 /// From the edge of a pane to what is in it.
@@ -70,42 +53,57 @@ const INSET: f32 = SPACE[3];
 pub(crate) const BUTTON_H: f32 = 32.0;
 /// Start tiles grow with their bar up to this width, then stay together in its middle.
 const TILE_MAX: f32 = 96.0;
-
-/// Recent's heading, above its rows.
-const HEADING: f32 = 48.0;
-/// The narrowest page that holds the conversation beside the stage (logical px).
-pub const TWO_FROM: f32 = 752.0;
+/// The panel beside (or over) the page.
+pub const PANEL_W: f32 = 300.0;
+/// The window width from which the panel stands beside the page (logical px).
+pub const BESIDE_FROM: f32 = 1180.0;
+/// A picture's box in the conversation (logical px).
+pub const PICTURE: (f32, f32) = (240.0, 160.0);
+/// Pair a phone is this wide everywhere.
+const PAIR_W: f32 = 128.0;
 
 #[derive(Clone, Debug, PartialEq)]
 enum Row {
+    SeeAll,
     Day(String),
     Entry(usize),
+    Queued(usize),
+    Moving(usize),
+    Failed(usize),
+    Asking(Quick),
+    Declined(SessionKind),
+    Warning(String),
+}
+
+/// One row of the conversation and its buttons (id, place, word).
+struct Placed {
+    r: RectF,
+    row: Row,
+    buttons: Vec<(u32, RectF, &'static str)>,
 }
 
 struct Parts {
     head: RectF,
-    /// Empty while there is nothing to do.
+    /// Resume, Restart Relay, Remove or Pair a phone; empty while there is nothing to do.
     act: RectF,
+    /// Opens the panel over the page; empty while it stands beside.
+    toggle: RectF,
     /// The phone's details, at the head's end.
     more: RectF,
-    stage: RectF,
     dock: RectF,
     cells: [RectF; 5],
+    /// The conversation's pane, and the part its rows move in.
+    line: RectF,
+    inner: RectF,
     composer: RectF,
     /// In the composer, left to right: files, the message being typed, the clipboard, send.
     attach: RectF,
     field: RectF,
     clip: RectF,
     send: RectF,
-    /// The conversation's card; none in a narrow window (History holds it all).
-    line: Option<RectF>,
-    /// Its rows, top to bottom, with the Open and Show in folder buttons of the ones that have a file.
-    rows: Vec<(RectF, Row, Option<[RectF; 2]>)>,
-}
-
-/// Whether a page `w` pixels wide holds Recent beside the drawing.
-pub fn two_columns(w: f32, s: f32) -> bool {
-    w >= TWO_FROM * s
+    panel: Option<RectF>,
+    /// The panel lies over the page: what is under it takes nothing.
+    over: bool,
 }
 
 /// `N` equal boxes side by side in `r`, `gap` apart and at most `max` wide, in its middle. On whole pixels, so their
@@ -122,7 +120,7 @@ fn row_of<const N: usize>(r: RectF, gap: f32, max: f32) -> [RectF; N] {
 
 /// The strip in the middle of a bar that a button takes, inside the bar's inset.
 fn button_strip(bar: RectF, s: f32) -> RectF {
-    let top = (bar.top + bar.bottom - BUTTON_H * s) / 2.0;
+    let top = ((bar.top + bar.bottom - BUTTON_H * s) / 2.0).round();
     rectf(
         bar.left + INSET * s,
         top,
@@ -131,42 +129,95 @@ fn button_strip(bar: RectF, s: f32) -> RectF {
     )
 }
 
-fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
-    let (gap, bar) = (GAP * s, BAR * s);
-    let head = rectf(r.left, r.top, r.right, r.top + bar);
-    let top = head.bottom + gap;
-    let two = two_columns(r.right - r.left, s);
-    let (stage, dock, composer, line) = if two {
-        let a = ((r.left + r.right - gap) / 2.0).round();
-        let (b, foot) = (a + gap, r.bottom - bar);
-        (
-            rectf(r.left, top, a, foot - gap),
-            rectf(r.left, foot, a, r.bottom),
-            rectf(b, foot, r.right, r.bottom),
-            Some(rectf(b, top, r.right, foot - gap)),
-        )
+fn grow(r: RectF, d: f32) -> RectF {
+    rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
+}
+
+/// What the head's button does, if it has one.
+fn act(m: &HomeModel) -> Option<(u32, &'static str)> {
+    if m.error.is_some() {
+        Some((RESUME, "Restart Relay"))
+    } else if m.paused {
+        Some((RESUME, "Resume"))
+    } else if m.phone.as_ref().is_none() {
+        Some((PAIR, crate::strings::PAIR_DEVICE))
+    } else if m.phone.as_ref().is_some_and(|p| p.changed) {
+        Some((REMOVE, "Remove"))
     } else {
-        let composer = rectf(r.left, r.bottom - bar, r.right, r.bottom);
-        let foot = composer.top - gap;
-        let dock = rectf(r.left, foot - bar, r.right, foot);
-        let stage = rectf(r.left, top, r.right, (dock.top - gap).max(top));
-        (stage, dock, composer, None)
-    };
-    // The head carries a word only where there is something to do: pair a phone, or start again.
-    let act_w = if m.phone.is_none() {
-        136.0
-    } else if m.paused || m.error.is_some() {
-        88.0
-    } else {
-        0.0
-    } * s;
-    let mut act = button_strip(head, s);
-    act.left = act.right - act_w;
-    let mut more = button_strip(head, s);
-    if act_w > 0.0 {
-        more.right = act.left - SPACE[1] * s;
+        None
     }
-    more.left = more.right - BUTTON_H * s;
+}
+
+/// `view`: the page as the window frames it, which does not scroll.
+fn parts(view: RectF, s: f32, m: &HomeModel) -> Parts {
+    let (gap, bar) = (GAP * s, BAR * s);
+    let empty = rectf(view.left, view.top, view.left, view.top);
+    if m.phone.is_none() {
+        // One pane: a sentence and the one thing to do.
+        let (cx, cy) = (
+            ((view.left + view.right) / 2.0).round(),
+            ((view.top + view.bottom) / 2.0).round(),
+        );
+        let w = PAIR_W * s;
+        return Parts {
+            head: view,
+            act: rectf(cx - w / 2.0, cy, cx + w / 2.0, cy + BUTTON_H * s),
+            toggle: empty,
+            more: empty,
+            dock: empty,
+            cells: [empty; 5],
+            line: empty,
+            inner: empty,
+            composer: empty,
+            attach: empty,
+            field: empty,
+            clip: empty,
+            send: empty,
+            panel: None,
+            over: false,
+        };
+    }
+    let mut main = view;
+    let mut panel = None;
+    if m.beside {
+        let left = view.right - PANEL_W * s;
+        main.right = (left - gap).max(main.left);
+        panel = Some(rectf(left, view.top, view.right, view.bottom));
+    }
+    let head = rectf(main.left, main.top, main.right, main.top + bar);
+    let dock = rectf(main.left, head.bottom + gap, main.right, head.bottom + gap + bar);
+    let composer = rectf(main.left, main.bottom - bar, main.right, main.bottom);
+    let line = rectf(
+        main.left,
+        dock.bottom + gap,
+        main.right,
+        (composer.top - gap).max(dock.bottom + gap),
+    );
+    let inner = grow(line, INSET * s);
+    let over = !m.beside && m.panel_open;
+    if over {
+        let left = (view.right - PANEL_W * s).max(view.left);
+        panel = Some(rectf(left, dock.top, view.right, view.bottom));
+    }
+    let strip = button_strip(head, s);
+    let square = |right: f32| rectf(right - BUTTON_H * s, strip.top, right, strip.bottom);
+    let more = square(strip.right);
+    let toggle = if m.beside {
+        empty
+    } else {
+        square(more.left - SPACE[1] * s)
+    };
+    let mut end = if m.beside { more.left } else { toggle.left };
+    let mut act_r = empty;
+    if let Some((id, _)) = act(m) {
+        let w = if id == RESUME && m.error.is_some() {
+            PAIR_W
+        } else {
+            88.0
+        } * s;
+        end -= SPACE[1] * s;
+        act_r = rectf(end - w, strip.top, end, strip.bottom);
+    }
     let strip = button_strip(composer, s);
     let (side, between) = (BUTTON_H * s, SPACE[1] * s);
     let square = |left: f32| rectf(left, strip.top, left + side, strip.bottom);
@@ -177,91 +228,192 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
     let field = rectf(attach.right + between, strip.top, clip.left, strip.bottom);
     Parts {
         head,
-        act,
+        act: act_r,
+        toggle,
         more,
-        stage,
         dock,
         cells: row_of(grow(dock, SPACE[0] * s), SPACE[0] * s, TILE_MAX * s),
+        line,
+        inner,
         composer,
         attach,
         field,
         clip,
         send,
-        line,
-        rows: line.map_or_else(Vec::new, |l| conversation(l, s, m)),
+        panel,
+        over,
     }
 }
 
-fn grow(r: RectF, d: f32) -> RectF {
-    rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
+/// Whether a kept file is shown as a picture.
+pub fn is_picture(name: &str) -> bool {
+    matches!(
+        extension(name).as_str(),
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic"
+    )
 }
 
-/// The rows that fit in the conversation's card, newest at the bottom.
-fn conversation(card: RectF, s: f32, m: &HomeModel) -> Vec<(RectF, Row, Option<[RectF; 2]>)> {
+fn extension(name: &str) -> String {
+    name.rsplit_once('.')
+        .map_or_else(String::new, |(_, e)| e.to_ascii_lowercase())
+}
+
+/// The mark of a file that is not shown as a picture.
+fn file_mark(name: &str) -> char {
+    match extension(name).as_str() {
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" | "heic" => '\u{EB9F}',
+        "mp4" | "mkv" | "mov" | "avi" | "webm" => '\u{E714}',
+        "mp3" | "m4a" | "wav" | "flac" | "ogg" | "opus" => '\u{E8D6}',
+        "zip" | "7z" | "rar" | "gz" | "tar" => '\u{F012}',
+        "pdf" | "doc" | "docx" | "txt" | "md" | "xlsx" | "pptx" => '\u{E8A5}',
+        _ => '\u{E7C3}',
+    }
+}
+
+fn picture_of(e: &timeline::Entry) -> Option<&str> {
+    let path = e.path.as_deref()?;
+    (e.kind == timeline::Kind::File && is_picture(path)).then_some(path)
+}
+
+/// The conversation's rows, oldest first, each with its height (logical px).
+fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
     use super::timeline::{day_label, local_day};
-    let inner = rectf(
-        card.left + INSET * s,
-        card.top + HEADING * s,
-        card.right - INSET * s,
-        card.bottom - INSET * s,
-    );
+    let mut list = Vec::new();
+    if m.phone.is_none() {
+        return list;
+    }
+    if !m.recent.is_empty() {
+        list.push((BUTTON_H, Row::SeeAll));
+    }
     let today = local_day(m.now, m.tz);
-    // Newest first, as they are placed from the bottom up.
-    let mut list: Vec<Row> = Vec::new();
-    for (k, e) in m.recent.iter().enumerate() {
-        list.push(Row::Entry(k));
+    let mut last_day = None;
+    for (k, e) in m.recent.iter().enumerate().rev() {
         let day = local_day(e.at, m.tz);
-        if m.recent
-            .get(k + 1)
-            .is_none_or(|n| local_day(n.at, m.tz) != day)
-        {
-            list.push(Row::Day(day_label(day, today)));
+        if last_day != Some(day) {
+            list.push((16.0, Row::Day(day_label(day, today))));
+            last_day = Some(day);
+        }
+        let buttons = e.path.is_some() || e.said.is_some();
+        let mut h = if buttons { 100.0 } else { 60.0 };
+        if picture_of(e).is_some() {
+            h += PICTURE.1 + SPACE[1];
+        }
+        list.push((h, Row::Entry(k)));
+    }
+    list.extend((0..m.queued.len()).map(|k| (56.0, Row::Queued(k))));
+    list.extend((0..m.moving.len()).map(|k| (56.0, Row::Moving(k))));
+    list.extend((0..m.failed.len()).map(|k| (56.0, Row::Failed(k))));
+    if let Some(w) = m.phone.as_ref().and_then(reason) {
+        list.push((48.0, Row::Warning(w)));
+    }
+    for q in DOCKED.iter().filter(|q| q.waiting(m)) {
+        list.push((48.0, Row::Asking(*q)));
+    }
+    if let Some((kind, _)) = m.declined {
+        let q = quick_of(kind);
+        if !q.waiting(m) && !q.on(m) {
+            list.push((48.0, Row::Declined(kind)));
         }
     }
+    list
+}
+
+/// Why the phone is out of reach and what helps, in one sentence.
+fn reason(card: &PhoneCard) -> Option<String> {
+    if card.changed {
+        return Some("This phone was reset. Remove it and pair again".to_owned());
+    }
+    warning(card)
+}
+
+fn quick_of(kind: SessionKind) -> Quick {
+    match kind {
+        SessionKind::Screen => Quick::Screen,
+        SessionKind::Camera => Quick::Camera,
+        SessionKind::Control => Quick::Control,
+        SessionKind::PhoneAudio => Quick::PhoneAudio,
+        SessionKind::PcAudio => Quick::PcAudio,
+    }
+}
+
+/// The rows' whole height (logical px): what the page's `Scroll` moves through.
+pub fn content_height(m: &HomeModel) -> f32 {
+    let list = rows(m);
+    let gaps = list.len().saturating_sub(1) as f32 * SPACE[1];
+    list.iter().map(|r| r.0).sum::<f32>() + gaps
+}
+
+/// The part of the page the conversation moves in.
+pub fn scroll_area(view: RectF, s: f32, m: &HomeModel) -> RectF {
+    parts(view, s, m).inner
+}
+
+/// The rows where they are with the conversation scrolled `off` pixels; a short one reads from the top.
+fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
+    let inner = p.inner;
     let width = ((inner.right - inner.left) * 0.82).min(420.0 * s).floor();
+    let mut y = inner.top - off;
     let mut out = Vec::new();
-    let mut bottom = inner.bottom;
-    for row in list {
-        let (h, left, right, file) = match &row {
-            Row::Day(_) => (16.0, inner.left, inner.right, false),
+    for (h, row) in rows(m) {
+        let (mut left, mut right) = (inner.left, inner.right);
+        if let Row::Entry(k) = row {
+            if m.recent[k].dir == timeline::Dir::ToPhone {
+                left = inner.right - width;
+            } else {
+                right = inner.left + width;
+            }
+        }
+        let r = rectf(left, y.round(), right, (y + h * s).round());
+        y += (h + SPACE[1]) * s;
+        let mut buttons = Vec::new();
+        // A button at the row's end, `w` wide.
+        let end = |w: f32| {
+            let top = ((r.top + r.bottom - BUTTON_H * s) / 2.0).round();
+            rectf(r.right - (SPACE[2] + w) * s, top, r.right - SPACE[2] * s, top + BUTTON_H * s)
+        };
+        match &row {
+            Row::SeeAll => {
+                let cx = ((r.left + r.right) / 2.0).round();
+                let half = 80.0 * s;
+                buttons.push((SEE_ALL, rectf(cx - half, r.top, cx + half, r.bottom), "See all in History"));
+            }
             Row::Entry(k) => {
                 let e = &m.recent[*k];
-                let (left, right) = if e.dir == timeline::Dir::ToPhone {
-                    (inner.right - width, inner.right)
-                } else {
-                    (inner.left, inner.left + width)
-                };
-                let buttons = e.path.is_some() || e.said.is_some();
-                (if buttons { 100.0 } else { 60.0 }, left, right, buttons)
+                if e.path.is_some() || e.said.is_some() {
+                    let key = super::timeline::entry_key(e) & KEY;
+                    let (x, y) = (r.left + SPACE[2] * s, r.bottom - (SPACE[2] + BUTTON_H) * s);
+                    let first = rectf(x, y, x + 72.0 * s, y + BUTTON_H * s);
+                    if e.path.is_none() {
+                        buttons.push((COPY | key, first, "Copy"));
+                    } else {
+                        let x = first.right + SPACE[1] * s;
+                        buttons.push((OPEN | key, first, "Open"));
+                        buttons.push((FOLDER | key, rectf(x, y, x + 120.0 * s, first.bottom), "Show in folder"));
+                    }
+                }
             }
-        };
-        let top = bottom - h * s;
-        if top < inner.top {
-            break;
+            Row::Queued(k) => buttons.push((DEQUEUE | m.queued[*k].0 as u32 & KEY, end(72.0), "Cancel")),
+            Row::Moving(k) => buttons.push((CANCEL | m.moving[*k].id as u32 & KEY, end(72.0), "Cancel")),
+            Row::Failed(k) if m.failed[*k].can_retry => {
+                buttons.push((RETRY | m.failed[*k].id as u32 & KEY, end(72.0), "Retry"));
+            }
+            Row::Asking(q) => {
+                let k = DOCKED.iter().position(|d| d == q).unwrap_or(0) as u32;
+                buttons.push((ASK_CANCEL + k, end(72.0), "Cancel"));
+            }
+            _ => {}
         }
-        let r = rectf(left, top, right, bottom);
-        let acts = file.then(|| {
-            let (x, y) = (r.left + SPACE[2] * s, r.bottom - (SPACE[2] + BUTTON_H) * s);
-            let open = rectf(x, y, x + 72.0 * s, y + BUTTON_H * s);
-            let x = open.right + SPACE[1] * s;
-            [open, rectf(x, y, x + 120.0 * s, open.bottom)]
-        });
-        out.push((r, row, acts));
-        bottom = top - SPACE[1] * s;
-    }
-    out.reverse();
-    // While it does not fill the card it reads from the top.
-    let lift = out.first().map_or(0.0, |(r, _, _)| r.top - inner.top);
-    for (r, _, acts) in &mut out {
-        *r = rectf(r.left, r.top - lift, r.right, r.bottom - lift);
-        for a in acts.iter_mut().flatten() {
-            *a = rectf(a.left, a.top - lift, a.right, a.bottom - lift);
-        }
+        out.push(Placed { r, row, buttons });
     }
     out
 }
 
-/// What a dock cell does now: a running session stops, anything else starts or cancels its request.
+/// `r` cut to `to`; nothing of it left is a hit of no height, which keyboard focus still finds.
+fn cut(r: RectF, to: RectF) -> RectF {
+    let top = r.top.max(to.top).min(to.bottom);
+    rectf(r.left, top, r.right, r.bottom.min(to.bottom).max(top))
+}
+
 fn start_action(q: Quick, m: &HomeModel) -> Option<Action> {
     if q.on(m) && !q.waiting(m) {
         let kind = match q {
@@ -303,9 +455,10 @@ fn why_no_text(m: &HomeModel) -> Option<&'static str> {
     }
 }
 
-/// Where the message is typed; nowhere while no phone is paired.
-pub fn field(r: RectF, s: f32, m: &HomeModel) -> Option<RectF> {
-    m.phone.as_ref().map(|_| parts(r, s, m).field)
+/// Where the message is typed; nowhere while no phone is paired or the panel lies over it.
+pub fn field(view: RectF, s: f32, m: &HomeModel) -> Option<RectF> {
+    let p = parts(view, s, m);
+    (m.phone.is_some() && !p.over).then_some(p.field)
 }
 
 /// The clipboard at the message's end: a mark, the frame around it is the button's edge.
@@ -319,63 +472,144 @@ fn clip_mark(c: &Canvas, r: RectF, m: &HomeModel) {
 }
 
 /// What lies on the live message field, which is drawn over the page.
-pub fn over_field(c: &Canvas, r: RectF, m: &HomeModel) {
-    if m.phone.is_some() {
-        clip_mark(c, parts(r, c.s, m).clip, m);
+pub fn over_field(c: &Canvas, view: RectF, m: &HomeModel) {
+    if field(view, c.s, m).is_some() {
+        clip_mark(c, parts(view, c.s, m).clip, m);
     }
 }
 
-pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
-    let p = parts(r, s, m);
+/// A share's row in the panel, and its Stop.
+struct Share {
+    row: RectF,
+    stop: RectF,
+    at: usize,
+}
+
+struct Panel {
+    running: Option<RectF>,
+    shares: Vec<Share>,
+    notes_head: RectF,
+    notes: Vec<RectF>,
+    /// Where the words go when no notification is listed.
+    empty: RectF,
+}
+
+/// What is in the panel: what runs (left out when nothing does), then the phone's notifications, as many as fit.
+fn panel_parts(r: RectF, s: f32, m: &HomeModel) -> Panel {
+    let (left, right) = (r.left + INSET * s, r.right - INSET * s);
+    let mut y = r.top + SPACE[2] * s;
+    let mut take = |h: f32| {
+        let b = rectf(left, y, right, y + h * s);
+        y += h * s;
+        b
+    };
+    let running = (!m.sessions.is_empty()).then(|| take(32.0));
+    let shares = (0..m.sessions.len())
+        .map(|at| {
+            let row = take(56.0);
+            let top = row.top + 12.0 * s;
+            let stop = rectf(row.right - 64.0 * s, top, row.right, top + BUTTON_H * s);
+            Share { row, stop, at }
+        })
+        .collect();
+    let notes_head = take(32.0);
+    let empty = take(64.0);
+    let mut notes = Vec::new();
+    let mut top = empty.top;
+    for _ in 0..m.notes.len() {
+        if top + 56.0 * s > r.bottom - SPACE[2] * s {
+            break;
+        }
+        notes.push(rectf(left, top, right, top + 56.0 * s));
+        top += 56.0 * s;
+    }
+    Panel {
+        running,
+        shares,
+        notes_head,
+        notes,
+        empty,
+    }
+}
+
+/// `r`: the page moved up by its scroll; `view`: the page as the window frames it.
+pub fn layout(r: RectF, view: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
+    let p = parts(view, s, m);
     let mut hits = Vec::new();
+    if let Some((id, _)) = act(m) {
+        hits.push(Hit { id, r: p.act });
+    }
     if m.phone.is_none() {
-        hits.push(Hit { id: PAIR, r: p.act });
-    } else if m.paused || m.error.is_some() {
+        return hits;
+    }
+    if !m.beside {
         hits.push(Hit {
-            id: RESUME,
-            r: p.act,
+            id: PANEL,
+            r: p.toggle,
         });
     }
-    if m.phone.is_some() {
-        hits.push(Hit {
-            id: MORE,
-            r: p.more,
-        });
-    }
-    for (k, r) in p.cells.iter().enumerate() {
-        hits.push(Hit {
-            id: DOCK + k as u32,
-            r: *r,
-        });
-    }
-    for (id, r) in [(SEND, p.attach), (CLIP, p.clip), (MESSAGE, p.send)] {
-        hits.push(Hit { id, r });
-    }
-    for (_, row, acts) in &p.rows {
-        if let (Row::Entry(k), Some([open, folder])) = (row, acts) {
-            let e = &m.recent[*k];
-            let key = super::timeline::entry_key(e) & KEY;
-            if e.path.is_none() {
-                hits.push(Hit {
-                    id: COPY | key,
-                    r: *open,
-                });
-                continue;
-            }
+    hits.push(Hit {
+        id: MORE,
+        r: p.more,
+    });
+    if !p.over {
+        for (k, r) in p.cells.iter().enumerate() {
             hits.push(Hit {
-                id: OPEN | key,
-                r: *open,
+                id: DOCK + k as u32,
+                r: *r,
             });
+        }
+        for row in place(&p, view.top - r.top, s, m) {
+            for (id, b, _) in row.buttons {
+                hits.push(Hit {
+                    id,
+                    r: cut(b, p.inner),
+                });
+            }
+        }
+        if nothing_sent(m) {
             hits.push(Hit {
-                id: FOLDER | key,
-                r: *folder,
+                id: CHOOSE,
+                r: choose_button(&p, s),
+            });
+        }
+        for (id, r) in [(SEND, p.attach), (CLIP, p.clip), (MESSAGE, p.send)] {
+            hits.push(Hit { id, r });
+        }
+    }
+    if let Some(panel) = p.panel {
+        for share in panel_parts(panel, s, m).shares {
+            hits.push(Hit {
+                id: STOP + m.sessions[share.at].kind as u32,
+                r: share.stop,
             });
         }
     }
     hits
 }
 
-/// The entry an Open or Show in folder hit means.
+/// A row button's place whether or not it is in view, for scrolling keyboard focus to it.
+pub fn full_rect(id: u32, r: RectF, view: RectF, s: f32, m: &HomeModel) -> Option<RectF> {
+    let p = parts(view, s, m);
+    place(&p, view.top - r.top, s, m)
+        .into_iter()
+        .flat_map(|row| row.buttons)
+        .find(|b| b.0 == id)
+        .map(|b| b.1)
+}
+
+fn nothing_sent(m: &HomeModel) -> bool {
+    m.recent.is_empty() && m.moving.is_empty() && m.failed.is_empty() && m.queued.is_empty()
+}
+
+fn choose_button(p: &Parts, s: f32) -> RectF {
+    let cx = ((p.inner.left + p.inner.right) / 2.0).round();
+    let cy = ((p.inner.top + p.inner.bottom) / 2.0).round();
+    let w = PAIR_W * s / 2.0;
+    cut(rectf(cx - w, cy, cx + w, cy + BUTTON_H * s), p.inner)
+}
+
+/// The entry an Open, Show in folder or Copy hit means.
 fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
     m.recent
         .iter()
@@ -384,22 +618,57 @@ fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
 
 fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
     let d = |name: &str| Desc::new(name, Role::Button);
+    let same = |x: u64| x as u32 & KEY == id & KEY;
     let (desc, action) = match id {
         PAIR => (
             d(crate::strings::PAIR_DEVICE).hint("Shows a code to scan with the phone"),
             Action::Flyout(flyout::Action::Pair),
         ),
         RESUME => {
-            let (title, action) = if m.error.is_some() {
-                ("Restart", Action::Restart)
+            let (name, title, action) = if m.error.is_some() {
+                ("Restart Relay", "Restart", Action::Restart)
             } else {
-                ("Resume", Action::Resume)
+                ("Resume Relay", "Resume", Action::Resume)
             };
             (
-                d(&format!("{} Relay", resume_label(m)))
+                d(name)
                     .title(title)
                     .hint("Turns connections back on, or restarts Relay after an error"),
                 action,
+            )
+        }
+        REMOVE => (
+            d("Remove this phone")
+                .title("Remove")
+                .hint("Forgets this phone, so it can be paired again"),
+            Action::Unpair(m.slot?),
+        ),
+        PANEL => (
+            d("Running and notifications")
+                .hint("Shows what runs and the phone's notifications")
+                .icon_only(),
+            // Home going to Home: the window opens or closes the panel, which is its own.
+            Action::Go(Page::Home),
+        ),
+        SEE_ALL => (
+            d("See all in History").hint("Opens History"),
+            Action::Go(Page::Timeline),
+        ),
+        CHOOSE => (
+            d("Choose files")
+                .hint("Pick files to send to the phone")
+                .off(Quick::SendFile.why_off(m)),
+            Action::Flyout(flyout::Action::SendFiles),
+        ),
+        id if (ASK_CANCEL..ASK_CANCEL + 5).contains(&id) => {
+            let q = *DOCKED
+                .get((id - ASK_CANCEL) as usize)
+                .filter(|q| q.waiting(m))?;
+            (
+                d(&format!("Cancel {}", q.label()))
+                    .title("Cancel")
+                    .hint("Takes the question back from the phone"),
+                q.action(),
             )
         }
         SEND => (
@@ -433,35 +702,21 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         ),
         id if (DOCK..DOCK + 5).contains(&id) => {
             let q = DOCKED[(id - DOCK) as usize];
-            let (title, hint, keys) = match q {
+            let (hint, keys) = match q {
                 Quick::Screen => (
-                    Quick::Screen.label(),
                     "Shows or closes the phone screen; cancels a pending request",
                     "",
                 ),
-                Quick::Camera => (
-                    Quick::Camera.label(),
-                    "Starts or stops using the phone as a webcam",
-                    "",
-                ),
-                Quick::PhoneAudio => (
-                    Quick::PhoneAudio.label(),
-                    "Plays the phone's sound on this PC, or stops it",
-                    "",
-                ),
-                Quick::PcAudio => (
-                    Quick::PcAudio.label(),
-                    "Plays this PC's sound on the phone, or stops it",
-                    "",
-                ),
+                Quick::Camera => ("Starts or stops using the phone as a webcam", ""),
+                Quick::PhoneAudio => ("Plays the phone's sound on this PC, or stops it", ""),
+                Quick::PcAudio => ("Plays this PC's sound on the phone, or stops it", ""),
                 _ => (
-                    Quick::Control.label(),
                     "Drive the phone with this mouse and keyboard, or stop",
                     "Ctrl+Alt+P",
                 ),
             };
             let desc = d(&format!("{} {}", state_word(q, m), q.label()))
-                .title(title)
+                .title(q.label())
                 .hint(hint)
                 .keys(keys);
             // Nothing to stop and nothing to start: the cell stays, off, and says why.
@@ -470,34 +725,70 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
                 None => (desc.off(q.why_off(m)), q.action()),
             }
         }
-        id if id & !KEY == COPY => {
-            let said = entry(m, id)?.said.as_deref()?;
+        id if (STOP..STOP + 5).contains(&id) => {
+            let s = m.sessions.iter().find(|s| s.kind as u32 == id - STOP)?;
             (
+                d(&format!("Stop {}", s.text().1))
+                    .title("Stop")
+                    .hint("Ends this session"),
+                s.stop.clone(),
+            )
+        }
+        id => match id & !KEY {
+            COPY => (
                 d("Copy the text")
                     .title("Copy")
                     .hint("Puts this text on this PC's clipboard"),
-                Action::CopyText(said.to_owned()),
-            )
-        }
-        id => {
-            let e = entry(m, id)?;
-            let (file, path) = (timeline::summary(e), e.path.clone()?);
-            match id & !KEY {
-                OPEN => (
-                    d(&format!("Open {file}"))
-                        .title("Open")
-                        .hint("Opens the file"),
-                    Action::OpenFile(path),
-                ),
-                FOLDER => (
-                    d(&format!("Show {file} in folder"))
-                        .title("Show in folder")
-                        .hint("Opens the folder with this file selected"),
-                    Action::ShowInFolder(path),
-                ),
-                _ => return None,
+                Action::CopyText(entry(m, id)?.said.as_deref()?.to_owned()),
+            ),
+            CANCEL => {
+                let f = m.moving.iter().find(|f| same(f.id))?;
+                (
+                    d(&format!("Cancel {}", f.name))
+                        .title("Cancel")
+                        .hint("Stops this transfer"),
+                    Action::TransferCancel(f.id),
+                )
             }
-        }
+            RETRY => {
+                let f = m.failed.iter().find(|f| same(f.id))?;
+                (
+                    d(&format!("Retry {}", f.name))
+                        .title("Retry")
+                        .hint("Sends this file again"),
+                    Action::TransferRetry(f.id),
+                )
+            }
+            DEQUEUE => {
+                let q = m.queued.iter().find(|q| same(q.0))?;
+                let peer = m.phone.as_ref()?.id?.to_string();
+                (
+                    d(&format!("Cancel {}", q.1))
+                        .title("Cancel")
+                        .hint("Takes this file out of the queue"),
+                    Action::QueueRemove(peer, q.0),
+                )
+            }
+            _ => {
+                let e = entry(m, id)?;
+                let (file, path) = (timeline::summary(e), e.path.clone()?);
+                match id & !KEY {
+                    OPEN => (
+                        d(&format!("Open {file}"))
+                            .title("Open")
+                            .hint("Opens the file"),
+                        Action::OpenFile(path),
+                    ),
+                    FOLDER => (
+                        d(&format!("Show {file} in folder"))
+                            .title("Show in folder")
+                            .hint("Opens the folder with this file selected"),
+                        Action::ShowInFolder(path),
+                    ),
+                    _ => return None,
+                }
+            }
+        },
     };
     Some((desc, action))
 }
@@ -527,13 +818,14 @@ pub fn side_height(phones: usize) -> f32 {
 
 /// The devices listed (the one sends go to first) with their rows, and Pair a phone under them.
 fn side_parts(r: RectF, s: f32, m: &DevicesModel) -> (Vec<(RectF, usize)>, RectF) {
-    let first = m.default.filter(|&i| i < m.devices.len()).unwrap_or(0);
-    let mut order: Vec<usize> = (0..m.devices.len()).collect();
-    order.sort_by_key(|&i| i != first);
+    // Each phone keeps its place; the chosen one takes the last row only when it would not be listed.
+    let mut order: Vec<usize> = (0..m.devices.len().min(SIDE_PHONES)).collect();
+    if let Some(i) = m.default.filter(|&i| (SIDE_PHONES..m.devices.len()).contains(&i)) {
+        order[SIDE_PHONES - 1] = i;
+    }
     let at = |k: usize| r.top + k as f32 * (SIDE_PHONE + SPACE[0]) * s;
     let rows: Vec<(RectF, usize)> = order
         .into_iter()
-        .take(SIDE_PHONES)
         .enumerate()
         .map(|(k, i)| (rectf(r.left, at(k), r.right, at(k) + SIDE_PHONE * s), i))
         .collect();
@@ -618,6 +910,23 @@ pub fn side_name_cut(hit: &Hit, s: f32, m: &DevicesModel) -> Option<String> {
     (width > room + 0.5).then(|| name.clone())
 }
 
+/// A side bar phone's second line. Told by id, so two phones with one name keep their own.
+fn side_state(m: &super::Model, i: usize) -> String {
+    let Some(live) = m.devices.live.get(i) else {
+        return "Paired".to_owned();
+    };
+    // Home knows more about the phone it describes: whether a session proves contact, and when it was last seen.
+    match m.home.phone.as_ref().filter(|p| p.id == Some(live.id)) {
+        Some(p) if p.connected => "Connected".to_owned(),
+        Some(p) => match p.last_seen {
+            Some(at) => format!("Seen {}", super::home::ago(at, m.home.now)),
+            None => "Not connected".to_owned(),
+        },
+        None if live.connected => "Connected".to_owned(),
+        None => "Not connected".to_owned(),
+    }
+}
+
 /// `home`: whether the page shown is a phone's conversation, so its row is marked as where you are.
 pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
     let (s, pal) = (c.s, c.p);
@@ -633,12 +942,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
         }
         let open = unfolded(row, s);
         let name = &m.devices.devices[i].0;
-        // Only the phone Home describes has a known state here.
-        let state = match &m.home.phone {
-            Some(p) if p.name == *name && p.connected => "Connected",
-            Some(p) if p.name == *name => "Not connected",
-            _ => "Paired",
-        };
+        let state = side_state(m, i);
         // The icon and the words start where the pages' do (`widgets::draw_nav_item`).
         let g = rectf(
             row.left + 12.0 * s,
@@ -672,7 +976,7 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
                 fluent::icon(c, fluent::glyph::CHECK, check, pal.primary);
             }
             text(c, Font::BodyStrong, name, title, pal.text, Align::Left);
-            text(c, Font::Caption, state, line, pal.text2, Align::Left);
+            text(c, Font::Caption, &state, line, pal.text2, Align::Left);
         });
     }
     crate::widgets::draw_nav_item(c, pair, fluent::glyph::ADD, "Pair a phone", false);
@@ -685,85 +989,38 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
     round_rect(c, &rule, Some((pal.stroke, 1.0)), None, 0.0, false);
 }
 
-/// What the drawn phone says: a title, a line under it (broken where it wraps best) and the progress of what is passing.
-fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
-    let say = |title: &str, line| (title.to_owned(), line, None);
-    if m.error.is_some() {
-        return say("Stopped", "Restart Relay to go on");
-    }
-    if m.paused {
-        return say("Paused", "Nothing moves\nuntil you resume");
-    }
-    let Some(phone) = &m.phone else {
-        return say("No phone yet", "Pair one to begin");
-    };
-    if !phone.connected {
-        return say("Out of reach", "Files wait for it");
-    }
-    if let Some(p) = m.passing {
-        let word = if p.way == crate::contact_line::Way::Sending {
-            "Sending"
-        } else {
-            "Receiving"
-        };
-        let percent = (p.progress * 100.0).round() as i32;
-        return (format!("{word} {percent}%"), "", Some(p.progress));
-    }
-    if DOCKED.iter().any(|q| q.waiting(m)) {
-        return say("Asking", "Answer on your phone");
-    }
-    if let Some((_, name)) = m.elsewhere.first() {
-        return (
-            format!("On {name}"),
-            "A share is running\nwith that phone",
-            None,
-        );
-    }
-    if m.sessions
-        .iter()
-        .any(|x| x.kind == SessionKind::PhoneAudio && x.live)
-    {
-        return say("Playing", "Its sound comes\nout of this PC");
-    }
-    say("Ready", "Drop files here,\nor press Ctrl+V")
+fn pane(c: &Canvas, r: RectF) {
+    let radius = fluent::pane_radius(c);
+    round_rect(c, &r, Some((c.p.card, 1.0)), Some(c.p.stroke), radius, false);
 }
 
-pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
-    let (s, pal) = (c.s, c.p);
-    let placeholder = unpaired();
-    let card = m.phone.as_ref().unwrap_or(&placeholder);
-    let p = parts(r, s, m);
-    for pane in [p.head, p.dock, p.composer].iter().chain(&p.line) {
-        round_rect(
-            c,
-            pane,
-            Some((pal.card, 1.0)),
-            Some(pal.stroke),
-            fluent::pane_radius(c),
-            false,
-        );
+/// The head's second line: the state, and the battery while the phone says it.
+fn head_line(card: &PhoneCard, m: &HomeModel) -> String {
+    if let Some(e) = &m.error {
+        return format!("Relay stopped: {e}");
     }
+    let state = status_text(card, m.now, m.paused);
+    match card.battery.filter(|_| card.connected && !m.paused) {
+        Some((percent, _)) => format!("{state} \u{b7} {percent} %"),
+        None => state,
+    }
+}
 
-    // The device: its name, then its state with a filled or hollow dot.
+fn head(c: &mut Canvas, p: &Parts, card: &PhoneCard, m: &HomeModel) {
+    let (s, pal) = (c.s, c.p);
     let (x, top) = (p.head.left + INSET * s, p.head.top);
     let icon = rectf(x, top + 16.0 * s, x + 32.0 * s, top + 48.0 * s);
-    let radius = if pal.relay {
-        fluent::pill(&icon)
-    } else {
-        fluent::row_radius(c)
-    };
-    round_rect(c, &icon, Some((pal.primary, 0.10)), None, radius, false);
     fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, icon, pal.primary);
-    let end = if m.phone.is_some() {
-        p.more.left
-    } else {
-        p.act.left
+    let end = match act(m) {
+        Some(_) => p.act.left,
+        None if m.beside => p.more.left,
+        None => p.toggle.left,
     };
     let (x, end) = (icon.right + SPACE[2] * s, end - SPACE[2] * s);
     let name = rectf(x, top + 8.0 * s, end, top + 36.0 * s);
     text(c, Font::Title, &card.name, name, pal.text, Align::Left);
     let dot = rectf(x + 1.0 * s, top + 42.0 * s, x + 9.0 * s, top + 50.0 * s);
-    let live = card.connected && !m.paused;
+    let live = card.connected && !m.paused && m.error.is_none();
     round_rect(
         c,
         &dot,
@@ -772,23 +1029,48 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         fluent::pill(&dot),
         false,
     );
-    let status = match &m.error {
-        Some(e) => format!("Relay stopped: {e}"),
-        None if m.phone.is_none() => "Pair it to begin".to_owned(),
-        None => status_text(card, m.now, m.paused),
-    };
     let line = rectf(x + 16.0 * s, top + 36.0 * s, end, top + 56.0 * s);
-    text(c, Font::Body, &status, line, pal.text2, Align::Left);
-    if m.phone.is_none() {
-        fluent::button(c, p.act, crate::strings::PAIR_DEVICE, true);
-    } else if m.paused || m.error.is_some() {
-        fluent::button(c, p.act, resume_label(m), true);
+    text(c, Font::Body, &head_line(card, m), line, pal.text2, Align::Left);
+    if let Some((_, word)) = act(m) {
+        fluent::button(c, p.act, word, true);
     }
-    if m.phone.is_some() {
-        fluent::button_of(c, p.more, Some(fluent::glyph::MORE), "", ButtonKind::Plain);
+    if !m.beside {
+        let kind = if m.panel_open {
+            ButtonKind::Accent
+        } else {
+            ButtonKind::Plain
+        };
+        fluent::button_of(c, p.toggle, Some('\u{E90D}'), "", kind);
     }
+    fluent::button_of(c, p.more, Some(fluent::glyph::MORE), "", ButtonKind::Plain);
+}
 
-    stage(c, p.stage, m);
+pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &HomeModel) {
+    let (s, pal) = (c.s, c.p);
+    let p = parts(view, s, m);
+    let Some(card) = m.phone.as_ref() else {
+        pane(c, p.head);
+        let line = rectf(
+            p.head.left + INSET * s,
+            p.act.top - (SPACE[3] + 24.0) * s,
+            p.head.right - INSET * s,
+            p.act.top - SPACE[3] * s,
+        );
+        let words = match &m.error {
+            Some(e) => format!("Relay stopped: {e}"),
+            None if m.paused => "Relay is paused".to_owned(),
+            None => "Pair a phone to send files and share its screen".to_owned(),
+        };
+        text(c, Font::Body, &words, line, pal.text, Align::Center);
+        if let Some((_, word)) = act(m) {
+            fluent::button(c, p.act, word, true);
+        }
+        return;
+    };
+    for r in [p.head, p.dock, p.line, p.composer] {
+        pane(c, r);
+    }
+    head(c, &p, card, m);
 
     // The start tiles: an icon over a word. A running one is solid and says Stop.
     for (q, tile) in DOCKED.iter().zip(&p.cells) {
@@ -813,188 +1095,108 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
         text(c, Font::Caption, word, line(32.0, 48.0), ink, Align::Center);
     }
 
-    // The conversation.
-    if let Some(card) = p.line {
-        let (l, r) = (card.left + INSET * s, card.right - INSET * s);
-        let title = rectf(l, card.top + 13.0 * s, r, card.top + 35.0 * s);
-        text(c, Font::Subtitle, "Recent", title, pal.text, Align::Left);
-        if p.rows.is_empty() {
-            widgets::empty_pane(
-                c,
-                rectf(l, card.top + HEADING * s, r, card.bottom - INSET * s),
-                fluent::glyph::CLOCK,
-                "Nothing has moved yet",
-                "What you send or receive shows up here.",
-            );
-        }
-        for (r, row, acts) in &p.rows {
-            bubble(c, *r, row, *acts, m);
-        }
+    // What passed, moving under the pane's edges.
+    if nothing_sent(m) {
+        let b = choose_button(&p, s);
+        let words = rectf(p.inner.left, b.top - 40.0 * s, p.inner.right, b.top - 8.0 * s);
+        fluent::clipped(c, p.inner, || {
+            text(c, Font::Body, "Nothing sent yet", words, pal.text2, Align::Center);
+        });
+        fluent::button(c, b, "Choose files", false);
     }
+    let placed = place(&p, view.top - r.top, s, m);
+    fluent::clipped(c, p.inner, || {
+        for row in placed
+            .iter()
+            .filter(|x| x.r.bottom > p.inner.top && x.r.top < p.inner.bottom)
+        {
+            conversation_row(c, row, m);
+        }
+    });
 
-    let kind = if Quick::SendFile.enabled(m) {
-        ButtonKind::Plain
-    } else {
-        ButtonKind::Off
-    };
-    fluent::button_of(c, p.attach, Some(fluent::glyph::ADD), "", kind);
-    if m.phone.is_some() {
-        crate::search_box::draw_resting(c, p.field, &format!("Message {}", card.name));
+    for (b, ok, glyph, kind) in [
+        (p.attach, Quick::SendFile.enabled(m), fluent::glyph::ADD, ButtonKind::Plain),
+        (p.send, can_send_text(m), fluent::glyph::SEND, ButtonKind::Accent),
+    ] {
+        let kind = if ok { kind } else { ButtonKind::Off };
+        fluent::button_of(c, b, Some(glyph), "", kind);
     }
+    crate::search_box::draw_resting(c, p.field, &format!("Message {}", card.name));
     clip_mark(c, p.clip, m);
-    let kind = if can_send_text(m) {
-        ButtonKind::Accent
+
+    if let Some(r) = p.panel {
+        panel(c, r, m);
+    }
+}
+
+/// How long a share has run.
+fn running_for(since: u64, now: u64) -> String {
+    let d = now.saturating_sub(since);
+    match d {
+        0..60 => "under 1 min".to_owned(),
+        60..3600 => format!("{} min", d / 60),
+        _ => format!("{} h {} min", d / 3600, d % 3600 / 60),
+    }
+}
+
+/// A share's second line: whose it is when it is not the shown phone's, else how long it has run.
+pub(super) fn share_meta(m: &HomeModel, x: &super::home::Session) -> String {
+    match m.elsewhere.iter().find(|(k, _)| *k == x.kind) {
+        Some((_, name)) => format!("On {name}"),
+        None if !x.live => "Reconnecting\u{2026}".to_owned(),
+        None => running_for(x.since, m.now),
+    }
+}
+
+/// What the panel says instead of notifications; nothing while it lists them.
+pub(super) fn notes_text(m: &HomeModel) -> &'static str {
+    if m.notes_off {
+        "Off on the phone. Turn on notification sharing in Relay there"
+    } else if m.notes_hidden {
+        "Hidden while this PC is locked"
+    } else if m.notes.is_empty() {
+        "No notifications"
     } else {
-        ButtonKind::Off
-    };
-    fluent::button_of(c, p.send, Some(fluent::glyph::SEND), "", kind);
-}
-
-/// The two devices on the stage, the wire between them, and where their words go.
-#[derive(Clone, Copy, Debug)]
-struct Drawing {
-    /// The phone stands above this PC with the words on its screen; else both lie side by side over the words.
-    tall: bool,
-    phone: RectF,
-    pc: RectF,
-    wire: RectF,
-    title: RectF,
-    line: RectF,
-    /// The progress bar while a file passes (there is no line then).
-    bar: RectF,
-}
-
-/// The shortest stage whose standing phone is wide enough for its words (logical px).
-const TALL_FROM: f32 = 400.0;
-/// The drawn phone's corners.
-const PHONE_ROUND: f32 = 28.0;
-
-/// The drawing in the middle of the stage, on whole pixels.
-fn drawing(stage: RectF, s: f32) -> Drawing {
-    let gap = SPACE[1] * s;
-    let (w, h) = (stage.right - stage.left, stage.bottom - stage.top);
-    let cx = ((stage.left + stage.right) / 2.0).round();
-    let from = |high: f32| ((stage.top + stage.bottom - high) / 2.0).round();
-    let thin = (3.0 * s).round();
-    let bar = |y: f32| rectf(cx - 60.0 * s, y, cx + 60.0 * s, y + 4.0 * s);
-    if h >= TALL_FROM * s {
-        let (pc, wire) = (48.0 * s, 32.0 * s);
-        let ph = (h - 24.0 * s - pc - wire - 2.0 * gap)
-            .min(360.0 * s)
-            .round();
-        let half = (ph * 0.27).round();
-        let y = from(ph + wire + pc + 2.0 * gap);
-        let phone = rectf(cx - half, y, cx + half, y + ph);
-        let mid = y + ph / 2.0;
-        let (x, y) = (cx - (thin / 2.0).floor(), phone.bottom + gap);
-        let wire = rectf(x, y, x + thin, y + wire);
-        let y = wire.bottom + gap;
-        let words = |pad: f32, a: f32, b: f32| {
-            rectf(
-                phone.left + pad * s,
-                mid + a * s,
-                phone.right - pad * s,
-                mid + b * s,
-            )
-        };
-        return Drawing {
-            tall: true,
-            phone,
-            pc: rectf(cx - pc / 2.0, y, cx + pc / 2.0, y + pc),
-            wire,
-            title: words(12.0, -30.0, -8.0),
-            line: words(12.0, -4.0, 30.0),
-            bar: bar(mid + 2.0 * s),
-        };
-    }
-    let (d, wire) = (if h < 160.0 * s { 56.0 } else { 72.0 } * s, 72.0 * s);
-    let y = from(d + 58.0 * s);
-    let half = (d + gap + wire / 2.0).min(w / 2.0);
-    let pc = rectf(cx - half, y, cx - half + d, y + d);
-    let phone = rectf(cx + half - d, y, cx + half, y + d);
-    let thread = (y + d / 2.0 - thin / 2.0).round();
-    let words = |a: f32, b: f32| rectf(stage.left, y + d + a * s, stage.right, y + d + b * s);
-    Drawing {
-        tall: false,
-        phone,
-        pc,
-        wire: rectf(pc.right + gap, thread, phone.left - gap, thread + thin),
-        title: words(16.0, 38.0),
-        line: words(42.0, 58.0),
-        bar: bar(y + d + 48.0 * s),
+        ""
     }
 }
 
-/// This PC, the wire and the phone, with what is happening in words.
-fn stage(c: &mut Canvas, area: RectF, m: &HomeModel) {
+fn panel(c: &mut Canvas, r: RectF, m: &HomeModel) {
     let (s, pal) = (c.s, c.p);
-    let d = drawing(area, s);
-    // A page this small does not happen in a window (`MIN_H`), only while it is being made.
-    if area.bottom - area.top < 120.0 * s {
+    let p = panel_parts(r, s, m);
+    pane(c, r);
+    if let Some(h) = p.running {
+        text(c, Font::BodyStrong, "Running", h, pal.text, Align::Left);
+    }
+    for share in &p.shares {
+        let x = &m.sessions[share.at];
+        let (glyph, title, _) = x.text();
+        let row = share.row;
+        let g = rectf(row.left, row.top + 12.0 * s, row.left + 24.0 * s, row.top + 44.0 * s);
+        fluent::icon(c, glyph, g, pal.primary);
+        let (l, end) = (g.right + SPACE[1] * s, share.stop.left - SPACE[1] * s);
+        let name = rectf(l, row.top + 8.0 * s, end, row.top + 28.0 * s);
+        text(c, Font::BodyStrong, title, name, pal.text, Align::Left);
+        let meta = share_meta(m, x);
+        let line = rectf(l, name.bottom, end, name.bottom + 16.0 * s);
+        text(c, Font::Caption, &meta, line, pal.text2, Align::Left);
+        fluent::button(c, share.stop, "Stop", false);
+    }
+    text(c, Font::BodyStrong, "Notifications", p.notes_head, pal.text, Align::Left);
+    fluent::text_wrapped(c, Font::Body, notes_text(m), p.empty, pal.text2, Align::Left);
+    if m.notes_off {
         return;
     }
-    let device = |c: &Canvas, r: RectF, glyph: char| {
-        let fill = Some((pal.card, 1.0));
-        let radius = if pal.relay {
-            fluent::pill(&r)
+    for (row, n) in p.notes.iter().zip(&m.notes) {
+        let name = rectf(row.left, row.top + 8.0 * s, row.right, row.top + 28.0 * s);
+        text(c, Font::BodyStrong, &n.title, name, pal.text, Align::Left);
+        let meta = if n.line.is_empty() {
+            n.app.clone()
         } else {
-            fluent::row_radius(c)
+            format!("{} \u{b7} {}", n.app, n.line)
         };
-        round_rect(c, &r, fill, Some(pal.stroke), radius, false);
-        fluent::icon_sized(c, Font::IconLarge, glyph, r, pal.primary);
-    };
-    device(c, d.pc, '\u{E7F8}');
-    if d.tall {
-        // Glass like every pane; without it an outline, so the drawing never outweighs the actions.
-        if pal.frost.is_some() {
-            fluent::pane(c, &d.phone, PHONE_ROUND * s);
-        } else {
-            fluent::outline(c, &d.phone, PHONE_ROUND * s, pal.text, 0.35, 1.5 * s);
-        }
-    } else {
-        device(c, d.phone, fluent::glyph::PHONE);
-    }
-    wire(
-        c,
-        d.wire,
-        contact(m).wire == crate::contact_line::Wire::Closed,
-    );
-    let (title, line, progress) = screen_words(m);
-    // "Sending 42%" counts up: tabular figures keep it still.
-    fluent::text_figures(c, Font::Subtitle, &title, d.title, pal.text, Align::Center);
-    let line = if d.tall {
-        line.to_owned()
-    } else {
-        line.replace('\n', " ")
-    };
-    fluent::text_wrapped(c, Font::Caption, &line, d.line, pal.text2, Align::Center);
-    if let Some(at) = progress {
-        let done = d.bar.left + (d.bar.right - d.bar.left) * at.clamp(0.0, 1.0);
-        for (right, ink) in [(d.bar.right, pal.stroke), (done, pal.primary)] {
-            let r = rectf(d.bar.left, d.bar.top, right, d.bar.bottom);
-            round_rect(c, &r, Some((ink, 1.0)), None, fluent::pill(&d.bar), false);
-        }
-    }
-}
-
-/// The wire along the longer side of `r`: whole while the devices are connected, else cut into 6 px pieces.
-fn wire(c: &Canvas, r: RectF, whole: bool) {
-    let (s, pal) = (c.s, c.p);
-    let round = fluent::pill(&r);
-    if whole {
-        return round_rect(c, &r, Some((pal.primary, 1.0)), None, round, false);
-    }
-    let (w, h, bit) = (r.right - r.left, r.bottom - r.top, 6.0 * s);
-    let n = ((w.max(h) + bit) / (2.0 * bit)).floor();
-    let start = (w.max(h) - (2.0 * n - 1.0) * bit) / 2.0;
-    for k in 0..n as i32 {
-        let a = start + k as f32 * 2.0 * bit;
-        let piece = if w > h {
-            rectf(r.left + a, r.top, r.left + a + bit, r.bottom)
-        } else {
-            rectf(r.left, r.top + a, r.right, r.top + a + bit)
-        };
-        round_rect(c, &piece, Some((pal.text2, 1.0)), None, round, false);
+        let line = rectf(row.left, name.bottom, row.right, name.bottom + 16.0 * s);
+        text(c, Font::Caption, &meta, line, pal.text2, Align::Left);
     }
 }
 
@@ -1010,411 +1212,509 @@ fn bubble_title(e: &timeline::Entry) -> String {
 }
 
 /// The title of the bubble a button stands in, if the bubble cuts it off.
-pub fn bubble_cut(hit: &Hit, r: RectF, s: f32, m: &HomeModel) -> Option<String> {
-    parts(r, s, m).rows.iter().find_map(|(bubble, row, acts)| {
-        let (Row::Entry(k), Some(acts)) = (row, acts) else {
-            return None;
-        };
-        if !acts.contains(&hit.r) {
-            return None;
-        }
-        // A kept text is the message itself, not a name: no card spreads it out.
-        let e = &m.recent[*k];
-        e.path.as_ref()?;
-        let name = bubble_title(e);
-        let width = fluent::line_layout(Font::BodyStrong, s, &name)?.width();
-        (width > bubble.right - bubble.left - 2.0 * SPACE[2] * s + 0.5).then_some(name)
-    })
+pub fn bubble_cut(hit: &Hit, s: f32, m: &HomeModel, width: f32) -> Option<String> {
+    // A kept text is the message itself, not a name: no card spreads it out.
+    if !matches!(hit.id & !KEY, OPEN | FOLDER) {
+        return None;
+    }
+    let e = entry(m, hit.id)?;
+    let name = bubble_title(e);
+    let room = (width * 0.82).min(420.0 * s) - 2.0 * SPACE[2] * s;
+    let drawn = fluent::line_layout(Font::BodyStrong, s, &name)?.width();
+    (drawn > room + 0.5).then_some(name)
 }
 
-/// One row of the conversation: a day, or a message (theirs left, yours right).
-fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &HomeModel) {
-    let (s, pal) = (c.s, c.p);
-    let k = match row {
+/// The pictures in view: each one's box and file. The window paints them over the mark, inside [`scroll_area`].
+pub fn pictures(r: RectF, view: RectF, s: f32, m: &HomeModel) -> Vec<(RectF, String)> {
+    let p = parts(view, s, m);
+    if m.phone.is_none() {
+        return Vec::new();
+    }
+    place(&p, view.top - r.top, s, m)
+        .iter()
+        .filter(|x| x.r.bottom > p.inner.top && x.r.top < p.inner.bottom)
+        .filter_map(|x| {
+            let Row::Entry(k) = x.row else { return None };
+            let path = picture_of(&m.recent[k])?;
+            Some((picture_box(x.r, s), path.to_owned()))
+        })
+        // The panel over the page hides what is under it.
+        .filter(|(b, _)| !(p.over && p.panel.is_some_and(|q| b.right > q.left)))
+        .collect()
+}
+
+fn picture_box(row: RectF, s: f32) -> RectF {
+    let (x, y) = (row.left + SPACE[2] * s, row.top + 52.0 * s);
+    let w = (PICTURE.0 * s).min(row.right - row.left - 2.0 * SPACE[2] * s);
+    rectf(x, y, x + w, y + PICTURE.1 * s)
+}
+
+/// One row of the conversation.
+fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
+    let (s, pal, r) = (c.s, c.p, x.r);
+    let line = |top: f32, h: f32, right: f32| {
+        rectf(
+            r.left + SPACE[2] * s,
+            r.top + top * s,
+            right,
+            r.top + (top + h) * s,
+        )
+    };
+    // Two lines and a button at the end: a file on its way, waiting or failed.
+    let end = x.buttons.first().map_or(r.right, |b| b.1.left) - SPACE[2] * s;
+    let transfer = |c: &Canvas, name: &str, state: &str| {
+        round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
+        text(c, Font::BodyStrong, name, line(8.0, 20.0, end), pal.text, Align::Left);
+        fluent::text_figures(c, Font::Caption, state, line(30.0, 16.0, end), pal.text2, Align::Left);
+    };
+    match &x.row {
+        Row::SeeAll => {
+            if let Some((_, b, word)) = x.buttons.first() {
+                text(c, Font::Body, word, *b, pal.primary, Align::Center);
+            }
+            return;
+        }
         Row::Day(label) => return text(c, Font::Caption, label, r, pal.text2, Align::Center),
-        Row::Entry(k) => *k,
-    };
-    let e = &m.recent[k];
-    let mine = e.dir == timeline::Dir::ToPhone;
-    let (fill, stroke) = if mine {
-        (Some((pal.primary, 0.12)), None)
-    } else {
-        (None, Some(pal.stroke))
-    };
-    round_rect(c, &r, fill, stroke, fluent::row_radius(c), false);
-    let (left, right) = (r.left + SPACE[2] * s, r.right - SPACE[2] * s);
-    let title = rectf(left, r.top + 12.0 * s, right, r.top + 32.0 * s);
-    let name = bubble_title(e);
-    text(c, Font::BodyStrong, &name, title, pal.text, Align::Left);
-    let word = if mine { "Sent" } else { "Received" };
-    let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
-    let below = rectf(left, title.bottom, right, title.bottom + 16.0 * s);
-    text(c, Font::Caption, &meta, below, pal.text2, Align::Left);
-    if let Some([open, folder]) = acts {
-        // On a sent bubble's tint the usual fill vanishes in the dark: a button is lighter than what it sits on.
-        if mine {
-            c.p.control = fluent::mix(pal.control, 0xFFFFFF, 0.10);
+        Row::Queued(k) => transfer(c, &m.queued[*k].1, &m.queued[*k].2),
+        Row::Moving(k) => {
+            let f = &m.moving[*k];
+            let name = m.phone.as_ref().map_or("", |p| p.name.as_str());
+            let state = match f.percent {
+                None => format!("Waiting for {name}"),
+                Some(p) if f.way == super::home::Way::Sending => format!("Sending, {p} %"),
+                Some(p) => format!("Receiving, {p} %"),
+            };
+            transfer(c, &f.name, &state);
         }
-        if e.path.is_none() {
-            fluent::button(c, open, "Copy", false);
-        } else {
-            fluent::button(c, open, "Open", false);
-            fluent::button(c, folder, "Show in folder", false);
+        Row::Failed(k) => transfer(c, &m.failed[*k].name, &m.failed[*k].reason),
+        Row::Asking(_) | Row::Declined(_) | Row::Warning(_) => {
+            let words = match &x.row {
+                Row::Asking(_) => "Asking your phone\u{2026}",
+                Row::Warning(w) => w,
+                _ => "Declined on the phone",
+            };
+            round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
+            let t = rectf(r.left + SPACE[2] * s, r.top + 4.0 * s, end, r.bottom - 4.0 * s);
+            fluent::text_wrapped(c, Font::Body, words, t, pal.text, Align::Left);
         }
-        c.p = pal;
+        Row::Entry(k) => {
+            let e = &m.recent[*k];
+            let mine = e.dir == timeline::Dir::ToPhone;
+            let (fill, stroke) = if mine {
+                (Some((pal.primary, 0.12)), None)
+            } else {
+                (None, Some(pal.stroke))
+            };
+            round_rect(c, &r, fill, stroke, fluent::row_radius(c), false);
+            let right = r.right - SPACE[2] * s;
+            let mut title = line(12.0, 20.0, right);
+            let picture = picture_of(e);
+            if let Some(name) = e.name.as_deref().filter(|_| picture.is_none()) {
+                let mark = rectf(title.left, title.top, title.left + 20.0 * s, title.bottom);
+                fluent::icon(c, file_mark(name), mark, pal.primary);
+                title.left = mark.right + SPACE[1] * s;
+            }
+            text(c, Font::BodyStrong, &bubble_title(e), title, pal.text, Align::Left);
+            let word = if mine { "Sent" } else { "Received" };
+            let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
+            text(c, Font::Caption, &meta, line(32.0, 16.0, right), pal.text2, Align::Left);
+            if picture.is_some() {
+                let b = picture_box(r, s);
+                fluent::icon_sized(c, Font::IconLarge, '\u{EB9F}', b, pal.text2);
+            }
+        }
+    }
+    if !matches!(x.row, Row::SeeAll) {
+        for (_, b, word) in &x.buttons {
+            fluent::button(c, *b, word, false);
+        }
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::look::Look;
+    use crate::pages::home::{Failed, Moving, Session, Way};
 
     fn overlap(a: &RectF, b: &RectF) -> bool {
         a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
     }
 
-    /// Home's page in a window `w` by `h` (logical) at scale `s`, from the window's own frame.
-    fn content(w: f32, h: f32, s: f32) -> RectF {
-        crate::main_window::relay_page(w, h, s)
-    }
-
-    /// The states Home can be in, by name. The model for tests has every action available.
-    fn states() -> Vec<(&'static str, HomeModel)> {
-        let mut on = crate::review_samples::main_model().home;
-        on.relay = true;
-        let (mut fresh, mut empty, mut files, mut paused, mut away) =
-            (on.clone(), on.clone(), on.clone(), on.clone(), on.clone());
-        fresh.phone = None;
-        fresh.recent.clear();
-        empty.recent.clear();
-        files.recent = files
-            .recent
-            .iter()
-            .cloned()
-            .cycle()
-            .take(LINE_ROWS)
-            .collect();
-        for e in &mut files.recent {
-            e.path = e.name.clone();
-        }
-        paused.paused = true;
-        if let Some(p) = away.phone.as_mut() {
-            p.connected = false;
-        }
-        vec![
-            ("on", on),
-            ("no phone", fresh),
-            ("empty", empty),
-            ("files", files),
-            ("paused", paused),
-            ("away", away),
-        ]
-    }
-
-    const WINDOWS: [(f32, f32); 7] = [
-        (640.0, 480.0),
-        (867.0, 700.0),
-        (868.0, 700.0),
-        (980.0, 480.0),
-        (998.0, 700.0),
-        (1000.0, 1000.0),
-        (1920.0, 1040.0),
-    ];
-
-    /// `f` for every state in every window at every scale, with the case's name.
-    fn everywhere(f: impl Fn(&str, &HomeModel, RectF, f32)) {
-        for (name, m) in states() {
-            for (w, h) in WINDOWS {
-                for s in [1.0, 1.25, 1.5] {
-                    f(&format!("{name}, {w}x{h}@{s}"), &m, content(w, h, s), s);
-                }
-            }
-        }
-    }
-
-    /// Two lengths in pixels are the same but for rounding to a whole one.
     fn near(got: f32, want: f32) -> bool {
         (got - want).abs() <= 1.01
     }
 
+    /// Home's page in a window `w` by `h` (logical) at scale `s`, from the window's own frame.
+    fn content(look: Look, w: f32, h: f32, s: f32) -> RectF {
+        crate::main_window::home_page(look, w, h, s)
+    }
+
+    fn relay(w: f32, h: f32) -> RectF {
+        content(Look::Relay, w, h, 1.0)
+    }
+
+    fn base() -> HomeModel {
+        let mut m = crate::review_samples::main_model();
+        m.fill_home();
+        m.home
+    }
+
+    fn states() -> Vec<(&'static str, HomeModel)> {
+        let on = base();
+        let with = |name, f: fn(&mut HomeModel)| {
+            let mut m = base();
+            f(&mut m);
+            (name, m)
+        };
+        vec![
+            ("on", on),
+            with("no phone", |m| m.phone = None),
+            with("empty", |m| m.recent.clear()),
+            with("files", |m| {
+                for e in &mut m.recent {
+                    e.path = e.name.clone();
+                }
+                m.recent = m.recent.iter().cloned().cycle().take(12).collect();
+            }),
+            with("paused", |m| m.paused = true),
+            with("running", |m| {
+                m.sessions = vec![Session {
+                    kind: SessionKind::Screen,
+                    stop: Action::Stop(SessionKind::Screen),
+                    live: true,
+                    since: m.now - 240,
+                }];
+            }),
+            with("panel open", |m| m.panel_open = true),
+        ]
+    }
+
+    fn everywhere(f: impl Fn(&str, &HomeModel, RectF, f32)) {
+        for (name, m) in states() {
+            for look in [Look::Relay, Look::Native] {
+                for w in [640.0, 752.0, 1000.0, 1180.0, 1600.0] {
+                    for s in [1.0, 1.25, 2.0] {
+                        let mut m = m.clone();
+                        m.beside = w >= BESIDE_FROM;
+                        m.panel_open &= !m.beside;
+                        let at = format!("{name}, {look:?}, {w}@{s}");
+                        f(&at, &m, content(look, w, 700.0, s), s);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The row buttons' hits cut to the conversation, at the newest entry.
+    fn at_end(view: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
+        let area = scroll_area(view, s, m);
+        let off = (content_height(m) * s - (area.bottom - area.top)).max(0.0);
+        let r = rectf(view.left, view.top - off, view.right, view.bottom - off);
+        layout(r, view, s, m)
+    }
+
     #[test]
-    fn home_is_an_even_grid() {
-        let m = &states()[0].1;
-        let p = parts(content(1000.0, 700.0, 1.0), 1.0, m);
-        assert_eq!(p.head, rectf(216.0, 40.0, 988.0, 104.0));
-        assert_eq!(p.stage, rectf(216.0, 116.0, 596.0, 612.0));
-        assert_eq!(p.line, Some(rectf(608.0, 116.0, 988.0, 612.0)));
-        assert_eq!(p.dock, rectf(216.0, 624.0, 596.0, 688.0));
-        assert_eq!(p.composer, rectf(608.0, 624.0, 988.0, 688.0));
-        everywhere(|at, m, r, s| {
-            let p = parts(r, s, m);
-            let gap = 12.0 * s;
-            assert_eq!(
-                (p.head.left, p.head.top, p.head.right),
-                (r.left, r.top, r.right),
-                "{at}"
-            );
+    fn home_has_the_same_order_in_both_looks() {
+        everywhere(|at, m, view, s| {
+            let p = parts(view, s, m);
+            if m.phone.is_none() {
+                return;
+            }
+            let panes = [p.head, p.dock, p.line, p.composer];
+            for (a, b) in panes.iter().zip(&panes[1..]) {
+                assert!(near(b.top - a.bottom, 12.0 * s), "{at}: an uneven gap");
+                assert_eq!((a.left, a.right), (b.left, b.right), "{at}: uneven widths");
+            }
             for bar in [p.head, p.dock, p.composer] {
+                assert!(near(bar.bottom - bar.top, 64.0 * s), "{at}");
+            }
+            assert_eq!((p.head.left, p.head.top), (view.left, view.top), "{at}");
+            assert_eq!(p.composer.bottom, view.bottom, "{at}");
+            let wide = |r: &RectF| r.right - r.left;
+            assert!(p.cells.iter().all(|c| wide(c) == wide(&p.cells[0])), "{at}");
+            let hits = at_end(view, s, m);
+            let shown: Vec<&Hit> = hits.iter().filter(|h| h.r.bottom > h.r.top).collect();
+            for (k, a) in shown.iter().enumerate() {
                 assert!(
-                    near(bar.bottom - bar.top, 64.0 * s),
-                    "{at}: a bar of another height"
+                    a.r.left >= view.left - 0.5 && a.r.right <= view.right + 0.5,
+                    "{at}: hit {} leaves the page",
+                    a.id
                 );
+                // Under an open panel the page takes nothing, so nothing is listed twice.
+                for b in &shown[k + 1..] {
+                    assert!(!overlap(&a.r, &b.r), "{at}: {} over {}", a.id, b.id);
+                }
             }
-            assert!(near(p.stage.top - p.head.bottom, gap), "{at}");
-            assert!(near(p.dock.top - p.stage.bottom, gap), "{at}");
-            assert_eq!(
-                (p.stage.left, p.stage.right),
-                (p.dock.left, p.dock.right),
-                "{at}"
-            );
-            assert_eq!(
-                (p.composer.bottom, p.composer.right),
-                (r.bottom, r.right),
-                "{at}"
-            );
-            match p.line {
-                Some(line) => {
-                    assert_eq!(
-                        (line.top, line.bottom),
-                        (p.stage.top, p.stage.bottom),
-                        "{at}"
-                    );
-                    assert_eq!(
-                        (line.left, line.right),
-                        (p.composer.left, p.composer.right),
-                        "{at}"
-                    );
-                    assert_eq!(
-                        (p.dock.top, p.dock.bottom),
-                        (p.composer.top, p.composer.bottom),
-                        "{at}"
-                    );
-                    let wide = |r: RectF| r.right - r.left;
-                    assert!(near(wide(p.stage), wide(line)), "{at}: uneven columns");
-                    assert!(near(line.left - p.stage.right, gap), "{at}");
-                }
-                None => {
-                    assert_eq!(
-                        (p.composer.left, p.dock.left, p.dock.right),
-                        (r.left, r.left, r.right),
-                        "{at}"
-                    );
-                    assert!(near(p.composer.top - p.dock.bottom, gap), "{at}");
-                }
+            for h in &hits {
+                let d = describe(h, m).unwrap_or_else(|| panic!("{at}: {} says nothing", h.id));
+                assert!(!d.name.is_empty(), "{at}");
             }
         });
     }
 
-    /// Owner, 2026-12-24: the head carries a word only where there is something to do; Pause is in the tray menu and
-    /// Settings.
     #[test]
-    fn home_has_no_pause_button_and_the_menu_ends_the_head() {
-        everywhere(|at, m, r, s| {
-            let p = parts(r, s, m);
-            let hits = layout(r, s, m);
-            let on_head = |h: &&Hit| h.r.top >= p.head.top && h.r.bottom <= p.head.bottom;
-            if m.phone.is_some() && !m.paused && m.error.is_none() {
-                assert!(near(p.head.right - p.more.right, 16.0 * s), "{at}");
-                assert_eq!(
-                    hits.iter()
-                        .filter(on_head)
-                        .map(|h| h.id)
-                        .collect::<Vec<_>>(),
-                    [MORE],
-                    "{at}"
-                );
-            }
-        });
+    fn the_panel_is_beside_from_1180_and_over_the_page_below() {
+        let mut m = base();
+        m.beside = true;
+        let view = relay(1180.0, 700.0);
+        let p = parts(view, 1.0, &m);
+        let panel = p.panel.expect("a panel");
+        assert_eq!(panel.right - panel.left, 300.0);
+        assert!(near(panel.left - p.head.right, 12.0));
+        assert!(!layout(view, view, 1.0, &m).iter().any(|h| h.id == PANEL));
+        m.beside = false;
+        let view = relay(1179.0, 700.0);
+        assert_eq!(parts(view, 1.0, &m).panel, None);
+        assert!(layout(view, view, 1.0, &m).iter().any(|h| h.id == PANEL));
+        m.panel_open = true;
+        let p = parts(view, 1.0, &m);
+        let panel = p.panel.expect("opened");
+        assert_eq!((panel.right, panel.top), (view.right, p.head.bottom + 12.0));
+        // What it covers takes nothing, and the message being typed goes under it.
+        assert!(layout(view, view, 1.0, &m)
+            .iter()
+            .all(|h| matches!(h.id, PANEL | MORE)));
+        assert_eq!(field(view, 1.0, &m), None);
     }
 
+    #[test]
+    fn the_conversation_opens_at_the_newest() {
+        let mut m = base();
+        m.recent = m.recent.iter().cloned().cycle().take(12).collect();
+        let view = relay(1000.0, 700.0);
+        let area = scroll_area(view, 1.0, &m);
+        let off = content_height(&m) - (area.bottom - area.top);
+        assert!(off > 0.0, "more than fits");
+        let placed = place(&parts(view, 1.0, &m), off, 1.0, &m);
+        let last = placed.last().expect("rows");
+        assert!(near(last.r.bottom, area.bottom));
+        assert_eq!(last.row, Row::Entry(0), "the newest entry is last");
+        assert_eq!(placed[0].row, Row::SeeAll);
+        // A short conversation reads from the top.
+        m.recent.truncate(1);
+        let placed = place(&parts(view, 1.0, &m), 0.0, 1.0, &m);
+        assert_eq!(placed[0].r.top, area.top);
+    }
+
+    #[test]
+    fn two_phones_with_one_name_keep_their_own_state() {
+        let mut m = crate::review_samples::main_model();
+        m.devices.devices[1].0 = "Pixel 8".into();
+        m.devices.live[1].connected = false;
+        m.fill_home();
+        assert_eq!(side_state(&m, 0), "Connected");
+        assert_eq!(side_state(&m, 1), "Not connected");
+        // The chosen one keeps its place.
+        m.devices.default = Some(1);
+        let (rows, _) = side_parts(rectf(0.0, 0.0, 192.0, 200.0), 1.0, &m.devices);
+        assert_eq!(rows.iter().map(|r| r.1).collect::<Vec<_>>(), [0, 1]);
+    }
+
+    #[test]
+    fn a_reset_phone_says_so() {
+        let mut m = base();
+        let card = m.phone.as_mut().expect("phone");
+        card.changed = true;
+        card.connected = false;
+        let said = "This phone was reset. Remove it and pair again";
+        assert!(rows(&m).iter().any(|r| r.1 == Row::Warning(said.into())));
+        let view = relay(1000.0, 700.0);
+        let remove = layout(view, view, 1.0, &m)
+            .into_iter()
+            .find(|h| h.id == REMOVE)
+            .expect("Remove");
+        assert_eq!(click(&remove, &m), Some(Action::Unpair(0)));
+    }
+
+    #[test]
+    fn a_press_stays_with_its_file() {
+        let mut m = base();
+        for e in &mut m.recent {
+            e.path = e.name.clone();
+        }
+        m.moving = vec![Moving {
+            id: 7,
+            name: "a.mp4".into(),
+            way: Way::Sending,
+            percent: Some(10),
+        }];
+        let view = relay(1000.0, 700.0);
+        let pressed: Vec<(u32, Action)> = at_end(view, 1.0, &m)
+            .iter()
+            .filter(|h| h.id >= RETRY)
+            .filter_map(|h| Some((h.id, click(h, &m)?)))
+            .collect();
+        assert!(pressed.iter().any(|p| p.1 == Action::TransferCancel(7)));
+        // A file arrives and another transfer starts: the rows move, the meaning of each button does not.
+        let mut newer = m.recent[0].clone();
+        newer.at += 60;
+        newer.name = Some("new.jpg".into());
+        newer.path = newer.name.clone();
+        m.recent.insert(0, newer);
+        m.moving.insert(
+            0,
+            Moving {
+                id: 8,
+                name: "b.mp4".into(),
+                way: Way::Receiving,
+                percent: None,
+            },
+        );
+        for (id, what) in pressed {
+            assert_eq!(control(id, &m).map(|c| c.1), Some(what));
+        }
+    }
+
+    #[test]
+    fn files_on_their_way_and_failed_have_their_button() {
+        let mut m = base();
+        m.recent.clear();
+        m.queued = vec![(9, "q.zip".into(), "Waiting for Pixel 8".into())];
+        m.failed = vec![Failed {
+            id: 3,
+            name: "c.mp4".into(),
+            reason: "Pixel 8 isn't reachable".into(),
+            can_retry: true,
+        }];
+        let view = relay(1000.0, 700.0);
+        let done: Vec<Action> = at_end(view, 1.0, &m)
+            .iter()
+            .filter(|h| h.id >= RETRY)
+            .filter_map(|h| click(h, &m))
+            .collect();
+        let peer = m.phone.as_ref().and_then(|p| p.id).expect("id").to_string();
+        assert_eq!(
+            done,
+            [Action::QueueRemove(peer, 9), Action::TransferRetry(3)]
+        );
+        // Nothing at all: the one thing to do is choose files.
+        m.queued.clear();
+        m.failed.clear();
+        let hits = layout(view, view, 1.0, &m);
+        let choose = hits.iter().find(|h| h.id == CHOOSE).expect("Choose files");
+        assert_eq!(
+            click(choose, &m),
+            Some(Action::Flyout(flyout::Action::SendFiles))
+        );
+    }
+
+    #[test]
+    fn with_no_phone_the_one_thing_to_do_is_pair() {
+        let mut m = base();
+        m.phone = None;
+        let view = relay(1000.0, 700.0);
+        let hits = layout(view, view, 1.0, &m);
+        assert_eq!(hits.len(), 1);
+        assert_eq!(
+            click(&hits[0], &m),
+            Some(Action::Flyout(flyout::Action::Pair))
+        );
+        assert_eq!(hits[0].r.right - hits[0].r.left, 128.0);
+        assert_eq!(field(view, 1.0, &m), None);
+        assert_eq!(content_height(&m), 0.0);
+        m.paused = true;
+        let hits = layout(view, view, 1.0, &m);
+        assert_eq!(click(&hits[0], &m), Some(Action::Resume));
+    }
+
+    #[test]
+    fn paused_and_stopped_turn_the_starts_off_and_offer_the_way_back() {
+        let view = relay(1000.0, 700.0);
+        for (stopped, why, back) in [
+            (false, "Resume Relay first", Action::Resume),
+            (true, "Restart Relay first", Action::Restart),
+        ] {
+            let mut m = base();
+            if stopped {
+                m.error = Some("no network".into());
+            } else {
+                m.paused = true;
+            }
+            let hits = layout(view, view, 1.0, &m);
+            for h in hits.iter().filter(|h| (DOCK..DOCK + 5).contains(&h.id)) {
+                assert_eq!(describe(h, &m).and_then(|d| d.off), Some(why));
+                assert_eq!(click(h, &m), None);
+            }
+            let act = hits.iter().find(|h| h.id == RESUME).expect("the way back");
+            assert_eq!(click(act, &m), Some(back));
+        }
+    }
+
+    #[test]
+    fn a_running_share_stops_from_the_panel_and_its_tile() {
+        let (_, mut m) = states().swap_remove(5);
+        m.beside = true;
+        m.paused = true;
+        let view = relay(1180.0, 700.0);
+        let stop = layout(view, view, 1.0, &m)
+            .into_iter()
+            .find(|h| h.id >= STOP && h.id < STOP + 5)
+            .expect("Stop");
+        assert_eq!(click(&stop, &m), Some(Action::Stop(SessionKind::Screen)));
+        assert_eq!(
+            start_action(Quick::Screen, &m),
+            Some(Action::Stop(SessionKind::Screen))
+        );
+    }
+
+    #[test]
+    fn a_waiting_start_says_so_and_cancels_even_while_paused() {
+        let mut m = base();
+        m.screen_pending = true;
+        m.paused = true;
+        assert!(rows(&m).iter().any(|r| r.1 == Row::Asking(Quick::Screen)));
+        assert_eq!(state_word(Quick::Screen, &m), "Cancel");
+        let cancel = control(ASK_CANCEL, &m).expect("Cancel");
+        assert!(control(ASK_CANCEL + 1, &m).is_none(), "nothing else waits");
+        assert_eq!(cancel.1, Quick::Screen.action());
+        m.screen_pending = false;
+        m.declined = Some((SessionKind::Screen, m.now + 5));
+        assert!(rows(&m).iter().any(|r| matches!(r.1, Row::Declined(_))));
+        m.screen_pending = true;
+        assert!(!rows(&m).iter().any(|r| matches!(r.1, Row::Declined(_))));
+    }
+
+    /// Owner, 2026-12-24: buttons are the standard height and stand in the middle of their bar.
     #[test]
     fn every_button_on_home_is_a_standard_one_and_sits_even_in_its_bar() {
-        everywhere(|at, m, r, s| {
-            let p = parts(r, s, m);
-            let folders = p.rows.iter().filter_map(|(_, _, acts)| *acts).flatten();
-            let act = (p.act.right > p.act.left).then_some(p.act);
-            for b in [p.attach, p.clip, p.send]
-                .into_iter()
-                .chain(act)
-                .chain(folders)
-            {
-                assert!(near(b.bottom - b.top, 32.0 * s), "{at}: {b:?}");
+        everywhere(|at, m, view, s| {
+            let p = parts(view, s, m);
+            if m.phone.is_none() {
+                return;
             }
-            let end = act.unwrap_or(p.more);
-            assert!(
-                m.phone.is_none() && act.is_none() || near(p.head.right - end.right, 16.0 * s),
-                "{at}"
-            );
-            for (bar, b) in [
-                (p.head, end),
-                (p.composer, p.attach),
-                (p.composer, p.field),
-                (p.composer, p.clip),
-                (p.composer, p.send),
-            ] {
-                assert!(
-                    near(b.top - bar.top, bar.bottom - b.bottom),
-                    "{at}: off the middle"
-                );
+            let pairs = [
+                (p.more, p.head),
+                (p.attach, p.composer),
+                (p.clip, p.composer),
+                (p.send, p.composer),
+                (p.field, p.composer),
+            ];
+            for (b, bar) in pairs {
+                assert!(near(b.bottom - b.top, 32.0 * s), "{at}");
+                assert!(near(b.top - bar.top, bar.bottom - b.bottom), "{at}");
             }
-            for b in [p.attach, p.clip, p.send] {
-                assert!(near(b.right - b.left, 32.0 * s), "{at}: a square button");
-            }
-            // `+`, the message with the clipboard at its end, send: one button each side, equal gaps.
-            for (a, b) in [(p.attach, p.field), (p.clip, p.send)] {
-                assert!(near(b.left - a.right, 8.0 * s), "{at}: {a:?} {b:?}");
-            }
-            assert!(
-                near(p.clip.left, p.field.right),
-                "{at}: the clipboard is apart from the message"
-            );
-            assert!(
-                near(
-                    p.attach.left - p.composer.left,
-                    p.composer.right - p.send.right
-                ),
-                "{at}: the composer is off centre"
-            );
-            assert!(
-                p.field.right - p.field.left >= 160.0 * s,
-                "{at}: room to type"
-            );
         });
     }
 
     #[test]
     fn a_message_is_typed_only_with_a_phone_to_get_it() {
-        let states = states();
-        let (on, fresh) = (&states[0].1, &states[1].1);
-        let r = content(1000.0, 700.0, 1.0);
-        assert_eq!(field(r, 1.0, on), Some(parts(r, 1.0, on).field));
-        assert_eq!(field(r, 1.0, fresh), None);
-        let send = |m: &HomeModel| {
-            layout(r, 1.0, m)
-                .iter()
-                .find(|h| h.id == MESSAGE)
-                .and_then(|h| click(h, m))
-        };
-        assert_eq!(send(on), Some(Action::SendDraft));
-        assert_eq!(send(fresh), None);
-        let mut paused = on.clone();
-        paused.paused = true;
-        assert_eq!(send(&paused), None, "nothing leaves while paused");
-    }
-
-    #[test]
-    fn the_start_tiles_are_even() {
-        everywhere(|at, m, r, s| {
-            let p = parts(r, s, m);
-            let wide = p.cells[0].right - p.cells[0].left;
-            assert!(wide <= 96.0 * s, "{at}: {wide}");
-            for c in &p.cells {
-                assert_eq!(c.right - c.left, wide, "{at}");
-                assert!(
-                    near(c.top - p.dock.top, 4.0 * s) && near(p.dock.bottom - c.bottom, 4.0 * s),
-                    "{at}"
-                );
-            }
-            for two in p.cells.windows(2) {
-                assert!(near(two[1].left - two[0].right, 4.0 * s), "{at}");
-            }
-            let (l, r) = (
-                p.cells[0].left - p.dock.left,
-                p.dock.right - p.cells[4].right,
-            );
-            assert!(
-                near(l, r) && l >= 4.0 * s - 0.05,
-                "{at}: {l} and {r} beside the tiles"
-            );
-        });
-    }
-
-    #[test]
-    fn recent_has_one_inset_and_shows_the_newest() {
-        everywhere(|at, m, r, s| {
-            let p = parts(r, s, m);
-            let Some(line) = p.line else {
-                return assert!(p.rows.is_empty(), "{at}");
-            };
-            let inset = 16.0 * s;
-            for (r, row, acts) in &p.rows {
-                assert!(
-                    r.top >= line.top + 48.0 * s - 0.05 && r.bottom <= line.bottom - inset + 0.05,
-                    "{at}: a row leaves the pane"
-                );
-                if let Row::Entry(k) = row {
-                    let mine = m.recent[*k].dir == timeline::Dir::ToPhone;
-                    let side = if mine {
-                        line.right - r.right
-                    } else {
-                        r.left - line.left
-                    };
-                    assert!(near(side, inset), "{at}: {side}");
-                }
-                for b in acts.iter().flatten() {
-                    assert!(
-                        near(r.bottom - b.bottom, 12.0 * s) && b.right <= r.right - 12.0 * s + 0.05,
-                        "{at}"
-                    );
-                }
-            }
-            for two in p.rows.windows(2) {
-                assert!(
-                    near(two[1].0.top - two[0].0.bottom, 8.0 * s),
-                    "{at}: uneven rows"
-                );
-            }
-            if !m.recent.is_empty() {
-                assert!(
-                    matches!(p.rows.last(), Some((_, Row::Entry(0), _))),
-                    "{at}: the newest entry is not at the end"
-                );
-            }
-        });
-    }
-
-    #[test]
-    fn with_no_phone_the_one_thing_to_do_is_pair() {
-        let mut m = crate::review_samples::main_model().home;
-        m.relay = true;
+        let mut m = base();
+        assert!(can_send_text(&m));
+        m.paused = true;
+        assert!(!can_send_text(&m));
         m.phone = None;
-        m.recent.clear();
-        for (w, h) in [(640.0, 480.0), (1000.0, 700.0)] {
-            let r = content(w, h, 1.0);
-            let mut hits = layout(r, 1.0, &m);
-            // The dock and Send stay, off, to say why.
-            let off =
-                |h: &Hit| describe(h, &m).is_some_and(|d| d.off == Some("Pair a phone first"));
-            assert_eq!(hits.iter().filter(|h| off(h)).count(), 8, "{w}x{h}");
-            assert!(hits
-                .iter()
-                .filter(|h| off(h))
-                .all(|h| click(h, &m).is_none()));
-            hits.retain(|h| !off(h));
-            assert_eq!(
-                hits.len(),
-                1,
-                "{w}x{h}: only Pair is live, not the dock or Send"
-            );
-            assert_eq!(
-                click(&hits[0], &m),
-                Some(Action::Flyout(flyout::Action::Pair))
-            );
-            assert_eq!(
-                describe(&hits[0], &m).map(|d| d.name),
-                Some(crate::strings::PAIR_DEVICE.to_owned())
-            );
-        }
+        assert!(!can_send_text(&m));
     }
 
     #[test]
     fn a_phone_in_the_side_bar_opens_its_conversation_and_the_bar_its_details() {
-        let m = &states()[0].1;
-        let r = content(1000.0, 700.0, 1.0);
-        let more = layout(r, 1.0, m)
+        let m = base();
+        let view = relay(1000.0, 700.0);
+        let more = layout(view, view, 1.0, &m)
             .iter()
             .find(|h| h.id == MORE)
-            .and_then(|h| click(h, m));
+            .and_then(|h| click(h, &m));
         assert_eq!(more, Some(Action::Go(Page::Devices)));
         let devices = crate::review_samples::main_model().devices;
         let side = side_layout(rectf(0.0, 0.0, 224.0, 200.0), 1.0, &devices);
@@ -1426,7 +1726,7 @@ mod tests {
 
     #[test]
     fn a_kept_text_shows_itself_with_a_copy_button() {
-        let mut m = states()[0].1.clone();
+        let mut m = base();
         m.recent = vec![crate::timeline::clip_text_entry(
             "Pixel 8",
             timeline::Dir::ToPhone,
@@ -1434,57 +1734,12 @@ mod tests {
             false,
         )
         .saying("meet at five")];
-        let r = content(1000.0, 700.0, 1.0);
-        let done: Vec<Action> = layout(r, 1.0, &m)
+        let view = relay(1000.0, 700.0);
+        let done: Vec<Action> = at_end(view, 1.0, &m)
             .iter()
-            .filter(|h| h.id >= OPEN)
+            .filter(|h| h.id >= COPY && h.id < CANCEL)
             .filter_map(|h| click(h, &m))
             .collect();
         assert_eq!(done, [Action::CopyText("meet at five".into())]);
-    }
-
-    #[test]
-    fn every_hit_is_inside_the_page_and_none_overlap() {
-        let mut m = crate::review_samples::main_model().home;
-        m.relay = true;
-        for e in &mut m.recent {
-            e.path = e.name.clone();
-        }
-        for (w, h) in [(640.0, 480.0), (1000.0, 700.0), (1600.0, 1000.0)] {
-            for s in [1.0, 1.25] {
-                let r = content(w, h, s);
-                let hits = layout(r, s, &m);
-                assert!(hits.len() >= 8, "{w}x{h}@{s}: {} hits", hits.len());
-                for (k, a) in hits.iter().enumerate() {
-                    let a_r = a.r;
-                    assert!(
-                        a_r.left >= r.left
-                            && a_r.right <= r.right
-                            && a_r.top >= r.top
-                            && a_r.bottom <= r.bottom,
-                        "{w}x{h}@{s}: hit {} leaves the page",
-                        a.id
-                    );
-                    for b in &hits[k + 1..] {
-                        assert!(!overlap(&a.r, &b.r), "{w}x{h}@{s}: {} over {}", a.id, b.id);
-                    }
-                }
-                let p = parts(r, s, &m);
-                assert!(
-                    !overlap(&p.head, &p.dock)
-                        && p.stage.bottom <= p.dock.top
-                        && p.dock.bottom <= r.bottom
-                );
-                assert_eq!(
-                    p.line.is_some(),
-                    w >= 1000.0,
-                    "the conversation needs room: {w}"
-                );
-                assert!(
-                    p.stage.bottom - p.stage.top >= 150.0 * s,
-                    "{w}x{h}@{s}: no room for the drawing"
-                );
-            }
-        }
     }
 }

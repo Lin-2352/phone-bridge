@@ -94,7 +94,9 @@ const FOLD_W: f32 = 64.0;
 /// next to it: `MARGIN` left and right of the bar and right of the page.
 const SIDE_W: f32 = 192.0;
 const MARGIN: f32 = SPACE[2];
-const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + pages::combined::TWO_FROM;
+const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + PAGE_BESIDE;
+/// The narrowest page the named side bar stands beside (logical px).
+const PAGE_BESIDE: f32 = 752.0;
 /// One-shot: the undo time of a History delete is over.
 const UNDO_TIMER: usize = 1;
 /// Focus ids: nav items are 1..=5, the Settings search box `SEARCH_FOCUS`,
@@ -102,6 +104,7 @@ const UNDO_TIMER: usize = 1;
 const HIT_BASE: u32 = 100;
 const SEARCH_FOCUS: u32 = 6;
 const FOLD_FOCUS: u32 = 7;
+const UNDO_FOCUS: u32 = 8;
 /// The "three lines" menu glyph of Segoe Fluent Icons.
 const FOLD_GLYPH: char = '\u{E700}';
 /// A saved rect must show this much of its caption strip on one monitor.
@@ -188,6 +191,8 @@ enum Target {
     Fold,
     Nav(Page),
     Hit(u32),
+    /// The undo bar's button.
+    Undo,
 }
 
 fn focus_id(t: Target) -> u32 {
@@ -195,6 +200,7 @@ fn focus_id(t: Target) -> u32 {
         Target::Nav(p) => p.index() as u32 + 1,
         Target::Fold => FOLD_FOCUS,
         Target::Hit(id) => HIT_BASE + id,
+        Target::Undo => UNDO_FOCUS,
     }
 }
 
@@ -202,6 +208,7 @@ fn target_of(id: u32) -> Option<Target> {
     match id {
         1..=5 => Some(Target::Nav(Page::ALL[id as usize - 1])),
         FOLD_FOCUS => Some(Target::Fold),
+        UNDO_FOCUS => Some(Target::Undo),
         n if n >= HIT_BASE => Some(Target::Hit(n - HIT_BASE)),
         _ => None,
     }
@@ -214,6 +221,13 @@ fn is_off(page: Page, hits: &[Hit], m: &pages::Model, t: Target) -> bool {
         .find(|h| h.id == id)
         .and_then(|h| pages::describe(page, h, m))
         .is_some_and(|d| d.off.is_some())
+}
+
+/// What a click on the page's control `t` does now.
+fn does(page: Page, hits: &[Hit], m: &pages::Model, t: Target) -> Option<pages::Action> {
+    let Target::Hit(id) = t else { return None };
+    let hit = hits.iter().find(|h| h.id == id)?;
+    pages::click(page, hit, m)
 }
 
 /// The hits the keyboard can reach: all but the ones that are off.
@@ -538,10 +552,10 @@ fn frame_with(
     }
 }
 
-/// Home's page in a Relay window `w` by `h` (logical px) with one phone, for tests that measure it.
+/// Home's page in either look, for tests that measure it.
 #[cfg(test)]
-pub fn relay_page(w: f32, h: f32, s: f32) -> RectF {
-    frame_for(crate::look::Look::Relay, w * s, h * s, s, 1).content
+pub fn home_page(look: crate::look::Look, w: f32, h: f32, s: f32) -> RectF {
+    frame_for(look, w * s, h * s, s, 1).content
 }
 
 /// The same for a list page: its head, its content and what it shows through.
@@ -588,9 +602,10 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: Side
     // As wide as it is tall, round the menu glyph, which stands where every row's icon does (24 px in).
     let fold = rectf(
         l + 6.0 * s,
-        bar.top + inset,
+        // Centred on Home's head, which is one bar high (64) from the same top line.
+        bar.top + 14.0 * s,
         l + 6.0 * s + row,
-        bar.top + inset + row,
+        bar.top + 14.0 * s + row,
     );
     let top_of_phones = fold.bottom + gap;
     let side = rectf(
@@ -743,7 +758,7 @@ fn tsearch_of(st: &State) -> bool {
 fn search_now(st: &State, f: &Frame) -> Option<RectF> {
     if st.page == Page::Home {
         let home = &st.model.home;
-        return (!f.over && pages::combined::applies(home))
+        return (!f.over)
             .then(|| pages::combined::field(f.content, st.scale, home))
             .flatten();
     }
@@ -850,6 +865,10 @@ struct State {
     tracking: bool,
     /// How strongly each control lights under the pointer: the one it is on rising, the ones it left fading.
     glow: Vec<(Target, Anim)>,
+    /// Home's panel is open over the page.
+    panel: bool,
+    /// What the pressed control did when it was pressed: a list that moved under the pointer does not change it.
+    pressed_does: Option<pages::Action>,
     pressed: Option<Target>,
     /// Keyboard focus (a focus id); shown as a ring, cleared by the mouse.
     focus: Option<u32>,
@@ -935,6 +954,8 @@ impl State {
             rows_live: false,
             undo_was: 0,
             was: None,
+            panel: false,
+            pressed_does: None,
             side: SideBar {
                 folded: HOST
                     .get()
@@ -1024,7 +1045,7 @@ impl State {
 
     fn bar(&self, f: &Frame) -> Bar {
         let sc = &self.scroll[self.page.index()];
-        let (top, len) = f.track(self.scale);
+        let (top, len) = track_of(f, self.scale, self.page, &self.model);
         Bar {
             content: sc.content,
             view: sc.view,
@@ -1335,6 +1356,31 @@ fn side_hits(f: &Frame, s: f32, m: &pages::Model) -> Vec<Hit> {
         .map_or_else(Vec::new, |r| pages::combined::side_layout(r, s, &m.devices))
 }
 
+/// What `pages` takes as the view: Home places its fixed parts in the unscrolled content, a list page lays out only
+/// what shows through its pane.
+fn view_of(page: Page, f: &Frame) -> RectF {
+    if page == Page::Home {
+        f.content
+    } else {
+        f.pane
+    }
+}
+
+/// The scroll bar's track: the page's, or on Home the conversation's.
+fn track_of(f: &Frame, s: f32, page: Page, m: &pages::Model) -> (f32, f32) {
+    if page != Page::Home {
+        return f.track(s);
+    }
+    let area = pages::combined::scroll_area(f.content, s, &m.home);
+    (area.top, (area.bottom - area.top).max(0.0))
+}
+
+/// What only the window knows about Home: whether the panel stands beside it, or was opened over it.
+fn home_flags(width: f32, scale: f32, panel: bool, m: &mut pages::Model) {
+    m.home.beside = width >= pages::combined::BESIDE_FROM * scale;
+    m.home.panel_open = panel && !m.home.beside;
+}
+
 /// The frame and the current page's hits, from the live client size.
 fn layout_now(hwnd: HWND, st: &State) -> (Frame, Vec<Hit>) {
     let (w, h) = client_size(hwnd);
@@ -1344,7 +1390,7 @@ fn layout_now(hwnd: HWND, st: &State) -> (Frame, Vec<Hit>) {
     hits.extend(pages::layout(
         st.page,
         scrolled(f.content, st.scale, sc),
-        f.pane,
+        view_of(st.page, &f),
         st.scale,
         &st.model,
     ));
@@ -1362,11 +1408,27 @@ fn fit_scroll(hwnd: HWND) {
         );
         // Only the page on screen: the others are measured when they are opened (`note_page`).
         let p = st.page;
+        home_flags(w, st.scale, st.panel, &mut st.model);
+        let area = pages::combined::scroll_area(f.content, st.scale, &st.model.home);
         let sc = &mut st.scroll[p.index()];
-        sc.view = ch / st.scale;
-        sc.content = pages::content_height(p, cw, st.scale, &st.model);
-        sc.clamp();
+        let content = pages::content_height(p, cw, st.scale, &st.model);
+        if p == Page::Home {
+            follow_end(sc, (area.bottom - area.top) / st.scale, content);
+        } else {
+            (sc.view, sc.content) = (ch / st.scale, content);
+            sc.clamp();
+        }
     });
+}
+
+/// Home's conversation opens at its newest entry and stays there as entries arrive, unless the person scrolled back.
+fn follow_end(sc: &mut Scroll, view: f32, content: f32) {
+    let at_end = sc.target() >= sc.content - sc.view - 0.5;
+    (sc.view, sc.content) = (view, content);
+    if at_end {
+        sc.jump(content);
+    }
+    sc.clamp();
 }
 
 fn repaint(hwnd: HWND) {
@@ -1494,20 +1556,29 @@ fn reveal_focus(hwnd: HWND, st: &mut State, now: Instant) {
     if f.head.is_some() && pages::on_head(f.page, h.id) {
         return;
     }
-    if h.r.bottom <= h.r.top {
+    let mut bounds = f.content;
+    if st.page == Page::Home {
+        // Only the conversation's rows move; everything else on Home is always in view.
+        let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
+        let Some(full) = pages::full_rect(st.page, h.id, r, f.content, st.scale, &st.model) else {
+            return;
+        };
+        h.r = full;
+        bounds = pages::combined::scroll_area(f.content, st.scale, &st.model.home);
+    } else if h.r.bottom <= h.r.top {
         // Out of view: its hit is empty; ask the page where it really is.
         let sc = &st.scroll[st.page.index()];
         let r = scrolled(f.content, st.scale, sc);
-        if let Some(full) = pages::full_rect(st.page, h.id, r, st.scale, &st.model) {
+        if let Some(full) = pages::full_rect(st.page, h.id, r, f.content, st.scale, &st.model) {
             h.r = full;
         }
     }
     let margin = SPACE[1] * st.scale;
     let sc = &mut st.scroll[st.page.index()];
-    let shift = if h.r.top < f.content.top + margin {
-        h.r.top - f.content.top - margin
-    } else if h.r.bottom > f.content.bottom - margin {
-        h.r.bottom - f.content.bottom + margin
+    let shift = if h.r.top < bounds.top + margin {
+        h.r.top - bounds.top - margin
+    } else if h.r.bottom > bounds.bottom - margin {
+        h.r.bottom - bounds.bottom + margin
     } else {
         return;
     };
@@ -1585,15 +1656,21 @@ fn reveal(hwnd: HWND) {
     with(hwnd, |st| reveal_focus(hwnd, st, now));
 }
 
-/// The undo bar along the bottom of the pane, and its Undo button.
+/// The undo bar along the bottom of the page, on the page's own edges, and its Undo button. On Home it stands above
+/// the message box.
 fn undo_rects(f: &Frame, s: f32) -> (RectF, RectF) {
     let h = 48.0 * s;
-    let m = SPACE[4] * s;
+    let below = if f.page == Page::Home {
+        (64.0 + SPACE[2]) * s
+    } else {
+        0.0
+    };
+    let bottom = (f.content.bottom - below).max(f.pane.top);
     let bar = rectf(
-        f.pane.left + m,
-        (f.pane.bottom - m - h).max(f.pane.top),
-        (f.pane.right - m).max(f.pane.left + m),
-        (f.pane.bottom - m).max(f.pane.top),
+        f.content.left,
+        (bottom - h).max(f.pane.top),
+        f.content.right,
+        bottom,
     );
     let bw = 88.0 * s;
     let button = rectf(
@@ -1783,6 +1860,7 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
     let side = matches!(t, Target::Hit(h) if hits.iter().any(|x| x.id == h && pages::combined::is_side(x)));
     let id = hint_id(st.page, t, side);
     match t {
+        Target::Undo => done(HINT_UNDO, undo_rects(&f, s).1, &undo_desc(), None),
         Target::Fold => done(id, f.fold?, &pages::fold_desc(folded(&f)), None),
         Target::Nav(p) => {
             let r = f.nav.iter().find(|n| n.1 == p)?.0;
@@ -1819,7 +1897,7 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
                     Page::Transfers => {
                         pages::transfers::name_cut(hit, r, f.content, s, &m.transfers)
                     }
-                    Page::Home => pages::combined::bubble_cut(h, r, s, &m.home),
+                    Page::Home => pages::combined::bubble_cut(h, s, &m.home, r.right - r.left),
                     _ => None,
                 };
             }
@@ -2089,14 +2167,21 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
         Cleared,
     }
     let out = with(hwnd, |st| {
+        // What lies over the page closes, ring or no ring.
+        if vk == VK_ESC && (st.side.over || st.panel) {
+            let (w, h) = client_size(hwnd);
+            if st.side.over {
+                slide_side(st, w, h, |side| side.over = false);
+            }
+            st.panel = false;
+            home_flags(w, st.scale, false, &mut st.model);
+            st.focus = None;
+            return Out::Cleared;
+        }
         let Some(cur) = st.focus else {
             return Out::None;
         };
         if vk == VK_ESC {
-            if st.side.over {
-                let (w, h) = client_size(hwnd);
-                slide_side(st, w, h, |side| side.over = false);
-            }
             st.focus = None;
             return Out::Cleared;
         }
@@ -2161,6 +2246,11 @@ fn switch(st: &mut State, page: Page) {
     st.rows_live = false;
     st.was = None;
     st.page = page;
+    st.panel = false;
+    if page == Page::Home {
+        // Opens at the newest entry.
+        st.scroll[page.index()] = Scroll::new(0.0, 0.0);
+    }
     st.enter = Some(crate::ease::Enter::start_with(
         fluent::reduced_motion(),
         Instant::now(),
@@ -2281,8 +2371,13 @@ fn activate(hwnd: HWND, t: Target) {
             slide_side(st, w, h, |side| side.over = false);
         }
     });
+    if t == Target::Undo {
+        with(hwnd, |st| st.focus = None);
+        undo_delete(hwnd);
+        return;
+    }
     let action = with(hwnd, |st| match t {
-        Target::Fold => None,
+        Target::Fold | Target::Undo => None,
         Target::Nav(p) => {
             switch(st, p);
             None
@@ -2294,6 +2389,11 @@ fn activate(hwnd: HWND, t: Target) {
                 .find(|h| h.id == id)
                 .and_then(|h| pages::click(st.page, h, &st.model))
             {
+                Some(pages::Action::Go(Page::Home)) if st.page == Page::Home => {
+                    st.panel = !st.panel;
+                    home_flags(w, st.scale, st.panel, &mut st.model);
+                    None
+                }
                 Some(pages::Action::Go(p)) => {
                     switch(st, p);
                     None
@@ -2655,10 +2755,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     );
     // The glass (Mica or Relay glass) shows behind the title bar and the rail; the pane is opaque, so
     // every page's text sits on a solid card.
-    // The combined Home lays its own glass cards straight on the light.
-    let combined = snap.page == Page::Home && pages::combined::applies(&snap.model.home);
     // In Relay's look every page lays its panes on the wallpaper; a pane over the whole page would hide it.
-    if !combined && !p.relay {
+    if !p.relay {
         round_rect(
             c,
             &layer,
@@ -2696,9 +2794,14 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     let mut pr = scrolled(f.content, s, &snap.scroll);
     pr.top += snap.enter.dy * s;
     pr.bottom += snap.enter.dy * s;
-    let hits = pages::layout(snap.page, pr, f.pane, s, &snap.model);
-    // The combined Home does not scroll, and its dock's lens does not run inside a clip.
-    let clipped = !(snap.page == Page::Home && pages::combined::applies(&snap.model.home));
+    let mut view = view_of(snap.page, &f);
+    if snap.page == Page::Home {
+        view.top += snap.enter.dy * s;
+        view.bottom += snap.enter.dy * s;
+    }
+    let hits = pages::layout(snap.page, pr, view, s, &snap.model);
+    // Home clips its own conversation; the rest of it never scrolls.
+    let clipped = snap.page != Page::Home;
     // Relay's cards reach the page's side: their shadows go on to the side bar.
     let beside = if f.head.is_some() { MARGIN * s } else { 0.0 };
     let clip = rectf(
@@ -2726,7 +2829,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         // SAFETY: popped below, before the clip around it.
         unsafe { c.dc.PushLayer(&layer, None) };
     }
-    pages::draw(snap.page, c, pr, f.pane, &snap.model, &hits);
+    pages::draw(snap.page, c, pr, view, &snap.model, &hits);
     if fading {
         // SAFETY: pops the layer pushed above.
         unsafe { c.dc.PopLayer() };
@@ -2825,6 +2928,9 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         let t = rectf(bar.left + SPACE[3] * s, bar.top, button.left, bar.bottom);
         text(c, Font::Body, &msg, t, p.text, Align::Left);
         fluent::button(c, button, "Undo", true);
+        if snap.focus == Some(UNDO_FOCUS) {
+            focus_ring(c, button);
+        }
     }
     focus(c, false);
     draw_scrollbar(c, &f, snap);
@@ -2856,7 +2962,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
 /// always drawn when the page scrolls (lighter at rest).
 fn draw_scrollbar(c: &Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
-    let (top, len) = f.track(s);
+    let (top, len) = track_of(f, s, snap.page, &snap.model);
     let bar = Bar {
         content: snap.scroll.content,
         view: snap.scroll.view,
@@ -3466,6 +3572,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let sr = search_now(st, &f);
                 st.pressed = target_at(&f, &hits, sr, x, y)
                     .filter(|&t| !is_off(st.page, &hits, &st.model, t));
+                st.pressed_does = st.pressed.and_then(|t| does(st.page, &hits, &st.model, t));
                 // The pointer took over: hide the keyboard focus ring.
                 st.focus = None;
                 let r = sr.filter(|r| within(r, x, y) && f.on_page(x, y))?;
@@ -3536,7 +3643,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let (f, hits) = layout_now(hwnd, st);
                 let up = target_at(&f, &hits, search_now(st, &f), x, y);
                 let down = st.pressed.take();
-                down.filter(|_| down == up)
+                let same = down.and_then(|t| does(st.page, &hits, &st.model, t)) == st.pressed_does.take();
+                down.filter(|_| down == up && same)
             })
             .flatten();
             match t {
@@ -3638,8 +3746,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             .unwrap_or(false);
             let moved = with(hwnd, |st| {
                 let (_, hits) = layout_now(hwnd, st);
+                let message = st.page == Page::Home && st.model.home.phone.is_some() && !st.model.home.panel_open;
                 let search = has_search
-                    && (st.page == Page::Settings
+                    && (message
+                        || st.page == Page::Settings
                         || (st.page == Page::Timeline
                             && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())));
                 let (w, h) = client_size(hwnd);
@@ -3648,6 +3758,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let mut order = focus_order(&nav, &hits, search);
                 if with_fold {
                     order.insert(0, FOLD_FOCUS);
+                }
+                if st.undo.is_some() {
+                    order.push(UNDO_FOCUS);
                 }
                 let next = tab(&order, st.focus, st.search_focused, back);
                 let into = next == Some(SEARCH_FOCUS);
@@ -4045,6 +4158,11 @@ pub fn refresh() {
     model.fill_home();
     // Called every second by the tray: repaint only on a real change.
     let changed = with(hwnd, |st| {
+        // Another phone's conversation opens at its newest entry.
+        if st.model.home.phone.as_ref().map(|p| p.id) != model.home.phone.as_ref().map(|p| p.id) {
+            st.scroll[Page::Home.index()] = Scroll::new(0.0, 0.0);
+        }
+        (model.home.beside, model.home.panel_open) = (st.model.home.beside, st.model.home.panel_open);
         // The Settings sub-page and query are the window's own.
         model.settings.sub = st.sub;
         model.settings.query = st.query.clone();
@@ -4416,7 +4534,7 @@ mod tests {
                     }
                     // The fold button is on top, the phones right under it.
                     let fold = f.fold.expect("a fold button");
-                    assert!(near(fold.top - bar.top, 8.0 * s), "{at}: a hole at the top");
+                    assert!(near(fold.top - bar.top, 14.0 * s), "{at}: the fold button off the head's middle");
                     let first = block.first().expect("Pair a phone at least");
                     assert!(
                         near(first.top - fold.bottom, 4.0 * s),
@@ -4445,21 +4563,71 @@ mod tests {
         }
     }
 
-    /// The words take 112 px from the page. They come only where the page still holds two columns beside them, so a
-    /// window that gets wider never loses Recent.
     #[test]
-    fn recent_stays_while_the_window_gets_wider() {
-        for s in [1.0, 1.25, 1.5] {
-            let recent = |w: u32| {
-                let r = relay(w as f32, 700.0, s, 1).content;
-                pages::combined::two_columns(r.right - r.left, s)
-            };
-            let first = (640..=1920).find(|&w| recent(w)).expect("a wide window");
-            let gone: Vec<u32> = (first..=1920).filter(|&w| !recent(w)).collect();
-            assert!(gone.is_empty(), "@{s}: Recent goes away at {gone:?}");
-            // The window Relay opens with is 1000 wide; its borders take 2 to 3 px.
-            assert!(relay(996.0, 700.0, s, 1).side.is_some() && recent(996));
+    fn the_undo_bar_sits_on_the_page_edges() {
+        for s in [1.0, 1.25, 2.0] {
+            for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+                let phones = 1;
+                let side = SideBar::default();
+                let (w, h) = (1000.0 * s, 700.0 * s);
+                for page in [Page::Home, Page::Timeline] {
+                    let f = frame_with(look, w, h, s, phones, side, page);
+                    let (bar, button) = undo_rects(&f, s);
+                    assert_eq!(
+                        (bar.left, bar.right),
+                        (f.content.left, f.content.right),
+                        "{look:?} {page:?}@{s}"
+                    );
+                    assert!(button.right < bar.right && button.left > bar.left);
+                    if page == Page::Home {
+                        let mut m = crate::review_samples::main_model();
+                        m.fill_home();
+                        let area = pages::combined::scroll_area(f.content, s, &m.home);
+                        let field = pages::combined::field(f.content, s, &m.home).expect("field");
+                        assert!(bar.bottom <= area.bottom + SPACE[3] * s + 1.0);
+                        assert!(bar.bottom <= field.top, "{look:?}@{s}: over the message box");
+                    } else {
+                        assert_eq!(bar.bottom, f.content.bottom);
+                    }
+                }
+            }
         }
+    }
+
+    #[test]
+    fn tab_and_esc_reach_everything() {
+        let mut m = crate::review_samples::main_model();
+        m.set_relay(true);
+        m.fill_home();
+        let f = relay(1000.0, 700.0, 1.0, 2);
+        let mut hits = side_hits(&f, 1.0, &m);
+        hits.extend(pages::layout(Page::Home, f.content, f.content, 1.0, &m));
+        let nav: Vec<Page> = f.nav.iter().map(|n| n.1).collect();
+        // As the Tab key builds it: the message box, every control that is on, then Undo.
+        let mut order = focus_order(&nav, &usable(Page::Home, hits, &m), true);
+        order.push(UNDO_FOCUS);
+        assert!(order.contains(&SEARCH_FOCUS));
+        let mut at = None;
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..order.len() + 1 {
+            at = tab(&order, at, at == Some(SEARCH_FOCUS), false);
+            seen.extend(at);
+        }
+        assert_eq!(seen.len(), order.len());
+        assert_eq!(target_of(UNDO_FOCUS), Some(Target::Undo));
+        assert_eq!(focus_id(Target::Undo), UNDO_FOCUS);
+    }
+
+    #[test]
+    fn home_opens_at_the_newest_and_stays_where_the_person_scrolled() {
+        let mut sc = Scroll::new(0.0, 0.0);
+        follow_end(&mut sc, 400.0, 900.0);
+        assert_eq!(sc.offset, 500.0);
+        follow_end(&mut sc, 400.0, 1000.0);
+        assert_eq!(sc.offset, 600.0);
+        sc.jump(100.0);
+        follow_end(&mut sc, 400.0, 1100.0);
+        assert_eq!(sc.offset, 100.0);
     }
 
     /// The search box and the page list of Settings do not scroll, so they work out their own top: it must be where the
@@ -5922,114 +6090,113 @@ mod tests {
         }
     }
 
-    /// The combined Home in the states the mockup shows, at both window sizes: `scene-*.png`.
-    /// `cargo test -p pb-tray -- --ignored combined_scenes`.
+    /// Home's states in both looks, light and dark: `home-*.png` (`PB_SNAPSHOT_OUT`).
+    /// `cargo test -p pb-tray -- --ignored write_home_states`.
     #[test]
     #[ignore]
-    fn write_combined_scenes() {
-        use crate::contact_line::{PassState, Passing, Way};
-        use crate::pages::home::{Session, SessionKind};
-        let base = || {
-            let mut m = crate::review_samples::main_model();
-            m.set_relay(true);
-            m
-        };
-        let mut sending = base();
-        sending.home.passing = Some(Passing {
-            way: Way::Sending,
-            progress: 0.42,
-            state: PassState::Moving,
-        });
-        let mut audio = base();
-        audio.home.sessions = vec![Session {
-            kind: SessionKind::PhoneAudio,
-            stop: pages::Action::Stop(SessionKind::PhoneAudio),
-            live: true,
-            since: 0,
-        }];
-        let mut paused = base();
-        paused.home.paused = true;
-        let mut away = base();
-        away.home.phone.as_mut().expect("phone").connected = false;
-        let mut full = base();
-        let one = full.home.recent.clone();
-        full.home.recent = one
-            .iter()
-            .cloned()
-            .cycle()
-            .take(pages::combined::LINE_ROWS)
-            .collect();
-        for e in &mut full.home.recent {
-            e.path = e.name.clone();
-        }
-        // First launch after a re-pair: no phone yet.
-        let mut fresh = base();
-        fresh.home.phone = None;
-        fresh.home.recent.clear();
-        fresh.home.sessions.clear();
-        fresh.devices.devices.clear();
-        fresh.transfers = Default::default();
-        fresh.timeline = std::sync::Arc::new(timeline::build(&[], true, 0, 0));
-        fresh.set_relay(true);
-        // One phone and nothing moved yet: what most people see every day.
-        let mut one = base();
-        one.home.recent.clear();
-        one.home.phone.as_mut().expect("phone").path = pages::home::Path::Usb;
-        one.devices.devices.truncate(1);
-        let dir = crate::d2d::eyes_dir();
-        let scenes = [
-            ("one", one),
-            ("bare-devices", fresh.clone()),
-            ("bare-transfers", fresh.clone()),
-            ("bare-history", fresh.clone()),
-            ("fresh", fresh),
-            ("on", base()),
-            ("sending", sending),
-            ("audio", audio),
-            ("paused", paused),
-            ("away", away),
-            ("full", full),
-            ("solid", base()),
+    fn write_home_states() {
+        use crate::look::Look as Ui;
+        use crate::pages::home::{Failed, Moving, NoteRow, Session, SessionKind, Way};
+        type Change = fn(&mut pages::Model);
+        let states: [(&str, Change); 14] = [
+            ("on", |_| {}),
+            ("no-phone", |m| m.home.phone = None),
+            ("empty", |m| m.home.recent.clear()),
+            ("moving", |m| {
+                m.home.moving = vec![Moving {
+                    id: 1,
+                    name: "holiday.mp4".into(),
+                    way: Way::Sending,
+                    percent: Some(42),
+                }];
+                m.home.queued = vec![(9, "notes.zip".into(), "Waiting for Pixel 8".into())];
+            }),
+            ("failed", |m| {
+                m.home.failed = vec![Failed {
+                    id: 3,
+                    name: "holiday.mp4".into(),
+                    reason: "Pixel 8 isn't reachable".into(),
+                    can_retry: true,
+                }];
+            }),
+            ("connecting", |m| {
+                let p = m.home.phone.as_mut().expect("phone");
+                p.connected = false;
+                p.link = Some(pb_transport::presence::Link::Connecting);
+            }),
+            ("out-of-reach", |m| {
+                let p = m.home.phone.as_mut().expect("phone");
+                p.connected = false;
+                p.link = Some(pb_transport::presence::Link::CantReach);
+                p.here = true;
+            }),
+            ("reset", |m| {
+                let p = m.home.phone.as_mut().expect("phone");
+                p.connected = false;
+                p.changed = true;
+            }),
+            ("asking", |m| m.home.screen_pending = true),
+            ("declined", |m| {
+                m.home.declined = Some((SessionKind::Screen, m.home.now + 5));
+            }),
+            ("running", |m| {
+                m.home.sessions = vec![Session {
+                    kind: SessionKind::Screen,
+                    stop: pages::Action::Stop(SessionKind::Screen),
+                    live: true,
+                    since: m.home.now - 240,
+                }];
+                m.home.notes = vec![NoteRow {
+                    app: "Messages".into(),
+                    title: "Messages".into(),
+                    line: "See you at six".into(),
+                }];
+            }),
+            ("notes-off", |m| m.home.notes_off = true),
+            ("paused", |m| m.home.paused = true),
+            ("stopped", |m| m.home.error = Some("no network".into())),
         ];
-        let shoot = |name: &str, model: &pages::Model, dark: bool| {
-            let page = match name {
-                "bare-devices" => Page::Devices,
-                "bare-transfers" => Page::Transfers,
-                "bare-history" => Page::Timeline,
-                _ => Page::Home,
-            };
-            for (w, h, sc) in [
-                (1000, 700, 1.0f32),
-                (640, 480, 1.0),
-                (1000, 700, 1.25),
-                (1000, 1000, 1.0),
-                (1920, 1040, 1.0),
-            ] {
-                let shot = crate::d2d::Shot {
-                    look: crate::look::Look::Relay,
-                    dark,
-                    high_contrast: false,
-                    s: sc,
-                };
-                let (pw, ph) = ((w as f32 * sc) as u32, (h as f32 * sc) as u32);
-                let px = crate::d2d::render_surface(
-                    crate::look::SurfaceKind::MainWindow,
-                    shot,
-                    pw,
-                    ph,
-                    |c, area| {
-                        // Approximates "transparency off": no frost anywhere on the canvas.
-                        if name == "solid" {
-                            c.p.frost = None;
-                        }
-                        draw(
-                            c,
-                            area,
-                            &Snapshot {
+        let dir = crate::d2d::eyes_dir();
+        let shoot = |look: Ui, dark: bool| {
+            for (name, change) in states {
+                for (w, h, sc) in [
+                    (640, 480, 1.0f32),
+                    (1000, 700, 1.0),
+                    (1280, 800, 1.0),
+                    (1000, 700, 1.25),
+                ] {
+                    let mut model = crate::review_samples::main_model();
+                    model.set_relay(look == Ui::Relay);
+                    model.fill_home();
+                    change(&mut model);
+                    let (pw, ph) = ((w as f32 * sc) as u32, (h as f32 * sc) as u32);
+                    let open = name == "running" && w < 1180;
+                    home_flags(pw as f32, sc, open, &mut model);
+                    let shot = crate::d2d::Shot {
+                        look,
+                        dark,
+                        high_contrast: false,
+                        s: sc,
+                    };
+                    let f = frame_for(look, pw as f32, ph as f32, sc, 2);
+                    let area = pages::combined::scroll_area(f.content, sc, &model.home);
+                    let mut scroll = Scroll::new(0.0, 0.0);
+                    follow_end(
+                        &mut scroll,
+                        (area.bottom - area.top) / sc,
+                        pages::combined::content_height(&model.home),
+                    );
+                    let px = crate::d2d::render_surface(
+                        crate::look::SurfaceKind::MainWindow,
+                        shot,
+                        pw,
+                        ph,
+                        |c, area| {
+                            let snap = Snapshot {
                                 enter: crate::ease::Fx::REST,
                                 side: Default::default(),
-                                look: crate::look::Look::Relay,
-                                page,
+                                look,
+                                page: Page::Home,
                                 model: model.clone(),
                                 active: true,
                                 maximized: false,
@@ -6037,7 +6204,7 @@ mod tests {
                                 cap_pressed: None,
                                 glow: Vec::new(),
                                 focus: None,
-                                scroll: Scroll::new(0.0, 0.0),
+                                scroll: scroll.clone(),
                                 bar_t: 0.0,
                                 bar_look: Look::Idle,
                                 pressed: None,
@@ -6045,22 +6212,21 @@ mod tests {
                                 search: None,
                                 moving: Vec::new(),
                                 mark: None,
-                            },
-                        );
-                    },
-                );
-                let theme = if dark { "dark" } else { "light" };
-                let file = format!("scene-{name}-{w}x{h}-{theme}-x{sc}.png");
-                crate::d2d::write_png(&dir.join(file), pw, ph, &px);
+                            };
+                            draw(c, area, &snap);
+                        },
+                    );
+                    let theme = if dark { "dark" } else { "light" };
+                    let file = format!("home-{name}-{look:?}-{theme}-{w}x{h}-x{sc}.png");
+                    crate::d2d::write_png(&dir.join(file), pw, ph, &px);
+                }
             }
         };
-        // The theme is one for the whole process, the scenes are not.
+        // The theme is one for the whole process.
         for dark in [false, true] {
-            std::thread::scope(|t| {
-                for (name, model) in &scenes {
-                    t.spawn(|| shoot(name, model, dark));
-                }
-            });
+            for look in [Ui::Relay, Ui::Native] {
+                shoot(look, dark);
+            }
         }
     }
 

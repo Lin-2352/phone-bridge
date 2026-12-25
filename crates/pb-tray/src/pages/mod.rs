@@ -65,6 +65,7 @@ impl Model {
             card.id = Some(live.id);
             card.battery = live.battery;
         }
+        self.home.slot = self.devices.default;
         self.home.queued = self
             .transfers
             .queued
@@ -301,7 +302,7 @@ pub fn describe(page: Page, hit: &Hit, m: &Model) -> Option<Desc> {
         return combined::side_describe(hit, &m.devices);
     }
     match page {
-        Page::Home => home::describe(hit, &m.home),
+        Page::Home => combined::describe(hit, &m.home),
         Page::Timeline => timeline::describe(hit, &m.timeline),
         Page::Devices => devices::describe(hit, &m.devices),
         Page::Transfers => transfers::describe(hit, &m.transfers),
@@ -332,8 +333,16 @@ pub fn draw_head(page: Page, c: &mut Canvas, line: RectF, m: &Model) {
 
 /// Where `hit` really is when its rect is empty (a Settings control out of
 /// view), so keyboard focus can scroll to it.
-pub fn full_rect(page: Page, id: u32, r: RectF, s: f32, m: &Model) -> Option<RectF> {
+pub fn full_rect(
+    page: Page,
+    id: u32,
+    r: RectF,
+    view: RectF,
+    s: f32,
+    m: &Model,
+) -> Option<RectF> {
     match page {
+        Page::Home => combined::full_rect(id, r, view, s, &m.home),
         Page::Settings => settings::full_rect(id, r, s, &m.settings),
         _ => None,
     }
@@ -344,7 +353,7 @@ pub fn full_rect(page: Page, id: u32, r: RectF, s: f32, m: &Model) -> Option<Rec
 /// what is in it.
 pub fn layout(page: Page, r: RectF, view: RectF, s: f32, m: &Model) -> Vec<Hit> {
     match page {
-        Page::Home => home::layout(r, s, &m.home),
+        Page::Home => combined::layout(r, view, s, &m.home),
         Page::Timeline => timeline::layout(r, view, s, &m.timeline),
         Page::Devices => devices::layout(r, view, s, &m.devices),
         Page::Transfers => transfers::layout(r, view, s, &m.transfers),
@@ -356,7 +365,7 @@ pub fn layout(page: Page, r: RectF, view: RectF, s: f32, m: &Model) -> Vec<Hit> 
 /// always fits.
 pub fn content_height(page: Page, width: f32, s: f32, m: &Model) -> f32 {
     match page {
-        Page::Home => home::content_height(width, s, &m.home),
+        Page::Home => combined::content_height(&m.home),
         Page::Timeline => timeline::content_height(width, s, &m.timeline),
         Page::Devices => devices::content_height(width, s, &m.devices),
         Page::Transfers => transfers::content_height(width, s, &m.transfers),
@@ -369,7 +378,7 @@ pub fn content_height(page: Page, width: f32, s: f32, m: &Model) -> f32 {
 /// `layout`.
 pub fn draw(page: Page, c: &mut Canvas, r: RectF, view: RectF, m: &Model, hits: &[Hit]) {
     match page {
-        Page::Home => home::draw(c, r, &m.home, hits),
+        Page::Home => combined::draw(c, r, view, &m.home),
         Page::Timeline => timeline::draw(c, r, view, &m.timeline, hits, m.was.as_ref()),
         Page::Devices => devices::draw(c, r, view, &m.devices),
         Page::Transfers => transfers::draw(c, r, view, &m.transfers, m.was.as_ref()),
@@ -383,7 +392,7 @@ pub fn click(page: Page, hit: &Hit, m: &Model) -> Option<Action> {
         return combined::side_click(hit, &m.devices);
     }
     match page {
-        Page::Home => home::click(hit, &m.home),
+        Page::Home => combined::click(hit, &m.home),
         Page::Timeline => timeline::click_with(hit, &m.timeline, &timeline::files::lookup),
         Page::Devices => devices::click(hit, &m.devices),
         Page::Transfers => transfers::click(hit, &m.transfers),
@@ -701,7 +710,7 @@ mod tests {
         let mut relay = m;
         relay.relay = true;
         let r = rectf(0.0, 0.0, 900.0, 900.0);
-        let dock: Vec<_> = combined::layout(r, 1.0, &relay)
+        let dock: Vec<_> = combined::layout(r, r, 1.0, &relay)
             .iter()
             .filter_map(|h| combined::describe(h, &relay)?.title)
             .collect();

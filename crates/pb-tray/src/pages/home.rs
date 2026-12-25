@@ -1,25 +1,19 @@
-//! Home: the paired phone at a glance (hero card), quick actions that run
-//! the flyout's commands (and Send clipboard), the live sessions with Stop,
-//! the phone's recent notifications and the last few Timeline items.
-//! `build` turns plain inputs into a [`HomeModel`] (pure); layout, draw and
-//! click work on that model.
+//! What Home says: the paired phone, the starts, what runs, the phone's notifications and what passed with it.
+//! `build` turns plain inputs into a [`HomeModel`] (pure); `combined` lays it out, draws it and takes its clicks.
 
 use pb_protocol::control::Notification;
 
 pub use crate::netpath::Path;
 use crate::{
-    fluent::{self, rectf, round_rect, text, Align, Canvas, Font, RectF},
+    fluent,
     flyout,
-    main_window::Page,
     notify,
     pages::{
         transfers::{Kind, TransferRow},
-        Action, Hit,
+        Action,
     },
     settings::Settings,
     settings_rows, timeline,
-    tokens::SPACE,
-    widgets::{self, InfoKind},
 };
 
 /// At most this many notifications and Timeline items are listed.
@@ -135,8 +129,14 @@ pub fn transfers_of(rows: &[TransferRow], peer_id: &str) -> (Vec<Moving>, Vec<Fa
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeModel {
-    /// The Relay look: Home draws the contact, and puts what passed beside the stage when wide.
+    /// The Relay look is drawn (not in high contrast).
     pub relay: bool,
+    /// The window is wide enough for the panel beside the page; the window says.
+    pub beside: bool,
+    /// The panel is open over the page; the window says.
+    pub panel_open: bool,
+    /// The shown phone's index among the paired ones, for its Remove.
+    pub slot: Option<usize>,
     /// A file on its way, shown as the dot on the contact.
     pub passing: Option<crate::contact_line::Passing>,
     /// The shown phone's files on their way, for their percentage and Cancel.
@@ -384,6 +384,9 @@ pub fn build(i: Inputs) -> HomeModel {
         .collect();
     HomeModel {
         relay: false,
+        beside: false,
+        panel_open: false,
+        slot: None,
         passing: None,
         moving: Vec::new(),
         failed: Vec::new(),
@@ -429,7 +432,7 @@ pub fn warning(c: &PhoneCard) -> Option<String> {
 }
 
 /// "5 min ago", "3 h ago": how long before `now` the time `at` was.
-fn ago(at: u64, now: u64) -> String {
+pub(super) fn ago(at: u64, now: u64) -> String {
     let d = now.saturating_sub(at);
     match d {
         0..60 => "just now".into(),
@@ -486,18 +489,6 @@ pub fn status_line(c: &PhoneCard, now: u64) -> String {
     }
 }
 
-/// What the notifications card says when it lists nothing.
-pub fn notes_empty_text(m: &HomeModel) -> &'static str {
-    if m.notes_hidden {
-        "Hidden while this PC is locked"
-    } else if m.relay {
-        // The Relay look puts this in a narrower column.
-        "Nothing from your phone right now"
-    } else {
-        "No notifications from your phone right now"
-    }
-}
-
 /// The quick actions, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Quick {
@@ -511,6 +502,7 @@ pub enum Quick {
 }
 
 impl Quick {
+    #[cfg(test)]
     pub const ALL: [Quick; 7] = [
         Quick::SendFile,
         Quick::Clipboard,
@@ -535,15 +527,6 @@ impl Quick {
         }
     }
 
-    /// The tile's label; a camera request that waits for the phone offers
-    /// an explicit Cancel so a second click is a decision, not an accident.
-    pub(super) fn label_for(self, m: &HomeModel) -> &'static str {
-        if self.waiting(m) {
-            return "Cancel start";
-        }
-        self.label()
-    }
-
     /// Whether the tile takes clicks. Everything needs a phone, and while
     /// Relay is paused only the stop of a running session works.
     ///
@@ -565,7 +548,7 @@ impl Quick {
         } else if m.paused {
             Some("Resume Relay first")
         } else if self.on(m) {
-            Some("Already running: stop it under Live now")
+            Some("Already running: stop it under Running")
         } else {
             None
         }
@@ -620,18 +603,8 @@ impl Quick {
     }
 }
 
-impl HomeModel {
-    /// A session row's second line: whose it is when it is not the shown phone's.
-    fn meta(&self, s: &Session) -> String {
-        match self.elsewhere.iter().find(|(k, _)| *k == s.kind) {
-            Some((_, name)) => format!("On {name}"),
-            None => s.text().2.to_owned(),
-        }
-    }
-}
-
 impl Session {
-    fn text(&self) -> (char, &'static str, &'static str) {
+    pub(super) fn text(&self) -> (char, &'static str, &'static str) {
         let (glyph, title, meta) = match self.kind {
             SessionKind::Screen => (fluent::glyph::PHONE, "Phone screen", "Showing in a window"),
             SessionKind::Camera => ('\u{E714}', "Phone camera", "In use as this PC's webcam"),
@@ -661,616 +634,6 @@ impl Session {
             },
         )
     }
-}
-
-/// The button that replaces Pair when Relay cannot work: Restart when its
-/// core stopped, Resume while paused.
-pub(super) fn resume_label(m: &HomeModel) -> &'static str {
-    if m.error.is_some() {
-        "Restart"
-    } else {
-        "Resume"
-    }
-}
-
-/// Hit ids.
-const PAIR: u32 = 1;
-const RESUME: u32 = 2;
-const QUICK: u32 = 10;
-const STOP: u32 = 20;
-const SEE_ALL: u32 = 30;
-
-/// Sizes in logical px.
-const PAD: f32 = 24.0;
-const TITLE_H: f32 = 40.0;
-/// A section heading: a 16 px gap above, its 20 px line, 8 px below.
-const HEAD_H: f32 = 44.0;
-const HERO_H: f32 = 88.0;
-const WARN_H: f32 = 40.0;
-const EMPTY_H: f32 = 184.0;
-const TILE_H: f32 = 76.0;
-const ROW_H: f32 = 56.0;
-const NONE_H: f32 = 48.0;
-const BUTTON_W: f32 = 88.0;
-const BUTTON_H: f32 = 32.0;
-const SEE_ALL_W: f32 = 64.0;
-/// The contact's row, and the narrowest Home that holds two columns (logical px).
-const SCENE_H: f32 = 64.0;
-const TWO_COLUMNS_FROM: f32 = 660.0;
-
-/// How many quick tiles share a row: all of them while each keeps room for
-/// its label, otherwise two rows.
-fn quick_columns(avail: f32, n: usize, s: f32) -> usize {
-    const MIN_TILE_W: f32 = 104.0;
-    let gap = SPACE[1] * s;
-    let one_row = (avail - gap * (n as f32 - 1.0)) / n as f32;
-    if one_row >= MIN_TILE_W * s {
-        n
-    } else {
-        n.div_ceil(2)
-    }
-}
-
-/// Where everything goes, in pixels.
-struct Parts {
-    title: RectF,
-    hero: RectF,
-    warn: Option<RectF>,
-    /// The contact between this PC and the phone (Relay look).
-    scene: Option<RectF>,
-    pair: Option<RectF>,
-    /// Resume, while Relay is paused (replaces Pair on an empty Home).
-    resume: Option<RectF>,
-    quick_head: Option<RectF>,
-    quick: Vec<RectF>,
-    live_head: Option<RectF>,
-    live: Option<RectF>,
-    /// Row and its Stop button, per session.
-    stops: Vec<(RectF, RectF)>,
-    notes_head: RectF,
-    notes: RectF,
-    activity_head: RectF,
-    see_all: RectF,
-    activity: RectF,
-    bottom: f32,
-}
-
-fn rows(n: usize) -> f32 {
-    if n == 0 {
-        NONE_H
-    } else {
-        n as f32 * ROW_H
-    }
-}
-
-fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
-    let (left, edge) = (r.left + PAD * s, (r.right - PAD * s).max(r.left + PAD * s));
-    // Two columns: the stage on the left, what passed on the right.
-    let two = m.relay && m.phone.is_some() && edge - left >= TWO_COLUMNS_FROM * s;
-    let side = if two {
-        ((edge - left) * 0.40).clamp(260.0 * s, 360.0 * s)
-    } else {
-        0.0
-    };
-    let right = if two {
-        edge - side - SPACE[3] * s
-    } else {
-        edge
-    };
-    let mut y = r.top + PAD * s;
-    let mut take = |h: f32| {
-        let b = rectf(left, y, right, y + h * s);
-        y += h * s;
-        b
-    };
-    let title = take(TITLE_H);
-    let (hero, warn, pair) = match &m.phone {
-        None => {
-            let hero = take(EMPTY_H);
-            let cx = (hero.left + hero.right) / 2.0;
-            let pair = rectf(
-                cx - BUTTON_W * s / 2.0,
-                hero.bottom - (SPACE[4] + BUTTON_H) * s,
-                cx + BUTTON_W * s / 2.0,
-                hero.bottom - SPACE[4] * s,
-            );
-            if m.paused || m.error.is_some() {
-                (hero, None, None)
-            } else {
-                (hero, None, Some(pair))
-            }
-        }
-        Some(p) => {
-            let warned = warning(p).is_some();
-            let h = HERO_H + if warned { WARN_H + SPACE[3] } else { 0.0 };
-            let hero = take(h);
-            let warn = warned.then(|| {
-                rectf(
-                    hero.left + SPACE[3] * s,
-                    hero.bottom - (SPACE[3] + WARN_H) * s,
-                    hero.right - SPACE[3] * s,
-                    hero.bottom - SPACE[3] * s,
-                )
-            });
-            (hero, warn, None)
-        }
-    };
-    let resume = (m.paused || m.error.is_some()).then(|| match &m.phone {
-        None => {
-            let cx = (hero.left + hero.right) / 2.0;
-            rectf(
-                cx - BUTTON_W * s / 2.0,
-                hero.bottom - (SPACE[4] + BUTTON_H) * s,
-                cx + BUTTON_W * s / 2.0,
-                hero.bottom - SPACE[4] * s,
-            )
-        }
-        Some(_) => {
-            let cy = hero.top + HERO_H * s / 2.0;
-            rectf(
-                hero.right - (SPACE[3] + BUTTON_W) * s,
-                cy - BUTTON_H * s / 2.0,
-                hero.right - SPACE[3] * s,
-                cy + BUTTON_H * s / 2.0,
-            )
-        }
-    });
-    let scene = m.relay.then(|| take(SCENE_H));
-    let (mut quick_head, mut quick) = (None, Vec::new());
-    if m.phone.is_some() {
-        quick_head = Some(take(HEAD_H));
-        let gap = SPACE[1] * s;
-        let total = Quick::ALL.len();
-        let cols = quick_columns(right - left, total, s);
-        let rows = total.div_ceil(cols);
-        let row_rects: Vec<RectF> = (0..rows)
-            .map(|k| {
-                if k > 0 {
-                    take(SPACE[1]);
-                }
-                take(TILE_H)
-            })
-            .collect();
-        quick = (0..total)
-            .map(|k| {
-                let row = &row_rects[k / cols];
-                let first = k - k % cols;
-                // Relay: a short last row shares the whole width, so no empty slot is left beside it.
-                let n = if m.relay {
-                    (total - first).min(cols)
-                } else {
-                    cols
-                };
-                let w = ((right - left - gap * (n as f32 - 1.0)) / n as f32).max(0.0);
-                let l = row.left + (k - first) as f32 * (w + gap);
-                rectf(l, row.top, l + w, row.bottom)
-            })
-            .collect();
-    }
-    let (mut live_head, mut live, mut stops) = (None, None, Vec::new());
-    if !m.sessions.is_empty() {
-        live_head = Some(take(HEAD_H));
-        let card = take(rows(m.sessions.len()));
-        stops = (0..m.sessions.len())
-            .map(|k| {
-                let top = card.top + k as f32 * ROW_H * s;
-                let row = rectf(card.left, top, card.right, top + ROW_H * s);
-                let cy = top + ROW_H * s / 2.0;
-                let pad = SPACE[3] * s;
-                let b = rectf(
-                    (row.right - pad - BUTTON_W * s).max(row.left),
-                    cy - BUTTON_H * s / 2.0,
-                    row.right - pad,
-                    cy + BUTTON_H * s / 2.0,
-                );
-                (row, b)
-            })
-            .collect();
-        live = Some(card);
-    }
-    // The second column's first card starts level with the phone card (its heading on the title's line);
-    // one column goes on downwards.
-    let (nl, nr, mut ny) = if two {
-        (edge - side, edge, hero.top - HEAD_H * s)
-    } else {
-        (left, edge, y)
-    };
-    let mut line = |h: f32| {
-        let b = rectf(nl, ny, nr, ny + h * s);
-        ny += h * s;
-        b
-    };
-    let notes_head = line(HEAD_H);
-    let notes = line(rows(m.notes.len()));
-    let activity_head = line(HEAD_H);
-    let see_all = rectf(
-        (activity_head.right - SEE_ALL_W * s).max(activity_head.left),
-        activity_head.top + SPACE[3] * s,
-        activity_head.right,
-        activity_head.bottom - SPACE[1] * s,
-    );
-    let activity = line(rows(m.recent.len().min(RECENT)));
-    let bottom = if two { y.max(ny) } else { ny };
-    Parts {
-        title,
-        hero,
-        warn,
-        scene,
-        pair,
-        resume,
-        quick_head,
-        quick,
-        live_head,
-        live,
-        stops,
-        notes_head,
-        notes,
-        activity_head,
-        see_all,
-        activity,
-        bottom: bottom + PAD * s,
-    }
-}
-
-pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
-    if super::combined::applies(m) {
-        return super::combined::layout(r, s, m);
-    }
-    let p = parts(r, s, m);
-    let mut hits = Vec::new();
-    if let Some(r) = p.pair {
-        hits.push(Hit { id: PAIR, r });
-    }
-    if let Some(r) = p.resume {
-        hits.push(Hit { id: RESUME, r });
-    }
-    for (k, r) in p.quick.iter().enumerate() {
-        hits.push(Hit {
-            id: QUICK + k as u32,
-            r: *r,
-        });
-    }
-    for (k, (_, b)) in p.stops.iter().enumerate() {
-        hits.push(Hit {
-            id: STOP + k as u32,
-            r: *b,
-        });
-    }
-    hits.push(Hit {
-        id: SEE_ALL,
-        r: p.see_all,
-    });
-    hits
-}
-
-/// The wire between this PC and the phone, from what Home already knows.
-pub(super) fn contact(m: &HomeModel) -> crate::contact_line::ContactDraw {
-    use pb_transport::presence::Link;
-    let link = m.phone.as_ref().and_then(|p| {
-        if p.connected {
-            Some(Link::Connected)
-        } else {
-            p.link.filter(|l| *l != Link::Connected)
-        }
-    });
-    let wire = crate::contact_line::wire_for(m.phone.is_some(), m.error.is_some(), m.paused, link);
-    crate::contact_line::model(wire, m.passing)
-}
-
-/// `width` in pixels; the height in logical px.
-pub fn content_height(width: f32, s: f32, m: &HomeModel) -> f32 {
-    // The combined Home fits its window and never scrolls.
-    if super::combined::applies(m) {
-        return 0.0;
-    }
-    parts(rectf(0.0, 0.0, width, 0.0), s, m).bottom / s
-}
-
-pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
-    let _ = hits;
-    if super::combined::applies(m) {
-        return super::combined::draw(c, r, m);
-    }
-    let (s, pal) = (c.s, c.p);
-    let p = parts(r, s, m);
-    text(c, Font::Title, "Home", p.title, pal.text, Align::Left);
-    let heading = |c: &Canvas, r: RectF, label: &str| {
-        let t = rectf(
-            r.left,
-            r.top + SPACE[3] * s,
-            r.right,
-            r.bottom - SPACE[1] * s,
-        );
-        text(c, Font::BodyStrong, label, t, pal.text, Align::Left);
-    };
-
-    if let Some(r) = p.scene {
-        let inset = SPACE[4] * s;
-        let wire = rectf(
-            r.left + inset,
-            r.top,
-            (r.right - inset).max(r.left + inset),
-            r.bottom,
-        );
-        crate::contact_line::draw::paint(c, wire, &contact(m));
-    }
-
-    // The phone hero card, or the empty state with Pair.
-    widgets::card(c, p.hero);
-    match &m.phone {
-        None => {
-            let top = rectf(
-                p.hero.left,
-                p.hero.top,
-                p.hero.right,
-                p.hero.bottom - (SPACE[4] + BUTTON_H) * s,
-            );
-            widgets::empty_state(
-                c,
-                top,
-                fluent::glyph::PHONE,
-                "No phone paired",
-                "Pair your phone to send files, share the clipboard and more.",
-            );
-            if let Some(b) = p.pair {
-                fluent::button(c, b, crate::strings::PAIR_DEVICE, true);
-            }
-            if let Some(b) = p.resume {
-                fluent::button(c, b, resume_label(m), true);
-            }
-        }
-        Some(card) => {
-            let pad = SPACE[3] * s;
-            let body = rectf(
-                p.hero.left + pad,
-                p.hero.top,
-                p.hero.right - pad,
-                p.hero.top + HERO_H * s,
-            );
-            let cy = (body.top + body.bottom) / 2.0;
-            let disc = rectf(
-                body.left,
-                cy - 24.0 * s,
-                body.left + 48.0 * s,
-                cy + 24.0 * s,
-            );
-            let tint = if card.connected {
-                pal.primary
-            } else {
-                pal.text2
-            };
-            round_rect(
-                c,
-                &disc,
-                Some((tint, 0.14)),
-                None,
-                fluent::pill(&disc),
-                false,
-            );
-            fluent::icon_sized(c, Font::IconLarge, fluent::glyph::PHONE, disc, tint);
-            let tx = disc.right + SPACE[3] * s;
-            let badge_w = if card.connected && !m.paused {
-                96.0 * s
-            } else {
-                0.0
-            };
-            let resume_w = if m.paused || m.error.is_some() {
-                (BUTTON_W + SPACE[2]) * s
-            } else {
-                0.0
-            };
-            let tr = (body.right - badge_w - resume_w - SPACE[2] * s).max(tx);
-            let name = rectf(tx, cy - 24.0 * s, tr, cy);
-            text(c, Font::Subtitle, &card.name, name, pal.text, Align::Left);
-            let line = rectf(tx, cy, tr, cy + 22.0 * s);
-            let status = match &m.error {
-                Some(e) => format!("Relay stopped: {e}"),
-                None => status_text(card, m.now, m.paused),
-            };
-            text(c, Font::Body, &status, line, pal.text2, Align::Left);
-            if card.connected && !m.paused {
-                let b = rectf(
-                    body.right - badge_w,
-                    cy - 12.0 * s,
-                    body.right,
-                    cy + 12.0 * s,
-                );
-                widgets::badge(c, b, "Connected", pal.success);
-            }
-            if let Some(b) = p.resume {
-                fluent::button(c, b, resume_label(m), true);
-            }
-            if let (Some(w), Some(msg)) = (p.warn, warning(card)) {
-                widgets::info_bar(c, w, InfoKind::Warning, &msg);
-            }
-        }
-    }
-
-    // Quick actions: the flyout's commands.
-    if let Some(h) = p.quick_head {
-        heading(c, h, "Quick actions");
-    }
-    for (q, t) in Quick::ALL.iter().zip(&p.quick) {
-        let on = q.on(m);
-        let radius = fluent::row_radius(c);
-        let (fill, fg) = if on {
-            ((pal.primary, 1.0), pal.on_primary)
-        } else if !q.enabled(m) {
-            ((pal.card, 1.0), pal.text2)
-        } else {
-            ((pal.card, 1.0), pal.text)
-        };
-        round_rect(c, t, Some(fill), Some(pal.stroke), radius, false);
-        let g = rectf(t.left, t.top + SPACE[3] * s, t.right, t.top + 40.0 * s);
-        fluent::icon_sized(c, Font::IconLarge, q.glyph(), g, fg);
-        let l = rectf(
-            t.left + SPACE[0] * s,
-            g.bottom + SPACE[0] * s,
-            t.right - SPACE[0] * s,
-            t.bottom - SPACE[2] * s,
-        );
-        text(c, Font::Caption, q.label_for(m), l, fg, Align::Center);
-    }
-
-    // Live sessions, each with Stop.
-    if let (Some(h), Some(card)) = (p.live_head, p.live) {
-        heading(c, h, "Live now");
-        widgets::card(c, card);
-        for (x, (row, b)) in m.sessions.iter().zip(&p.stops) {
-            let (glyph, title, _) = x.text();
-            let meta = m.meta(x);
-            let text_row = rectf(row.left, row.top, b.left, row.bottom);
-            widgets::row(c, text_row, glyph, title, &meta, "", false);
-            fluent::button(c, *b, "Stop", false);
-        }
-    }
-
-    // Recent notifications, as the toasts show them now.
-    heading(c, p.notes_head, "Recent notifications");
-    widgets::card(c, p.notes);
-    if m.notes.is_empty() {
-        let t = rectf(
-            p.notes.left + SPACE[3] * s,
-            p.notes.top,
-            p.notes.right,
-            p.notes.bottom,
-        );
-        text(
-            c,
-            Font::Body,
-            notes_empty_text(m),
-            t,
-            pal.text2,
-            Align::Left,
-        );
-    }
-    for (k, n) in m.notes.iter().enumerate() {
-        let top = p.notes.top + k as f32 * ROW_H * s;
-        let row = rectf(p.notes.left, top, p.notes.right, top + ROW_H * s);
-        let meta = if n.line.is_empty() {
-            n.app.clone()
-        } else {
-            format!("{} \u{b7} {}", n.app, n.line)
-        };
-        widgets::row(c, row, '\u{EA8F}', &n.title, &meta, "", false);
-    }
-
-    // Recent activity: the last Timeline items, "See all" opens it.
-    heading(c, p.activity_head, "Recent activity");
-    text(
-        c,
-        Font::Body,
-        "See all",
-        p.see_all,
-        pal.primary,
-        Align::Right,
-    );
-    widgets::card(c, p.activity);
-    if m.recent.is_empty() {
-        let a = p.activity;
-        let t = rectf(a.left + SPACE[3] * s, a.top, a.right, a.bottom);
-        text(
-            c,
-            Font::Body,
-            "Nothing has moved yet",
-            t,
-            pal.text2,
-            Align::Left,
-        );
-    }
-    for (k, e) in m.recent.iter().take(RECENT).enumerate() {
-        let top = p.activity.top + k as f32 * ROW_H * s;
-        let row = rectf(p.activity.left, top, p.activity.right, top + ROW_H * s);
-        let glyph = match e.kind {
-            timeline::Kind::File => '\u{E8A5}',
-            timeline::Kind::ClipText => fluent::glyph::CLIPBOARD,
-            timeline::Kind::ClipImage => '\u{EB9F}',
-            timeline::Kind::Notification => '\u{EA8F}',
-            timeline::Kind::Audio => '\u{E767}',
-        };
-        let meta = match e.dir {
-            timeline::Dir::ToPhone => format!("To {}", e.peer),
-            timeline::Dir::ToPc => format!("From {}", e.peer),
-        };
-        widgets::row(
-            c,
-            row,
-            glyph,
-            &timeline::summary(e),
-            &meta,
-            &ago(e.at, m.now),
-            false,
-        );
-    }
-}
-
-fn control(id: u32, m: &HomeModel) -> Option<(super::Desc, Action)> {
-    let d = |name: &str| super::Desc::new(name, super::Role::Button);
-    let (desc, action) = match id {
-        PAIR => (
-            d(crate::strings::PAIR_DEVICE).hint("Shows a code to scan with the phone"),
-            Action::Flyout(flyout::Action::Pair),
-        ),
-        RESUME => {
-            let (title, action) = if m.error.is_some() {
-                ("Restart", Action::Restart)
-            } else {
-                ("Resume", Action::Resume)
-            };
-            (
-                d(&format!("{} Relay", resume_label(m)))
-                    .title(title)
-                    .hint("Turns connections back on, or restarts Relay after an error"),
-                action,
-            )
-        }
-        SEE_ALL => (
-            d("See all activity").title("See all").hint("Opens History"),
-            Action::Go(Page::Timeline),
-        ),
-        QUICK..STOP => {
-            let q = Quick::ALL.get((id - QUICK) as usize)?;
-            let (hint, keys) = match q {
-                Quick::SendFile => ("Pick files to send to the phone", ""),
-                Quick::Clipboard => ("Sends this PC's copied text or picture once", "Ctrl+V"),
-                Quick::Screen => ("Opens the phone screen in a window", ""),
-                Quick::Camera => ("Uses the phone as this PC's webcam", ""),
-                Quick::Control => ("Drive the phone with this mouse and keyboard", "Ctrl+Alt+P"),
-                Quick::PhoneAudio => ("Plays the phone's sound on this PC", ""),
-                Quick::PcAudio => ("Plays this PC's sound on the phone", ""),
-            };
-            (
-                d(q.label_for(m)).hint(hint).keys(keys).off(q.why_off(m)),
-                q.action(),
-            )
-        }
-        _ => {
-            let s = m.sessions.get(id.checked_sub(STOP)? as usize)?;
-            (
-                d(&format!("Stop {}", s.text().1))
-                    .title("Stop")
-                    .hint("Ends this session"),
-                s.stop.clone(),
-            )
-        }
-    };
-    Some((desc, action))
-}
-
-pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
-    if super::combined::applies(m) {
-        return super::combined::describe(hit, m);
-    }
-    control(hit.id, m).map(|c| c.0)
-}
-
-pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
-    if super::combined::applies(m) {
-        return super::combined::click(hit, m);
-    }
-    control(hit.id, m)
-        .filter(|c| c.0.off.is_none())
-        .map(|c| c.1)
 }
 
 #[cfg(test)]
@@ -1322,27 +685,6 @@ mod tests {
             text: "See you at 6".into(),
             ..Default::default()
         }
-    }
-
-    fn page() -> RectF {
-        rectf(0.0, 0.0, 800.0, 2000.0)
-    }
-
-    fn hit(m: &HomeModel, id: u32) -> Option<Hit> {
-        layout(page(), 1.0, m).into_iter().find(|h| h.id == id)
-    }
-
-    #[test]
-    fn nothing_paired_shows_empty_state_with_pair() {
-        let s = Settings::default();
-        let mut i = inputs(&s, &[]);
-        i.phone = None;
-        let m = build(i);
-        assert!(m.phone.is_none());
-        let pair = hit(&m, PAIR).expect("a Pair button");
-        assert_eq!(click(&pair, &m), Some(Action::Flyout(flyout::Action::Pair)));
-        // No quick actions without a phone.
-        assert!(hit(&m, QUICK).is_none());
     }
 
     #[test]
@@ -1553,33 +895,9 @@ mod tests {
         let m = build(i);
         assert!(!m.phone.as_ref().unwrap().connected);
         assert_eq!(m.sessions.len(), 1, "it can still be stopped");
-        assert_eq!(m.meta(&m.sessions[0]), "On Galaxy S9");
-    }
-
-    #[test]
-    fn only_running_sessions_get_a_stop_button() {
-        let s = Settings::default();
-        let m = build(inputs(&s, &[]));
-        assert!(m.sessions.is_empty());
-        assert!(hit(&m, STOP).is_none());
-        let mut i = inputs(&s, &[]);
-        i.camera = true;
-        i.control = true;
-        let m = build(i);
-        let kinds: Vec<SessionKind> = m.sessions.iter().map(|x| x.kind).collect();
-        assert_eq!(kinds, vec![SessionKind::Camera, SessionKind::Control]);
-        let stops: Vec<Hit> = layout(page(), 1.0, &m)
-            .into_iter()
-            .filter(|h| (STOP..SEE_ALL).contains(&h.id))
-            .collect();
-        assert_eq!(stops.len(), 2);
         assert_eq!(
-            click(&stops[0], &m),
-            Some(Action::Stop(SessionKind::Camera))
-        );
-        assert_eq!(
-            click(&stops[1], &m),
-            Some(Action::Stop(SessionKind::Control))
+            crate::pages::combined::share_meta(&m, &m.sessions[0]),
+            "On Galaxy S9"
         );
     }
 
@@ -1635,50 +953,6 @@ mod tests {
     }
 
     #[test]
-    fn recent_lists_at_most_five_of_each() {
-        let s = Settings::default();
-        let notes: Vec<Notification> = (0..8).map(|k| note(&k.to_string())).collect();
-        let entries: Vec<timeline::Entry> = (0..9)
-            .map(|k| {
-                timeline::clip_text_entry("Pixel 8", timeline::Dir::ToPc, &"x".repeat(k + 1), false)
-            })
-            .collect();
-        let mut i = inputs(&s, &notes);
-        i.recent = &entries;
-        let m = build(i);
-        assert_eq!(m.notes.len(), RECENT);
-        assert_eq!(m.recent.len(), RECENT);
-        // Newest first, as given.
-        assert_eq!(m.recent[0], entries[0]);
-        assert_eq!(m.notes[0].title, "Mom");
-        assert_eq!(m.notes[0].line, "See you at 6");
-        // "See all" opens the Timeline.
-        let all = hit(&m, SEE_ALL).expect("See all");
-        assert_eq!(click(&all, &m), Some(Action::Go(Page::Timeline)));
-    }
-
-    #[test]
-    fn quick_actions_map_to_the_flyout_actions() {
-        let s = Settings::default();
-        let m = build(inputs(&s, &[]));
-        let want = [
-            Action::Flyout(flyout::Action::SendFiles),
-            // A one-off send (the tray's Send clipboard), not the switch.
-            Action::SendClipboard,
-            Action::Flyout(flyout::Action::ShowScreen),
-            Action::Flyout(flyout::Action::ToggleCamera),
-            Action::Flyout(flyout::Action::ControlPhone),
-        ];
-        for (k, (q, a)) in Quick::ALL.iter().zip(want).enumerate() {
-            assert_eq!(q.action(), a);
-            let h = hit(&m, QUICK + k as u32).expect("a quick action");
-            assert_eq!(click(&h, &m), Some(a));
-        }
-        assert_eq!(Quick::Clipboard.label(), "Send clipboard");
-        assert!(!Quick::Clipboard.on(&m));
-    }
-
-    #[test]
     fn hidden_notifications_are_not_listed() {
         let notes = [note("a")];
         // Notifications off, or the app muted: nothing.
@@ -1703,11 +977,11 @@ mod tests {
         assert!(m.notes.is_empty());
         // The card says why it is empty.
         assert!(m.notes_hidden);
-        assert_eq!(notes_empty_text(&m), "Hidden while this PC is locked");
+        assert_eq!(crate::pages::combined::notes_text(&m), "Hidden while this PC is locked");
         let none = build(inputs(&hide, &[]));
         assert_eq!(
-            notes_empty_text(&none),
-            "No notifications from your phone right now"
+            crate::pages::combined::notes_text(&none),
+            "No notifications"
         );
         // Sender only: the title, never the text.
         let sender = Settings {
@@ -1719,221 +993,6 @@ mod tests {
         assert_eq!(m.notes[0].title, "Mom");
         assert!(m.notes[0].line.is_empty());
         assert!(!format!("{:?}", m).contains("See you"));
-    }
-
-    fn relay_model() -> HomeModel {
-        HomeModel {
-            relay: true,
-            ..paired_model(false)
-        }
-    }
-
-    /// REDESIGN-COMBINED: wide, the stage (the phone, the contact, what you can start) sits left of what passed.
-    #[test]
-    fn the_wide_relay_home_puts_what_passed_beside_the_stage() {
-        for s in [1.0, 1.5] {
-            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
-            let p = parts(r, s, &relay_model());
-            let scene = p.scene.expect("the contact");
-            assert!(scene.top >= p.hero.bottom && p.quick[0].top >= scene.bottom);
-            for q in &p.quick {
-                assert!(
-                    q.right <= p.notes.left && q.right - q.left >= 88.0 * s,
-                    "scale {s}"
-                );
-            }
-            assert!(p.notes_head.top <= p.hero.top + 1.0 && p.activity.right <= r.right);
-            assert!(p.activity.right - p.activity.left >= 260.0 * s);
-            assert!(p.see_all.left >= p.notes.left);
-            assert!(p.bottom >= p.activity.bottom && p.bottom >= p.quick.last().unwrap().bottom);
-        }
-    }
-
-    /// Symmetry: the second column's first card starts where the phone card starts, so its heading sits
-    /// on the page title's line instead of floating below the card's top.
-    #[test]
-    fn the_second_columns_cards_start_level_with_the_phone_card() {
-        for s in [1.0, 1.25, 1.5] {
-            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
-            let p = parts(r, s, &relay_model());
-            assert!((p.notes.top - p.hero.top).abs() <= 1.0, "scale {s}");
-            assert!(p.notes_head.top >= r.top, "scale {s}");
-        }
-    }
-
-    /// No empty slot beside the last quick tiles: every row spans the whole width with equal gaps.
-    #[test]
-    fn every_row_of_relay_quick_tiles_fills_the_width() {
-        for s in [1.0, 1.25] {
-            let r = rectf(0.0, 0.0, 752.0 * s, 600.0 * s);
-            let p = parts(r, s, &relay_model());
-            let mut rows: Vec<Vec<RectF>> = Vec::new();
-            for q in &p.quick {
-                match rows.last_mut() {
-                    Some(row) if (row[0].top - q.top).abs() < 1.0 => row.push(*q),
-                    _ => rows.push(vec![*q]),
-                }
-            }
-            assert!(rows.len() >= 2, "the test needs two rows");
-            for row in &rows {
-                assert!((row[0].left - p.hero.left).abs() <= 1.0, "scale {s}");
-                assert!(
-                    (row.last().unwrap().right - p.hero.right).abs() <= 1.0,
-                    "scale {s}"
-                );
-                for w in row.windows(2) {
-                    assert!(
-                        (w[1].left - w[0].right - SPACE[1] * s).abs() <= 1.0,
-                        "scale {s}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// Native keeps its grid, empty slot included (the Native look does not change).
-    #[test]
-    fn native_quick_tiles_keep_one_tile_width_per_grid() {
-        let p = parts(rectf(0.0, 0.0, 752.0, 600.0), 1.0, &paired_model(false));
-        let w0 = p.quick[0].right - p.quick[0].left;
-        assert!(p
-            .quick
-            .iter()
-            .all(|q| ((q.right - q.left) - w0).abs() < 0.5));
-    }
-
-    #[test]
-    fn the_narrow_relay_home_is_one_column_and_native_has_no_contact() {
-        let r = rectf(0.0, 0.0, 560.0, 600.0);
-        let p = parts(r, 1.0, &relay_model());
-        assert!(p.scene.is_some());
-        assert!(p.notes_head.top >= p.quick.last().unwrap().bottom);
-        let n = parts(rectf(0.0, 0.0, 752.0, 600.0), 1.0, &paired_model(false));
-        assert!(n.scene.is_none());
-        assert!(n.notes_head.top >= n.quick.last().unwrap().bottom);
-    }
-
-    /// The contact says what the link is, and carries a file only over a closed line.
-    #[test]
-    fn the_contact_follows_the_link() {
-        use crate::contact_line::{PassState, Passing, Way, Wire};
-        let mut m = relay_model();
-        m.passing = Some(Passing {
-            way: Way::Sending,
-            progress: 0.5,
-            state: PassState::Moving,
-        });
-        m.phone.as_mut().unwrap().connected = true;
-        assert_eq!(notes_empty_text(&m), "Nothing from your phone right now");
-        let d = contact(&m);
-        assert_eq!(d.wire, Wire::Closed);
-        assert_eq!(d.dot.map(|d| d.at), Some(0.5));
-        m.paused = true;
-        assert_eq!(contact(&m).wire, Wire::Paused);
-        assert_eq!(contact(&m).dot, None);
-        m.paused = false;
-        m.error = Some("x".into());
-        assert_eq!(contact(&m).wire, Wire::Open);
-        m.error = None;
-        let card = m.phone.as_mut().unwrap();
-        card.connected = false;
-        card.link = Some(pb_transport::presence::Link::Connecting);
-        assert_eq!(contact(&m).wire, Wire::Half);
-    }
-
-    fn paired_model(paused: bool) -> HomeModel {
-        let s = Settings {
-            paused,
-            ..Settings::default()
-        };
-        build(inputs(&s, &[]))
-    }
-
-    /// Every tile is there to say why, and none does anything.
-    fn assert_tiles_off(hits: &[Hit], m: &HomeModel, why: &str) {
-        let tiles: Vec<&Hit> = hits
-            .iter()
-            .filter(|h| (QUICK..QUICK + Quick::ALL.len() as u32).contains(&h.id))
-            .collect();
-        assert_eq!(tiles.len(), Quick::ALL.len());
-        for h in tiles {
-            assert_eq!(describe(h, m).and_then(|d| d.off), Some(why));
-            assert_eq!(click(h, m), None);
-        }
-    }
-
-    #[test]
-    fn paused_disables_tiles_and_offers_resume() {
-        let m = paired_model(true);
-        for q in Quick::ALL {
-            assert!(!q.enabled(&m), "{q:?}");
-        }
-        let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
-        assert!(hits.iter().any(|h| h.id == RESUME));
-        assert_tiles_off(&hits, &m, "Resume Relay first");
-        let r = hits.iter().find(|h| h.id == RESUME).unwrap();
-        assert_eq!(click(r, &m), Some(Action::Resume));
-    }
-
-    #[test]
-    fn a_running_session_has_one_stop_even_while_paused() {
-        let mut m = paired_model(true);
-        m.sessions.push(Session {
-            kind: SessionKind::Screen,
-            stop: Action::Stop(SessionKind::Screen),
-            live: true,
-            since: 0,
-        });
-        assert!(!Quick::Screen.enabled(&m), "the tile is not a second Stop");
-        let hits = layout(rectf(0.0, 0.0, 900.0, 1200.0), 1.0, &m);
-        assert!(hits.iter().any(|h| (STOP..SEE_ALL).contains(&h.id)));
-    }
-
-    #[test]
-    fn no_two_controls_on_home_do_the_same_thing() {
-        let mut variants = Vec::new();
-        for paused in [false, true] {
-            let mut m = paired_model(paused);
-            variants.push(m.clone());
-            for kind in [
-                SessionKind::Screen,
-                SessionKind::Camera,
-                SessionKind::Control,
-            ] {
-                m.sessions.push(Session {
-                    kind,
-                    stop: Action::Stop(kind),
-                    live: true,
-                    since: 0,
-                });
-            }
-            variants.push(m.clone());
-            m.sessions.clear();
-            m.camera_pending = true;
-            variants.push(m);
-            let s = Settings {
-                paused,
-                ..Settings::default()
-            };
-            let mut i = inputs(&s, &[]);
-            i.phone = None;
-            variants.push(build(i));
-        }
-        for m in variants {
-            let hits = layout(rectf(0.0, 0.0, 900.0, 1400.0), 1.0, &m);
-            let actions: Vec<Action> = hits.iter().filter_map(|h| click(h, &m)).collect();
-            for (i, a) in actions.iter().enumerate() {
-                assert!(!actions[i + 1..].contains(a), "duplicate control for {a:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn unpaused_has_no_resume_and_enabled_tiles() {
-        let m = paired_model(false);
-        assert!(Quick::ALL.iter().all(|q| q.enabled(&m)));
-        let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
-        assert!(!hits.iter().any(|h| h.id == RESUME));
     }
 
     #[test]
@@ -1973,18 +1032,6 @@ mod tests {
     }
 
     #[test]
-    fn a_pending_screen_request_shows_cancel_and_stays_clickable_when_paused() {
-        let mut m = paired_model(false);
-        m.screen_pending = true;
-        assert!(Quick::Screen.on(&m));
-        assert_eq!(Quick::Screen.label_for(&m), "Cancel start");
-        m.paused = true;
-        assert!(Quick::Screen.enabled(&m));
-        m.screen_pending = false;
-        assert_eq!(Quick::Screen.label_for(&m), "Screen");
-    }
-
-    #[test]
     fn every_quick_tile_has_its_own_glyph() {
         let g: Vec<char> = Quick::ALL.iter().map(|q| q.glyph()).collect();
         for (i, a) in g.iter().enumerate() {
@@ -1992,83 +1039,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_pending_camera_shows_a_cancel_label_and_the_accent() {
-        let mut m = paired_model(false);
-        m.camera_pending = true;
-        assert!(Quick::Camera.on(&m));
-        assert_eq!(Quick::Camera.label_for(&m), "Cancel start");
-        m.camera_pending = false;
-        assert_eq!(Quick::Camera.label_for(&m), "Camera");
-    }
-
-    #[test]
-    fn every_home_hit_has_a_name() {
-        for paused in [false, true] {
-            let mut m = paired_model(paused);
-            m.sessions.push(Session {
-                kind: SessionKind::Camera,
-                stop: Action::Stop(SessionKind::Camera),
-                live: true,
-                since: 0,
-            });
-            for h in layout(rectf(0.0, 0.0, 900.0, 1400.0), 1.0, &m) {
-                assert!(
-                    !describe(&h, &m).expect("described").name.is_empty(),
-                    "{h:?}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn a_stopped_core_disables_everything_and_offers_restart() {
-        let mut m = paired_model(false);
-        m.error = Some("address already in use".into());
-        assert!(Quick::ALL.iter().all(|q| !q.enabled(&m)));
-        let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
-        let r = hits.iter().find(|h| h.id == RESUME).expect("restart");
-        assert_eq!(click(r, &m), Some(Action::Restart));
-        assert_eq!(describe(r, &m).unwrap().name, "Restart Relay");
-        assert_tiles_off(&hits, &m, "Restart Relay first");
-        // Paired or not, Pair is not offered while it cannot work.
-        m.phone = None;
-        let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
-        assert!(!hits.iter().any(|h| h.id == PAIR));
-        assert!(hits.iter().any(|h| h.id == RESUME));
-    }
-
-    #[test]
-    fn paused_empty_home_swaps_pair_for_resume() {
-        let s = Settings {
-            paused: true,
-            ..Settings::default()
-        };
-        let mut i = inputs(&s, &[]);
-        i.phone = None;
-        let m = build(i);
-        let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
-        assert!(hits.iter().any(|h| h.id == RESUME));
-        assert!(!hits.iter().any(|h| h.id == PAIR));
-    }
-
-    #[test]
-    fn layout_fits_its_height_and_ids_are_unique() {
-        let s = Settings::default();
-        let notes: Vec<Notification> = (0..3).map(|k| note(&k.to_string())).collect();
-        let mut i = inputs(&s, &notes);
-        i.screen = true;
-        let m = build(i);
-        let hits = layout(rectf(0.0, 0.0, 560.0, 100.0), 1.5, &m);
-        let mut ids: Vec<u32> = hits.iter().map(|h| h.id).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), hits.len());
-        let h = content_height(560.0, 1.5, &m);
-        assert!(h > 0.0);
-        for x in &hits {
-            assert!(x.r.bottom <= h * 1.5 + 0.5, "{x:?} past {h}");
-            assert!(x.r.left >= 0.0 && x.r.right <= 560.0);
-        }
-    }
 }

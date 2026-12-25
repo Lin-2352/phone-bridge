@@ -1165,22 +1165,6 @@ pub fn wash(c: &Canvas, r: &RectF, radius: f32, alpha: f32) {
     }
 }
 
-/// A plain rounded outline in `rgb` at `alpha`, `width` px wide, inside `r`. Inside the surface's BeginDraw/EndDraw.
-pub fn outline(c: &Canvas, r: &RectF, radius: f32, rgb: u32, alpha: f32, width: f32) {
-    let half = width / 2.0;
-    let q = D2D1_ROUNDED_RECT {
-        rect: rectf(r.left + half, r.top + half, r.right - half, r.bottom - half),
-        radiusX: (radius - half).max(0.0),
-        radiusY: (radius - half).max(0.0),
-    };
-    // SAFETY: one brush and one stroke inside the surface's BeginDraw/EndDraw.
-    unsafe {
-        if let Ok(b) = c.dc.CreateSolidColorBrush(&color(rgb, alpha), None) {
-            c.dc.DrawRoundedRectangle(&q, &b, width, None);
-        }
-    }
-}
-
 thread_local! {
     /// What the frame being recorded filled with the accent, for [`is_filled`]. Nothing is kept between frames.
     static FILLED: std::cell::RefCell<Option<Vec<RectF>>> = const { std::cell::RefCell::new(None) };
