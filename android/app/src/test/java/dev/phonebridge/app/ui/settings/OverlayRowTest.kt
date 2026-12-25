@@ -1,5 +1,24 @@
 package dev.phonebridge.app.ui.settings
 
+import android.app.Application
+import android.os.Looper
+import android.provider.Settings
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.MainActivity
+import dev.phonebridge.app.Prefs
+import dev.phonebridge.app.TouchWatch
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbNode
+import uniffi.pb_ffi.PbPeer
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.test.assertCountEquals
@@ -37,5 +56,67 @@ class OverlayRowTest {
         compose.runOnUiThread { resumed.intValue++ }
         compose.waitForIdle()
         asks().assertCountEquals(0)
+    }
+
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+
+    /** A paired PC that shares the clipboard, with "Send copies right away" already on. */
+    private fun copiesRightAway() {
+        Bridge.node = object : PbNode(NoHandle) {
+            override fun peers() = listOf(PbPeer("a".repeat(64), "Studio PC", "4f2a 91c0"))
+            override fun peerChanged(peerId: String) = false
+            override fun setClipboardPeers(peerIds: List<String>) = Unit
+            override fun setClipboardSync(on: Boolean) = Unit
+            override fun setNotifyPeers(peerIds: List<String>) = Unit
+            override fun setAutoAcceptPeers(peerIds: List<String>) = Unit
+        }
+        Bridge.pcsChanged(app)
+        Prefs(app).apply { clipboardSync = true; clipboardTouchPush = true }
+    }
+
+    @After
+    fun forget() {
+        Bridge.node = null
+        Bridge.pcsChanged(app)
+    }
+
+    /** P5: on without the permission does nothing, so the row says so and turning it on asks. */
+    @Test
+    fun copies_right_away_asks_for_the_permission_at_the_switch() {
+        copiesRightAway()
+        ShadowSettings.setCanDrawOverlays(false)
+        val resumed = mutableIntStateOf(0)
+        compose.setContent {
+            CompositionLocalProvider(LocalResumeCount provides resumed.intValue) { RelayTheme { androidx.compose.foundation.layout.Column { ClipboardPage { _, _, _ -> } } } }
+        }
+        fun needs() = compose.onAllNodesWithText("Needs Display over other apps", substring = true, useUnmergedTree = true)
+        needs().assertCountEquals(1)
+        compose.onNodeWithText("Send copies right away").performClick() // off
+        compose.onNodeWithText("Send copies right away").performClick() // on: asks
+        compose.waitForIdle()
+        val started = generateSequence { shadowOf(app).nextStartedActivity }.map { it.action }.toList()
+        assertEquals(started.toString(), Settings.ACTION_MANAGE_OVERLAY_PERMISSION, started.lastOrNull())
+        ShadowSettings.setCanDrawOverlays(true)
+        compose.runOnUiThread { resumed.intValue++ }
+        compose.waitForIdle()
+        needs().assertCountEquals(0)
+    }
+
+    /** P5: back from Android's page, the touch window goes up without a visit to the switch. */
+    @Test
+    fun coming_back_to_relay_puts_the_touch_window_up() {
+        copiesRightAway()
+        ShadowSettings.setCanDrawOverlays(false)
+        fun window() = TouchWatch::class.java.getDeclaredField("view").apply { isAccessible = true }.get(TouchWatch)
+        val a = Robolectric.buildActivity(MainActivity::class.java).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNull(window())
+        ShadowSettings.setCanDrawOverlays(true)
+        a.pause().resume()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertNotNull(window())
+        TouchWatch.stop(app)
+        shadowOf(Looper.getMainLooper()).idle()
+        a.pause().stop().destroy()
     }
 }

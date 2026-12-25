@@ -82,6 +82,8 @@ internal fun ClipboardPage(say: Say) {
     var images by remember(resumed) { mutableStateOf(prefs.clipboardImages) }
     var touchPush by remember(resumed) { mutableStateOf(prefs.clipboardTouchPush) }
     var shots by remember(resumed) { mutableStateOf(prefs.shareScreenshots && ClipImages.hasImageAccess(ctx)) }
+    // Read again on every return: the person grants it on a page of Android's.
+    val overlay = remember(resumed) { android.provider.Settings.canDrawOverlays(ctx) }
     // Android's own picture-access prompt: the user answers it, the switch follows the answer.
     val askPictures = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
         val access = ClipImages.imageAccess(ctx)
@@ -120,15 +122,15 @@ internal fun ClipboardPage(say: Say) {
         val touchRowOn = dev.phonebridge.app.touchPushRowEnabled(prefs.clipboardSync, touchPush)
         RelayRow(
             title = "Send copies right away",
-            supporting = if (!touchRowOn) CLIPBOARD_FIRST else "A copy arrives in about a second. It can briefly interrupt text selection, and Android shows a notice while it is on",
+            supporting = if (!touchRowOn) CLIPBOARD_FIRST else if (touchPush && !overlay) "Needs Display over other apps. Turn this off and on to allow it" else "A copy arrives in about a second. It can briefly interrupt text selection, and Android shows a notice while it is on",
             checked = touchPush,
-            onChecked = { touchPush = it; prefs.clipboardTouchPush = it; dev.phonebridge.app.syncTouchWatch(ctx) },
+            onChecked = { touchPush = it; prefs.clipboardTouchPush = it; dev.phonebridge.app.requestClipboardOverlay(ctx, it); dev.phonebridge.app.syncTouchWatch(ctx) },
             switchEnabled = touchRowOn,
         )
         RowDivider()
         RelayRow(
             title = "Allow clipboard requests from PC",
-            supporting = if (android.provider.Settings.canDrawOverlays(ctx)) "Allowed. Your PC can ask while this phone is unlocked" else "Tap to allow Display over other apps, so your PC can ask for what you copied",
+            supporting = if (overlay) "Allowed. Your PC can ask while this phone is unlocked" else "Tap to allow Display over other apps, so your PC can ask for what you copied",
             onClick = { dev.phonebridge.app.requestClipboardOverlay(ctx, true) },
         )
         Note("Android lets only the open app read the clipboard, so a new copy is sent when you open $APP_NAME. From anywhere else, use the Send clipboard tile or the Quick Settings panel. Copies from your PC arrive at any time.")

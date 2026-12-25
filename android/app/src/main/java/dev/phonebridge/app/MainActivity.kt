@@ -161,6 +161,8 @@ class MainActivity : FragmentActivity() {
         resumed.intValue++
         // Picture access may have been granted or taken away in Android's settings.
         ScreenshotWatcher.sync(this)
+        // So may Display over other apps, which "Send copies right away" needs.
+        syncTouchWatch(this)
     }
 
     override fun onNewIntent(intent: Intent) {
