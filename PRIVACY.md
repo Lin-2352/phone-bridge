@@ -41,9 +41,10 @@ used to connect your devices.
 
 No log holds clipboard text, the words of a notification or what is inside a file.
 
-- **PC, `tray.log`:** plain text for finding faults. It can contain device names, file names, folder paths, local
-  network addresses and the six-digit pairing code you compare. *Keep logs* does not turn it off. A file over 5 MB is
-  set aside when Relay next starts, and one old file is kept.
+- **PC, `tray.log`:** plain text for finding faults. It can contain folder paths, local network addresses and error
+  texts from Windows. Device and file names appear only as an extension and rough length, and the six-digit pairing
+  code is never written. *Keep logs* does not turn it off. A file over 5 MB is set aside when Relay next starts, and
+  one old file is kept.
 - **PC, daily logs, and phone logs:** technical events. A file name appears only as its extension and rough length.
   *Keep logs* turns them off and *Clear all logs* deletes them. They are limited to 30 days and to 100 MB on the PC and 30 MB
   on the phone.
