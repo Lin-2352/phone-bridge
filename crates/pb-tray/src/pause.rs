@@ -106,6 +106,27 @@ pub fn needs_network(c: &Cmd) -> bool {
     }
 }
 
+/// Commands a pause keeps for later, so that they are not lost and not answered with "Relay is paused".
+#[derive(Default)]
+pub struct Held(std::collections::VecDeque<Cmd>);
+
+impl Held {
+    /// A command that came while paused: kept, or refused with the words to say (`None`: quietly).
+    pub fn refuse(&mut self, c: Cmd) -> Option<&'static str> {
+        use pb_protocol::control::NotifyActionKind::Dismiss;
+        if matches!(&c, Cmd::NotifyAction { kind, .. } if *kind == Dismiss) {
+            self.0.push_back(c);
+            return None;
+        }
+        (!is_quiet(&c)).then_some("Relay is paused")
+    }
+
+    /// What was kept, for a Relay that is back.
+    pub fn take(&mut self) -> std::collections::VecDeque<Cmd> {
+        std::mem::take(&mut self.0)
+    }
+}
+
 /// What a pairing comparison is answered with: a "yes" given while Relay is paused is a "no".
 pub fn pairing_answer(accept: bool, paused: bool) -> bool {
     accept && !paused
@@ -368,6 +389,19 @@ mod tests {
     fn including_a_phone_is_kept_while_paused() {
         let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
         assert!(!needs_network(&Cmd::IncludeClipboard { id }));
+    }
+
+    #[test]
+    fn clearing_toasts_while_paused_is_quiet() {
+        use pb_protocol::control::NotifyActionKind as K;
+        let peer = pb_identity::Identity::from_seed([8; 32]).peer_id();
+        let act = |kind| Cmd::NotifyAction { peer, key: "k".into(), kind, index: 0, text: String::new() };
+        let mut held = Held::default();
+        assert_eq!(held.refuse(act(K::Dismiss)), None);
+        assert_eq!(held.refuse(act(K::Dismiss)), None);
+        assert_eq!(held.refuse(act(K::Reply)), Some("Relay is paused"), "a reply is not sent later");
+        assert_eq!(held.take().len(), 2);
+        assert!(held.take().is_empty());
     }
 
     /// A battery reading only goes to phones already linked: a pause must not drop it.

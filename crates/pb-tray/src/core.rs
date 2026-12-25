@@ -1829,7 +1829,7 @@ fn follow_name(node: &Node, peers: &Peers, s: &Session, ui: &(impl Fn(UiEvent) +
 /// (name the phone gives, name given to it here), for events that carry only the former.
 static NICKNAMES: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 
-fn shown_name(own: &str) -> String {
+pub fn shown_name(own: &str) -> String {
     let g = NICKNAMES.lock().unwrap_or_else(|p| p.into_inner());
     g.iter()
         .find(|(o, _)| o == own)
@@ -2076,9 +2076,16 @@ pub async fn run(
     if opts.pair_on_start {
         rotation = Some(start_rotation(&node, &log, &ui));
     }
+    let mut held = crate::pause::Held::default();
+    let mut replay = std::collections::VecDeque::new();
     loop {
         tokio::select! {
-            cmd = cmds.recv() => match cmd {
+            cmd = async {
+                match replay.pop_front() {
+                    Some(c) => Some(c),
+                    None => cmds.recv().await,
+                }
+            } => match cmd {
                 None => break,
                 // Paused: nothing talks to a phone.
                 Some(c) if crate::pause::needs_network(&c)
@@ -2087,8 +2094,8 @@ pub async fn run(
                     if let Some(reason) = crate::pause::clipboard_drop_log(&c) {
                         log.line(reason);
                     }
-                    if !crate::pause::is_quiet(&c) {
-                        ui(UiEvent::Info("Relay is paused".into()));
+                    if let Some(words) = held.refuse(c) {
+                        ui(UiEvent::Info(words.into()));
                     }
                 }
                 Some(Cmd::Pair) => {
@@ -2136,6 +2143,9 @@ pub async fn run(
                 }
                 Some(Cmd::Away(reason)) => {
                     node.set_away(reason);
+                    if reason.is_none() {
+                        replay = held.take();
+                    }
                     // A comparison still on screen is answered no: Relay away must leave nothing to confirm.
                     if let Some(why) = reason {
                         for (id, p) in pending.drain() {

@@ -559,6 +559,15 @@ impl Store {
     }
 
     /// Newest first.
+    /// When the newest notification from `peer` was recorded (Unix seconds).
+    pub fn newest_notification(&self, peer: &str) -> Option<u64> {
+        self.entries
+            .iter()
+            .filter(|e| e.kind == Kind::Notification && e.peer == peer)
+            .map(|e| e.at)
+            .max()
+    }
+
     pub fn entries(&self) -> &[Entry] {
         &self.entries
     }

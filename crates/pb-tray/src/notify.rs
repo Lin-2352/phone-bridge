@@ -263,6 +263,8 @@ pub struct Entry {
 /// notification centre).
 const MAX_MISSES: u8 = 3;
 
+const HISTORY_CAP: usize = 20;
+
 /// Absence this close to a toast's expiry is the expiry: Windows read its clock for the deadline before we did.
 const EXPIRY_MARGIN: std::time::Duration = std::time::Duration::from_secs(10);
 
@@ -274,6 +276,9 @@ struct Shown {
     misses: u8,
     /// Insertion order: higher is newer.
     seq: u64,
+    /// Windows no longer holds the toast and nobody cleared it (it expired, or was pushed out): kept for Home and
+    /// for the phone's own removal, and never reported.
+    lapsed: bool,
     /// When Windows removes it by itself (the toast's expiry): missing after this is not a clear.
     expires_at: Option<std::time::Instant>,
     /// The notification's content (in memory only), so Home can present it
@@ -283,6 +288,14 @@ struct Shown {
 
 /// A notification for `tag` is a new Timeline event: not a refresh at
 /// unlock, and not an update or re-send of a toast already shown.
+/// A notification posted before the newest one History already had for this phone at start: the sync at every start
+/// sends those again. `when_ms` is the phone's time of posting (0: unknown), `newest` is Unix seconds.
+pub fn from_before(when_ms: i64, newest: Option<u64>) -> bool {
+    newest.is_some_and(|at| {
+        u64::try_from(when_ms).is_ok_and(|w| w > 0 && w < at.saturating_mul(1000))
+    })
+}
+
 pub fn is_new_event(m: &Mirror, tag: &str, refresh: bool) -> bool {
     !refresh && m.get(tag).is_none()
 }
@@ -313,6 +326,7 @@ impl Mirror {
                 seq,
                 note: None,
                 expires_at: None,
+                lapsed: false,
             },
         );
     }
@@ -336,6 +350,7 @@ impl Mirror {
                 misses: 0,
                 seq,
                 note: None,
+                lapsed: false,
                 expires_at: Some(expires_at.unwrap_or_else(std::time::Instant::now)),
             },
         );
@@ -379,12 +394,18 @@ impl Mirror {
         let mut gone = Vec::new();
         let mut drop = Vec::new();
         let now = std::time::Instant::now();
+        // Windows keeps at most 20 toasts per app: at the cap, a missing one was pushed out.
+        let at_cap = history.len() >= HISTORY_CAP;
         for (t, s) in &mut self.by_tag {
             if history.contains(t) {
                 s.seen = true;
+                s.lapsed = false;
+            } else if s.lapsed {
             } else if s.expires_at.is_some_and(|at| now + EXPIRY_MARGIN >= at) {
                 // Windows removed it when it expired: nobody cleared it.
-                drop.push(t.clone());
+                s.lapsed = true;
+            } else if s.seen && at_cap {
+                s.lapsed = true;
             } else if s.seen {
                 gone.push(t.clone());
             } else {
@@ -1000,7 +1021,7 @@ mod tests {
         assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
         // Gone from the notification centre after its expiry: dropped quietly, never reported.
         assert!(m.vanished(&HashSet::new()).is_empty());
-        assert!(m.get(&a).is_none());
+        assert!(m.get(&a).is_some(), "kept for the phone's removal");
     }
 
     #[test]
@@ -1044,6 +1065,44 @@ mod tests {
             m.get(&a).is_some(),
             "still known, so the phone can remove it"
         );
+    }
+
+    #[test]
+    fn a_key_is_found_after_its_toast_expired() {
+        let mut m = Mirror::default();
+        let a = tag(&peer(1), "a");
+        m.insert(a.clone(), entry(peer(1), "a", "p"));
+        assert!(m.vanished(&hist(std::slice::from_ref(&a))).is_empty());
+        m.set_expiry(&a, std::time::Instant::now());
+        assert!(m.vanished(&HashSet::new()).is_empty());
+        assert_eq!(m.recent(5).len(), 1, "Home still lists it");
+        assert!(m.vanished(&HashSet::new()).is_empty(), "and never reports it");
+        assert_eq!(m.remove_key(&peer(1), "a"), Some(a), "the phone's removal finds it");
+    }
+
+    #[test]
+    fn the_twenty_first_toast_clears_nothing() {
+        let mut m = Mirror::default();
+        let tags: Vec<String> = (0..21).map(|i| tag(&peer(1), &i.to_string())).collect();
+        for (i, t) in tags.iter().enumerate().take(20) {
+            m.insert(t.clone(), entry(peer(1), &i.to_string(), "p"));
+        }
+        assert!(m.vanished(&hist(&tags[..20])).is_empty());
+        m.insert(tags[20].clone(), entry(peer(1), "20", "p"));
+        // Windows pushed the oldest out to keep twenty.
+        assert!(m.vanished(&hist(&tags[1..])).is_empty());
+        assert!(m.get(&tags[0]).is_some());
+        // One cleared later makes room; the pushed-out one still was not cleared by anyone.
+        assert_eq!(m.vanished(&hist(&tags[2..])), vec![entry(peer(1), "1", "p")]);
+    }
+
+    #[test]
+    fn one_from_before_the_last_run_is_not_new() {
+        let newest = Some(1_000);
+        assert!(from_before(999_000, newest));
+        assert!(!from_before(1_001_000, newest), "one that came while Relay was closed gets in");
+        assert!(!from_before(0, newest), "no time: taken as new");
+        assert!(!from_before(999_000, None), "nothing in History yet");
     }
 
     #[test]
@@ -1098,7 +1157,7 @@ mod tests {
             std::time::Instant::now() + std::time::Duration::from_secs(3),
         );
         assert!(m.vanished(&HashSet::new()).is_empty());
-        assert!(m.get(&a).is_none());
+        assert!(m.get(&a).is_some(), "kept for the phone's removal");
     }
 
     /// A toast restored at start whose expiry cannot be read is never reported as cleared.

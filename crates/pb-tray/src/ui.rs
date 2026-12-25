@@ -265,6 +265,8 @@ struct NotifyUi {
     /// Toasts shown without content because the PC was locked, kept to be
     /// shown in full (quietly) at unlock.
     hidden: std::collections::HashMap<String, HiddenToast>,
+    /// Per phone, the newest notification History had before this run's first one from it.
+    history_before: std::collections::HashMap<String, Option<u64>>,
 }
 
 /// (phone, notification, app icon, picture)
@@ -1512,6 +1514,24 @@ fn balloon(hwnd: HWND, title: &str, text: &str) {
 
 /// A message that opens `opens` when clicked. `reuse`: the tag of an earlier own toast, which Windows then replaces
 /// in place. Returns the tag it was shown under; empty for a balloon.
+/// Where one of Relay's own messages can be seen.
+#[derive(Debug, PartialEq)]
+enum Surface {
+    Toast,
+    Balloon,
+    Pill,
+}
+
+/// `registered`: real toasts work on this PC. `enabled`: Windows shows Relay's.
+fn surface(registered: bool, enabled: bool) -> Surface {
+    match (registered, enabled) {
+        (true, true) => Surface::Toast,
+        // Windows would take the toast and show nothing.
+        (true, false) => Surface::Pill,
+        (false, _) => Surface::Balloon,
+    }
+}
+
 fn balloon_with(
     hwnd: HWND,
     title: &str,
@@ -1520,6 +1540,11 @@ fn balloon_with(
     reuse: Option<String>,
 ) -> String {
     use crate::toast_xml::{args, ToastArgs, ToastSpec};
+    let registered = notify_ui().toasts_ok;
+    if surface(registered, !registered || crate::toast::enabled()) == Surface::Pill {
+        crate::status::show(text, 8);
+        return String::new();
+    }
     let tag = {
         let mut n = notify_ui();
         n.toasts_ok.then(|| {
@@ -2498,7 +2523,17 @@ fn show_phone_notification(
     let shown = crate::toast::enabled() && crate::toast::show(&spec).is_ok();
     if shown {
         // App name only.
-        if is_new {
+        let phone = crate::core::shown_name(crate::timeline::notification_peer(from));
+        // Read before this run records anything for the phone: the later ones of the same sync must not count.
+        let before = *notify_ui()
+            .history_before
+            .entry(phone.clone())
+            .or_insert_with(|| {
+                let mut at = None;
+                crate::timeline::with(|t| at = t.newest_notification(&phone));
+                at
+            });
+        if is_new && !crate::notify::from_before(n.when_ms, before) {
             crate::core::record(
                 &st.settings,
                 crate::timeline::notification_entry(crate::timeline::notification_peer(from), &app),
@@ -2710,9 +2745,6 @@ fn check_cleared(hwnd: HWND, st: &State) {
     let Ok(history) = crate::toast::history_tags() else {
         return;
     };
-    // Windows keeps at most 20 toasts per app: at the cap, a missing toast
-    // may have been pushed out rather than cleared by the user.
-    let at_cap = history.len() >= 20;
     let gone = {
         let mut ns = notify_ui();
         let gone = ns.mirror.vanished(&history);
@@ -2725,9 +2757,6 @@ fn check_cleared(hwnd: HWND, st: &State) {
         }
         gone
     };
-    if at_cap {
-        return;
-    }
     for e in gone {
         st.log.line(&crate::notify::cleared_log_line(&e.key));
         let _ = st.cmds.send(Cmd::NotifyAction {
@@ -4884,5 +4913,13 @@ mod light_tests {
         assert!(body("fn page_model(st: &State)").contains("refresh_light(st)"));
         // One rule only: two would disagree and repaint each other every second.
         assert_eq!(src.matches(concat!("frost::", "mood_for(")).count(), 1);
+    }
+
+    #[test]
+    fn a_failure_uses_the_pill_when_toasts_are_off() {
+        use super::{surface, Surface};
+        assert_eq!(surface(true, true), Surface::Toast);
+        assert_eq!(surface(true, false), Surface::Pill);
+        assert_eq!(surface(false, false), Surface::Balloon);
     }
 }
