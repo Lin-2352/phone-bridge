@@ -94,20 +94,13 @@ class MainActivity : FragmentActivity() {
         Bridge.allowControl.value = prefs.allowControl
         // A process killed without onDestroy left the widget's last state behind: opening the app corrects it.
         RelayWidget.update(this)
-        // Only on a fresh start: a recreation (dark mode, font size) must not ask again.
-        if (savedInstanceState == null && Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        }
-        // Relay only talks to your own devices on this network; Android 17 asks first once Relay targets it.
-        if (savedInstanceState == null && needsLocalNetworkRequest(
-                Build.VERSION.SDK_INT,
-                applicationInfo.targetSdkVersion,
-                checkSelfPermission(ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED,
-            )
-        ) {
-            requestPermissions(arrayOf(ACCESS_LOCAL_NETWORK), 2)
+        // Only on a fresh start: a recreation (dark mode, font size) must not ask again. Two questions in one call, since
+        // Android may drop a second one, and a word about them first.
+        if (savedInstanceState == null) {
+            val ask = missingPermissions()
+            if (ask.size > 1) explaining = true else ask(ask)
+        } else {
+            explaining = savedInstanceState.getBoolean(EXPLAINING)
         }
         honourUserStop(this)
         // A stop from the system's active-apps list can land mid-share, and with Relay now off no service
@@ -128,6 +121,20 @@ class MainActivity : FragmentActivity() {
                 }
             }
         }
+    }
+
+    /** The word before Android's two questions is on screen. */
+    private var explaining by mutableStateOf(false)
+
+    private fun missingPermissions() = permissionsToAsk(
+        Build.VERSION.SDK_INT,
+        applicationInfo.targetSdkVersion,
+        Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED,
+        checkSelfPermission(ACCESS_LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED,
+    )
+
+    private fun ask(permissions: List<String>) {
+        if (permissions.isNotEmpty()) requestPermissions(permissions.toTypedArray(), 1)
     }
 
     override fun onStart() {
@@ -179,6 +186,7 @@ class MainActivity : FragmentActivity() {
         super.onSaveInstanceState(outState)
         outState.putInt(TAB_REQUEST, tabRequest.intValue)
         outState.putInt(SHOW_TRANSFERS, transfersRequest.intValue)
+        outState.putBoolean(EXPLAINING, explaining)
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -270,6 +278,18 @@ class MainActivity : FragmentActivity() {
             ) { Text(ph.text, style = MaterialTheme.typography.bodyMedium) }
             PairPhase.Idle -> {}
         }
+        if (explaining) {
+            val go = {
+                explaining = false
+                ask(missingPermissions())
+            }
+            RelayDialog(title = "Two questions from Android", onDismissRequest = go, confirmText = "Continue", onConfirm = go) {
+                Text(
+                    "Notifications show what arrives and what needs your answer. Nearby devices lets $APP_NAME reach your PC on this network.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
         PairingFlow.added.value?.let { id ->
             Bridge.pcs.value.name(id)?.let { NewPcSheet(id, it) { PairingFlow.added.value = null } }
         }
@@ -289,7 +309,9 @@ private fun PairingProgress(startedAt: Long?) {
     val animate = animationsEnabled(androidx.compose.ui.platform.LocalContext.current)
     RelayDialog(
         title = if (startedAt != null) "Pairing with your PC…" else "Confirm on your PC",
-        onDismissRequest = {},
+        // Back stops the wait, as Cancel does; a stray tap beside the question does not.
+        onDismissRequest = { PairingFlow.cancel() },
+        dismissOnClickOutside = false,
         // Its only action is to stop waiting: a text button, not the filled main action (C2.3).
         confirmText = null,
         dismissText = "Cancel",
@@ -304,4 +326,11 @@ private fun PairingProgress(startedAt: Long?) {
     }
 }
 
+/** The permissions still to ask for at the start, all of them for one call. */
+internal fun permissionsToAsk(sdkInt: Int, targetSdk: Int, notifications: Boolean, localNetwork: Boolean): List<String> = listOfNotNull(
+    Manifest.permission.POST_NOTIFICATIONS.takeIf { sdkInt >= 33 && !notifications },
+    ACCESS_LOCAL_NETWORK.takeIf { needsLocalNetworkRequest(sdkInt, targetSdk, localNetwork) },
+)
+
+private const val EXPLAINING = "explaining"
 private const val TAB_REQUEST = "tab_request"

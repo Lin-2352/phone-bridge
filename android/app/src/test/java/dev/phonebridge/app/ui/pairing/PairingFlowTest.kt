@@ -107,4 +107,14 @@ class PairingFlowTest {
         assertTrue(Prefs(app).enabled)
         assertTrue(PairingFlow.phase.value is PairPhase.Joining)
     }
+
+    /** P11: Back calls the waiting off. */
+    @Test fun back_cancels_the_wait_for_the_pc() {
+        PairingFlow.phase.value = PairPhase.Joining(android.os.SystemClock.elapsedRealtime())
+        ActivityScenario.launch<MainActivity>(Intent(app, MainActivity::class.java)).use {
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("Pairing with your PC…").fetchSemanticsNodes().isNotEmpty() }
+            compose.runOnUiThread { (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.activity.ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+            compose.waitUntil(5_000) { PairingFlow.phase.value == PairPhase.Idle }
+        }
+    }
 }

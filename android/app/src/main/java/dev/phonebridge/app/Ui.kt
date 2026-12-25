@@ -78,6 +78,8 @@ fun RelayDialog(
     destructive: Boolean = false,
     extraText: String? = null,
     onExtra: () -> Unit = {},
+    /** False for one that only Back or a button closes. */
+    dismissOnClickOutside: Boolean = true,
     content: @Composable () -> Unit,
 ) {
     val extra = extraText?.takeIf { it.isNotBlank() }
@@ -87,6 +89,7 @@ fun RelayDialog(
     val leftDismiss = if (main != null) buttons.text else null
     AlertDialog(
         onDismissRequest = onDismissRequest,
+        properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = dismissOnClickOutside),
         shape = RoundedCornerShape(Radius.hero),
         title = title?.let { { Text(it, style = MaterialTheme.typography.headlineSmall) } },
         text = {
