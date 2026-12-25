@@ -1768,8 +1768,30 @@ fn paint_wallpaper(dc: &ID2D1DeviceContext, g: &crate::still::Ground) {
 /// Windows that repaint (and re-theme their frame) when the theme changes.
 static THEMED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
+thread_local! {
+    /// This thread's registered windows.
+    static OPEN: std::cell::RefCell<Vec<isize>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Whether this thread is out of the process's EcoQoS, which makes drawing about 4.6 times slower.
+pub fn full_speed() -> bool {
+    OPEN.with(|o| !o.borrow().is_empty())
+}
+
+/// Puts this thread where its windows say: full speed with any open, else back under the process's EcoQoS.
+pub fn follow_windows() {
+    let _ = pb_platform_win::power::set_thread_eco_exempt(full_speed());
+}
+
 /// Repaint `hwnd` on every theme change, until `unregister_window`.
 pub fn register_window(hwnd: HWND) {
+    OPEN.with(|o| {
+        let mut o = o.borrow_mut();
+        if !o.contains(&(hwnd.0 as isize)) {
+            o.push(hwnd.0 as isize);
+        }
+    });
+    follow_windows();
     if let Ok(mut v) = THEMED.lock() {
         if !v.contains(&(hwnd.0 as isize)) {
             v.push(hwnd.0 as isize);
@@ -1778,6 +1800,8 @@ pub fn register_window(hwnd: HWND) {
 }
 
 pub fn unregister_window(hwnd: HWND) {
+    OPEN.with(|o| o.borrow_mut().retain(|&h| h != hwnd.0 as isize));
+    follow_windows();
     if let Ok(mut v) = THEMED.lock() {
         v.retain(|&h| h != hwnd.0 as isize);
     }
@@ -2053,6 +2077,19 @@ mod tests {
             let n = seen.iter().filter(|&&x| x == h.0 as isize).count();
             assert_eq!(n, 1, "{h:?} invalidated once");
         }
+    }
+
+    #[test]
+    fn a_thread_runs_at_full_speed_while_it_has_a_window_open() {
+        let (a, b) = (HWND(0x7210 as *mut _), HWND(0x7220 as *mut _));
+        assert!(!full_speed());
+        register_window(a);
+        register_window(b);
+        assert!(full_speed());
+        unregister_window(a);
+        assert!(full_speed(), "one window is still open");
+        unregister_window(b);
+        assert!(!full_speed());
     }
 
     #[cfg(windows)]

@@ -3783,18 +3783,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             });
             drop(surface);
-            let was_main = STATE.with(|cell| {
+            STATE.with(|cell| {
                 let mut g = cell.borrow_mut();
-                let main = g.as_ref().is_some_and(|st| st.hwnd == hwnd.0 as isize);
-                if main {
+                if g.as_ref().is_some_and(|st| st.hwnd == hwnd.0 as isize) {
                     *g = None;
                 }
-                main
             });
-            if was_main {
-                // Idle again: back under the process's EcoQoS.
-                let _ = pb_platform_win::power::set_thread_eco_exempt(false);
-            }
             LRESULT(0)
         }
         // SAFETY: default handling.
@@ -3959,8 +3953,8 @@ fn create(page: Page, opened: Instant) {
     let Some(host) = HOST.get() else {
         return;
     };
-    // The tray idles under EcoQoS (efficient cores, low clock); while this
-    // window is open the UI thread runs at full speed (undone on WM_DESTROY).
+    // The tray idles under EcoQoS (efficient cores, low clock). Full speed already while the window is made;
+    // `register_window` keeps it and the last window to close gives it back.
     let _ = pb_platform_win::power::set_thread_eco_exempt(true);
     let mut model = (host.model)();
     let tl_base = model.timeline.clone();
@@ -3981,7 +3975,7 @@ fn create(page: Page, opened: Instant) {
         Ok(v) => v,
         Err(e) => {
             host.log.line(&format!("UI main window failed: {e}"));
-            let _ = pb_platform_win::power::set_thread_eco_exempt(false);
+            fluent::follow_windows();
             return;
         }
     };

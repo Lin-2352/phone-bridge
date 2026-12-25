@@ -476,6 +476,8 @@ fn decode_thread(
     mut video: (u32, u32),
     opts: Arc<WindowOpts>,
 ) {
+    // The phone's picture must not wait for the process's EcoQoS; this thread ends with its window.
+    let _ = pb_platform_win::power::set_thread_eco_exempt(true);
     let opened = Instant::now();
     let mut first_record = true;
     let mut first_frame = true;

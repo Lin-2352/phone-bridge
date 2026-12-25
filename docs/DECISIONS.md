@@ -953,3 +953,21 @@ The owner's words that day: "there is still no ios style frosted glass look in b
 
 **The side bar slides** (the owner, the same day: "the animation of opening and closing of this is not smooth at all"). It jumped in one frame. It now takes 200 ms on the standard curve, the page follows its edge, and its words are cut by the edge rather than squeezed; under reduced motion it is there at once. The fold button lights up as a circle round its glyph, not across the row, as Task Manager's does.
 Measured (`frame_cost`, 1250×875 and 2560×1528): making the glass lens at every width cost 13 to 40 ms a frame, so a moving bar is drawn from the frosted copy instead and gets its lens when it rests. A sliding frame then costs what a resting page does, 4 to 7 ms (p95 6 to 11). The code from before the day's corner and icon changes measured the same as today's on this run; the lower figures recorded earlier did not come back. `tray.log` gets a `UI slide:` line from real use.
+
+## 2026-12-25: why a frame took 2 ms or 9 ms (task 1.7)
+
+Relay asks Windows to run it under EcoQoS, and until now only the main window's thread was exempted. `frame_cost`
+(spike profile, mains power, Balanced plan, 40 cases, "until shown" summed) measured, three runs each:
+
+| Process and drawing thread | Sum |
+|---|---|
+| As a test process starts | 38.0 to 38.5 ms |
+| Thread exempted | 38.2 to 38.9 ms |
+| Process marked normal | 37.9 to 38.1 ms |
+| Process under EcoQoS | 177.0 to 177.7 ms |
+| Process under EcoQoS, thread exempted (one run) | 47.2 ms (176 ms in the run beside it without) |
+
+So EcoQoS makes drawing about 4.6 times slower, and exempting the drawing thread recovers most of it. Every thread
+with a registered window is now exempt while the window is open (tray window, menus, dialogs, hint and pairing
+windows too), and so is the phone-screen decoder. With no window open the process is under EcoQoS as before.
+Not measured: idle CPU before and after (`scripts/pc-budget.ps1`), and the running app.
