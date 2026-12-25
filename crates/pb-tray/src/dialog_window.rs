@@ -560,7 +560,14 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         let thumb = (high * part).max(24.0 * s);
         let top = view.top + (high - thumb) * l.scroll as f32 / l.scroll_max as f32;
         let bar = fluent::rectf(x, top, x + 4.0 * s, top + thumb);
-        round_rect(c, &bar, Some((p.text2, 1.0)), None, 2.0 * s, false);
+        round_rect(
+            c,
+            &bar,
+            Some((p.text2, 1.0)),
+            None,
+            fluent::pill(&bar),
+            false,
+        );
     }
     if let (Some(r), Some(code)) = (l.code, &d.code) {
         let r = from_rect(r);
