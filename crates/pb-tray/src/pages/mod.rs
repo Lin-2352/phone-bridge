@@ -675,6 +675,48 @@ mod tests {
         }
     }
 
+    /// A name counts as cut by how wide it is drawn.
+    #[test]
+    fn a_name_is_cut_by_its_width() {
+        let long = "A phone with a very long name indeed, and then some";
+        let mut m = crate::review_samples::main_model();
+        for d in &mut m.devices.devices {
+            d.0 = long.into();
+        }
+        for t in &mut m.transfers.rows {
+            t.name = long.into();
+        }
+        for d in &mut m.settings.rows.devices {
+            d.0 = long.into();
+        }
+        for a in &mut m.settings.rows.apps {
+            a.0 = long.into();
+        }
+        for (width, cut) in [(420.0, true), (4000.0, false)] {
+            let r = rectf(0.0, 0.0, width, 3000.0);
+            let names = |page, m: &Model| -> Vec<String> {
+                layout(page, r, r, 1.0, m)
+                    .iter()
+                    .filter_map(|h| match page {
+                        Page::Devices => devices::name_cut(h.id, r, r, 1.0, &m.devices),
+                        Page::Transfers => transfers::name_cut(h.id, r, r, 1.0, &m.transfers),
+                        _ => settings::cuts(h.id, r, 1.0, &m.settings).0,
+                    })
+                    .filter(|n| n == long)
+                    .collect()
+            };
+            for page in [Page::Devices, Page::Transfers] {
+                assert_eq!(!names(page, &m).is_empty(), cut, "{page:?} at {width}");
+            }
+            let mut found = 0;
+            for (sub, _) in crate::settings_groups::pages() {
+                m.settings.sub = sub;
+                found += names(Page::Settings, &m).len();
+            }
+            assert_eq!(found > 0, cut, "Settings at {width}");
+        }
+    }
+
     /// Laying a control out, naming it and acting on it are separate steps, so one can miss a control. With
     /// `PB_CONTROLS_OUT` set, every control's place, name and action is written there, to compare two builds.
     #[test]

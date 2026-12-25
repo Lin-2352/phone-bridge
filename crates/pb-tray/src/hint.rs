@@ -51,7 +51,13 @@ pub fn card(d: &Desc, on: bool, cut: Option<&str>) -> Option<Hint> {
     if d.on_screen && cut.is_none() && !(on && why) {
         return None;
     }
-    let title = cut.unwrap_or(d.title.unwrap_or(&d.name)).to_owned();
+    // An icon keeps its own name, which holds the row's.
+    let title = match cut {
+        Some(_) if d.icon_only => &*d.name,
+        Some(c) => c,
+        None => d.title.unwrap_or(&d.name),
+    }
+    .to_owned();
     if !on {
         return (cut.is_some() || d.icon_only).then(|| Hint {
             title,
@@ -627,6 +633,14 @@ mod tests {
             card(&d("a.pdf"), false, Some("a.pdf\n1 MB")).unwrap().text,
             ""
         );
+        // An icon in a row that cuts the name keeps its own name, and the row's in full.
+        let pencil = d("Rename A phone with a very long name")
+            .title("Rename")
+            .icon_only();
+        for on in [false, true] {
+            let got = card(&pencil, on, Some("A phone with a very long name")).unwrap();
+            assert_eq!(got.title, "Rename A phone with a very long name");
+        }
         // On, the card says what the control does.
         let on = card(&d("Open file").title("Open"), true, None).unwrap();
         assert_eq!((&*on.title, &*on.text), ("Open", "Opens the file"));
@@ -801,7 +815,12 @@ mod tests {
                 "Sends this PC's copied text or picture once",
                 "Ctrl+V",
             ),
-            ("hint-off", "Phone screen", "Resume Relay first", ""),
+            (
+                "hint-off",
+                crate::pages::home::Quick::Screen.label(),
+                "Resume Relay first",
+                "",
+            ),
             (
                 "hint-long",
                 "report-final-v2.pdf\n1.2 MB, From Pixel 8",

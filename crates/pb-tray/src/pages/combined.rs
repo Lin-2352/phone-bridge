@@ -1015,7 +1015,10 @@ pub fn bubble_cut(hit: &Hit, r: RectF, s: f32, m: &HomeModel) -> Option<String> 
         if !acts.contains(&hit.r) {
             return None;
         }
-        let name = bubble_title(&m.recent[*k]);
+        // A kept text is the message itself, not a name: no card spreads it out.
+        let e = &m.recent[*k];
+        e.path.as_ref()?;
+        let name = bubble_title(e);
         let width = fluent::line_layout(Font::BodyStrong, s, &name)?.width();
         (width > bubble.right - bubble.left - 2.0 * SPACE[2] * s + 0.5).then_some(name)
     })
