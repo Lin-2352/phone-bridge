@@ -27,8 +27,8 @@ use windows::{
         Graphics::{
             Direct2D::{
                 Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT, D2D_SIZE_U},
-                D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
-                D2D1_LAYER_PARAMETERS1,
+                D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_PROPERTIES1,
+                D2D1_INTERPOLATION_MODE_LINEAR, D2D1_LAYER_PARAMETERS1,
             },
             Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{
@@ -51,9 +51,8 @@ use windows::{
                 PostMessageW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
                 SetWindowPos, ShowWindow, TranslateMessage, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
                 HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-                IDC_SIZEWE,
-                MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE,
-                SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
+                IDC_SIZEWE, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE,
+                SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
                 SW_SHOW, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
@@ -1545,7 +1544,11 @@ fn set_bar_hover(st: &mut State, over: bool, now: Instant) {
 /// then nav and page hits). True when something visible changed.
 fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
     let (f, hits) = layout_now(hwnd, st);
-    let on_bar = st.bar_drag() || st.bar(&f).part_at(bar_right(&f, st.page, st.scale), x, y).is_some();
+    let on_bar = st.bar_drag()
+        || st
+            .bar(&f)
+            .part_at(bar_right(&f, st.page, st.scale), x, y)
+            .is_some();
     if st.bar_hover != on_bar {
         set_bar_hover(st, on_bar, now);
     }
@@ -2734,11 +2737,17 @@ fn draw_pictures(c: &Canvas, pr: RectF, view: RectF, content: RectF, model: &pag
             };
             // SAFETY: the pixels are `h` rows of `w` BGRA pixels, the pitch given; the bitmap copies them.
             unsafe {
-                if let Ok(b) = c
-                    .dc
-                    .CreateBitmap(size, Some(p.bgra.as_ptr().cast()), p.w * 4, &props)
+                if let Ok(b) =
+                    c.dc.CreateBitmap(size, Some(p.bgra.as_ptr().cast()), p.w * 4, &props)
                 {
-                    c.dc.DrawBitmap(&b, Some(&to), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                    c.dc.DrawBitmap(
+                        &b,
+                        Some(&to),
+                        1.0,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        None,
+                        None,
+                    );
                 }
             }
         }
@@ -3709,7 +3718,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     return false;
                 }
                 let wide = (x / st.scale - MARGIN).round();
-                let (from, to) = (*crate::settings::SIDE_WIDTHS.start(), *crate::settings::SIDE_WIDTHS.end());
+                let (from, to) = (
+                    *crate::settings::SIDE_WIDTHS.start(),
+                    *crate::settings::SIDE_WIDTHS.end(),
+                );
                 st.side.wide = wide.clamp(from as f32, to as f32);
                 true
             });
@@ -3902,7 +3914,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_LBUTTONUP => {
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
-            let wide = with(hwnd, |st| matches!(st.drag, Some(Drag::Side)).then(|| st.side.open_width() as u32));
+            let wide = with(hwnd, |st| {
+                matches!(st.drag, Some(Drag::Side)).then(|| st.side.open_width() as u32)
+            });
             if let (Some(wide), Some(host)) = (wide.flatten(), HOST.get()) {
                 if let Ok(mut s) = host.settings.lock() {
                     s.side_width = wide;
@@ -3935,7 +3949,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let (f, hits) = layout_now(hwnd, st);
                 let up = target_at(&f, &hits, search_now(st, &f), x, y);
                 let down = st.pressed.take();
-                let same = down.and_then(|t| does(st.page, &hits, &st.model, t)) == st.pressed_does.take();
+                let same =
+                    down.and_then(|t| does(st.page, &hits, &st.model, t)) == st.pressed_does.take();
                 down.filter(|_| down == up && same)
             })
             .flatten();
@@ -4047,7 +4062,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             .unwrap_or(false);
             let moved = with(hwnd, |st| {
                 let (_, hits) = layout_now(hwnd, st);
-                let message = st.page == Page::Home && st.model.home.phone.is_some() && !st.model.home.panel_open;
+                let message = st.page == Page::Home
+                    && st.model.home.phone.is_some()
+                    && !st.model.home.panel_open;
                 let search = has_search
                     && (message
                         || st.page == Page::Settings
@@ -4464,7 +4481,8 @@ pub fn refresh() {
         if st.model.home.phone.as_ref().map(|p| p.id) != model.home.phone.as_ref().map(|p| p.id) {
             st.scroll[Page::Home.index()] = Scroll::new(0.0, 0.0);
         }
-        (model.home.beside, model.home.panel_open) = (st.model.home.beside, st.model.home.panel_open);
+        (model.home.beside, model.home.panel_open) =
+            (st.model.home.beside, st.model.home.panel_open);
         // The Settings sub-page and query are the window's own.
         model.settings.sub = st.sub;
         model.settings.query = st.query.clone();
@@ -4840,7 +4858,10 @@ mod tests {
                     }
                     // The fold button is on top, the phones right under it.
                     let fold = f.fold.expect("a fold button");
-                    assert!(near(fold.top - bar.top, 14.0 * s), "{at}: the fold button off the head's middle");
+                    assert!(
+                        near(fold.top - bar.top, 14.0 * s),
+                        "{at}: the fold button off the head's middle"
+                    );
                     let first = block.first().expect("Pair a phone at least");
                     assert!(
                         near(first.top - fold.bottom, 4.0 * s),
@@ -4891,7 +4912,10 @@ mod tests {
                         let area = pages::combined::scroll_area(f.content, s, &m.home);
                         let field = pages::combined::field(f.content, s, &m.home).expect("field");
                         assert!(bar.bottom <= area.bottom + SPACE[3] * s + 1.0);
-                        assert!(bar.bottom <= field.top, "{look:?}@{s}: over the message box");
+                        assert!(
+                            bar.bottom <= field.top,
+                            "{look:?}@{s}: over the message box"
+                        );
                     } else {
                         assert_eq!(bar.bottom, f.content.bottom);
                     }
@@ -6510,7 +6534,10 @@ mod tests {
                 let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
                     .join("../../docs/v2/design/review/first-pass/kit-relay-light.jpg");
                 let path = path.canonicalize().expect("a picture in the tree");
-                let path = path.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+                let path = path
+                    .to_string_lossy()
+                    .trim_start_matches(r"\\?\")
+                    .to_owned();
                 pictures::load_now(&path);
                 m.home.recent[0].path = Some(path);
             }),

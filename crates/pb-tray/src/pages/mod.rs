@@ -333,14 +333,7 @@ pub fn draw_head(page: Page, c: &mut Canvas, line: RectF, m: &Model) {
 
 /// Where `hit` really is when its rect is empty (a Settings control out of
 /// view), so keyboard focus can scroll to it.
-pub fn full_rect(
-    page: Page,
-    id: u32,
-    r: RectF,
-    view: RectF,
-    s: f32,
-    m: &Model,
-) -> Option<RectF> {
+pub fn full_rect(page: Page, id: u32, r: RectF, view: RectF, s: f32, m: &Model) -> Option<RectF> {
     match page {
         Page::Home => combined::full_rect(id, r, view, s, &m.home),
         Page::Settings => settings::full_rect(id, r, s, &m.settings),

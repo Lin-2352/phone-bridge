@@ -185,7 +185,12 @@ fn parts(view: RectF, s: f32, m: &HomeModel) -> Parts {
         panel = Some(rectf(left, view.top, view.right, view.bottom));
     }
     let head = rectf(main.left, main.top, main.right, main.top + bar);
-    let dock = rectf(main.left, head.bottom + gap, main.right, head.bottom + gap + bar);
+    let dock = rectf(
+        main.left,
+        head.bottom + gap,
+        main.right,
+        head.bottom + gap + bar,
+    );
     let composer = rectf(main.left, main.bottom - bar, main.right, main.bottom);
     let line = rectf(
         main.left,
@@ -369,13 +374,22 @@ fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
         // A button at the row's end, `w` wide.
         let end = |w: f32| {
             let top = ((r.top + r.bottom - BUTTON_H * s) / 2.0).round();
-            rectf(r.right - (SPACE[2] + w) * s, top, r.right - SPACE[2] * s, top + BUTTON_H * s)
+            rectf(
+                r.right - (SPACE[2] + w) * s,
+                top,
+                r.right - SPACE[2] * s,
+                top + BUTTON_H * s,
+            )
         };
         match &row {
             Row::SeeAll => {
                 let cx = ((r.left + r.right) / 2.0).round();
                 let half = 80.0 * s;
-                buttons.push((SEE_ALL, rectf(cx - half, r.top, cx + half, r.bottom), "See all in History"));
+                buttons.push((
+                    SEE_ALL,
+                    rectf(cx - half, r.top, cx + half, r.bottom),
+                    "See all in History",
+                ));
             }
             Row::Entry(k) => {
                 let e = &m.recent[*k];
@@ -388,12 +402,20 @@ fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
                     } else {
                         let x = first.right + SPACE[1] * s;
                         buttons.push((OPEN | key, first, "Open"));
-                        buttons.push((FOLDER | key, rectf(x, y, x + 120.0 * s, first.bottom), "Show in folder"));
+                        buttons.push((
+                            FOLDER | key,
+                            rectf(x, y, x + 120.0 * s, first.bottom),
+                            "Show in folder",
+                        ));
                     }
                 }
             }
-            Row::Queued(k) => buttons.push((DEQUEUE | m.queued[*k].0 as u32 & KEY, end(72.0), "Cancel")),
-            Row::Moving(k) => buttons.push((CANCEL | m.moving[*k].id as u32 & KEY, end(72.0), "Cancel")),
+            Row::Queued(k) => {
+                buttons.push((DEQUEUE | m.queued[*k].0 as u32 & KEY, end(72.0), "Cancel"))
+            }
+            Row::Moving(k) => {
+                buttons.push((CANCEL | m.moving[*k].id as u32 & KEY, end(72.0), "Cancel"))
+            }
             Row::Failed(k) if m.failed[*k].can_retry => {
                 buttons.push((RETRY | m.failed[*k].id as u32 & KEY, end(72.0), "Retry"));
             }
@@ -820,7 +842,10 @@ pub fn side_height(phones: usize) -> f32 {
 fn side_parts(r: RectF, s: f32, m: &DevicesModel) -> (Vec<(RectF, usize)>, RectF) {
     // Each phone keeps its place; the chosen one takes the last row only when it would not be listed.
     let mut order: Vec<usize> = (0..m.devices.len().min(SIDE_PHONES)).collect();
-    if let Some(i) = m.default.filter(|&i| (SIDE_PHONES..m.devices.len()).contains(&i)) {
+    if let Some(i) = m
+        .default
+        .filter(|&i| (SIDE_PHONES..m.devices.len()).contains(&i))
+    {
         order[SIDE_PHONES - 1] = i;
     }
     let at = |k: usize| r.top + k as f32 * (SIDE_PHONE + SPACE[0]) * s;
@@ -991,7 +1016,14 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
 
 fn pane(c: &Canvas, r: RectF) {
     let radius = fluent::pane_radius(c);
-    round_rect(c, &r, Some((c.p.card, 1.0)), Some(c.p.stroke), radius, false);
+    round_rect(
+        c,
+        &r,
+        Some((c.p.card, 1.0)),
+        Some(c.p.stroke),
+        radius,
+        false,
+    );
 }
 
 /// The head's second line: the state, and the battery while the phone says it.
@@ -1035,7 +1067,14 @@ fn head(c: &mut Canvas, p: &Parts, card: &PhoneCard, m: &HomeModel) {
         false,
     );
     let line = rectf(x + 16.0 * s, top + 36.0 * s, end, top + 56.0 * s);
-    text(c, Font::Body, &head_line(card, m), line, pal.text2, Align::Left);
+    text(
+        c,
+        Font::Body,
+        &head_line(card, m),
+        line,
+        pal.text2,
+        Align::Left,
+    );
     if let Some((_, word)) = act(m) {
         fluent::button(c, p.act, word, true);
     }
@@ -1103,9 +1142,21 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &HomeModel) {
     // What passed, moving under the pane's edges.
     if nothing_sent(m) {
         let b = choose_button(&p, s);
-        let words = rectf(p.inner.left, b.top - 40.0 * s, p.inner.right, b.top - 8.0 * s);
+        let words = rectf(
+            p.inner.left,
+            b.top - 40.0 * s,
+            p.inner.right,
+            b.top - 8.0 * s,
+        );
         fluent::clipped(c, p.inner, || {
-            text(c, Font::Body, "Nothing sent yet", words, pal.text2, Align::Center);
+            text(
+                c,
+                Font::Body,
+                "Nothing sent yet",
+                words,
+                pal.text2,
+                Align::Center,
+            );
         });
         fluent::button(c, b, "Choose files", false);
     }
@@ -1120,8 +1171,18 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &HomeModel) {
     });
 
     for (b, ok, glyph, kind) in [
-        (p.attach, Quick::SendFile.enabled(m), fluent::glyph::ADD, ButtonKind::Plain),
-        (p.send, can_send_text(m), fluent::glyph::SEND, ButtonKind::Accent),
+        (
+            p.attach,
+            Quick::SendFile.enabled(m),
+            fluent::glyph::ADD,
+            ButtonKind::Plain,
+        ),
+        (
+            p.send,
+            can_send_text(m),
+            fluent::glyph::SEND,
+            ButtonKind::Accent,
+        ),
     ] {
         let kind = if ok { kind } else { ButtonKind::Off };
         fluent::button_of(c, b, Some(glyph), "", kind);
@@ -1177,7 +1238,12 @@ fn panel(c: &mut Canvas, r: RectF, m: &HomeModel) {
         let x = &m.sessions[share.at];
         let (glyph, title, _) = x.text();
         let row = share.row;
-        let g = rectf(row.left, row.top + 12.0 * s, row.left + 24.0 * s, row.top + 44.0 * s);
+        let g = rectf(
+            row.left,
+            row.top + 12.0 * s,
+            row.left + 24.0 * s,
+            row.top + 44.0 * s,
+        );
         fluent::icon(c, glyph, g, pal.primary);
         let (l, end) = (g.right + SPACE[1] * s, share.stop.left - SPACE[1] * s);
         let name = rectf(l, row.top + 8.0 * s, end, row.top + 28.0 * s);
@@ -1187,8 +1253,22 @@ fn panel(c: &mut Canvas, r: RectF, m: &HomeModel) {
         text(c, Font::Caption, &meta, line, pal.text2, Align::Left);
         fluent::button(c, share.stop, "Stop", false);
     }
-    text(c, Font::BodyStrong, "Notifications", p.notes_head, pal.text, Align::Left);
-    fluent::text_wrapped(c, Font::Body, notes_text(m), p.empty, pal.text2, Align::Left);
+    text(
+        c,
+        Font::BodyStrong,
+        "Notifications",
+        p.notes_head,
+        pal.text,
+        Align::Left,
+    );
+    fluent::text_wrapped(
+        c,
+        Font::Body,
+        notes_text(m),
+        p.empty,
+        pal.text2,
+        Align::Left,
+    );
     if m.notes_off {
         return;
     }
@@ -1269,8 +1349,22 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
     let end = x.buttons.first().map_or(r.right, |b| b.1.left) - SPACE[2] * s;
     let transfer = |c: &Canvas, name: &str, state: &str| {
         round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
-        text(c, Font::BodyStrong, name, line(8.0, 20.0, end), pal.text, Align::Left);
-        fluent::text_figures(c, Font::Caption, state, line(30.0, 16.0, end), pal.text2, Align::Left);
+        text(
+            c,
+            Font::BodyStrong,
+            name,
+            line(8.0, 20.0, end),
+            pal.text,
+            Align::Left,
+        );
+        fluent::text_figures(
+            c,
+            Font::Caption,
+            state,
+            line(30.0, 16.0, end),
+            pal.text2,
+            Align::Left,
+        );
     };
     match &x.row {
         Row::SeeAll => {
@@ -1299,7 +1393,12 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
                 _ => "Declined on the phone",
             };
             round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
-            let t = rectf(r.left + SPACE[2] * s, r.top + 4.0 * s, end, r.bottom - 4.0 * s);
+            let t = rectf(
+                r.left + SPACE[2] * s,
+                r.top + 4.0 * s,
+                end,
+                r.bottom - 4.0 * s,
+            );
             let fits = fluent::line_layout(Font::Body, s, words)
                 .is_some_and(|l| l.width() <= t.right - t.left);
             // One line stands in the middle of its row; a long one takes two from the top.
@@ -1326,10 +1425,24 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
                 fluent::icon(c, file_mark(name), mark, pal.primary);
                 title.left = mark.right + SPACE[1] * s;
             }
-            text(c, Font::BodyStrong, &bubble_title(e), title, pal.text, Align::Left);
+            text(
+                c,
+                Font::BodyStrong,
+                &bubble_title(e),
+                title,
+                pal.text,
+                Align::Left,
+            );
             let word = if mine { "Sent" } else { "Received" };
             let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
-            text(c, Font::Caption, &meta, line(32.0, 16.0, right), pal.text2, Align::Left);
+            text(
+                c,
+                Font::Caption,
+                &meta,
+                line(32.0, 16.0, right),
+                pal.text2,
+                Align::Left,
+            );
             if picture.is_some() {
                 let b = picture_box(r, s);
                 fluent::icon_sized(c, Font::IconLarge, '\u{EB9F}', b, pal.text2);

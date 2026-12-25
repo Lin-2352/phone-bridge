@@ -733,7 +733,11 @@ mod tests {
         s.save(&f).unwrap();
         assert_eq!(Settings::load(&f).side_width, 260);
         for (kept, read) in [("40", 200), ("900", 320), ("wide", 200)] {
-            std::fs::write(&f, format!("version={SETTINGS_VERSION}\nside_width={kept}\n")).unwrap();
+            std::fs::write(
+                &f,
+                format!("version={SETTINGS_VERSION}\nside_width={kept}\n"),
+            )
+            .unwrap();
             assert_eq!(Settings::load(&f).side_width, read, "{kept}");
         }
     }

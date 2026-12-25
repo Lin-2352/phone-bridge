@@ -5,9 +5,7 @@ use pb_protocol::control::Notification;
 
 pub use crate::netpath::Path;
 use crate::{
-    fluent,
-    flyout,
-    notify,
+    fluent, flyout, notify,
     pages::{
         transfers::{Kind, TransferRow},
         Action,
@@ -977,7 +975,10 @@ mod tests {
         assert!(m.notes.is_empty());
         // The card says why it is empty.
         assert!(m.notes_hidden);
-        assert_eq!(crate::pages::combined::notes_text(&m), "Hidden while this PC is locked");
+        assert_eq!(
+            crate::pages::combined::notes_text(&m),
+            "Hidden while this PC is locked"
+        );
         let none = build(inputs(&hide, &[]));
         assert_eq!(
             crate::pages::combined::notes_text(&none),
@@ -1038,5 +1039,4 @@ mod tests {
             assert!(!g[i + 1..].contains(a), "{a:?} is used twice");
         }
     }
-
 }
