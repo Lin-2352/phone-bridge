@@ -934,8 +934,12 @@ mod tests {
     #[allow(unsafe_code)]
     fn long_mixed_titles_stay_inside_their_rect() {
         let hwnd = crate::d2d::test_window();
-        let mut surface =
-            crate::d2d::Surface::new(hwnd, crate::d2d::Backdrop::Opaque).expect("surface");
+        let mut surface = crate::d2d::Surface::new(
+            hwnd,
+            crate::d2d::Backdrop::Opaque,
+            crate::look::SurfaceKind::MainWindow,
+        )
+        .expect("surface");
         let title = "photo \u{1F4F7} \u{05E9}\u{05DC}\u{05D5}\u{05DD} ".repeat(16);
         assert!(title.chars().count() >= 200);
         let mut widths = (0.0, f32::MAX);
@@ -972,7 +976,9 @@ mod tests {
             fluent::palette,
         };
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+                .expect("surface");
         surface
             .draw(|dc| {
                 let c = Canvas {

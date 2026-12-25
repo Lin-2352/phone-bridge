@@ -512,7 +512,8 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
         ) else {
             return;
         };
-        let Ok(surface) = Surface::new(hwnd, Backdrop::Opaque) else {
+        let Ok(surface) = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Menu)
+        else {
             // Nothing can draw (no Direct2D at all): no menu.
             let _ = DestroyWindow(hwnd);
             return;
@@ -850,7 +851,8 @@ mod tests {
     #[test]
     fn menu_draws_into_a_hidden_window() {
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Menu).expect("surface");
         surface
             .draw(|dc| {
                 let mut c = Canvas {

@@ -1176,43 +1176,46 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
         close();
         return;
     }
-    let made = d2d::make_window(Backdrop::Acrylic, |extra| {
-        // SAFETY: class registration (a repeat fails harmlessly) and window
-        // creation on the UI thread; the window stays hidden.
-        unsafe {
-            let hinstance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
-            let wc = WNDCLASSW {
-                lpfnWndProc: Some(wndproc),
-                hInstance: hinstance.into(),
-                lpszClassName: CLASS,
-                // Without a class cursor Windows keeps showing the busy cursor.
-                hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
-                // No background brush: every pixel is ours (WM_ERASEBKGND).
-                ..Default::default()
-            };
-            RegisterClassW(&wc);
-            CreateWindowExW(
-                WS_EX_TOOLWINDOW | WS_EX_TOPMOST | extra,
-                CLASS,
-                w!("Relay"),
-                WS_POPUP,
-                0,
-                0,
-                W,
-                H,
-                None,
-                None,
-                Some(hinstance.into()),
-                None,
-            )
-            .map_err(|e| e.to_string())
-        }
-    });
+    let made = d2d::make_window(
+        Backdrop::Acrylic,
+        crate::look::SurfaceKind::Flyout,
+        |extra| {
+            // SAFETY: class registration (a repeat fails harmlessly) and window
+            // creation on the UI thread; the window stays hidden.
+            unsafe {
+                let hinstance = GetModuleHandleW(None).map_err(|e| e.to_string())?;
+                let wc = WNDCLASSW {
+                    lpfnWndProc: Some(wndproc),
+                    hInstance: hinstance.into(),
+                    lpszClassName: CLASS,
+                    // Without a class cursor Windows keeps showing the busy cursor.
+                    hCursor: LoadCursorW(None, IDC_ARROW).unwrap_or_default(),
+                    // No background brush: every pixel is ours (WM_ERASEBKGND).
+                    ..Default::default()
+                };
+                RegisterClassW(&wc);
+                CreateWindowExW(
+                    WS_EX_TOOLWINDOW | WS_EX_TOPMOST | extra,
+                    CLASS,
+                    w!("Relay"),
+                    WS_POPUP,
+                    0,
+                    0,
+                    W,
+                    H,
+                    None,
+                    None,
+                    Some(hinstance.into()),
+                    None,
+                )
+                .map_err(|e| e.to_string())
+            }
+        },
+    );
     // Nothing can draw (no Direct2D at all): no flyout.
     let Ok(d2d::Made { hwnd, surface, .. }) = made else {
         return;
     };
-    let surface = surface.with_kind(crate::look::SurfaceKind::Flyout);
     // Only the final window: a discarded Mica attempt never gets here.
     SURFACE.with(|cell| *cell.borrow_mut() = Some((hwnd.0 as isize, surface)));
     if let Ok(mut g) = CURRENT.lock() {
@@ -1543,7 +1546,8 @@ mod tests {
     fn flyout_draws_into_a_hidden_window_with_and_without_a_phone() {
         use crate::pages::home::Path;
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Flyout)
+            .expect("surface");
         let card = PhoneCard {
             name: "RMX3561".into(),
             fingerprint: "abcd 1234".into(),

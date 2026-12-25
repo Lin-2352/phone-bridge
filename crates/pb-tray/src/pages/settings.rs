@@ -1433,7 +1433,9 @@ mod tests {
     fn every_page_and_a_search_draw_in_a_hidden_window() {
         use crate::d2d::{Backdrop, Surface};
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+                .expect("surface");
         let mut rows = model();
         rows.camera = Some(crate::camera_status::Summary {
             mark: crate::camera_status::Mark::Bad,

@@ -25,6 +25,9 @@ pub enum SurfaceKind {
     StatusPill,
     ScreenBars,
     Camera,
+    /// The card that names a button and says what it does.
+    #[allow(dead_code)] // its window draws it once hints exist
+    Hint,
 }
 
 /// What the system says right now.
@@ -163,7 +166,7 @@ mod tests {
     use super::*;
     use crate::tokens;
 
-    const KINDS: [SurfaceKind; 9] = [
+    const KINDS: [SurfaceKind; 10] = [
         SurfaceKind::MainWindow,
         SurfaceKind::Flyout,
         SurfaceKind::Menu,
@@ -173,6 +176,7 @@ mod tests {
         SurfaceKind::StatusPill,
         SurfaceKind::ScreenBars,
         SurfaceKind::Camera,
+        SurfaceKind::Hint,
     ];
 
     /// Every combination of the four system flags, for both themes.
@@ -241,6 +245,7 @@ mod tests {
             SurfaceKind::StatusPill,
             SurfaceKind::ScreenBars,
             SurfaceKind::Camera,
+            SurfaceKind::Hint,
         ] {
             assert_eq!(material_for(k, Look::Relay, normal()), Material::Solid);
         }

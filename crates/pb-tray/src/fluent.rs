@@ -2059,7 +2059,9 @@ mod tests {
     #[test]
     fn text_draws_with_ellipsis_in_a_hidden_window() {
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+                .expect("surface");
         let name = "a very long file name \u{1F4C4} \u{05E9}\u{05DC}\u{05D5}\u{05DD}.txt";
         let mut width = 0.0;
         let mut trimmed = f32::MAX;
@@ -2107,7 +2109,8 @@ mod tests {
     #[test]
     fn wrapped_height_counts_the_lines() {
         let hwnd = crate::d2d::test_window();
-        let surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let surface = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         let (empty, line) = wrapped_height(Font::Body, 1.0, "", 200.0);
         assert_eq!(empty, 0.0);
         assert!(line > 14.0 && line < 30.0, "one Body line: {line}");
@@ -2129,7 +2132,9 @@ mod tests {
     #[test]
     fn letter_spacing_widens_the_code() {
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+                .expect("surface");
         let plain = spaced_width(Font::Code, 1.5, "628 183", 0.0);
         let spaced = spaced_width(Font::Code, 1.5, "628 183", 6.0);
         // Seven characters, 6 px after each.

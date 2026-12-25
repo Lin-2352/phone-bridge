@@ -1585,7 +1585,9 @@ mod tests {
         let full = build(&entries, true, now, 19_800);
         let empty = build(&[], false, now, 0);
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+                .expect("surface");
         surface
             .draw(|dc| {
                 let mut c = Canvas {

@@ -1138,7 +1138,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
             done(Answer::No);
             return;
         };
-        match Surface::new(hwnd, Backdrop::Opaque) {
+        match Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Dialog) {
             Ok(surface) => SURFACE.with(|cell| *cell.borrow_mut() = Some(surface)),
             Err(e) => {
                 // Nothing can draw it: an unshown question is a "no".
@@ -1711,8 +1711,12 @@ mod tests {
     #[test]
     fn dialog_measures_whole_lines_and_draws_in_a_hidden_window() {
         let hwnd = crate::d2d::test_window();
-        let mut surface =
-            crate::d2d::Surface::new(hwnd, crate::d2d::Backdrop::Opaque).expect("surface");
+        let mut surface = crate::d2d::Surface::new(
+            hwnd,
+            crate::d2d::Backdrop::Opaque,
+            crate::look::SurfaceKind::Dialog,
+        )
+        .expect("surface");
         let mut d = Dialog::pairing("RMX3561", "628183");
         d.body = "word ".repeat(200);
         for s in [1.0, 1.5, 2.0] {

@@ -3593,7 +3593,7 @@ fn make_window(rect: SavedRect, for_mica: bool) -> Result<(HWND, Surface, Timing
     } else {
         Backdrop::Opaque
     };
-    let made = d2d::make_window(want, |extra| {
+    let made = d2d::make_window(want, crate::look::SurfaceKind::MainWindow, |extra| {
         // SAFETY: class registration (a repeat fails harmlessly), window
         // creation on the UI thread, then a frame recalculation (our
         // WM_NCCALCSIZE drops the standard title bar) before the surface
@@ -5527,8 +5527,12 @@ mod tests {
         let s = 1.25f32;
         for look in [crate::look::Look::Native, crate::look::Look::Relay] {
             let hwnd = crate::d2d::test_window();
-            let mut surface =
-                crate::d2d::Surface::new(hwnd, crate::d2d::Backdrop::Opaque).expect("surface");
+            let mut surface = crate::d2d::Surface::new(
+                hwnd,
+                crate::d2d::Backdrop::Opaque,
+                crate::look::SurfaceKind::MainWindow,
+            )
+            .expect("surface");
             let mut p = fluent::palette_for(look, false);
             let relay = look == crate::look::Look::Relay;
             p.frost = relay.then_some(false);

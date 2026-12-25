@@ -1018,7 +1018,9 @@ fn paint_bar(bar: HWND) {
     BAR_SURFACES.with(|cell| {
         let mut list = cell.borrow_mut();
         if !list.iter().any(|(h, _)| *h == bar.0 as isize) {
-            if let Ok(surface) = Surface::new(bar, Backdrop::Opaque) {
+            if let Ok(surface) =
+                Surface::new(bar, Backdrop::Opaque, crate::look::SurfaceKind::ScreenBars)
+            {
                 list.push((bar.0 as isize, surface));
             }
         }

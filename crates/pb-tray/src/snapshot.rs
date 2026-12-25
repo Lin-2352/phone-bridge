@@ -7,7 +7,7 @@
 use crate::look::{Material, SurfaceKind};
 
 /// Every surface the snapshot job draws.
-pub const SURFACES: [(SurfaceKind, &str); 9] = [
+pub const SURFACES: [(SurfaceKind, &str); 10] = [
     (SurfaceKind::MainWindow, "main"),
     (SurfaceKind::Flyout, "flyout"),
     (SurfaceKind::Menu, "menu"),
@@ -17,20 +17,22 @@ pub const SURFACES: [(SurfaceKind, &str); 9] = [
     (SurfaceKind::StatusPill, "status"),
     (SurfaceKind::ScreenBars, "screen"),
     (SurfaceKind::Camera, "camera"),
+    (SurfaceKind::Hint, "hint"),
 ];
 
 /// Surfaces with an ignored review-render test (`cargo test -p pb-tray -- --ignored review_pngs`).
 pub const REVIEWED: [&str; 5] = ["main", "flyout", "menu", "dialog", "status"];
 
 /// Surfaces without one yet, and why. Each is drawn when its screen is redrawn (plan Part 12, 5.6).
-pub const NOT_YET: [(&str, &str); 4] = [
+pub const NOT_YET: [(&str, &str); 5] = [
     ("qr", "its painter reads the clock and a lock while drawing"),
     ("transfers", "its card paints from window state"),
     ("screen", "its bars are painted inside the screen window"),
     ("camera", "its bars are painted inside the camera window"),
+    ("hint", "its window is not built yet"),
 ];
 
-/// The name of each render: `<surface>-<look>-<mode>`, for the 9 surfaces, 2 looks and 2 modes.
+/// The name of each render: `<surface>-<look>-<mode>`, for the 10 surfaces, 2 looks and 2 modes.
 pub fn snapshot_names() -> Vec<String> {
     let mut v = Vec::new();
     for (_, surface) in SURFACES {

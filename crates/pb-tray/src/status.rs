@@ -112,7 +112,7 @@ fn paint(hwnd: HWND) {
     SURFACE.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.as_ref().map(|(h, _)| *h) != Some(hwnd.0 as isize) {
-            *slot = Surface::new(hwnd, Backdrop::Opaque)
+            *slot = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::StatusPill)
                 .ok()
                 .map(|s| (hwnd.0 as isize, s));
         }
@@ -398,7 +398,9 @@ mod tests {
     #[test]
     fn a_long_message_draws_in_a_hidden_window() {
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::StatusPill)
+                .expect("surface");
         let msg = "Asking a phone with a very long name to share its screen\u{2026}";
         surface
             .draw(|dc| {

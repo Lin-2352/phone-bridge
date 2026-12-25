@@ -228,7 +228,7 @@ fn paint(hwnd: HWND) {
     SURFACE.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.as_ref().map(|(h, _)| *h) != Some(hwnd.0 as isize) {
-            *slot = Surface::new(hwnd, Backdrop::Opaque)
+            *slot = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Camera)
                 .ok()
                 .map(|s| (hwnd.0 as isize, s));
         }
@@ -877,7 +877,8 @@ mod tests {
     #[test]
     fn the_window_draws_with_and_without_a_picture() {
         let hwnd = crate::d2d::test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Camera)
+            .expect("surface");
         let rows = rows(&Inputs {
             phone: Some("RMX3561".into()),
             phone_connected: true,

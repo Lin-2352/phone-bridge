@@ -711,6 +711,58 @@ mod tests {
         assert_eq!(painted(), 1, "at rest the lens is made");
     }
 
+    #[test]
+    fn a_small_window_keeps_the_main_windows_ground() {
+        use crate::d2d::{Backdrop, Offscreen, Surface};
+        use windows::Win32::UI::WindowsAndMessaging::DestroyWindow;
+        let sys = crate::look::SysState {
+            dark: false,
+            transparency_on: true,
+            high_contrast: false,
+            animations_on: true,
+            dwm_backdrop_ok: true,
+        };
+        let mut p = crate::fluent::palette_for(Look::Relay, false);
+        p.frost = Some(false);
+        // One target for every frame: a new one forgets the kept pictures.
+        let mut off = Offscreen::new(600, 400).expect("offscreen");
+        // One frame of a window of the given surface, as `fluent::paint_with` starts it.
+        let mut draw = |surface: &Surface, w: u32, h: u32| {
+            let glass = crate::look::surface_glass(surface.kind(), Look::Relay, sys);
+            let start = crate::fluent::FrameStart {
+                w: w as f32,
+                h: h as f32,
+                translucent: false,
+                cleartype: true,
+                relay_glass: false,
+                bg: p.bg,
+                glass: &glass,
+                light: crate::fluent::light_for(Look::Relay, sys, frost::Mood::On),
+                s: 1.0,
+                soft: surface.kind() != crate::look::SurfaceKind::MainWindow,
+            };
+            off.render(|dc| crate::fluent::begin_frame(dc, &start))
+                .expect("frame");
+        };
+        let (h1, h2) = (crate::d2d::test_window(), crate::d2d::test_window());
+        let main = Surface::new(h1, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
+        let small =
+            Surface::new(h2, Backdrop::Opaque, crate::look::SurfaceKind::Dialog).expect("surface");
+        let painted = || PAINTED.with(|p| p.replace(0));
+        draw(&main, 600, 400);
+        draw(&small, 300, 200);
+        painted();
+        draw(&main, 600, 400);
+        assert_eq!(painted(), 0, "the main window's ground was thrown away");
+        drop((main, small));
+        // SAFETY: our own test windows, made above on this thread.
+        unsafe {
+            let _ = DestroyWindow(h1);
+            let _ = DestroyWindow(h2);
+        }
+    }
+
     /// A 1000 by 700 window of `kind`, with a pane at `pane` if there is one.
     fn window(kind: crate::look::SurfaceKind, dark: bool, pane: Option<D2D_RECT_F>) -> Vec<u8> {
         let shot = crate::d2d::Shot {

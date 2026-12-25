@@ -170,7 +170,7 @@ fn paint(hwnd: HWND) {
     SURFACE.with(|cell| {
         let mut slot = cell.borrow_mut();
         if slot.as_ref().map(|(h, _)| *h) != Some(hwnd.0 as isize) {
-            *slot = Surface::new(hwnd, Backdrop::Opaque)
+            *slot = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Qr)
                 .ok()
                 .map(|s| (hwnd.0 as isize, s));
         }
@@ -416,7 +416,8 @@ mod tests {
     #[test]
     fn every_line_fits_the_window_at_100_percent() {
         let hwnd = test_window();
-        let mut surface = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut surface =
+            Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Qr).expect("surface");
         // 460 px window minus the fixed frame (about 8 px a side) and the
         // 12 px margins.
         let room = 460.0 - 2.0 * 8.0 - 2.0 * 12.0;

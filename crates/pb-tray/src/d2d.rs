@@ -455,7 +455,7 @@ pub struct Surface {
     hwnd: HWND,
     want: Backdrop,
     backdrop: Backdrop,
-    /// Which surface this is, for the material rules (the main window by default).
+    /// Which surface this is, for the material rules and the ground behind it.
     kind: SurfaceKind,
     /// The material drawn behind the content now; Solid on the HWND path.
     material: Material,
@@ -467,7 +467,7 @@ pub struct Surface {
 impl Surface {
     /// A surface for `hwnd`: Mica when wanted and available, else opaque.
     /// Err only when nothing can draw at all (no Direct2D, not even WARP).
-    pub fn new(hwnd: HWND, want: Backdrop) -> Result<Surface, String> {
+    pub fn new(hwnd: HWND, want: Backdrop, kind: SurfaceKind) -> Result<Surface, String> {
         let size = client_size(hwnd);
         let (gfx, backdrop) = build(hwnd, want, size).inspect_err(|_| after_failed_build())?;
         LIVE.with(|n| n.set(n.get() + 1));
@@ -475,17 +475,11 @@ impl Surface {
             hwnd,
             want,
             backdrop,
-            kind: SurfaceKind::MainWindow,
+            kind,
             material: Material::Solid,
             size,
             gfx: Some(gfx),
         })
-    }
-
-    /// Which kind of surface this is (flyout, dialog ...), for `sync_material`.
-    pub fn with_kind(mut self, kind: SurfaceKind) -> Self {
-        self.kind = kind;
-        self
     }
 
     pub fn kind(&self) -> SurfaceKind {
@@ -737,6 +731,7 @@ pub struct Made {
 /// discarded first attempt is simply destroyed.
 pub fn make_window(
     want: Backdrop,
+    kind: SurfaceKind,
     create: impl Fn(WINDOW_EX_STYLE) -> Result<HWND, String>,
 ) -> Result<Made, String> {
     // Glass-capable whenever DWM can draw backdrops, even with transparency off right now: the window
@@ -750,7 +745,7 @@ pub fn make_window(
     };
     let hwnd = create(ex)?;
     let t = std::time::Instant::now();
-    match Surface::new(hwnd, first) {
+    match Surface::new(hwnd, first, kind) {
         Ok(surface) if surface.backdrop() == first => {
             if first.is_composition() {
                 let m = MARGINS {
@@ -773,7 +768,7 @@ pub fn make_window(
             // SAFETY: the window made above, not yet shown or registered.
             let _ = unsafe { DestroyWindow(hwnd) };
             if first.is_composition() {
-                make_window(Backdrop::Opaque, create)
+                make_window(Backdrop::Opaque, kind, create)
             } else {
                 Err("no Direct2D surface".into())
             }
@@ -879,9 +874,7 @@ mod tests {
             ..glass
         };
         let hwnd = test_window();
-        let mut s = Surface::new(hwnd, Backdrop::Acrylic)
-            .expect("surface")
-            .with_kind(SurfaceKind::Flyout);
+        let mut s = Surface::new(hwnd, Backdrop::Acrylic, SurfaceKind::Flyout).expect("surface");
         for (look, sys) in [
             (Look::Native, glass),
             (Look::Native, solid),
@@ -915,7 +908,8 @@ mod tests {
     #[test]
     fn the_grain_brush_is_cached_with_the_device_and_dropped_with_it() {
         let hwnd = test_window();
-        let mut s = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut s = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         let mut first = None;
         let mut second = None;
         let _ = s.draw(|dc| {
@@ -943,7 +937,8 @@ mod tests {
             DispatchMessageW, PeekMessageW, MSG, PM_REMOVE,
         };
         let hwnd = test_window();
-        let mut s = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
+        let mut s = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         let mut most = 0;
         for w in 1000..1040 {
             s.resize(w, 800);
@@ -1004,9 +999,11 @@ mod tests {
     fn windows_on_a_thread_share_one_device() {
         let device = || SHARED.with(|c| c.borrow().as_ref().map(|s| s.d3d.as_raw()));
         let (h1, h2) = (test_window(), test_window());
-        let s1 = Surface::new(h1, Backdrop::Opaque).expect("surface");
+        let s1 = Surface::new(h1, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         let first = device().expect("shared device made");
-        let s2 = Surface::new(h2, Backdrop::Opaque).expect("surface");
+        let s2 = Surface::new(h2, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         assert_eq!(device(), Some(first), "the second window reuses it");
         drop((s1, s2));
         // SAFETY: our own test windows, made above on this thread.
@@ -1026,8 +1023,10 @@ mod tests {
         set_on_idle(Box::new(move || seen.set(seen.get() + 1)));
         assert_eq!(release_if_unused(), Release::Nothing, "no device yet");
         let (hwnd, h2) = (test_window(), test_window());
-        let s1 = Surface::new(hwnd, Backdrop::Opaque).expect("surface");
-        let s2 = Surface::new(h2, Backdrop::Opaque).expect("surface");
+        let s1 = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
+        let s2 = Surface::new(h2, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         assert!(made());
         assert_eq!(release_if_unused(), Release::Busy, "surfaces still draw");
         drop(s1);
@@ -1038,7 +1037,8 @@ mod tests {
         assert!(!made(), "released");
         assert_eq!(release_if_unused(), Release::Nothing);
         // The next surface makes a new one.
-        let s = Surface::new(hwnd, Backdrop::Opaque).expect("surface again");
+        let s = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface again");
         assert!(made());
         drop(s);
         assert_eq!(idle.get(), 2);
@@ -1062,21 +1062,23 @@ mod tests {
         after_failed_build();
         assert_eq!(idle.get(), 0, "no device: nothing to release");
         let (h1, h2) = (test_window(), test_window());
-        let s1 = Surface::new(h1, Backdrop::Opaque).expect("surface");
+        let s1 = Surface::new(h1, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         // A second swap chain on the same window is refused.
-        assert!(Surface::new(h1, Backdrop::Opaque).is_err());
+        assert!(Surface::new(h1, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow).is_err());
         assert_eq!(idle.get(), 0, "a surface still uses the device");
         drop(s1);
         assert_eq!(idle.get(), 1);
         assert_eq!(release_if_unused(), Release::Released);
         // The device made for a surface that then fails: told once.
-        let s2 = Surface::new(h2, Backdrop::Opaque).expect("surface");
+        let s2 = Surface::new(h2, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow)
+            .expect("surface");
         let held = s2.gfx.as_ref().map(|g| g.swap.clone());
         drop(s2);
         assert_eq!(idle.get(), 2);
         // h2 still has a swap chain (held above): the build fails after
         // the shared device was made again.
-        assert!(Surface::new(h2, Backdrop::Opaque).is_err());
+        assert!(Surface::new(h2, Backdrop::Opaque, crate::look::SurfaceKind::MainWindow).is_err());
         assert_eq!(idle.get(), 3, "the failed build tells the tray");
         drop(held);
         assert_eq!(release_if_unused(), Release::Released);
@@ -1092,7 +1094,8 @@ mod tests {
     fn draws_into_a_hidden_window_both_ways() {
         for want in [Backdrop::Opaque, Backdrop::Mica] {
             let hwnd = test_window();
-            let mut s = Surface::new(hwnd, want).expect("surface");
+            let mut s =
+                Surface::new(hwnd, want, crate::look::SurfaceKind::MainWindow).expect("surface");
             println!("wanted {want:?}, got {:?}", s.backdrop());
             if want == Backdrop::Opaque {
                 assert_eq!(s.backdrop(), Backdrop::Opaque);

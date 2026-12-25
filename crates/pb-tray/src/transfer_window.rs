@@ -325,7 +325,7 @@ fn run() -> bool {
         ) else {
             return false;
         };
-        match Surface::new(hwnd, Backdrop::Opaque) {
+        match Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Transfers) {
             Ok(s) => SURFACE.with(|c| *c.borrow_mut() = Some(s)),
             Err(_) => {
                 let _ = DestroyWindow(hwnd);
