@@ -32,6 +32,8 @@ private const val PORT = 47100
 private const val CH_STATUS = "status"
 internal const val CH_EVENTS = "events"
 private const val ONGOING_ID = 1
+/** The most a stop waits on the main thread for the volume to come back. */
+private const val VOLUME_WAIT_MS = 30L
 internal const val CH_PROGRESS = "progress"
 internal const val PROGRESS_IN_ID = 2
 internal const val PROGRESS_OUT_ID = 3
@@ -295,14 +297,17 @@ class PbService : Service() {
         ScreenShare.stop(userStopped = true)
         // The webcam goes with the service: its camera, encoder and "in use" notice must not outlive "Relay is off".
         if (CameraShare.capture != null || CameraShare.usedBy.value != null) CameraShare.stop(userStopped = true)
-        AudioShare.stopAll()
-        // The speaker comes back even if the stop path above could not reach it (instance is already null).
-        // On this thread on purpose: it must finish while the service still holds the foreground.
-        PhoneSpeaker.restore(this)
-        // Leaving the foreground, Android 17 may have ignored that: the next start or app open does it again.
-        if (volumeRestoreAction(Build.VERSION.SDK_INT, inForegroundService = false, pending = true) == VolumeAction.Defer) {
-            Prefs(this).pendingVolumeRestore = true
+        // The volume first, and on the volume thread: ending the effect takes a settle the screen must not wait for.
+        // The short wait lets the volume steps finish while the service still holds the foreground. Owed until done
+        // (the process can die first), and on Android 17, which may ignore it from here, until the next start or app open.
+        val app = applicationContext
+        val defer = volumeRestoreAction(Build.VERSION.SDK_INT, inForegroundService = false, pending = true) == VolumeAction.Defer
+        Prefs(this).pendingVolumeRestore = true
+        dev.phonebridge.app.audio.VolumeJobs.shared.runAndWait(VOLUME_WAIT_MS) {
+            PhoneSpeaker.restore(app)
+            if (!defer) Prefs(app).pendingVolumeRestore = false
         }
+        AudioShare.stopAll()
         // Those paths skip their notices for the same reason: none may claim a share with Relay off. Every share
         // notice goes, whatever is in memory (a camera notice used to stay when no camera share was known here).
         clearStaleSharing(this)
@@ -348,8 +353,8 @@ class PbService : Service() {
         refreshTile(this)
         RelayWidget.update(this)
         // Quitting right after a transfer: its timeline entry is still waiting
-        // for the delayed write. Write it now, bounded (at most 500 ms).
-        Timeline.flush(500)
+        // for the delayed write. Write it now, behind the main thread.
+        Bridge.scope.launch { Timeline.flush() }
         super.onDestroy()
     }
 

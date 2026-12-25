@@ -554,13 +554,18 @@ object AudioShare {
 
     @Synchronized
     fun stopAll() {
+        // The service is going: its captures end behind the main thread.
+        releaseBehind = true
         for (d in AudioDirection.entries) {
             if (!sessions.isActive(d)) continue
             stop(d)
             // The node is going away: its "ended" event may never arrive, and the recorder must not outlive the service.
             if (sessions.isActive(d)) ended(d, EndCause.LOCAL_STOP)
         }
+        releaseBehind = false
     }
+
+    private var releaseBehind = false
 
     /**
      * The capture ended by itself (projection closed, read error). Worker thread: it must not wait for this
@@ -665,8 +670,12 @@ object AudioShare {
             AudioDirection.PC_TO_PHONE -> {
                 player?.let {
                     Log.i(TAG, "AUDIO playback ended: dropped ${it.droppedMs} ms, ${it.underruns} underruns")
-                    it.stop()
-                    it.release()
+                    // Its release waits for the player's thread: behind a stopping service.
+                    val end = {
+                        it.stop()
+                        it.release()
+                    }
+                    if (releaseBehind) ends.execute { end() } else end()
                 }
                 player = null
                 focus?.stop()
@@ -732,11 +741,17 @@ object AudioShare {
         tone?.interrupt()
         tone = null
         PbService.instance?.let { svc -> VolumeJobs.shared.submit { PhoneSpeaker.restore(svc) } }
-        streamer?.stop()
+        // Held here, so a release that runs late never touches the next share's capture.
+        val oldStreamer = streamer
+        val oldEncoder = encoder
         streamer = null
-        // After the capture thread stopped: it is the encoder's only user.
-        encoder?.release()
         encoder = null
+        // The encoder after the capture thread stopped: that thread is its only user.
+        val release = {
+            oldStreamer?.stop()
+            oldEncoder?.release()
+        }
+        if (releaseBehind) ends.execute { release() } else release()
         out.set(null)
         captureSource = null
         endOverride = null
