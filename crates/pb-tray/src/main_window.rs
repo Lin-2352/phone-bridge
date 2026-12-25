@@ -25,7 +25,12 @@ use windows::{
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
         Graphics::{
-            Direct2D::{D2D1_ANTIALIAS_MODE_ALIASED, D2D1_LAYER_PARAMETERS1},
+            Direct2D::{
+                Common::{D2D1_ALPHA_MODE_IGNORE, D2D1_PIXEL_FORMAT, D2D_SIZE_U},
+                D2D1_ANTIALIAS_MODE_ALIASED, D2D1_BITMAP_PROPERTIES1, D2D1_INTERPOLATION_MODE_LINEAR,
+                D2D1_LAYER_PARAMETERS1,
+            },
+            Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
             Gdi::{
                 EnumDisplayMonitors, GetMonitorInfoW, InvalidateRect, MonitorFromPoint,
                 ScreenToClient, UpdateWindow, ValidateRect, HDC, HMONITOR, MONITORINFO,
@@ -2528,6 +2533,208 @@ fn activate(hwnd: HWND, t: Target) {
     repaint(hwnd);
 }
 
+/// Home's pictures: made by the shell on a thread of their own, at most [`pictures::HELD`] in memory.
+mod pictures {
+    use std::sync::{Arc, Mutex};
+
+    use windows::{
+        core::HSTRING,
+        Win32::{
+            Foundation::{HWND, SIZE},
+            Graphics::Gdi::{
+                DeleteObject, GetDC, GetDIBits, GetObjectW, InvalidateRect, ReleaseDC, BITMAP,
+                BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
+            },
+            System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED},
+            UI::Shell::{IShellItemImageFactory, SHCreateItemFromParsingName, SIIGBF_RESIZETOFIT},
+        },
+    };
+
+    pub const HELD: usize = 12;
+
+    /// Pixels, top row first, 4 bytes each.
+    pub struct Picture {
+        pub w: u32,
+        pub h: u32,
+        pub bgra: Vec<u8>,
+    }
+
+    /// By file, the one used last at the end; `None` while it is being made or when it cannot be.
+    #[derive(Default)]
+    pub struct Cache(Vec<(String, Option<Arc<Picture>>)>);
+
+    impl Cache {
+        /// What is held for `path`; `Err` the first time, when it has to be made.
+        pub fn take(&mut self, path: &str) -> Result<Option<Arc<Picture>>, ()> {
+            if let Some(k) = self.0.iter().position(|e| e.0 == path) {
+                let e = self.0.remove(k);
+                let held = e.1.clone();
+                self.0.push(e);
+                return Ok(held);
+            }
+            if self.0.len() >= HELD {
+                self.0.remove(0);
+            }
+            self.0.push((path.to_owned(), None));
+            Err(())
+        }
+
+        /// Keeps what was made, unless its place has gone meanwhile (pushed out, or the window closed).
+        pub fn put(&mut self, path: &str, made: Option<Picture>) {
+            if let Some(e) = self.0.iter_mut().find(|e| e.0 == path) {
+                e.1 = made.map(Arc::new);
+            }
+        }
+
+        #[cfg(test)]
+        pub fn len(&self) -> usize {
+            self.0.len()
+        }
+    }
+
+    static CACHE: Mutex<Cache> = Mutex::new(Cache(Vec::new()));
+
+    fn cache() -> std::sync::MutexGuard<'static, Cache> {
+        CACHE.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// The picture of `path` if it is ready; else it is made, and `window` repainted when it is.
+    pub fn want(path: &str, window: Option<isize>) -> Option<Arc<Picture>> {
+        let held = cache().take(path);
+        if held.is_err() {
+            let path = path.to_owned();
+            std::thread::spawn(move || {
+                let made = load(&path);
+                cache().put(&path, made);
+                if let Some(w) = window {
+                    // SAFETY: a repaint request; a window that has closed meanwhile just fails it.
+                    let _ = unsafe { InvalidateRect(Some(HWND(w as *mut _)), None, false) };
+                }
+            });
+        }
+        held.ok().flatten()
+    }
+
+    /// All of them freed: the window closed.
+    pub fn clear() {
+        cache().0.clear();
+    }
+
+    /// Makes `path`'s picture now, for an offscreen render.
+    #[cfg(test)]
+    pub fn load_now(path: &str) {
+        let _ = cache().take(path);
+        let made = std::thread::scope(|t| t.spawn(|| load(path)).join().ok().flatten());
+        cache().put(path, made);
+    }
+
+    /// The shell's thumbnail of `path`, no larger than a picture's box at 200 %. A missing or unreadable file is none.
+    fn load(path: &str) -> Option<Picture> {
+        // SAFETY: COM for this thread of our own, undone below after every COM object is dropped.
+        let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let made = thumbnail(path);
+        if com.is_ok() {
+            // SAFETY: pairs the successful initialise above.
+            unsafe { CoUninitialize() };
+        }
+        made
+    }
+
+    fn thumbnail(path: &str) -> Option<Picture> {
+        // SAFETY: the bitmap is ours until deleted; GetDIBits writes exactly the w*h*4 bytes the header asks for.
+        unsafe {
+            let item: IShellItemImageFactory =
+                SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?;
+            let size = SIZE { cx: 480, cy: 320 };
+            let bmp = item.GetImage(size, SIIGBF_RESIZETOFIT).ok()?;
+            let mut about = BITMAP::default();
+            let got = GetObjectW(
+                bmp.into(),
+                std::mem::size_of::<BITMAP>() as i32,
+                Some((&raw mut about).cast()),
+            );
+            let (w, h) = (about.bmWidth.max(0), about.bmHeight.abs());
+            let mut bgra = vec![0u8; w as usize * h as usize * 4];
+            let mut info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let screen = GetDC(None);
+            let lines = if got != 0 && !bgra.is_empty() {
+                GetDIBits(
+                    screen,
+                    bmp,
+                    0,
+                    h as u32,
+                    Some(bgra.as_mut_ptr().cast()),
+                    &mut info,
+                    DIB_RGB_COLORS,
+                )
+            } else {
+                0
+            };
+            ReleaseDC(None, screen);
+            let _ = DeleteObject(bmp.into());
+            (lines == h && h > 0).then_some(Picture {
+                w: w as u32,
+                h: h as u32,
+                bgra,
+            })
+        }
+    }
+}
+
+/// Paints the pictures over the marks `combined` drew for them, fitted and in the middle of their boxes.
+fn draw_pictures(c: &Canvas, pr: RectF, view: RectF, content: RectF, model: &pages::Model) {
+    let s = c.s;
+    let boxes = pages::combined::pictures(pr, view, s, &model.home);
+    if boxes.is_empty() {
+        return;
+    }
+    let window = current().map(|h| h.0 as isize);
+    let area = pages::combined::scroll_area(content, s, &model.home);
+    fluent::clipped(c, area, || {
+        for (r, path) in boxes {
+            let Some(p) = pictures::want(&path, window) else {
+                continue;
+            };
+            let k = ((r.right - r.left) / p.w as f32).min((r.bottom - r.top) / p.h as f32);
+            let (w, h) = ((p.w as f32 * k).round(), (p.h as f32 * k).round());
+            let to = rectf(r.left, r.top, r.left + w, r.top + h);
+            round_rect(c, &r, Some((c.p.card, 1.0)), None, 0.0, false);
+            let size = D2D_SIZE_U {
+                width: p.w,
+                height: p.h,
+            };
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_IGNORE,
+                },
+                dpiX: 96.0,
+                dpiY: 96.0,
+                ..Default::default()
+            };
+            // SAFETY: the pixels are `h` rows of `w` BGRA pixels, the pitch given; the bitmap copies them.
+            unsafe {
+                if let Ok(b) = c
+                    .dc
+                    .CreateBitmap(size, Some(p.bgra.as_ptr().cast()), p.w * 4, &props)
+                {
+                    c.dc.DrawBitmap(&b, Some(&to), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None);
+                }
+            }
+        }
+    });
+}
+
 /// What `paint` needs, copied out of the state.
 struct Snapshot {
     side: SideBar,
@@ -2864,6 +3071,9 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         unsafe { c.dc.PushLayer(&layer, None) };
     }
     pages::draw(snap.page, c, pr, view, &snap.model, &hits);
+    if snap.page == Page::Home {
+        draw_pictures(c, pr, view, f.content, &snap.model);
+    }
     if fading {
         // SAFETY: pops the layer pushed above.
         unsafe { c.dc.PopLayer() };
@@ -3956,6 +4166,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_DESTROY => {
             log_scroll(with(hwnd, |st| st.pace.end()).flatten());
+            pictures::clear();
             // An open Details closes with the window.
             DETAILS.clear();
             // A delete still waiting for its undo is final now.
@@ -4677,6 +4888,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn at_most_twelve_pictures_stay_in_memory() {
+        let mut held = pictures::Cache::default();
+        for k in 0..20 {
+            let path = format!("picture-{k}.jpg");
+            assert!(held.take(&path).is_err(), "new, so it is made");
+            held.put(
+                &path,
+                Some(pictures::Picture {
+                    w: 1,
+                    h: 1,
+                    bgra: vec![0; 4],
+                }),
+            );
+        }
+        assert_eq!(held.len(), pictures::HELD);
+        assert_eq!(pictures::HELD, 12);
+        // The one used last stays; one pushed out is made again, and what arrives for a gone one is dropped.
+        assert!(held.take("picture-19.jpg").is_ok_and(|p| p.is_some()));
+        held.put("picture-0.jpg", None);
+        assert!(held.take("picture-0.jpg").is_err());
+        assert_eq!(held.len(), 12);
     }
 
     #[test]
@@ -6188,7 +6423,7 @@ mod tests {
         use crate::look::Look as Ui;
         use crate::pages::home::{Failed, Moving, NoteRow, Session, SessionKind, Way};
         type Change = fn(&mut pages::Model);
-        let states: [(&str, Change); 14] = [
+        let states: [(&str, Change); 15] = [
             ("on", |_| {}),
             ("no-phone", |m| m.home.phone = None),
             ("empty", |m| m.home.recent.clear()),
@@ -6244,6 +6479,14 @@ mod tests {
             }),
             ("notes-off", |m| m.home.notes_off = true),
             ("paused", |m| m.home.paused = true),
+            ("picture", |m| {
+                let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../docs/v2/design/review/first-pass/kit-relay-light.jpg");
+                let path = path.canonicalize().expect("a picture in the tree");
+                let path = path.to_string_lossy().trim_start_matches(r"\\?\").to_owned();
+                pictures::load_now(&path);
+                m.home.recent[0].path = Some(path);
+            }),
             ("stopped", |m| m.home.error = Some("no network".into())),
         ];
         let dir = crate::d2d::eyes_dir();
