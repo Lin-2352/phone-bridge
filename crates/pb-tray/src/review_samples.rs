@@ -167,6 +167,13 @@ pub(crate) fn main_model() -> Model {
         timeline: Arc::new(tl_page::build(&entries, true, NOW, 0)),
         devices: DevicesModel {
             devices: devices.clone(),
+            live: (0..devices.len())
+                .map(|k| crate::pages::devices::DeviceLive {
+                    id: pb_identity::Identity::from_seed([k as u8; 32]).peer_id(),
+                    connected: k == 0,
+                    battery: (k == 0).then_some((80, false)),
+                })
+                .collect(),
             default: Some(0),
             relay: false,
             share: true,

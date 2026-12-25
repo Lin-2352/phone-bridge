@@ -1047,6 +1047,30 @@ fn paired_devices(st: &State) -> Vec<(String, String, bool)> {
         .unwrap_or_default()
 }
 
+/// Each paired phone's state, in the order of [`paired_devices`]. The phone `shown` on Home takes its `connected`
+/// from Home's card, so the two pages agree.
+fn devices_live(
+    st: &State,
+    shown: Option<&(pb_identity::PeerId, bool)>,
+) -> Vec<crate::pages::devices::DeviceLive> {
+    let peers = st.peers.lock().map(|g| g.clone()).unwrap_or_default();
+    peers
+        .into_iter()
+        .map(|p| {
+            let id = p.0;
+            let connected = match shown {
+                Some(&(s, up)) if s == id => up,
+                _ => crate::pages::home::phone_card(phone_in(p), false).connected,
+            };
+            crate::pages::devices::DeviceLive {
+                id,
+                connected,
+                battery: crate::pages::devices::battery(crate::core::device_state(&id).as_ref()),
+            }
+        })
+        .collect()
+}
+
 /// Index (in the tray's peer order) of the default device: the saved one while it is still paired, otherwise the
 /// first, so sends always have somewhere to go. None when nothing is paired.
 fn default_index(st: &State) -> Option<usize> {
@@ -1210,12 +1234,14 @@ fn page_model(st: &State) -> crate::pages::Model {
         progress: r.percent as f32 / 100.0,
         state: crate::contact_line::PassState::Moving,
     });
+    let card = shown.zip(home_model.phone.as_ref().map(|p| p.connected));
     let mut m = crate::pages::Model {
         was: None,
         home: home_model,
         timeline,
         devices: crate::pages::devices::DevicesModel {
             devices: paired_devices(st),
+            live: devices_live(st, card.as_ref()),
             default: default_index(st),
             relay,
             share: st

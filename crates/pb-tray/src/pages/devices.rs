@@ -2,6 +2,9 @@
 //! "Reinstalled or reset" note) and Remove, and "Pair a phone". Remove and
 //! Pair take the same paths as the tray (Remove asks first).
 
+use pb_identity::PeerId;
+use pb_protocol::control::DeviceState;
+
 use crate::{
     fluent::{self, rectf, text, Align, Canvas, Font, RectF},
     flyout,
@@ -11,11 +14,29 @@ use crate::{
     widgets,
 };
 
+/// What one paired phone is doing now.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceLive {
+    pub id: PeerId,
+    pub connected: bool,
+    /// Percent and whether it is charging, while the phone says.
+    pub battery: Option<(u8, bool)>,
+}
+
+/// The battery as a phone reports it; a level over 100 reads as none.
+pub fn battery(state: Option<&DeviceState>) -> Option<(u8, bool)> {
+    let s = state?;
+    let level = s.battery.filter(|&b| b <= 100)?;
+    Some((level as u8, s.charging))
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DevicesModel {
     /// (name, short fingerprint, answers as a different device now), in
     /// the tray's peer order (Remove names a device by its index).
     pub devices: Vec<(String, String, bool)>,
+    /// Each phone's state, in the order of `devices`.
+    pub live: Vec<DeviceLive>,
     /// Index of the default device (sends go there when none is chosen), if any.
     pub default: Option<usize>,
     /// The Relay look is on.
@@ -423,6 +444,20 @@ mod tests {
             relay: false,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_battery_is_shown_only_when_it_makes_sense() {
+        let state = |battery| DeviceState {
+            network: None,
+            battery,
+            charging: true,
+            notifications: None,
+        };
+        assert_eq!(battery(Some(&state(Some(80)))), Some((80, true)));
+        assert_eq!(battery(Some(&state(Some(101)))), None);
+        assert_eq!(battery(Some(&state(None))), None);
+        assert_eq!(battery(None), None);
     }
 
     #[test]
