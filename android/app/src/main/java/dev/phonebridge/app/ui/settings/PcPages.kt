@@ -175,7 +175,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             if (i > 0) RowDivider()
             PermissionRow(p, k)
         }
-        Note("Always allows it without a question. Never refuses without one.")
+        Note("“Always” allows it without asking. “Never” refuses it without asking.")
     }
     SectionHeader("Share with this PC")
     RelayCard { PcShares(p.id) }

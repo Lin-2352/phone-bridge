@@ -84,6 +84,9 @@ class OwnComponentsTest {
         assertTrue("Chevron()" !in row("Log size"))
     }
 
+    @Test fun the_line_under_the_answers_says_what_always_and_never_do() =
+        assertTrue("Note(\"“Always” allows it without asking. “Never” refuses it without asking.\")" in sources.first { it.name == "PcPages.kt" }.readText())
+
     /** C1.3: the phone maker's dialog style never shows; comments count too, so the name cannot creep back in. */
     @Test fun no_platform_alert_dialog() {
         val banned = listOf("android.app." + "AlertDialog", "AlertDialog." + "Builder")
