@@ -6,7 +6,7 @@
 
 /// Painted width at rest and while hovered or dragged, in logical px.
 pub const REST_W: f32 = 6.0;
-pub const HOVER_W: f32 = 12.0;
+pub const HOVER_W: f32 = 8.0;
 /// Hit area width in logical px (never narrower than this, whatever is
 /// painted). Measured from the pane edge.
 pub const HIT_W: f32 = 16.0;
@@ -153,7 +153,7 @@ impl Bar {
     pub fn thumb(&self) -> Option<(f32, f32)> {
         thumb(
             self.content * self.s,
-            self.len,
+            self.view * self.s,
             self.offset * self.s,
             self.len,
             MIN_THUMB * self.s,
@@ -194,7 +194,7 @@ impl Bar {
     pub fn drag_to(&self, start: f32, grab_y: f32, y: f32) -> f32 {
         drag_offset(
             self.content * self.s,
-            self.len,
+            self.view * self.s,
             self.len,
             MIN_THUMB * self.s,
             start * self.s,
@@ -206,7 +206,7 @@ impl Bar {
     pub fn page_at(&self, y: f32) -> Option<f32> {
         page_target(
             self.content * self.s,
-            self.len,
+            self.view * self.s,
             self.offset * self.s,
             self.len,
             MIN_THUMB * self.s,
@@ -229,6 +229,20 @@ mod tests {
             len: view * s,
             s,
         }
+    }
+
+    #[test]
+    fn at_the_end_of_the_page_the_thumb_is_at_the_end_of_a_shorter_track() {
+        // The track stays clear of the card's round corners, so it is shorter than the view.
+        let at = |offset| Bar {
+            len: 360.0,
+            ..bar(1000.0, 400.0, offset, 1.0)
+        };
+        let (top, len) = at(600.0).thumb().unwrap();
+        assert_eq!(top + len, 360.0);
+        assert_eq!(at(0.0).thumb().unwrap().0, 0.0);
+        assert_eq!(at(0.0).drag_to(0.0, 0.0, 1000.0), 600.0);
+        assert_eq!(at(600.0).page_at(20.0), Some(600.0 - 400.0 * PAGE_FRACTION));
     }
 
     #[test]
@@ -329,11 +343,11 @@ mod tests {
     #[test]
     fn painted_width_widens_with_hover_and_scales_with_dpi() {
         assert_eq!(painted_width(0.0, 1.0), 6.0);
-        assert_eq!(painted_width(1.0, 1.0), 12.0);
-        assert_eq!(painted_width(0.5, 1.0), 9.0);
+        assert_eq!(painted_width(1.0, 1.0), 8.0);
+        assert_eq!(painted_width(0.5, 1.0), 7.0);
         assert_eq!(painted_width(0.0, 1.5), 9.0);
-        assert_eq!(painted_width(1.0, 2.0), 24.0);
-        assert_eq!(painted_width(3.0, 1.0), 12.0);
+        assert_eq!(painted_width(1.0, 2.0), 16.0);
+        assert_eq!(painted_width(3.0, 1.0), 8.0);
         assert_eq!(painted_width(-1.0, 1.0), 6.0);
     }
 

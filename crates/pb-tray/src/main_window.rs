@@ -6391,6 +6391,27 @@ mod tests {
         }
     }
     #[test]
+    fn the_hovered_scroll_bar_stays_off_the_cards() {
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            let (_, content, pane) = relay_list(1000.0, 700.0, s);
+            let bar = Bar {
+                content: 2000.0,
+                view: 600.0,
+                offset: 0.0,
+                top: content.top,
+                len: 600.0 * s,
+                s,
+            };
+            let (left, _) = bar.painted_x(pane.right, 1.0);
+            assert!(
+                left > content.right,
+                "{s}: bar at {left}, cards end at {}",
+                content.right
+            );
+        }
+    }
+
+    #[test]
     fn scrollbar_pages_and_hover_draw_in_a_hidden_window() {
         let (hwnd, mut surface, _) = make_window((100, 100, 1000, 700), false).expect("window");
         let (w, h) = client_size(hwnd);
