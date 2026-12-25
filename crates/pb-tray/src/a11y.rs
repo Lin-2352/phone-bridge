@@ -21,6 +21,11 @@ pub struct Node {
     pub toggled: Option<bool>,
     pub expanded: Option<bool>,
     pub selected: bool,
+    /// What it does, or why it is off (HelpText).
+    pub hint: String,
+    pub keys: &'static str,
+    /// False for a control that takes no click.
+    pub enabled: bool,
 }
 
 /// A nav rail item: focus id, label, rect, and whether it is the page shown.
@@ -29,6 +34,7 @@ pub struct NavItem<'a> {
     pub label: &'a str,
     pub rect: RectF,
     pub current: bool,
+    pub desc: pages::Desc,
 }
 
 /// The nav rail, then the page's hits in layout order (the Tab order). A
@@ -50,6 +56,9 @@ pub fn tree(
             toggled: None,
             expanded: None,
             selected: n.current,
+            hint: n.desc.hint.to_string(),
+            keys: n.desc.keys,
+            enabled: true,
         })
         .collect();
     v.extend(hits.iter().filter_map(|h| {
@@ -62,6 +71,9 @@ pub fn tree(
             toggled: d.toggled,
             expanded: d.expanded,
             selected: d.selected,
+            hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
+            keys: d.keys,
+            enabled: d.off.is_none(),
         })
     }));
     v
@@ -73,7 +85,11 @@ pub fn flyout_tree(tiles: &[crate::flyout_tiles::Tile]) -> Vec<Node> {
     tiles
         .iter()
         .enumerate()
-        .map(|(i, t)| Node {
+        .map(|(i, t)| (i, t, crate::flyout_tiles::desc(t)))
+        .map(|(i, t, d)| Node {
+            hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
+            keys: d.keys,
+            enabled: d.off.is_none(),
             id: i as u32 + 1,
             name: t.label.clone(),
             role: Role::Toggle,
@@ -96,6 +112,7 @@ mod tests {
             label: label.into(),
             on,
             enabled: true,
+            off: None,
         }
     }
 
@@ -142,6 +159,7 @@ mod tests {
             .map(|(k, l)| NavItem {
                 id: k as u32 + 1,
                 label: l,
+                desc: pages::Desc::new(*l, Role::Tab),
                 rect: rectf(0.0, k as f32 * 70.0, 80.0, k as f32 * 70.0 + 64.0),
                 current: k == 2,
             })

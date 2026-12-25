@@ -2,7 +2,7 @@
 //! can be tested: one tile per feature and the status line under the grid.
 
 use crate::flyout::Model;
-use crate::pages::home::Quick;
+use crate::pages::{home::Quick, Desc, Role};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileKind {
@@ -21,6 +21,36 @@ pub struct Tile {
     pub on: bool,
     /// Drawn dimmed and ignores clicks when false.
     pub enabled: bool,
+    /// Why a dimmed tile takes no click.
+    pub off: Option<&'static str>,
+}
+
+/// What a screen reader and the hint card say about a tile.
+pub fn desc(t: &Tile) -> Desc {
+    let (title, hint, keys) = match t.kind {
+        TileKind::Camera => ("Camera", "Starts or stops the phone webcam", ""),
+        TileKind::Screen => ("Phone screen", "Shows or closes the phone screen", ""),
+        TileKind::Audio => ("Phone audio", "Starts or stops phone sound on this PC", ""),
+        TileKind::Clipboard => (
+            "Share clipboard",
+            "Turns automatic clipboard sharing on or off",
+            "",
+        ),
+        TileKind::SendFile => ("Send files", "Pick files to send to the phone", ""),
+        TileKind::Pair => {
+            let hint = "Drive the phone from this PC, or pair one";
+            if t.label == Quick::Control.label() {
+                ("Control phone", hint, "Ctrl+Alt+P")
+            } else {
+                ("Pair a phone", hint, "")
+            }
+        }
+    };
+    Desc::new(t.label.clone(), Role::Toggle)
+        .title(title)
+        .hint(hint)
+        .keys(keys)
+        .off(t.off)
 }
 
 /// The six tiles, in grid order: Camera, Screen, Audio, Clipboard, SendFile,
@@ -31,6 +61,13 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     // front instead of after the click (a live session may still be stopped).
     let phone = m.peer.is_some() && !m.paused && !m.stopped;
     let free = !m.paused && !m.stopped;
+    let why = if m.stopped {
+        "Restart Relay first"
+    } else if m.paused {
+        "Resume Relay first"
+    } else {
+        "Pair a phone first"
+    };
     // A request the phone has not answered: the tile says Cancel, so a second
     // click is a decision, and it works while paused (cancelling needs no network).
     let camera_wait = m.camera_pending && !m.camera_on;
@@ -46,12 +83,13 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     };
     let audio = m.audio[crate::audio_state::Dir::PhoneToPc.index()];
     let audio_live = audio != crate::audio_state::Phase::Idle;
-    vec![
+    let mut all = vec![
         Tile {
             kind: TileKind::Camera,
             label: camera,
             on: m.camera_on || camera_wait,
             enabled: phone || m.camera_on || camera_wait,
+            off: None,
         },
         Tile {
             kind: TileKind::Screen,
@@ -63,6 +101,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
             .to_owned(),
             on: m.screen_on || screen_wait,
             enabled: phone || m.screen_on || screen_wait,
+            off: None,
         },
         Tile {
             kind: TileKind::Audio,
@@ -76,18 +115,21 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
             .to_owned(),
             on: audio_live,
             enabled: phone || audio_live,
+            off: None,
         },
         Tile {
             kind: TileKind::Clipboard,
             label: "Clipboard".to_owned(),
             on: m.clipboard_on,
             enabled: free,
+            off: None,
         },
         Tile {
             kind: TileKind::SendFile,
             label: "Send files".to_owned(),
             on: false,
             enabled: phone,
+            off: None,
         },
         Tile {
             kind: TileKind::Pair,
@@ -99,8 +141,13 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
             .to_owned(),
             on: false,
             enabled: free,
+            off: None,
         },
-    ]
+    ];
+    for t in &mut all {
+        t.off = (!t.enabled).then_some(why);
+    }
+    all
 }
 
 /// One line under the grid: the paired phone and the last activity, clipped

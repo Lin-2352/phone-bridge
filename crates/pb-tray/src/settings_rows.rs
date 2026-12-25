@@ -47,11 +47,13 @@ pub enum Key {
     GateFiles,
     GateAudio,
     GateControl,
+    /// Hint cards on buttons.
+    Hints,
 }
 
 impl Key {
     /// Every setting a switch shows.
-    pub const SWITCHES: [Key; 29] = [
+    pub const SWITCHES: [Key; 30] = [
         Key::Share,
         Key::ShareImages,
         Key::Passwords,
@@ -81,6 +83,7 @@ impl Key {
         Key::GateFiles,
         Key::GateAudio,
         Key::GateControl,
+        Key::Hints,
     ];
 
     /// Flips a switch that is one stored value and returns what it is now. None: the switch does more than that
@@ -103,6 +106,7 @@ impl Key {
             Key::NotifyOtp => &mut s.notify_otp_autocopy,
             Key::NotifyQuietMirror => &mut s.notify_quiet_mirroring,
             Key::KeepLogs => &mut s.keep_logs,
+            Key::Hints => &mut s.hints,
             Key::AudioSkipConfirm => &mut s.audio_skip_confirm_pc_to_phone,
             Key::UnlockGate => &mut s.unlock_gate,
             Key::GateFiles => &mut s.gate_files,
@@ -194,6 +198,7 @@ pub struct Model {
     pub control: bool,
     pub keep_history: bool,
     pub keep_logs: bool,
+    pub hints: bool,
     pub audio_skip_confirm: bool,
     /// The unlock gate switch, whether Windows Hello can run now, and the line under the switch.
     pub unlock_gate: bool,
@@ -264,6 +269,7 @@ impl Model {
             control: s.allow_control,
             keep_history: s.keep_history,
             keep_logs: s.keep_logs,
+            hints: s.hints,
             audio_skip_confirm: s.audio_skip_confirm_pc_to_phone,
             notify: s.notify_enabled,
             notify_lock: s.notify_lock_screen,
@@ -308,6 +314,7 @@ impl Model {
             Key::NotifyQuietMirror => self.notify_quiet_mirror,
             Key::KeepHistory => self.keep_history,
             Key::KeepLogs => self.keep_logs,
+            Key::Hints => self.hints,
             Key::AudioSkipConfirm => self.audio_skip_confirm,
             Key::UnlockGate => self.unlock_gate,
             Key::GateFiles => self.gate_files,
@@ -400,6 +407,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Header("Appearance"),
         Row::Theme,
         Row::Look,
+        Row::Toggle(
+            Key::Hints,
+            "Show hints",
+            "A name and a short explanation when you point at a button",
+        ),
         Row::Header("Clipboard"),
         Row::Toggle(
             Key::Share,
@@ -642,7 +654,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(flipped, 21);
+        assert_eq!(flipped, 22);
     }
 
     /// Each of these lets a phone do more, or makes Relay ask less. The way back never asks.

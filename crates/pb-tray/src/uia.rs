@@ -149,6 +149,8 @@ const P_IS_CONTROL: i32 = 30016;
 const P_IS_CONTENT: i32 = 30017;
 const P_OFFSCREEN: i32 = 30022;
 const P_FRAMEWORK: i32 = 30024;
+const P_HELP_TEXT: i32 = 30013;
+const P_ACCELERATOR_KEY: i32 = 30006;
 const PAT_INVOKE: i32 = 10000;
 const PAT_EXPAND: i32 = 10005;
 const PAT_SELECTION_ITEM: i32 = 10010;
@@ -275,7 +277,10 @@ impl IRawElementProviderSimple_Impl for Elem_Impl {
         Ok(match id.0 {
             P_NAME => variant_str(&n.name),
             P_CONTROL_TYPE => VARIANT::from(control_type(n.role)),
-            P_ENABLED | P_IS_CONTROL | P_IS_CONTENT | P_KEYBOARD_FOCUSABLE => variant_bool(true),
+            P_IS_CONTROL | P_IS_CONTENT => variant_bool(true),
+            P_ENABLED | P_KEYBOARD_FOCUSABLE => variant_bool(n.enabled),
+            P_HELP_TEXT => variant_str(&n.hint),
+            P_ACCELERATOR_KEY => variant_str(n.keys),
             P_HAS_FOCUS => variant_bool(s.focus == Some(n.id)),
             P_AUTOMATION_ID => variant_str(&format!("relay-{}", n.id)),
             P_CLASS_NAME => variant_str("RelayControl"),
@@ -513,6 +518,9 @@ mod per_window_tests {
                 toggled: Some(on),
                 expanded: None,
                 selected: false,
+                hint: String::new(),
+                keys: "",
+                enabled: true,
             }],
             focus: None,
         }

@@ -242,6 +242,16 @@ unsafe extern "system" fn subclass(
                 LRESULT(0)
             }
             // A draft is not thrown away by a key: Esc only leaves the box.
+            // Esc only takes an open hint away, and does nothing else then.
+            WM_KEYDOWN
+                if wparam.0 == VK_ESCAPE.0 as usize
+                    && GetParent(hwnd).is_ok_and(crate::hint::is_open) =>
+            {
+                if let Ok(parent) = GetParent(hwnd) {
+                    crate::hint::close(parent);
+                }
+                LRESULT(0)
+            }
             WM_KEYDOWN if wparam.0 == VK_ESCAPE.0 as usize && field.message.get() => {
                 if let Ok(parent) = GetParent(hwnd) {
                     let _ = SetFocus(Some(parent));

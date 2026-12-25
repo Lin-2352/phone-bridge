@@ -307,26 +307,40 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
 fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
     let at = |base: u32| (id - base) as usize;
     let name = |i: usize| Some(&m.devices.get(i)?.0);
-    let (name, action) = match id {
+    let d = |name: String| super::Desc::new(name, super::Role::Button);
+    let (desc, action) = match id {
         PAIR | PAIR_HEAD => (
-            crate::strings::PAIR_DEVICE.to_owned(),
+            d(crate::strings::PAIR_DEVICE.to_owned()).hint("Shows a code to scan with the phone"),
             Action::Flyout(flyout::Action::Pair),
         ),
         REMOVE..RENAME => (
-            format!("Remove {}", name(at(REMOVE))?),
+            d(format!("Remove {}", name(at(REMOVE))?))
+                .title("Remove")
+                .hint("Asks first, then unpairs this phone")
+                .holds_name(),
             Action::Unpair(at(REMOVE)),
         ),
         RENAME..MAKE_DEFAULT => (
-            format!("Rename {}", name(at(RENAME))?),
+            d(format!("Rename {}", name(at(RENAME))?))
+                .title("Rename")
+                .hint("Edit this phone's name")
+                .icon_only()
+                .holds_name(),
             Action::StartRename(at(RENAME)),
         ),
         MAKE_DEFAULT.. => (
-            format!("Make {} the default device", name(at(MAKE_DEFAULT))?),
+            d(format!(
+                "Make {} the default device",
+                name(at(MAKE_DEFAULT))?
+            ))
+            .title("Make default")
+            .hint("Sends go to this phone unless you pick another")
+            .holds_name(),
             Action::MakeDefault(at(MAKE_DEFAULT)),
         ),
         _ => return None,
     };
-    Some((super::Desc::new(name, super::Role::Button), action))
+    Some((desc, action))
 }
 
 pub fn describe(hit: &Hit, m: &DevicesModel) -> Option<super::Desc> {

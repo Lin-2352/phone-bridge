@@ -831,28 +831,57 @@ fn then_clear(mut v: Vec<Action>) -> Option<Action> {
 }
 
 fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
-    let button = |name: String, action| Some((Desc::new(name, Role::Button), action));
-    let toggle = |name: String, on, action| {
-        let mut d = Desc::new(name, Role::Toggle);
+    let button =
+        |name: String, hint, action| Some((Desc::new(name, Role::Button).hint(hint), action));
+    let toggle = |d: Desc, on, action| {
+        let mut d = d;
         d.toggled = Some(on);
         Some((d, action))
     };
+    let queue = "Stops or restarts sending; incoming files continue";
+    let all = |title| {
+        Desc::new("Select all", Role::Toggle)
+            .title(title)
+            .hint("Ticks every row, or clears all ticks")
+    };
     match id {
-        QUEUE_BUTTON if m.paused => button(queue_label(m).into(), Action::QueueResume),
-        QUEUE_BUTTON => button(queue_label(m).into(), Action::QueuePause),
-        CANCEL_ALL => button("Cancel all".into(), Action::QueueCancelAll),
-        SELECT_ALL if m.all_selected() => toggle("Select all".into(), true, Action::ClearSelection),
-        SELECT_ALL => toggle("Select all".into(), false, Action::SelectAll(m.keys())),
+        QUEUE_BUTTON if m.paused => button(queue_label(m).into(), queue, Action::QueueResume),
+        QUEUE_BUTTON => button(queue_label(m).into(), queue, Action::QueuePause),
+        CANCEL_ALL => button(
+            "Cancel all".into(),
+            "Cancels everything being sent or waiting to send",
+            Action::QueueCancelAll,
+        ),
+        SELECT_ALL if m.all_selected() => {
+            toggle(all("Clear selection"), true, Action::ClearSelection)
+        }
+        SELECT_ALL => toggle(all("Select all"), false, Action::SelectAll(m.keys())),
         BULK_BASE..CHECK_BASE => {
             let b = *BULK.get((id - BULK_BASE) as usize)?;
-            button(b.name().into(), then_clear(bulk_actions(m, b))?)
+            let (title, hint) = match b {
+                Bulk::Pause => ("Pause", "Holds the ticked files"),
+                Bulk::Resume => ("Resume", "Releases the ticked held files"),
+                Bulk::Cancel => ("Cancel", "Cancels the ticked files"),
+                Bulk::Remove => (
+                    "Remove",
+                    "Takes ticked files off the list; nothing is deleted",
+                ),
+            };
+            Some((
+                Desc::new(b.name(), Role::Button).title(title).hint(hint),
+                then_clear(bulk_actions(m, b))?,
+            ))
         }
         CHECK_BASE..ROW_BASE => {
             let p = (id - CHECK_BASE) as usize;
             let key = m.key_at(p)?;
             let on = m.selected.contains(&key);
             toggle(
-                format!("Select {}", name_at(m, p)),
+                Desc::new(format!("Select {}", name_at(m, p)), Role::Toggle)
+                    .title("Select")
+                    .hint("Ticks this file for the buttons above")
+                    .icon_only()
+                    .holds_name(),
                 on,
                 Action::ToggleSelect(key),
             )
@@ -861,10 +890,24 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
             let n = id.checked_sub(ROW_BASE)?;
             let p = (n / SLOTS) as usize;
             let b = *buttons_at(m, p).get((n % SLOTS) as usize)?;
-            button(
-                format!("{} {}", b.label(), name_at(m, p)),
+            let (title, hint) = match b {
+                RowBtn::Pause => ("Pause", "Holds this file until you resume it"),
+                RowBtn::Resume => ("Resume", "Puts this file back in the send queue"),
+                RowBtn::Cancel => ("Cancel", "Stops this transfer"),
+                RowBtn::Retry => ("Retry", "Sends the file again"),
+                RowBtn::Remove => (
+                    "Remove",
+                    "Takes it off the list or queue; the file is not deleted",
+                ),
+            };
+            let name = format!("{} {}", b.label(), name_at(m, p));
+            Some((
+                Desc::new(name, Role::Button)
+                    .title(title)
+                    .hint(hint)
+                    .holds_name(),
                 row_action(m, p, b)?,
-            )
+            ))
         }
     }
 }

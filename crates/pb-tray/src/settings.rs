@@ -101,6 +101,8 @@ pub struct Settings {
     pub timeline_days: String,
     /// The main window's side bar is folded to icons.
     pub side_folded: bool,
+    /// Hint cards on buttons ("Show hints").
+    pub hints: bool,
     /// The settings file's format version (`version=` on its first line).
     pub version: u32,
     /// Keys this build doesn't know (from a newer or older build), written back unchanged.
@@ -162,6 +164,7 @@ impl Default for Settings {
             main_window_rect: None,
             timeline_days: String::new(),
             side_folded: false,
+            hints: true,
             version: SETTINGS_VERSION,
             extra: Vec::new(),
             save_blocked: false,
@@ -397,6 +400,7 @@ impl Settings {
                 "paused" => s.paused = parse_bool(v).unwrap_or(s.paused),
                 "pause_until" => s.pause_until = v.trim().parse().unwrap_or(0),
                 "side_folded" => s.side_folded = v == "on",
+                "hints" => s.hints = parse_bool(v).unwrap_or(s.hints),
                 "timeline_days" => s.timeline_days = v.chars().take(4096).collect(),
                 "log_dir" => {
                     if !v.is_empty() {
@@ -516,6 +520,9 @@ gate_control={}
         );
         if self.side_folded {
             text += "side_folded=on\n";
+        }
+        if !self.hints {
+            text += "hints=off\n";
         }
         if !self.timeline_days.is_empty() {
             text += &format!("timeline_days={}\n", self.timeline_days);
@@ -1165,6 +1172,7 @@ pause_until=soon
         let path = dir.join("settings.txt");
         let s = Settings {
             side_folded: true,
+            hints: false,
             universal_clipboard: true,
             skip_private: false,
             keep_in_history: true,

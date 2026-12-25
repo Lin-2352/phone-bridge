@@ -12,6 +12,7 @@ pub mod timeline;
 pub mod timeline_view;
 pub mod transfers;
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::fluent::{Canvas, RectF};
@@ -182,6 +183,20 @@ pub struct Desc {
     pub toggled: Option<bool>,
     pub expanded: Option<bool>,
     pub selected: bool,
+    /// What it does: the line of its hint card, and what a screen reader reads after the name.
+    pub hint: Cow<'static, str>,
+    /// The shortcut, empty when it has none.
+    pub keys: &'static str,
+    /// The card's title where it is not the name.
+    pub title: Option<&'static str>,
+    /// Drawn with no words, so the card names it even with hints off.
+    pub icon_only: bool,
+    /// Why it cannot be used now. Such a control takes no click and no Tab.
+    pub off: Option<&'static str>,
+    /// The hint is a line the row already shows: a card opens only when that line is cut.
+    pub on_screen: bool,
+    /// The name carries a file's or a phone's name, which its row may cut.
+    pub holds_name: bool,
 }
 
 impl Desc {
@@ -192,8 +207,80 @@ impl Desc {
             toggled: None,
             expanded: None,
             selected: false,
+            hint: Cow::Borrowed(""),
+            keys: "",
+            title: None,
+            icon_only: false,
+            off: None,
+            on_screen: false,
+            holds_name: false,
         }
     }
+
+    pub fn hint(mut self, text: impl Into<Cow<'static, str>>) -> Desc {
+        self.hint = text.into();
+        self
+    }
+
+    pub fn keys(mut self, keys: &'static str) -> Desc {
+        self.keys = keys;
+        self
+    }
+
+    pub fn title(mut self, title: &'static str) -> Desc {
+        self.title = Some(title);
+        self
+    }
+
+    pub fn icon_only(mut self) -> Desc {
+        self.icon_only = true;
+        self
+    }
+
+    pub fn off(mut self, why: impl Into<Option<&'static str>>) -> Desc {
+        self.off = why.into();
+        self
+    }
+
+    pub fn on_screen(mut self) -> Desc {
+        self.on_screen = true;
+        self
+    }
+
+    pub fn holds_name(mut self) -> Desc {
+        self.holds_name = true;
+        self
+    }
+}
+
+/// A page in the side bar. `folded`: only its icon shows.
+pub fn nav_desc(page: Page, folded: bool) -> Desc {
+    let hint = match page {
+        Page::Home => "Your phone, what's running and your messages",
+        Page::Devices => "Paired phones: rename, remove, set the default",
+        Page::Transfers => "Files moving now, waiting or finished",
+        Page::Timeline => "What was sent and received",
+        Page::Settings => "Devices, clipboard, notifications, files and looks",
+    };
+    let d = Desc::new(page.label(), Role::Tab).hint(hint);
+    if folded {
+        d.icon_only()
+    } else {
+        d
+    }
+}
+
+/// The side bar's fold button.
+pub fn fold_desc(folded: bool) -> Desc {
+    let name = if folded {
+        "Open side bar"
+    } else {
+        "Fold side bar"
+    };
+    Desc::new(name, Role::Button)
+        .hint("Shows the names beside the icons, or only the icons")
+        .keys("Ctrl+B")
+        .icon_only()
 }
 
 /// The description of `hit` on `page`.
@@ -466,6 +553,80 @@ mod tests {
         out
     }
 
+    #[test]
+    fn every_control_on_every_page_has_a_hint() {
+        use crate::settings_rows::Row;
+        let mut bad = std::collections::BTreeSet::new();
+        for relay in [false, true] {
+            for (scene, m) in scenes(relay) {
+                let lines: Vec<&str> = crate::settings_rows::rows(&m.settings.rows)
+                    .iter()
+                    .filter_map(|r| match r {
+                        Row::Toggle(_, _, line) => Some(*line),
+                        _ => None,
+                    })
+                    .collect();
+                let mut all: Vec<Desc> = Vec::new();
+                for page in Page::ALL {
+                    let h = content_height(page, 900.0, 1.0, &m).max(900.0);
+                    let r = rectf(0.0, 0.0, 900.0, h);
+                    let hits = layout(page, r, r, 1.0, &m);
+                    all.extend(hits.iter().filter_map(|h| describe(page, h, &m)));
+                    all.extend([nav_desc(page, false), nav_desc(page, true)]);
+                }
+                let side = rectf(0.0, 0.0, 180.0, 300.0);
+                let hits = combined::side_layout(side, 1.0, &m.devices);
+                all.extend(hits.iter().filter_map(|h| describe(Page::Home, h, &m)));
+                all.extend([fold_desc(false), fold_desc(true)]);
+                for d in all {
+                    let h: &str = &d.hint;
+                    let long = h.chars().count() > 90;
+                    // A row's own line may repeat its title (Windows Hello, when it is available).
+                    let own_line = d.on_screen && lines.contains(&h);
+                    if h.is_empty()
+                        || (h == d.name && !own_line)
+                        || h.ends_with('.')
+                        || (d.on_screen && !own_line)
+                        || (long && !own_line)
+                    {
+                        bad.insert(format!("{scene}: {:?} -> {h:?}", d.name));
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
+    #[test]
+    fn a_control_that_is_off_says_why_and_does_nothing() {
+        for relay in [false, true] {
+            let (_, base) = scenes(relay).remove(0);
+            let r = rectf(0.0, 0.0, 900.0, 1400.0);
+            let offs = |m: &Model, page: Page| -> Vec<(Desc, Option<Action>)> {
+                layout(page, r, r, 1.0, m)
+                    .iter()
+                    .filter_map(|h| Some((describe(page, h, m)?, click(page, h, m))))
+                    .filter(|(d, _)| d.off.is_some())
+                    .collect()
+            };
+            let mut paused = base.clone();
+            paused.home.paused = true;
+            let home = offs(&paused, Page::Home);
+            assert!(!home.is_empty(), "relay={relay}");
+            for (d, a) in &home {
+                assert_eq!(d.off, Some("Resume Relay first"), "{d:?}");
+                assert_eq!(*a, None, "{d:?}");
+            }
+            let mut quiet = base.clone();
+            quiet.settings.sub = settings_groups::Page::Notifications;
+            quiet.settings.rows.notify = false;
+            quiet.settings.rows.note_expire = false;
+            let rows = offs(&quiet, Page::Settings);
+            assert!(rows.len() >= 10, "relay={relay}: {}", rows.len());
+            assert!(rows.iter().all(|(_, a)| a.is_none()));
+        }
+    }
+
     /// Laying a control out, naming it and acting on it are separate steps, so one can miss a control. With
     /// `PB_CONTROLS_OUT` set, every control's place, name and action is written there, to compare two builds.
     #[test]
@@ -492,7 +653,9 @@ mod tests {
                             let page = Page::ALL.into_iter().find(|p| format!("{p:?}") == place);
                             let d = describe(page.unwrap_or(Page::Home), h, &m);
                             let a = click(h);
-                            if d.is_none() || a.is_none() || !ids.insert(h.id) {
+                            // A control that is off says why and has no action; every other has one.
+                            let off = d.as_ref().is_some_and(|d| d.off.is_some());
+                            if d.is_none() || a.is_some() == off || !ids.insert(h.id) {
                                 dead.push(format!("{at} id {}: {d:?} {a:?}", h.id));
                             }
                             writeln!(all, "{at} {:?} {d:?} {a:?}", h.r).unwrap();

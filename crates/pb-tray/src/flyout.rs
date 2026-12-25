@@ -45,7 +45,10 @@ use crate::{
         RectF,
     },
     flyout_tiles::{release_target, status_line, tiles, TileKind},
-    pages::home::{self, PhoneCard},
+    pages::{
+        home::{self, PhoneCard},
+        Desc, Role,
+    },
     tokens::RADIUS,
 };
 
@@ -118,6 +121,10 @@ struct State {
     pressed: Option<Hit>,
     /// Keyboard focus (Tab, arrows), shown as a ring.
     focus: Option<Hit>,
+    /// The hint follows the focus ring until the pointer moves.
+    keys_hint: bool,
+    /// Where the pointer last was, to tell a real move.
+    pointer: (i32, i32),
     tracking: bool,
     /// Eased hover and press amounts (0..=1), one per `Hit::slot`.
     hover_t: [f32; SLOTS],
@@ -911,6 +918,61 @@ fn repaint(hwnd: HWND) {
     let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
 }
 
+/// What a screen reader and the hint card say about `h`.
+fn desc(m: &Model, h: Hit) -> Desc {
+    let button = |name: &str, hint: &'static str| Desc::new(name, Role::Button).hint(hint);
+    match h {
+        Hit::Tile(k) => tiles(m)
+            .iter()
+            .find(|t| t.kind == k)
+            .map_or_else(|| button("", ""), crate::flyout_tiles::desc),
+        Hit::CameraInfo => {
+            button("Camera window", "Shows preview, checks and camera buttons").icon_only()
+        }
+        Hit::Settings => button("Settings", "Opens Settings").icon_only(),
+        Hit::Close => button("Close", "Closes this window; Relay keeps running")
+            .keys("Esc")
+            .icon_only(),
+        Hit::Drop => button(
+            "Send files",
+            "Drop or pick files; restarts Relay if it stopped",
+        )
+        .off((!clickable(m, h)).then_some(if m.paused {
+            "Resume Relay first"
+        } else {
+            "Pair a phone first"
+        })),
+        Hit::OpenRelay => button("Open Relay", "Opens the main window"),
+    }
+}
+
+/// Tells the hint what the pointer or the keyboard is on now.
+fn sync_hint(hwnd: HWND) {
+    let on = crate::main_window::hints_on();
+    let target = CURRENT.lock().ok().and_then(|g| {
+        let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
+        let h = if st.keys_hint { st.focus } else { st.hover }?;
+        Some((h, crate::hint::card(&desc(&st.model, h), on, None)?))
+    });
+    let over = target.map(|(h, hint)| {
+        let r = rect_of(&layout(fluent::scale(hwnd), relay_now()), h);
+        let mut a = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        // SAFETY: client to screen for our own window.
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut a) };
+        let screen = RECT {
+            left: a.x,
+            top: a.y,
+            right: a.x + r.right - r.left,
+            bottom: a.y + r.bottom - r.top,
+        };
+        (h.slot() as u64, screen, hint)
+    });
+    crate::hint::point(hwnd, over);
+}
+
 /// Publishes the flyout's tiles as its UI Automation tree, when a screen reader is listening. Each tile
 /// is a toggle named by its label, with its on state.
 fn publish_tree(hwnd: HWND) {
@@ -934,10 +996,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             ((lparam.0 >> 16) & 0xffff) as i16 as i32,
         )
     };
+    // Esc takes an open hint away first; only the next one closes the window.
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
             publish_tree(hwnd);
+            sync_hint(hwnd);
             LRESULT(0)
         }
         // Screen readers ask for the flyout's tree through UI Automation.
@@ -1024,6 +1091,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(st) = g.as_mut() {
                     changed = st.hover != h;
                     st.hover = h;
+                    if std::mem::replace(&mut st.pointer, (x, y)) != (x, y) {
+                        st.keys_hint = false;
+                    }
                     if !st.tracking {
                         st.tracking = true;
                         let mut t = TRACKMOUSEEVENT {
@@ -1040,6 +1110,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if changed {
                 animate(hwnd);
             }
+            sync_hint(hwnd);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
@@ -1050,6 +1121,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     st.tracking = false;
                 }
             }
+            sync_hint(hwnd);
             animate(hwnd);
             LRESULT(0)
         }
@@ -1108,13 +1180,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             } < 0;
                             let back = (vk == 0x09 && shift) || vk == 0x25 || vk == 0x26;
                             st.focus = tab_from(&order, st.focus, back);
+                            st.keys_hint = true;
                         }
                     }
                 }
             }
             match run {
                 Some((h, paired)) => activate(hwnd, Some(h), paired),
-                None => animate(hwnd),
+                None => {
+                    animate(hwnd);
+                    sync_hint(hwnd);
+                }
             }
             LRESULT(0)
         }
@@ -1223,6 +1299,8 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
             model,
             hover: None,
             pressed: None,
+            keys_hint: false,
+            pointer: (-1, -1),
             focus: None,
             tracking: false,
             hover_t: [0.0; SLOTS],

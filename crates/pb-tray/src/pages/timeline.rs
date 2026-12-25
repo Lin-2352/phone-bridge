@@ -997,21 +997,41 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
     use super::{Desc, Role};
     let button = |name: String| Desc::new(name, Role::Button);
     Some(match control(hit.id, m)? {
-        Control::AllDays if m.all_open() => button("Collapse all days".into()),
-        Control::AllDays => button("Expand all days".into()),
+        Control::AllDays if m.all_open() => button("Collapse all days".into())
+            .title("Collapse all")
+            .hint("Closes or opens all days at once"),
+        Control::AllDays => button("Expand all days".into())
+            .title("Expand all")
+            .hint("Closes or opens all days at once"),
         Control::Day(g) => {
             let open = m
                 .items
                 .iter()
                 .any(|i| matches!(i, Item::Day(d) if d.day == g.day && d.open));
-            let mut d = Desc::new(format!("{}, {} items", g.label, g.rows.len()), Role::Header);
+            let mut d = Desc::new(format!("{}, {} items", g.label, g.rows.len()), Role::Header)
+                .hint("Opens or closes this day")
+                .keys("Left/Right")
+                .holds_name();
             d.expanded = Some(open);
             d
         }
-        Control::Row(x) => Desc::new(format!("{}, {}", x.title, x.meta), Role::Item),
-        Control::Open(x) => button(format!("Open {}", x.title)),
-        Control::ShowInFolder(x) => button(format!("Show {} in folder", x.title)),
-        Control::More(x) => button(format!("More actions for {}", x.title)),
+        Control::Row(x) => Desc::new(format!("{}, {}", x.title, x.meta), Role::Item)
+            .hint("Opens the file, or shows details if it cannot open")
+            .keys("Enter"),
+        Control::Open(x) => button(format!("Open {}", x.title))
+            .title("Open")
+            .hint("Opens the file")
+            .holds_name(),
+        Control::ShowInFolder(x) => button(format!("Show {} in folder", x.title))
+            .title("Show in folder")
+            .hint("Opens the folder with this file selected")
+            .holds_name(),
+        Control::More(x) => button(format!("More actions for {}", x.title))
+            .title("More actions")
+            .hint("Copy path, details or delete")
+            .keys("Menu key, Shift+F10")
+            .icon_only()
+            .holds_name(),
     })
 }
 

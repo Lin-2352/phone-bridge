@@ -22,6 +22,7 @@ pub enum Page {
 pub const OPTIONS: &[&str] = &[
     "Theme",
     "Look",
+    "Show hints",
     "Share clipboard",
     "Share images",
     "Passwords and codes",
@@ -129,7 +130,7 @@ pub fn page_of(option: &str) -> Page {
         | "Quiet while the phone screen is open"
         | "Remove Relay\u{2019}s notifications automatically"
         | "Remove them after" => Page::Notifications,
-        "Theme" | "Look" => Page::Appearance,
+        "Theme" | "Look" | "Show hints" => Page::Appearance,
         // The phone's video on this PC: its camera, and how sharp its screen is.
         "Camera status" | "Camera window" | "Sharp phone screen" => Page::Camera,
         "Phone app" => Page::Apps,

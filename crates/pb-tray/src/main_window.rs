@@ -53,9 +53,9 @@ use windows::{
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
                 WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NOTIFY,
-                WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW,
-                WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
+                WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN,
+                WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -137,7 +137,7 @@ impl Page {
         self as usize
     }
 
-    fn label(self) -> &'static str {
+    pub(crate) fn label(self) -> &'static str {
         match self {
             Page::Home => "Home",
             Page::Devices => "Devices",
@@ -205,6 +205,21 @@ fn target_of(id: u32) -> Option<Target> {
         n if n >= HIT_BASE => Some(Target::Hit(n - HIT_BASE)),
         _ => None,
     }
+}
+
+/// Whether `t` is a control that takes no click and no Tab (it says why in its hint).
+fn is_off(page: Page, hits: &[Hit], m: &pages::Model, t: Target) -> bool {
+    let Target::Hit(id) = t else { return false };
+    hits.iter()
+        .find(|h| h.id == id)
+        .and_then(|h| pages::describe(page, h, m))
+        .is_some_and(|d| d.off.is_some())
+}
+
+/// The hits the keyboard can reach: all but the ones that are off.
+fn usable(page: Page, mut hits: Vec<Hit>, m: &pages::Model) -> Vec<Hit> {
+    hits.retain(|h| pages::describe(page, h, m).is_none_or(|d| d.off.is_none()));
+    hits
 }
 
 /// Tab order: the nav rail, the search box (Settings), then the page's hits
@@ -844,6 +859,10 @@ struct State {
     bar_hover: bool,
     bar_fade: Anim,
     drag: Option<Drag>,
+    /// Where the pointer is over the client area, for the hint.
+    pointer: Option<(f32, f32)>,
+    /// The hint follows the focus ring (Tab, arrows) until the pointer moves.
+    keys_hint: bool,
     /// The clickable thing under the pointer (hover fill, hand cursor).
     hover: Option<Target>,
     /// What the Timeline model was built from (the host's, every day on its
@@ -952,8 +971,6 @@ thread_local! {
     static DRAFT: RefCell<String> = const { RefCell::new(String::new()) };
     /// The phone being renamed on its page, and what is typed so far.
     static RENAME: RefCell<Option<(usize, String)>> = const { RefCell::new(None) };
-    /// The tooltip over the client area.
-    static TIP: RefCell<Option<crate::tooltip::Tip>> = const { RefCell::new(None) };
 }
 
 // Start and end of every frame drawn on this thread, for `smooth_run`.
@@ -1020,6 +1037,7 @@ fn note_page(hwnd: HWND) {
     }) else {
         return;
     };
+    crate::hint::close(hwnd);
     fit_scroll(hwnd);
     // The new page is on its way in: ask for its frames.
     sync_timer(hwnd);
@@ -1149,6 +1167,9 @@ fn rewind_settings(st: &mut State) {
 /// The search box's notifications: the text changed, or it gained or lost
 /// the focus.
 fn on_search(hwnd: HWND, code: u32) {
+    if code == EN_CHANGE {
+        crate::hint::close(hwnd);
+    }
     match code {
         search_box::EN_SUBMIT if with(hwnd, |st| st.page == Page::Devices) == Some(true) => {
             let text = with_search(|sb| sb.text()).unwrap_or_default();
@@ -1344,6 +1365,7 @@ fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
         None
     } else {
         target_at(&f, &hits, search_now(st, &f), x, y)
+            .filter(|&t| !is_off(st.page, &hits, &st.model, t))
     };
     let hover_changed = std::mem::replace(&mut st.hover, t) != t;
     set_glow(&mut st.glow, t, now) | hover_changed
@@ -1431,6 +1453,7 @@ fn publish_tree(hwnd: HWND, force: bool) {
             .map(|(r, p)| crate::a11y::NavItem {
                 id: focus_id(Target::Nav(*p)),
                 label: p.label(),
+                desc: pages::nav_desc(*p, false),
                 rect: *r,
                 current: *p == st.page,
             })
@@ -1442,6 +1465,7 @@ fn publish_tree(hwnd: HWND, force: bool) {
                 crate::a11y::NavItem {
                     id: FOLD_FOCUS,
                     label: fold_name(&f),
+                    desc: pages::fold_desc(folded(&f)),
                     rect: r,
                     current: false,
                 },
@@ -1461,6 +1485,13 @@ fn publish_tree(hwnd: HWND, force: bool) {
 /// A pattern call from a screen reader for node `id` (a focus id).
 fn uia_act(hwnd: HWND, id: u32, act: isize) {
     let Some(t) = target_of(id) else { return };
+    let off = with(hwnd, |st| {
+        let (_, hits) = layout_now(hwnd, st);
+        is_off(st.page, &hits, &st.model, t)
+    });
+    if off == Some(true) {
+        return;
+    }
     if act == crate::uia::Act::Focus as isize {
         with(hwnd, |st| st.focus = Some(id));
         reveal(hwnd);
@@ -1523,8 +1554,8 @@ fn commit_delete(hwnd: HWND) {
     }
 }
 
-/// A History row's tooltip: its full title and caption, only when one of them is cut (measured with
-/// the fonts `draw` uses).
+/// A History row's full title and caption, only when one of them is cut (measured with the fonts `draw`
+/// uses).
 fn history_row_tip(
     row: &timeline::RowModel,
     h: &Hit,
@@ -1542,6 +1573,161 @@ fn history_row_tip(
         (width(Font::Body, &row.title), title_room),
         (width(Font::Caption, &meta), meta_room),
     )
+}
+
+/// The "Show hints" switch.
+pub fn hints_on() -> bool {
+    HOST.get()
+        .and_then(|h| h.settings.try_lock().ok().map(|s| s.hints))
+        .unwrap_or(true)
+}
+
+/// Hint ids past the focus ids: the caption buttons, Undo and the text field.
+const HINT_CAP: u64 = 1 << 20;
+const HINT_UNDO: u64 = 2 << 20;
+const HINT_FIELD: u64 = 3 << 20;
+
+/// What the field on `page` is for.
+fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
+    use pages::{Desc, Role};
+    let (name, hint, keys) = match page {
+        Page::Settings => (
+            "Search settings",
+            "Finds a setting by a word in it",
+            "Esc clears",
+        ),
+        Page::Home => (
+            "Message",
+            "Type text to put on the phone's clipboard",
+            "Enter sends; Shift+Enter new line; Esc leaves",
+        ),
+        Page::Devices => ("Name", "Press Enter to save", "Enter saves; Esc cancels"),
+        _ => (
+            "Search history",
+            "Finds files, texts, links and notifications",
+            "Esc clears",
+        ),
+    };
+    let d = Desc::new(name, Role::Button).hint(hint).keys(keys);
+    match &m.home.phone {
+        Some(p) if page == Page::Home => Desc {
+            name: format!("Message {}", p.name),
+            ..d.title("Message")
+        },
+        _ => d,
+    }
+}
+
+/// What the pointer or the focus ring is on: its id, its rect in the window and its card.
+fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::hint::Hint)> {
+    use pages::{Desc, Role};
+    // Nothing is on anything: no layout for it in every frame.
+    if st.pointer.is_none() && st.cap_hover.is_none() && !st.keys_hint {
+        return None;
+    }
+    let (f, hits) = layout_now(hwnd, st);
+    let s = st.scale;
+    let at = (st.page.index() as u64) << 32;
+    let done = |id: u64, r: RectF, d: &Desc, cut: Option<String>| {
+        crate::hint::card(d, on, cut.as_deref()).map(|h| (at | id, r, h))
+    };
+    let pointer = st.pointer.filter(|_| !st.keys_hint);
+    if let Some(ht) = st.cap_hover.filter(|_| !st.keys_hint) {
+        // Maximise has Windows' snap menu in this place.
+        let (r, d) = match ht {
+            HTMINBUTTON => (
+                f.cap.min,
+                Desc::new("Minimise", Role::Button)
+                    .hint("Puts the window in the taskbar; Relay keeps working"),
+            ),
+            HTCLOSE => (
+                f.cap.close,
+                Desc::new("Close", Role::Button)
+                    .hint("Closes this window; Relay keeps running in the tray")
+                    .keys("Alt+F4"),
+            ),
+            _ => return None,
+        };
+        return done(HINT_CAP + u64::from(ht), r, &d.icon_only(), None);
+    }
+    if let Some((x, y)) = pointer {
+        let undo = undo_rects(&f, s).1;
+        if st.undo.is_some() && within(&undo, x, y) {
+            let d = Desc::new("Undo", Role::Button)
+                .hint("Brings the removed entries back")
+                .keys("Ctrl+Z");
+            return done(HINT_UNDO, undo, &d, None);
+        }
+        if let Some(r) = search_now(st, &f).filter(|r| within(r, x, y) && f.on_page(x, y)) {
+            return done(HINT_FIELD, r, &field_desc(st.page, &st.model), None);
+        }
+    }
+    let t = if st.keys_hint {
+        // Tab into the field shows its hint too.
+        if let Some(r) = search_now(st, &f).filter(|_| st.search_focused) {
+            return done(HINT_FIELD, r, &field_desc(st.page, &st.model), None);
+        }
+        st.focus.and_then(target_of)?
+    } else {
+        let (x, y) = pointer?;
+        target_at(&f, &hits, search_now(st, &f), x, y)?
+    };
+    let id = u64::from(focus_id(t));
+    match t {
+        Target::Fold => done(id, f.fold?, &pages::fold_desc(folded(&f)), None),
+        Target::Nav(p) => {
+            let r = f.nav.iter().find(|n| n.1 == p)?.0;
+            done(id, r, &pages::nav_desc(p, folded(&f)), None)
+        }
+        Target::Hit(hit) => {
+            let h = hits.iter().find(|h| h.id == hit)?;
+            // Scrolled out of view: nothing to stand beside.
+            if h.r.bottom <= h.r.top {
+                return None;
+            }
+            let mut d = pages::describe(st.page, h, &st.model)?;
+            let mut cut = None;
+            if pages::combined::is_side(h) {
+                if folded(&f) {
+                    d = d.icon_only();
+                } else {
+                    cut = pages::combined::side_name_cut(h, s, &st.model.devices);
+                }
+            } else if st.page == Page::Timeline {
+                if let Some(row) = timeline::row_at(h, &st.model.timeline) {
+                    cut = history_row_tip(row, h, &hits, s, f.bar.is_some());
+                }
+            } else if d.on_screen {
+                let r = scrolled(f.content, s, &st.scroll[st.page.index()]);
+                if settings::line_cut(hit, r, s, &st.model.settings) {
+                    cut = Some(d.name.clone());
+                }
+            }
+            done(id, h.r, &d, cut)
+        }
+    }
+}
+
+/// Tells the hint what the pointer or the keyboard is on now. Call with no borrow of the state held.
+fn sync_hint(hwnd: HWND) {
+    let on = hints_on();
+    let over = with(hwnd, |st| hint_target(hwnd, st, on)).flatten();
+    let over = over.map(|(id, r, hint)| {
+        let mut a = POINT {
+            x: r.left as i32,
+            y: r.top as i32,
+        };
+        // SAFETY: client to screen for our own window.
+        let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut a) };
+        let screen = RECT {
+            left: a.x,
+            top: a.y,
+            right: a.x + (r.right - r.left) as i32,
+            bottom: a.y + (r.bottom - r.top) as i32,
+        };
+        (id, screen, hint)
+    });
+    crate::hint::point(hwnd, over);
 }
 
 /// The History row menu's choices, as WM_COMMAND ids from Relay's own menu (outside the tray's ids).
@@ -1803,11 +1989,15 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             let nav = st.frame(w, h).nav;
             nav.iter().map(|n| focus_id(Target::Nav(n.1))).collect()
         } else {
-            hits.iter().map(|h| focus_id(Target::Hit(h.id))).collect()
+            usable(st.page, hits, &st.model)
+                .iter()
+                .map(|h| focus_id(Target::Hit(h.id)))
+                .collect()
         };
         match focus::step(&order, Some(cur), mv) {
             Some(n) => {
                 st.focus = Some(n);
+                st.keys_hint = true;
                 reveal_focus(hwnd, st, now);
                 Out::Moved(n)
             }
@@ -2630,12 +2820,6 @@ fn save_rect(hwnd: HWND) {
     }
 }
 
-/// The `code` of the `NMHDR` a `WM_NOTIFY` points at.
-fn notify_code(lparam: LPARAM) -> u32 {
-    // SAFETY: WM_NOTIFY's lparam points at an NMHDR for the message's duration.
-    unsafe { (*(lparam.0 as *const windows::Win32::UI::Controls::NMHDR)).code }
-}
-
 fn lo(v: isize) -> i32 {
     (v & 0xffff) as i16 as i32
 }
@@ -2646,9 +2830,13 @@ fn hi(v: isize) -> i32 {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     let now = Instant::now();
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
+            sync_hint(hwnd);
             publish_tree(hwnd, false);
             LRESULT(0)
         }
@@ -2815,6 +3003,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     repaint(hwnd);
                 }
             }
+            with(hwnd, |st| {
+                st.keys_hint = false;
+                st.pointer = None;
+            });
+            sync_hint(hwnd);
             if button.is_some() {
                 LRESULT(0)
             } else {
@@ -2828,6 +3021,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 st.cap_pressed = None;
                 st.nc_tracking = false;
             });
+            sync_hint(hwnd);
             repaint(hwnd);
             LRESULT(0)
         }
@@ -2912,36 +3106,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         // Resize and present in the same message, so dragging an edge never
         // shows stale or black borders.
-        // The tooltip asks what to say about the point under the pointer.
-        WM_NOTIFY if lparam.0 != 0 && notify_code(lparam) == crate::tooltip::TTN_GETDISPINFOW => {
-            let text = with(hwnd, |st| {
-                let (x, y) = cursor_client(hwnd)?;
-                let (f, hits) = layout_now(hwnd, st);
-                let name = match target_at(&f, &hits, search_now(st, &f), x, y)? {
-                    Target::Fold => return Some(fold_name(&f).to_owned()),
-                    Target::Nav(p) if folded(&f) => return Some(p.label().to_owned()),
-                    Target::Nav(p) => p.label().to_owned(),
-                    Target::Hit(id) => {
-                        let h = hits.iter().find(|h| h.id == id)?;
-                        if st.page == Page::Timeline {
-                            if let Some(row) = timeline::row_at(h, &st.model.timeline) {
-                                return history_row_tip(row, h, &hits, st.scale, f.bar.is_some());
-                            }
-                        }
-                        let name = pages::describe(st.page, h, &st.model)?.name;
-                        if folded(&f) && pages::combined::is_side(h) {
-                            return Some(name);
-                        }
-                        name
-                    }
-                };
-                crate::tooltip::text_for(&name)
-            })
-            .flatten()
-            .unwrap_or_default();
-            crate::tooltip::answer(lparam, &text);
-            LRESULT(0)
-        }
         WM_SIZE => {
             if wparam.0 == SIZE_RESTORED as usize {
                 note_normal(hwnd);
@@ -2949,18 +3113,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Back from the taskbar: the tray's one-second refresh stopped while it was minimized.
             if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
                 crate::ui::wake_timeline();
-            }
-            {
-                let mut r = RECT::default();
-                // SAFETY: reads our own window's client rect.
-                let _ = unsafe { GetClientRect(hwnd, &mut r) };
-                TIP.with(|t| {
-                    if let Ok(g) = t.try_borrow() {
-                        if let Some(tip) = g.as_ref() {
-                            tip.fit(r);
-                        }
-                    }
-                });
             }
             fit_scroll(hwnd);
             sync_search(hwnd);
@@ -3059,6 +3211,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 with_search(|sb| sb.drag_to(x - left));
                 return LRESULT(0);
             }
+            with(hwnd, |st| {
+                // Windows also sends a move when a window appears under a resting pointer.
+                if st.pointer.replace((x, y)) != Some((x, y)) {
+                    st.keys_hint = false;
+                }
+            });
             let r = with(hwnd, |st| {
                 // Dragging the thumb: the pointer may be anywhere (captured).
                 if let Some(Drag::Thumb { grab_y, start }) = st.drag {
@@ -3087,10 +3245,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     repaint(hwnd);
                 }
             }
+            sync_hint(hwnd);
             LRESULT(0)
         }
         WM_MOUSELEAVE => {
             with(hwnd, |st| {
+                st.pointer = None;
                 set_glow(&mut st.glow, None, now);
                 if st.drag.is_none() {
                     set_bar_hover(st, false, now);
@@ -3099,6 +3259,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 st.tracking = false;
                 st.pressed = None;
             });
+            sync_hint(hwnd);
             sync_timer(hwnd);
             repaint(hwnd);
             LRESULT(0)
@@ -3169,7 +3330,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let in_search = with(hwnd, |st| {
                 let (f, hits) = layout_now(hwnd, st);
                 let sr = search_now(st, &f);
-                st.pressed = target_at(&f, &hits, sr, x, y);
+                st.pressed = target_at(&f, &hits, sr, x, y)
+                    .filter(|&t| !is_off(st.page, &hits, &st.model, t));
                 // The pointer took over: hide the keyboard focus ring.
                 st.focus = None;
                 let r = sr.filter(|r| within(r, x, y) && f.on_page(x, y))?;
@@ -3347,6 +3509,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())));
                 let (w, h) = client_size(hwnd);
                 let nav: Vec<Page> = st.frame(w, h).nav.iter().map(|n| n.1).collect();
+                let hits = usable(st.page, hits, &st.model);
                 let mut order = focus_order(&nav, &hits, search);
                 if with_fold {
                     order.insert(0, FOLD_FOCUS);
@@ -3354,6 +3517,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let next = tab(&order, st.focus, st.search_focused, back);
                 let into = next == Some(SEARCH_FOCUS);
                 st.focus = if into { None } else { next };
+                st.keys_hint = true;
                 reveal_focus(hwnd, st, now);
                 (into, st.search_focused, st.focus)
             });
@@ -3467,7 +3631,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             DETAILS.clear();
             // A delete still waiting for its undo is final now.
             commit_delete(hwnd);
-            TIP.with(|t| t.borrow_mut().take());
             // The edit goes first, outside every borrow (it may notify us).
             let search = SEARCH.with(|cell| cell.borrow_mut().take());
             drop(search);
@@ -3717,6 +3880,8 @@ fn create(page: Page, opened: Instant) {
             cap_pressed: None,
             nc_tracking: false,
             tracking: false,
+            pointer: None,
+            keys_hint: false,
             hover: None,
             glow: Vec::new(),
             pressed: None,
@@ -3754,7 +3919,6 @@ fn create(page: Page, opened: Instant) {
         let mut r = RECT::default();
         // SAFETY: reads our own window's client rect.
         let _ = unsafe { GetClientRect(hwnd, &mut r) };
-        TIP.with(|t| *t.borrow_mut() = crate::tooltip::Tip::new(hwnd, r));
     }
     sync_search(hwnd);
     // Before the first paint: Settings needs its rows built.

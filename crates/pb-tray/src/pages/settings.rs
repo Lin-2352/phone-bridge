@@ -12,7 +12,7 @@ use crate::{
     fluent::{self, rectf, round_rect, text, text_width, text_wrapped, Align, Canvas, Font, RectF},
     pages::{Action, Hit},
     settings_groups::{label_of, page_of, page_title_of, pages, search},
-    settings_rows::{self, rows, Action as SAction, CameraAct, Key, Model, Row},
+    settings_rows::{self, rows, Action as SAction, CameraAct, ChoiceKey, Key, Model, Row},
     tokens::{RADIUS, SPACE},
     widgets,
 };
@@ -231,17 +231,27 @@ fn id_of(a: &SAction, m: &Model) -> u32 {
 
 /// Whether a toggle can be flipped now (sub-options wait for their switch).
 fn toggle_enabled(m: &Model, k: Key) -> bool {
+    why_off(m, k).is_none()
+}
+
+const SHARE_OFF: &str = "Turn on Share clipboard first";
+const NOTIFY_OFF: &str = "Turn on Show phone notifications first";
+
+/// Why a switch cannot be flipped now; none when it can.
+fn why_off(m: &Model, k: Key) -> Option<&'static str> {
     match k {
         // Turning the gate off must work even when Windows Hello does not answer (`unlock::step_for`).
-        Key::UnlockGate => m.unlock_available || m.unlock_gate,
-        Key::GateFiles | Key::GateAudio | Key::GateControl => m.unlock_gate,
-        Key::Passwords | Key::ShareImages => m.share,
+        Key::UnlockGate => (!m.unlock_available && !m.unlock_gate).then_some(m.unlock_reason),
+        Key::GateFiles | Key::GateAudio | Key::GateControl => {
+            (!m.unlock_gate).then_some("Turn on Ask for Windows Hello first")
+        }
+        Key::Passwords | Key::ShareImages => (!m.share).then_some(SHARE_OFF),
         Key::NotifyLock
         | Key::NotifyClear
         | Key::NotifyOpen
         | Key::NotifyOtp
-        | Key::NotifyQuietMirror => m.notify,
-        _ => true,
+        | Key::NotifyQuietMirror => (!m.notify).then_some(NOTIFY_OFF),
+        _ => None,
     }
 }
 
@@ -405,8 +415,7 @@ fn camera_repair(m: &Model) -> bool {
     m.camera.as_ref().is_some_and(|c| c.repair)
 }
 
-/// The clickable parts of a row in `card`: what each does and where; a disabled
-/// control has none.
+/// The clickable parts of a row in `card`: what each does and where.
 fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> {
     let button = |a, w, top| vec![(a, right_button(card, s, w, top))];
     let one_of = |of: &dyn Fn(u8) -> SAction, buttons: &[RectF]| {
@@ -416,14 +425,12 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
         Row::Header(_) | Row::About => Vec::new(),
         Row::Theme => one_of(&SAction::Theme, &theme_buttons(card, s, m.relay)),
         Row::Look => one_of(&SAction::Look, &look_buttons(card, s, m.relay)),
-        Row::Toggle(k, ..) if toggle_enabled(m, *k) => vec![(SAction::Toggle(*k), card)],
-        Row::Toggle(..) => Vec::new(),
-        Row::Choice(k, ..) if m.choice_on(*k) => one_of(
+        Row::Toggle(k, ..) => vec![(SAction::Toggle(*k), card)],
+        Row::Choice(k, ..) => one_of(
             &|i| SAction::Choice(*k, i),
             &choice_buttons(card, s, m.relay),
         ),
-        Row::Choice(..) => Vec::new(),
-        Row::App(i) if m.notify && *i < m.apps.len() => vec![(SAction::Mute(*i), card)],
+        Row::App(i) if *i < m.apps.len() => vec![(SAction::Mute(*i), card)],
         Row::App(_) => Vec::new(),
         Row::Folder => {
             let (open, change) = folder_buttons(card, s);
@@ -501,13 +508,30 @@ pub fn full_rect(id: u32, r: RectF, s: f32, m: &SettingsModel) -> Option<RectF> 
     })
 }
 
+/// Whether the switch with this hit id has its title or its line cut off (measured as `draw_row` lays them).
+pub fn line_cut(id: u32, r: RectF, s: f32, m: &SettingsModel) -> bool {
+    placed(r, s, m).into_iter().any(|(item, card)| {
+        let Item::Row(Row::Toggle(k, title, line)) = item else {
+            return false;
+        };
+        if id_of(&SAction::Toggle(k), &m.rows) != id {
+            return false;
+        }
+        let (il, ir) = inner(card, s);
+        let room = left_of(il, ir - 40.0 * s, s) - il;
+        let wider =
+            |font, t: &str| fluent::line_layout(font, s, t).is_some_and(|l| l.width() > room + 0.5);
+        wider(Font::Body, title) || wider(Font::Caption, line)
+    })
+}
+
 fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
     use super::{Desc, Role};
     if let Some((page, label)) = id
         .checked_sub(LINK)
         .and_then(|k| pages().get(k as usize).copied())
     {
-        let mut d = Desc::new(label, Role::Radio);
+        let mut d = Desc::new(label, Role::Radio).hint(page_hint(page));
         d.selected = m.sub == page;
         return Some((d, Action::SettingsPage(page)));
     }
@@ -519,48 +543,151 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
         let a = all.find(|(a, _)| id_of(a, rm) == id)?.0;
         Some((row, a))
     })?;
-    let button = |name: &str| Desc::new(name, Role::Button);
+    let button = |name: &str, hint: &'static str| Desc::new(name, Role::Button).hint(hint);
     let toggle = |name: String, on| {
         let mut d = Desc::new(name, Role::Toggle);
         d.toggled = Some(on);
         d
     };
-    let one_of = |group: &str, name: &str, on| {
-        let mut d = Desc::new(format!("{group}: {name}"), Role::Radio);
+    let one_of = |group: &str, name: &'static str, on, hint: &'static str| {
+        let mut d = Desc::new(format!("{group}: {name}"), Role::Radio)
+            .title(name)
+            .hint(hint);
         d.selected = on;
         d
     };
     let d = match (&row, &a) {
         (_, SAction::Theme(k)) => {
-            let n = ["System", "Light", "Dark"][usize::from(*k)];
-            one_of("Theme", n, rm.theme == *k)
+            let k = usize::from(*k);
+            let n = ["System", "Light", "Dark"][k];
+            let hint = [
+                "Follows Windows' light or dark mode",
+                "Always light",
+                "Always dark",
+            ][k];
+            one_of("Theme", n, usize::from(rm.theme) == k, hint)
         }
         (_, SAction::Look(k)) => {
             let n = ["Native glass", "Relay glass"][usize::from(*k)];
-            one_of("Look", n, rm.look.min(1) == *k)
+            one_of(
+                "Look",
+                n,
+                rm.look.min(1) == *k,
+                "Changes the window's design",
+            )
         }
         (Row::Choice(key, title, labels), SAction::Choice(_, k)) => {
-            one_of(title, labels[usize::from(*k)], rm.choice(*key) == *k)
+            let hint = match key {
+                ChoiceKey::Content => "How much of each notification this PC shows",
+                ChoiceKey::Sound => "How phone notifications alert you",
+                ChoiceKey::NoteTime => "How long Relay's own notifications stay",
+            };
+            let off = (!rm.choice_on(*key)).then_some(match key {
+                ChoiceKey::NoteTime => "Turn on Remove automatically first",
+                _ => NOTIFY_OFF,
+            });
+            one_of(title, labels[usize::from(*k)], rm.choice(*key) == *k, hint).off(off)
         }
-        (Row::Toggle(key, title, _), _) => toggle((*title).to_owned(), rm.get(*key)),
+        (Row::Toggle(key, title, line), _) => {
+            let mut d = toggle((*title).to_owned(), rm.get(*key));
+            d.title = short_title(*key);
+            d.off = why_off(rm, *key);
+            // Three switches say something the row does not; the rest read the line the row shows.
+            match key {
+                Key::Auto => d.hint("Turning on asks for Windows Hello"),
+                Key::Control => d.hint("Off means Relay asks each time"),
+                Key::KeepHistory => d.hint("Turning off asks first, then deletes history"),
+                _ => d.hint(*line).on_screen(),
+            }
+        }
         (_, SAction::Toggle(_) | SAction::Choice(..)) => return None,
         (_, SAction::Mute(i)) => {
             let (name, shown) = &rm.apps[*i];
             toggle(format!("Show notifications from {name}"), *shown)
+                .hint("Shows or mutes this app's notifications on this PC")
+                .off((!rm.notify).then_some(NOTIFY_OFF))
         }
-        (_, SAction::Remove(i)) => button(&format!("Remove {}", rm.devices[*i].0)),
-        (_, SAction::OpenFolder) => button("Open received files folder"),
-        (_, SAction::ChangeFolder) => button("Change received files folder"),
-        (_, SAction::Pair) => button(crate::strings::PAIR_DEVICE),
-        (_, SAction::Camera(CameraAct::Toggle)) => button("Camera: start or stop"),
-        (_, SAction::Camera(CameraAct::Repair)) => button("Repair camera"),
-        (_, SAction::Camera(CameraAct::OpenWindow)) => button("Open camera window"),
-        (_, SAction::ClearHistory) => button("Clear history"),
-        (_, SAction::OpenLogs) => button("Open log folder"),
-        (_, SAction::ClearLogs) => button("Clear all logs"),
-        (_, SAction::CheckUpdates) => button("Check for updates"),
+        (_, SAction::Remove(i)) => button(
+            &format!("Remove {}", rm.devices[*i].0),
+            "Asks first, then unpairs this phone",
+        )
+        .title("Remove")
+        .holds_name(),
+        (_, SAction::OpenFolder) => button(
+            "Open received files folder",
+            "Opens the folder where files are saved",
+        )
+        .title("Open"),
+        (_, SAction::ChangeFolder) => button(
+            "Change received files folder",
+            "Pick where received files are saved",
+        )
+        .title("Change"),
+        (_, SAction::Pair) => button(
+            crate::strings::PAIR_DEVICE,
+            "Shows a code to scan with the phone",
+        ),
+        (_, SAction::Camera(CameraAct::Toggle)) => button(
+            "Camera: start or stop",
+            "Uses the phone as a webcam, or stops",
+        )
+        .title("Start / Stop camera"),
+        (_, SAction::Camera(CameraAct::Repair)) => {
+            button("Repair camera", "Stops the camera and installs it again")
+        }
+        (_, SAction::Camera(CameraAct::OpenWindow)) => {
+            button("Open camera window", "Shows the preview and checklist").title("Open")
+        }
+        (_, SAction::ClearHistory) => {
+            button("Clear history", "Asks first, then deletes all history").title("Clear")
+        }
+        (_, SAction::OpenLogs) => button("Open log folder", "Opens the log folder").title("Open"),
+        (_, SAction::ClearLogs) => {
+            button("Clear all logs", "Asks first, then deletes all logs").title("Clear")
+        }
+        (_, SAction::CheckUpdates) => button(
+            "Check for updates",
+            "Looks for a new version, or opens its download page",
+        )
+        .title("Check now / Open page"),
     };
     Some((d, Action::Settings(a)))
+}
+
+/// What the link to a Settings page says it holds.
+fn page_hint(page: Page) -> &'static str {
+    match page {
+        Page::Devices => "Phones you've paired and what each may do",
+        Page::Clipboard => "What is shared when you copy",
+        Page::Notifications => "Which phone notifications appear here, and how",
+        Page::Camera => "Your phone as a webcam",
+        Page::Apps => "Which apps' notifications you see",
+        Page::Files => "Where received files go",
+        Page::Appearance => "Theme, look and hints",
+        Page::General => "Start with Windows, control, Windows Hello, history, logs and updates",
+    }
+}
+
+/// A shorter card title for a switch with a long name.
+fn short_title(k: Key) -> Option<&'static str> {
+    Some(match k {
+        Key::Keep => "Keep in history",
+        Key::AutoCopyText => "Copy shared text",
+        Key::OpenLinks => "Open links right away",
+        Key::ToastShowText => "Show shared text",
+        Key::NotifyClear => "Clear on phone too",
+        Key::NotifyOpen => "Open on phone",
+        Key::NotifyOtp => "Copy one-time codes",
+        Key::NotifyQuietMirror => "Quiet while mirroring",
+        Key::NoteExpire => "Remove automatically",
+        Key::Auto => "Accept files",
+        Key::SendTo => "Explorer \u{201c}Send to\u{201d}",
+        Key::Control => "Let phone control PC",
+        Key::UnlockGate => "Ask for Windows Hello",
+        Key::GateFiles => "Hello for saving files",
+        Key::AudioSkipConfirm => "Play PC audio unasked",
+        _ => return None,
+    })
 }
 
 pub fn describe(hit: &Hit, m: &SettingsModel) -> Option<super::Desc> {
@@ -568,7 +695,9 @@ pub fn describe(hit: &Hit, m: &SettingsModel) -> Option<super::Desc> {
 }
 
 pub fn click(hit: &Hit, m: &SettingsModel) -> Option<Action> {
-    control(hit.id, m).map(|c| c.1)
+    control(hit.id, m)
+        .filter(|c| c.0.off.is_none())
+        .map(|c| c.1)
 }
 
 /// Title over a caption line, in the card's upper part between `l` and `r`.

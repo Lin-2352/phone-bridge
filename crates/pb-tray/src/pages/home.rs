@@ -460,13 +460,24 @@ impl Quick {
     /// one Stop button (a request still waiting for the phone is not listed
     /// there, so the Camera tile alone cancels it).
     pub fn enabled(self, m: &HomeModel) -> bool {
-        if m.phone.is_none() || m.error.is_some() {
-            return false;
+        self.why_off(m).is_none()
+    }
+
+    /// Why the tile takes no click; none when it does.
+    pub(super) fn why_off(self, m: &HomeModel) -> Option<&'static str> {
+        if m.phone.is_none() {
+            Some("Pair a phone first")
+        } else if m.error.is_some() {
+            Some("Restart Relay first")
+        } else if self.waiting(m) {
+            None
+        } else if m.paused {
+            Some("Resume Relay first")
+        } else if self.on(m) {
+            Some("Already running: stop it under Live now")
+        } else {
+            None
         }
-        if self.waiting(m) {
-            return true;
-        }
-        !m.paused && !self.on(m)
     }
 
     /// A request for this tile still waits for the phone: the tile cancels it.
@@ -823,9 +834,6 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
         hits.push(Hit { id: RESUME, r });
     }
     for (k, r) in p.quick.iter().enumerate() {
-        if !Quick::ALL[k].enabled(m) {
-            continue;
-        }
         hits.push(Hit {
             id: QUICK + k as u32,
             r: *r,
@@ -1106,30 +1114,56 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
 }
 
 fn control(id: u32, m: &HomeModel) -> Option<(super::Desc, Action)> {
-    let (name, action) = match id {
+    let d = |name: &str| super::Desc::new(name, super::Role::Button);
+    let (desc, action) = match id {
         PAIR => (
-            crate::strings::PAIR_DEVICE.to_owned(),
+            d(crate::strings::PAIR_DEVICE).hint("Shows a code to scan with the phone"),
             Action::Flyout(flyout::Action::Pair),
         ),
-        RESUME => (
-            format!("{} Relay", resume_label(m)),
-            if m.error.is_some() {
-                Action::Restart
+        RESUME => {
+            let (title, action) = if m.error.is_some() {
+                ("Restart", Action::Restart)
             } else {
-                Action::Resume
-            },
+                ("Resume", Action::Resume)
+            };
+            (
+                d(&format!("{} Relay", resume_label(m)))
+                    .title(title)
+                    .hint("Turns connections back on, or restarts Relay after an error"),
+                action,
+            )
+        }
+        SEE_ALL => (
+            d("See all activity").title("See all").hint("Opens History"),
+            Action::Go(Page::Timeline),
         ),
-        SEE_ALL => ("See all activity".to_owned(), Action::Go(Page::Timeline)),
         QUICK..STOP => {
             let q = Quick::ALL.get((id - QUICK) as usize)?;
-            (q.label_for(m).into(), q.action())
+            let (hint, keys) = match q {
+                Quick::SendFile => ("Pick files to send to the phone", ""),
+                Quick::Clipboard => ("Sends this PC's copied text or picture once", "Ctrl+V"),
+                Quick::Screen => ("Opens the phone screen in a window", ""),
+                Quick::Camera => ("Uses the phone as this PC's webcam", ""),
+                Quick::Control => ("Drive the phone with this mouse and keyboard", "Ctrl+Alt+P"),
+                Quick::PhoneAudio => ("Plays the phone's sound on this PC", ""),
+                Quick::PcAudio => ("Plays this PC's sound on the phone", ""),
+            };
+            (
+                d(q.label_for(m)).hint(hint).keys(keys).off(q.why_off(m)),
+                q.action(),
+            )
         }
         _ => {
             let s = m.sessions.get(id.checked_sub(STOP)? as usize)?;
-            (format!("Stop {}", s.text().1), s.stop.clone())
+            (
+                d(&format!("Stop {}", s.text().1))
+                    .title("Stop")
+                    .hint("Ends this session"),
+                s.stop.clone(),
+            )
         }
     };
-    Some((super::Desc::new(name, super::Role::Button), action))
+    Some((desc, action))
 }
 
 pub fn describe(hit: &Hit, m: &HomeModel) -> Option<super::Desc> {
@@ -1143,7 +1177,9 @@ pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
     if super::combined::applies(m) {
         return super::combined::click(hit, m);
     }
-    control(hit.id, m).map(|c| c.1)
+    control(hit.id, m)
+        .filter(|c| c.0.off.is_none())
+        .map(|c| c.1)
 }
 
 #[cfg(test)]
@@ -1669,6 +1705,19 @@ mod tests {
         build(inputs(&s, &[]))
     }
 
+    /// Every tile is there to say why, and none does anything.
+    fn assert_tiles_off(hits: &[Hit], m: &HomeModel, why: &str) {
+        let tiles: Vec<&Hit> = hits
+            .iter()
+            .filter(|h| (QUICK..QUICK + Quick::ALL.len() as u32).contains(&h.id))
+            .collect();
+        assert_eq!(tiles.len(), Quick::ALL.len());
+        for h in tiles {
+            assert_eq!(describe(h, m).and_then(|d| d.off), Some(why));
+            assert_eq!(click(h, m), None);
+        }
+    }
+
     #[test]
     fn paused_disables_tiles_and_offers_resume() {
         let m = paired_model(true);
@@ -1677,9 +1726,7 @@ mod tests {
         }
         let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);
         assert!(hits.iter().any(|h| h.id == RESUME));
-        assert!(!hits
-            .iter()
-            .any(|h| (QUICK..QUICK + Quick::ALL.len() as u32).contains(&h.id)));
+        assert_tiles_off(&hits, &m, "Resume Relay first");
         let r = hits.iter().find(|h| h.id == RESUME).unwrap();
         assert_eq!(click(r, &m), Some(Action::Resume));
     }
@@ -1836,7 +1883,7 @@ mod tests {
         let r = hits.iter().find(|h| h.id == RESUME).expect("restart");
         assert_eq!(click(r, &m), Some(Action::Restart));
         assert_eq!(describe(r, &m).unwrap().name, "Restart Relay");
-        assert!(!hits.iter().any(|h| (QUICK..QUICK + 5).contains(&h.id)));
+        assert_tiles_off(&hits, &m, "Restart Relay first");
         // Paired or not, Pair is not offered while it cannot work.
         m.phone = None;
         let hits = layout(rectf(0.0, 0.0, 900.0, 900.0), 1.0, &m);

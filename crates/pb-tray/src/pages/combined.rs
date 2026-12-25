@@ -285,7 +285,19 @@ fn state_word(q: Quick, m: &HomeModel) -> &'static str {
 
 /// Whether a typed message can leave now.
 pub fn can_send_text(m: &HomeModel) -> bool {
-    m.phone.is_some() && !m.paused && m.error.is_none()
+    why_no_text(m).is_none()
+}
+
+fn why_no_text(m: &HomeModel) -> Option<&'static str> {
+    if m.phone.is_none() {
+        Some("Pair a phone first")
+    } else if m.error.is_some() {
+        Some("Restart Relay first")
+    } else if m.paused {
+        Some("Resume Relay first")
+    } else {
+        None
+    }
 }
 
 /// Where the message is typed; nowhere while no phone is paired.
@@ -327,27 +339,14 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
             r: p.more,
         });
     }
-    for (k, (q, r)) in DOCKED.iter().zip(&p.cells).enumerate() {
-        if start_action(*q, m).is_some() {
-            hits.push(Hit {
-                id: DOCK + k as u32,
-                r: *r,
-            });
-        }
-    }
-    for (id, q, r) in [
-        (SEND, Quick::SendFile, p.attach),
-        (CLIP, Quick::Clipboard, p.clip),
-    ] {
-        if q.enabled(m) {
-            hits.push(Hit { id, r });
-        }
-    }
-    if can_send_text(m) {
+    for (k, r) in p.cells.iter().enumerate() {
         hits.push(Hit {
-            id: MESSAGE,
-            r: p.send,
+            id: DOCK + k as u32,
+            r: *r,
         });
+    }
+    for (id, r) in [(SEND, p.attach), (CLIP, p.clip), (MESSAGE, p.send)] {
+        hits.push(Hit { id, r });
     }
     for (_, row, acts) in &p.rows {
         if let (Row::Entry(k), Some([open, folder])) = (row, acts) {
@@ -381,35 +380,95 @@ fn entry(m: &HomeModel, id: u32) -> Option<&timeline::Entry> {
 }
 
 fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
-    let (name, action) = match id {
+    let d = |name: &str| Desc::new(name, Role::Button);
+    let (desc, action) = match id {
         PAIR => (
-            crate::strings::PAIR_DEVICE.to_owned(),
+            d(crate::strings::PAIR_DEVICE).hint("Shows a code to scan with the phone"),
             Action::Flyout(flyout::Action::Pair),
         ),
-        RESUME => (
-            format!("{} Relay", resume_label(m)),
-            if m.error.is_some() {
-                Action::Restart
+        RESUME => {
+            let (title, action) = if m.error.is_some() {
+                ("Restart", Action::Restart)
             } else {
-                Action::Resume
-            },
-        ),
+                ("Resume", Action::Resume)
+            };
+            (
+                d(&format!("{} Relay", resume_label(m)))
+                    .title(title)
+                    .hint("Turns connections back on, or restarts Relay after an error"),
+                action,
+            )
+        }
         SEND => (
-            "Send files".to_owned(),
+            d("Send files")
+                .hint("Pick files to send to the phone")
+                .icon_only()
+                .off(Quick::SendFile.why_off(m)),
             Action::Flyout(flyout::Action::SendFiles),
         ),
-        CLIP => ("Send clipboard".to_owned(), Action::SendClipboard),
-        MORE => ("Phone details".to_owned(), Action::Go(Page::Devices)),
-        MESSAGE => ("Send message".to_owned(), Action::SendDraft),
+        CLIP => (
+            d("Send clipboard")
+                .hint("Sends this PC's copied text or picture once")
+                .keys("Ctrl+V")
+                .icon_only()
+                .off(Quick::Clipboard.why_off(m)),
+            Action::SendClipboard,
+        ),
+        MORE => (
+            d("Phone details")
+                .hint("Opens the Devices page")
+                .icon_only(),
+            Action::Go(Page::Devices),
+        ),
+        MESSAGE => (
+            d("Send message")
+                .hint("Sends what you typed to the phone")
+                .keys("Enter")
+                .icon_only()
+                .off(why_no_text(m)),
+            Action::SendDraft,
+        ),
         id if (DOCK..DOCK + 5).contains(&id) => {
             let q = DOCKED[(id - DOCK) as usize];
-            let label = q.label();
-            (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
+            let (title, hint, keys) = match q {
+                Quick::Screen => (
+                    "Phone screen",
+                    "Shows or closes the phone screen; cancels a pending request",
+                    "",
+                ),
+                Quick::Camera => ("Camera", "Starts or stops using the phone as a webcam", ""),
+                Quick::PhoneAudio => (
+                    "Phone audio",
+                    "Plays the phone's sound on this PC, or stops it",
+                    "",
+                ),
+                Quick::PcAudio => (
+                    "PC audio",
+                    "Plays this PC's sound on the phone, or stops it",
+                    "",
+                ),
+                _ => (
+                    "Control",
+                    "Drive the phone with this mouse and keyboard, or stop",
+                    "Ctrl+Alt+P",
+                ),
+            };
+            let desc = d(&format!("{} {}", state_word(q, m), q.label()))
+                .title(title)
+                .hint(hint)
+                .keys(keys);
+            // Nothing to stop and nothing to start: the cell stays, off, and says why.
+            match start_action(q, m) {
+                Some(a) => (desc, a),
+                None => (desc.off(q.why_off(m)), q.action()),
+            }
         }
         id if id & !KEY == COPY => {
             let said = entry(m, id)?.said.as_deref()?;
             (
-                "Copy the text".to_owned(),
+                d("Copy the text")
+                    .title("Copy")
+                    .hint("Puts this text on this PC's clipboard"),
                 Action::CopyText(said.to_owned()),
             )
         }
@@ -417,13 +476,25 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             let e = entry(m, id)?;
             let (file, path) = (timeline::summary(e), e.path.clone()?);
             match id & !KEY {
-                OPEN => (format!("Open {file}"), Action::OpenFile(path)),
-                FOLDER => (format!("Show {file} in folder"), Action::ShowInFolder(path)),
+                OPEN => (
+                    d(&format!("Open {file}"))
+                        .title("Open")
+                        .hint("Opens the file")
+                        .holds_name(),
+                    Action::OpenFile(path),
+                ),
+                FOLDER => (
+                    d(&format!("Show {file} in folder"))
+                        .title("Show in folder")
+                        .hint("Opens the folder with this file selected")
+                        .holds_name(),
+                    Action::ShowInFolder(path),
+                ),
                 _ => return None,
             }
         }
     };
-    Some((Desc::new(name, Role::Button), action))
+    Some((desc, action))
 }
 
 pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
@@ -431,7 +502,9 @@ pub fn describe(hit: &Hit, m: &HomeModel) -> Option<Desc> {
 }
 
 pub fn click(hit: &Hit, m: &HomeModel) -> Option<Action> {
-    control(hit.id, m).map(|c| c.1)
+    control(hit.id, m)
+        .filter(|c| c.0.off.is_none())
+        .map(|c| c.1)
 }
 
 /// The side bar's rows: a phone has two lines, Pair a phone and the pages have one (logical px).
@@ -487,10 +560,12 @@ pub fn is_side(hit: &Hit) -> bool {
 fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
     if id == PAIR_AT {
         let pair = Action::Flyout(flyout::Action::Pair);
-        return Some((Desc::new("Pair a phone", Role::Button), pair));
+        let d = Desc::new("Pair a phone", Role::Button).hint("Shows a code to scan with the phone");
+        return Some((d, pair));
     }
     let i = (id - SIDE) as usize;
-    let mut d = Desc::new(m.devices.get(i)?.0.clone(), Role::Radio);
+    let mut d = Desc::new(m.devices.get(i)?.0.clone(), Role::Radio)
+        .hint("Opens its conversation and makes it the default phone");
     d.selected = m.default == Some(i);
     Some((d, Action::OpenPhone(i)))
 }
@@ -525,6 +600,17 @@ pub fn mark_of(row: RectF, s: f32) -> RectF {
     let tall = folded + (row.bottom - row.top - folded) * unfolded(row, s);
     let mid = (row.top + row.bottom) / 2.0;
     rectf(row.left, mid - tall / 2.0, row.right, mid + tall / 2.0)
+}
+
+/// A side bar phone's name, when the open row cuts it.
+pub fn side_name_cut(hit: &Hit, s: f32, m: &DevicesModel) -> Option<String> {
+    let i = hit.id.checked_sub(SIDE)? as usize;
+    let name = &m.devices.get(i)?.0;
+    let chosen = m.devices.len() > 1 && m.default == Some(i);
+    let end = hit.r.right - if chosen { 36.0 } else { 8.0 } * s;
+    let room = end - (hit.r.left + 48.0 * s);
+    let width = fluent::line_layout(Font::BodyStrong, s, name)?.width();
+    (width > room + 0.5).then(|| name.clone())
 }
 
 /// `home`: whether the page shown is a phone's conversation, so its row is marked as where you are.
@@ -1268,7 +1354,16 @@ mod tests {
         m.recent.clear();
         for (w, h) in [(640.0, 480.0), (1000.0, 700.0)] {
             let r = content(w, h, 1.0);
-            let hits = layout(r, 1.0, &m);
+            let mut hits = layout(r, 1.0, &m);
+            // The dock and Send stay, off, to say why.
+            let off =
+                |h: &Hit| describe(h, &m).is_some_and(|d| d.off == Some("Pair a phone first"));
+            assert_eq!(hits.iter().filter(|h| off(h)).count(), 8, "{w}x{h}");
+            assert!(hits
+                .iter()
+                .filter(|h| off(h))
+                .all(|h| click(h, &m).is_none()));
+            hits.retain(|h| !off(h));
             assert_eq!(
                 hits.len(),
                 1,
