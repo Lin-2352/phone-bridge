@@ -235,7 +235,7 @@ fun HomeDock() {
     val linked = Bridge.linked.value
     val pc = heroPc(linked, Prefs(ctx).lastPcName, running, ready).name
     val to = Bridge.pcs.value.defaultId
-    androidx.compose.runtime.remember { Drafts.load(ctx.applicationContext) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { Drafts.load(ctx.applicationContext) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
     // Until the node has read its pairings nobody knows whether there is a PC.
     if (running && !ready && pc == null) return
