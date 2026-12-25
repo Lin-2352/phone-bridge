@@ -4198,6 +4198,14 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
 }
 
+/// OLE on this thread, which drag and drop needs; it also makes the thread single-threaded for COM.
+fn start_ole() -> windows::core::Result<()> {
+    // SAFETY: COM init on this thread, which lives as long as the process.
+    unsafe {
+        windows::Win32::System::Ole::OleInitialize(None)
+    }
+}
+
 /// Create the hidden window and tray icon. Returns the window as an integer
 /// so the core thread can post to it.
 pub fn create(
@@ -4208,6 +4216,10 @@ pub fn create(
     settings: crate::core::SharedSettings,
     settings_path: std::path::PathBuf,
 ) -> windows::core::Result<isize> {
+    // Before this thread's first window.
+    if let Err(e) = start_ole() {
+        log.line(&format!("UI OLE did not start, drag and drop is off: {e}"));
+    }
     let close_cmds = cmds.clone();
     crate::qr_window::set_on_user_close(Box::new(move || {
         let _ = close_cmds.send(Cmd::CancelPair);
@@ -4679,6 +4691,81 @@ mod tests {
         balloon(none, "Relay", "something else");
         assert_eq!(link(), None);
         let _ = std::fs::remove_dir_all(dir);
+    }
+    #[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
+    struct NoDrop;
+
+    impl windows::Win32::System::Ole::IDropTarget_Impl for NoDrop_Impl {
+        fn DragEnter(
+            &self,
+            _: windows::core::Ref<windows::Win32::System::Com::IDataObject>,
+            _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+            _: &windows::Win32::Foundation::POINTL,
+            _: *mut windows::Win32::System::Ole::DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn DragOver(
+            &self,
+            _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+            _: &windows::Win32::Foundation::POINTL,
+            _: *mut windows::Win32::System::Ole::DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn DragLeave(&self) -> windows::core::Result<()> {
+            Ok(())
+        }
+        fn Drop(
+            &self,
+            _: windows::core::Ref<windows::Win32::System::Com::IDataObject>,
+            _: windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS,
+            _: &windows::Win32::Foundation::POINTL,
+            _: *mut windows::Win32::System::Ole::DROPEFFECT,
+        ) -> windows::core::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Only a thread with OLE running may take drops, so registering a drop target proves it.
+    #[test]
+    fn the_ui_thread_can_use_ole() {
+        use windows::Win32::{
+            System::Ole::{IDropTarget, OleUninitialize, RegisterDragDrop, RevokeDragDrop},
+            UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, WS_POPUP},
+        };
+        std::thread::spawn(|| {
+            super::start_ole().expect("OLE");
+            // SAFETY: a hidden window of a system class, made, used and destroyed on this thread.
+            unsafe {
+                let w = CreateWindowExW(
+                    Default::default(),
+                    windows::core::w!("STATIC"),
+                    None,
+                    WS_POPUP,
+                    0,
+                    0,
+                    0,
+                    0,
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .expect("window");
+                let target: IDropTarget = NoDrop.into();
+                let registered = RegisterDragDrop(w, &target);
+                let _ = RevokeDragDrop(w);
+                let _ = DestroyWindow(w);
+                OleUninitialize();
+                registered.expect("a drop target");
+            }
+        })
+        .join()
+        .expect("the OLE thread");
+        let src = include_str!("ui.rs");
+        let body = &src[src.find("pub fn create(").expect("create")..];
+        assert!(body.find("start_ole()").expect("called") < body.find("CreateWindowExW(").expect("window"));
     }
 }
 
