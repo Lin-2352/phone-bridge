@@ -1202,6 +1202,18 @@ pub struct Options {
 static DEVICES: std::sync::OnceLock<(Arc<Mutex<crate::devices::DeviceStore>>, PathBuf)> =
     std::sync::OnceLock::new();
 
+fn devices_not_saved(e: &std::io::Error) {
+    crate::applog::emit(crate::applog::error(
+        "devices",
+        &format!("the phones' permissions were not saved: {e}"),
+    ));
+    // A permission the person just turned off would be on again at the next start: say so (b5).
+    crate::ui::pill(
+        "Couldn't save the phone's permissions. Relay keeps trying; until it can, a restart may bring the old ones back.",
+        8,
+    );
+}
+
 /// Runs `f` on the per-phone store and saves it when `f` returns true (something changed).
 pub fn update_devices(f: impl FnOnce(&mut crate::devices::DeviceStore) -> bool) -> bool {
     let Some((store, path)) = DEVICES.get() else {
@@ -1213,19 +1225,23 @@ pub fn update_devices(f: impl FnOnce(&mut crate::devices::DeviceStore) -> bool) 
     let changed = f(&mut g);
     drop(g);
     if changed {
-        keep_saved(store, path, std::time::Duration::from_secs(10), |e| {
-            crate::applog::emit(crate::applog::error(
-                "devices",
-                &format!("the phones' permissions were not saved: {e}"),
-            ));
-            // A permission the person just turned off would be on again at the next start: say so (b5).
-            crate::ui::pill(
-                "Couldn't save the phone's permissions. Relay keeps trying; until it can, a restart may bring the old ones back.",
-                8,
-            );
-        });
+        keep_saved(store, path, std::time::Duration::from_secs(10), devices_not_saved);
     }
     changed
+}
+
+/// Removes the phone's record with its "Always" rights. A record left on disk would hand them to the next pairing.
+fn forget_device(
+    store: &Arc<Mutex<crate::devices::DeviceStore>>,
+    path: &std::path::Path,
+    id: &str,
+    wait: std::time::Duration,
+    failed: impl FnOnce(&std::io::Error),
+) {
+    let changed = store.lock().is_ok_and(|mut g| g.forget(id));
+    if changed {
+        keep_saved(store, path, wait, failed);
+    }
 }
 
 /// The last chance before the process ends: permissions still not on disk are written now.
@@ -2227,13 +2243,7 @@ pub async fn run(
                                 q.forget(&id.to_string());
                             }
                             save_queues();
-                            if let Ok(mut d) = devices.lock() {
-                                if d.forget(&id.to_string()) {
-                                    if let Err(e) = d.save(&devices_path) {
-                                        log.line(&format!("DEVICES not saved after unpairing: {e}"));
-                                    }
-                                }
-                            }
+                            forget_device(&devices, &devices_path, &id.to_string(), std::time::Duration::from_secs(10), devices_not_saved);
                             // The all-phones switches stop counting the phone that is gone.
                             sync_mirror(&settings);
                             refresh(&node, &peers);
@@ -2990,6 +3000,7 @@ async fn send_batch(
     settings: &SharedSettings,
 ) {
     let key = id.to_string();
+    let (mut waiting, mut full) = (Vec::new(), Vec::new());
     for path in paths {
         let file_name = file_name_of(&path);
         let size = tokio::fs::metadata(&path)
@@ -3008,17 +3019,14 @@ async fn send_batch(
             .lock()
             .map(|mut q| q.of(&key).is_paused())
             .unwrap_or(false);
-        if matches!(added, Some(Ok(_))) && paused {
-            ui(UiEvent::Info(format!(
-                "The queue is paused: {file_name} will go to {name} when you choose Resume queue on the Transfers page"
-            )));
-        }
         if !matches!(added, Some(Ok(_))) {
-            ui(UiEvent::Info(format!(
-                "{name} already has {} files waiting; {file_name} was not added",
-                crate::queue::MAX_PER_DEVICE
-            )));
+            full.push(file_name);
+        } else if paused {
+            waiting.push(file_name);
         }
+    }
+    for text in queue_notices(name, &waiting, &full) {
+        ui(UiEvent::Info(text));
     }
     save_queues();
     drain_queue(node, id, name, log, ui, settings).await;
@@ -3510,6 +3518,41 @@ async fn pump(
         pump_session(s, log, ui, settings, clip, images),
     )
     .await;
+}
+
+/// What a reconnect that came to nothing is called.
+fn ended_words(name: &str, what: &str, e: &pb_transport::Error) -> String {
+    match e {
+        pb_transport::Error::Declined => format!("{name} stopped sharing its {what}"),
+        _ => format!("Lost the connection to {name}"),
+    }
+}
+
+/// What a batch of files says about those not started: `waiting` are behind a paused queue, `full` did not fit.
+fn queue_notices(name: &str, waiting: &[String], full: &[String]) -> Vec<String> {
+    let max = crate::queue::MAX_PER_DEVICE;
+    let some = |files: &[String]| match files {
+        [one] => one.clone(),
+        more => format!("{} files", more.len()),
+    };
+    let mut said = Vec::new();
+    if !waiting.is_empty() {
+        said.push(format!(
+            "The queue is paused: {} will go to {name} when you choose Resume queue on the Transfers page",
+            some(waiting)
+        ));
+    }
+    if !full.is_empty() {
+        let were = if full.len() == 1 { "was" } else { "were" };
+        said.push(format!(
+            "{name} already has {max} files waiting; {} {were} not added",
+            some(full)
+        ));
+    }
+    if said.is_empty() {
+        return said;
+    }
+    vec![said.join(". ")]
 }
 
 /// The log line for a pairing question.
@@ -4238,7 +4281,7 @@ fn show_screen(
                         note_declined(id, SessionKind::Screen);
                     }
                     ui(UiEvent::Info(match e {
-                        _ if again => format!("{name} stopped sharing its screen"),
+                        e if again => ended_words(&name, "screen", &e),
                         pb_transport::Error::Declined => format!("{name} didn't share its screen"),
                         pb_transport::Error::Timeout => format!("{name} didn't answer"),
                         e => crate::transfers::session_failure(&e, &name).unwrap_or_else(|| {
@@ -4488,7 +4531,7 @@ fn show_camera(
                         note_declined(id, SessionKind::Camera);
                     }
                     ui(UiEvent::Info(match e {
-                        _ if again => format!("{name} stopped sharing its camera"),
+                        e if again => ended_words(&name, "camera", &e),
                         pb_transport::Error::Declined => format!("{name} didn't share its camera"),
                         pb_transport::Error::Timeout => format!("{name} didn't answer"),
                         e => crate::transfers::session_failure(&e, &name).unwrap_or_else(|| {
@@ -4538,9 +4581,21 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Both save tests share the one "not on disk" flag, so they run one after the other, each until it is clear.
+    static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+    fn saved() {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while super::DEVICES_UNSAVED.load(std::sync::atomic::Ordering::SeqCst) {
+            assert!(std::time::Instant::now() < until, "never tried again");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
     /// A permission the person turned off must reach the disk, or it comes back at the next start.
     #[test]
     fn a_permission_that_failed_to_save_is_written_once_it_can_be() {
+        let _one = SAVING.lock().unwrap_or_else(|p| p.into_inner());
         let d = std::env::temp_dir().join(format!("pb-devices-retry-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         // The folder is not there, so the write fails.
@@ -4560,6 +4615,7 @@ mod tests {
             assert!(std::time::Instant::now() < until, "never tried again");
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
+        saved();
         std::fs::remove_dir_all(&d).unwrap();
     }
 
@@ -4592,6 +4648,51 @@ mod tests {
     }
 
     /// The six digits and the names of devices and files never reach tray.log, which *Keep logs* does not stop.
+    #[test]
+    fn a_failed_unpair_save_is_tried_again() {
+        let _one = SAVING.lock().unwrap_or_else(|p| p.into_inner());
+        let d = std::env::temp_dir().join(format!("pb-unpair-retry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let path = d.join("devices.txt");
+        let mut s = crate::devices::DeviceStore::default();
+        let id = "ab".repeat(32);
+        assert!(s.mark_new(&id));
+        let store = std::sync::Arc::new(std::sync::Mutex::new(s));
+        let wait = std::time::Duration::from_millis(20);
+        let mut told = 0;
+        // The folder is not there, so the first write fails.
+        super::forget_device(&store, &path, &id, wait, |_| told += 1);
+        assert_eq!(told, 1, "the person is told");
+        std::fs::create_dir_all(&d).unwrap();
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !path.exists() {
+            assert!(std::time::Instant::now() < until, "never tried again");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        saved();
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_lost_link_is_not_called_a_stop() {
+        use pb_transport::Error;
+        let said = |e: &Error| super::ended_words("Pixel 8", "screen", e);
+        assert_eq!(said(&Error::Declined), "Pixel 8 stopped sharing its screen");
+        assert_eq!(said(&Error::Timeout), "Lost the connection to Pixel 8");
+    }
+
+    #[test]
+    fn thirty_files_to_a_paused_queue_give_one_message() {
+        let files: Vec<String> = (0..30).map(|n| format!("{n}.jpg")).collect();
+        let said = super::queue_notices("Pixel 8", &files, &[]);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].contains("30 files") && said[0].contains("Resume queue"), "{said:?}");
+        let both = super::queue_notices("Pixel 8", &files[..1], &files[1..]);
+        assert_eq!(both.len(), 1, "{both:?}");
+        assert!(both[0].contains("0.jpg") && both[0].contains("29 files were not added"), "{both:?}");
+        assert!(super::queue_notices("Pixel 8", &[], &[]).is_empty());
+    }
+
     #[test]
     fn every_session_start_has_an_end_line() {
         let path = std::env::temp_dir().join(format!("pb-log-session-{}", std::process::id()));
