@@ -1498,7 +1498,7 @@ fn note_started(which: usize) {
     );
 }
 
-fn note_declined(id: PeerId, kind: SessionKind) {
+pub(crate) fn note_declined(id: PeerId, kind: SessionKind) {
     let until = crate::timeline::now_unix() + DECLINED_FOR_S;
     *DECLINED.lock().unwrap_or_else(|p| p.into_inner()) = Some((id, kind, until));
 }

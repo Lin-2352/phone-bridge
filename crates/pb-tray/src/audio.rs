@@ -395,6 +395,7 @@ async fn run(
             let sent = sent.load(std::sync::atomic::Ordering::Relaxed);
             log.line(&format!("AUDIO {word} refused: {e} (request sent: {sent})"));
             crate::applog::emit(crate::applog::audio("refused", word, 0, &e.to_string()));
+            note_refusal(peer, d, &e);
             if !retry {
                 ui(UiEvent::Info(st::request_failed_text(d, &name, &e, sent)));
             }
@@ -825,9 +826,41 @@ async fn send_test_tone(
     }
 }
 
+/// Home says "Declined on the phone" for a refused audio start, as for screen, camera and control.
+fn note_refusal(peer: pb_identity::PeerId, d: Dir, e: &pb_transport::Error) {
+    use crate::pages::home::SessionKind;
+    let declined = matches!(
+        e,
+        pb_transport::Error::Declined
+            | pb_transport::Error::AudioRefused(pb_protocol::control::AudioReason::Declined)
+    );
+    if declined {
+        let kind = match d {
+            Dir::PhoneToPc => SessionKind::PhoneAudio,
+            Dir::PcToPhone => SessionKind::PcAudio,
+        };
+        crate::core::note_declined(peer, kind);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refused_audio_start_says_declined() {
+        use crate::pages::home::SessionKind;
+        use pb_protocol::control::AudioReason;
+        let peer = pb_identity::Identity::from_seed([231; 32]).peer_id();
+        let now = crate::timeline::now_unix();
+        let busy = pb_transport::Error::AudioRefused(AudioReason::Busy);
+        note_refusal(peer, Dir::PcToPhone, &busy);
+        assert_eq!(crate::core::declined(peer, now), None);
+        let no = pb_transport::Error::AudioRefused(AudioReason::Declined);
+        note_refusal(peer, Dir::PcToPhone, &no);
+        let said = crate::core::declined(peer, now).map(|d| d.0);
+        assert_eq!(said, Some(SessionKind::PcAudio));
+    }
 
     /// Early returns in `play_phone_audio` (decoder or output failing) must not leave the next share "stalled".
     #[test]

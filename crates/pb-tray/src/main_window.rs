@@ -4042,6 +4042,7 @@ pub fn refresh() {
         return;
     };
     let mut model = HOST.get().map(|h| (h.model)()).unwrap_or_default();
+    model.fill_home();
     // Called every second by the tray: repaint only on a real change.
     let changed = with(hwnd, |st| {
         // The Settings sub-page and query are the window's own.

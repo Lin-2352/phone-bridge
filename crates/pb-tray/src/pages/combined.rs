@@ -33,6 +33,8 @@ fn unpaired() -> super::home::PhoneCard {
         link: None,
         here: false,
         own_vpn: false,
+        id: None,
+        battery: None,
     }
 }
 

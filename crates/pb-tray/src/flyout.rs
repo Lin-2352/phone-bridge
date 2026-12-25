@@ -1646,6 +1646,8 @@ mod tests {
             link: None,
             here: false,
             own_vpn: false,
+            id: None,
+            battery: None,
         };
         let phones = [
             None,
@@ -1707,6 +1709,8 @@ mod tests {
                 link: None,
                 here: false,
                 own_vpn: false,
+                id: None,
+                battery: None,
             }),
             now: crate::review_samples::NOW,
             clipboard_on: true,

@@ -54,6 +54,26 @@ pub struct Model {
 }
 
 impl Model {
+    /// What Home says about the shown phone that the other pages already hold: which phone it is, its battery and
+    /// the files waiting in its queue.
+    pub fn fill_home(&mut self) {
+        let Some(live) = self.devices.default.and_then(|k| self.devices.live.get(k)) else {
+            return;
+        };
+        let id = live.id.to_string();
+        if let Some(card) = self.home.phone.as_mut() {
+            card.id = Some(live.id);
+            card.battery = live.battery;
+        }
+        self.home.queued = self
+            .transfers
+            .queued
+            .iter()
+            .filter(|q| q.peer == id)
+            .map(|q| (q.id, q.name.clone(), q.status.clone()))
+            .collect();
+    }
+
     /// Tells every page which look lays it out.
     pub fn set_relay(&mut self, on: bool) {
         self.home.relay = on;
@@ -376,6 +396,21 @@ mod tests {
     use super::*;
     use crate::fluent::rectf;
     use home::{Session, SessionKind};
+
+    #[test]
+    fn home_knows_the_shown_phones_id_battery_and_waiting_files() {
+        let mut m = crate::review_samples::main_model();
+        let id = m.devices.live[0].id;
+        m.transfers.queued[0].peer = id.to_string();
+        m.fill_home();
+        let card = m.home.phone.as_ref().expect("a phone");
+        assert_eq!((card.id, card.battery), (Some(id), Some((80, false))));
+        assert_eq!(m.home.queued.len(), 1);
+        assert_eq!(m.home.queued[0].1, "queued.zip");
+        m.transfers.queued[0].peer = "another".into();
+        m.fill_home();
+        assert!(m.home.queued.is_empty());
+    }
 
     #[test]
     fn every_list_page_shares_one_grid() {

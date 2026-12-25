@@ -570,6 +570,8 @@ fn flyout_run() {
         link: None,
         here: false,
         own_vpn: false,
+        id: None,
+        battery: None,
     };
     let model = |paused: bool| flyout::Model {
         peer: Some("Pixel 8".into()),

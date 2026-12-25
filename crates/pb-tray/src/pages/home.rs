@@ -46,6 +46,10 @@ pub struct PhoneCard {
     pub here: bool,
     /// This PC's route to it leaves through a VPN tunnel.
     pub own_vpn: bool,
+    /// Which phone this is: two can have one name. Filled by [`super::Model::fill_home`].
+    pub id: Option<pb_identity::PeerId>,
+    /// Percent and whether it is charging, while the phone says.
+    pub battery: Option<(u8, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,6 +103,7 @@ pub struct Failed {
     pub id: u64,
     pub name: String,
     pub reason: String,
+    pub can_retry: bool,
 }
 
 /// The transfer registry's rows with the phone `peer_id` (hex) that are on their way, and those that failed.
@@ -120,6 +125,7 @@ pub fn transfers_of(rows: &[TransferRow], peer_id: &str) -> (Vec<Moving>, Vec<Fa
                 id: r.id,
                 name: r.name.clone(),
                 reason: r.status.clone(),
+                can_retry: r.can_retry,
             }),
             Kind::Done | Kind::Cancelled => {}
         }
@@ -137,6 +143,8 @@ pub struct HomeModel {
     pub moving: Vec<Moving>,
     /// The shown phone's files that failed, for Retry (`Model::transfers` says which can).
     pub failed: Vec<Failed>,
+    /// Files waiting in the shown phone's send queue: the queue's id, the name and why it waits.
+    pub queued: Vec<(u64, String, String)>,
     /// The start the phone refused, and until when (Unix seconds) to say so.
     pub declined: Option<(SessionKind, u64)>,
     /// The shown phone says it does not pass its notifications on.
@@ -278,6 +286,8 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
         link: p.link,
         here: p.here,
         own_vpn: p.own_vpn,
+        id: None,
+        battery: None,
     }
 }
 
@@ -377,6 +387,7 @@ pub fn build(i: Inputs) -> HomeModel {
         passing: None,
         moving: Vec::new(),
         failed: Vec::new(),
+        queued: Vec::new(),
         declined: None,
         notes_off: false,
         tz: 0,
@@ -1368,6 +1379,8 @@ mod tests {
             link: None,
             here: false,
             own_vpn: false,
+            id: None,
+            battery: None,
         };
         assert_eq!(status_text(&card, 0, true), "Relay is paused");
         assert_eq!(status_text(&card, 0, false), "Connected \u{b7} USB");
