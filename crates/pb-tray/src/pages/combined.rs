@@ -1727,6 +1727,7 @@ mod tests {
         assert!(pressed.iter().any(|p| p.1 == Action::TransferCancel(7)));
         // A file arrives and another transfer starts: the rows move, the meaning of each button does not.
         let mut newer = m.recent[0].clone();
+        newer.id = timeline::next_id();
         newer.at += 60;
         newer.name = Some("new.jpg".into());
         newer.path = newer.name.clone();
