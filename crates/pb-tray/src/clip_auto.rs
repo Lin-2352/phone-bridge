@@ -37,6 +37,14 @@ pub fn away_timer_wanted(sharing: bool, paused: bool) -> bool {
     sharing && !paused
 }
 
+/// How long ago a phone may last have been heard for a return to the PC to be worth watching for.
+pub const SEEN_WITHIN_MS: u64 = 24 * 60 * 60 * 1000;
+
+/// Whether there is a phone the timer could ask: the chosen one may share the clipboard and was seen lately.
+pub fn phone_to_ask(may_share: bool, seen_ago_ms: Option<u64>) -> bool {
+    may_share && seen_ago_ms.is_some_and(|ago| ago <= SEEN_WITHIN_MS)
+}
+
 /// A PC copy made after the request went out is newer than the clip that was asked for: the arriving clip must not
 /// overwrite it.
 pub fn superseded(request_started: Option<Instant>, last_local_change: Option<Instant>) -> bool {
@@ -315,5 +323,14 @@ mod tests {
             "paused: the core refuses every request"
         );
         assert!(!away_timer_wanted(false, true));
+    }
+
+    #[test]
+    fn the_timer_rests_without_a_phone_to_ask() {
+        assert!(phone_to_ask(true, Some(0)));
+        assert!(phone_to_ask(true, Some(SEEN_WITHIN_MS)));
+        assert!(!phone_to_ask(true, Some(SEEN_WITHIN_MS + 1)));
+        assert!(!phone_to_ask(true, None), "never seen");
+        assert!(!phone_to_ask(false, Some(0)), "may not share");
     }
 }

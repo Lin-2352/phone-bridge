@@ -3565,6 +3565,14 @@ fn queue_notices(name: &str, waiting: &[String], full: &[String]) -> Vec<String>
     vec![said.join(". ")]
 }
 
+/// The screen window's switches: Pin, Dim and Touch as they are set now, else as `before`.
+fn window_switches(settings: &SharedSettings, before: (bool, bool, bool)) -> (bool, bool, bool) {
+    settings
+        .lock()
+        .map(|s| (s.screen_pinned, s.screen_dim, s.screen_touch))
+        .unwrap_or(before)
+}
+
 /// The log line for a pairing question.
 fn sas_log_line(_sas: &str, peer_name: &str) -> String {
     format!("SAS shown to compare, peer=\"{peer_name}\"")
@@ -4242,11 +4250,9 @@ fn show_screen(
                             }
                         }
                     };
-                    // Read now, not at the start: Touch or Pin changed while "Reconnecting…" wins (review I1).
-                    let (pinned, touch_on) = settings
-                        .lock()
-                        .map(|s| (s.screen_pinned, s.screen_touch))
-                        .unwrap_or((pinned, touch_on));
+                    // Read now, not at the start: Pin, Dim or Touch changed while "Reconnecting…" wins (review I1).
+                    let (pinned, dim, touch_on) =
+                        window_switches(&settings, (pinned, dim, touch_on));
                     let opts = crate::screen_window::WindowOpts {
                         log: Box::new({
                             let log = log.clone();
@@ -4701,6 +4707,14 @@ mod tests {
         assert_eq!(both.len(), 1, "{both:?}");
         assert!(both[0].contains("0.jpg") && both[0].contains("29 files were not added"), "{both:?}");
         assert!(super::queue_notices("Pixel 8", &[], &[]).is_empty());
+    }
+
+    #[test]
+    fn a_reconnect_keeps_dim() {
+        let mut s = crate::settings::Settings::default();
+        (s.screen_pinned, s.screen_dim, s.screen_touch) = (true, true, false);
+        let shared = std::sync::Arc::new(std::sync::Mutex::new(s));
+        assert_eq!(super::window_switches(&shared, (false, false, true)), (true, true, false));
     }
 
     #[test]

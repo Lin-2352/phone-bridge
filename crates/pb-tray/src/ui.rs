@@ -271,8 +271,12 @@ static TOAST_EVENTS: Mutex<VecDeque<ToastEvent>> = Mutex::new(VecDeque::new());
 /// Phone Bridge's own messages kept in the notification centre at once.
 const OWN_TOASTS: u64 = 5;
 
+/// Why this PC does not start driving the phone right now.
+fn control_refusal(locked: bool) -> Option<&'static str> {
+    locked.then_some("Unlock this PC to control the phone")
+}
+
 /// Toasts for phone notifications and Phone Bridge's own messages.
-#[derive(Default)]
 struct NotifyUi {
     mirror: crate::notify::Mirror,
     /// tag -> (group, index of the reply action, picture file)
@@ -288,6 +292,22 @@ struct NotifyUi {
     hidden: std::collections::HashMap<String, HiddenToast>,
     /// Per phone, the newest notification History had before this run's first one from it.
     history_before: std::collections::HashMap<String, Option<u64>>,
+}
+
+impl Default for NotifyUi {
+    fn default() -> Self {
+        Self {
+            // Locked until Windows says otherwise.
+            locked: true,
+            mirror: Default::default(),
+            meta: Default::default(),
+            otp_pending: None,
+            toasts_ok: false,
+            own_counter: 0,
+            hidden: Default::default(),
+            history_before: Default::default(),
+        }
+    }
 }
 
 /// (phone, notification, app icon, picture)
@@ -1944,7 +1964,11 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             clipboard_delivery::image(hwnd, st, peer_id, from, png)
         }
         UiEvent::ControlReady { name, sender } => {
-            if crate::control::start(hwnd, sender) {
+            // Locked while the phone was answering: the sender drops, which ends the session.
+            if let Some(why) = control_refusal(notify_ui().locked) {
+                st.log.line("CONTROL not started: this PC is locked");
+                crate::status::show(why, 4);
+            } else if crate::control::start(hwnd, sender) {
                 // SAFETY: timer on our own window; checks the session is alive.
                 unsafe {
                     windows::Win32::UI::WindowsAndMessaging::SetTimer(
@@ -2115,6 +2139,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         // Nothing to do here: the settings window is rebuilt after every event batch.
         // A phone's link or contact changed: what is drawn from it follows.
         UiEvent::PeersChecked => {
+            sync_away_timer(hwnd, st);
             set_tip(hwnd, &current_tip(st));
             refresh_flyout(st);
         }
@@ -2397,11 +2422,41 @@ fn sync_away_timer(hwnd: HWND, st: &State) {
         .lock()
         .map(|s| (s.universal_clipboard, s.paused))
         .unwrap_or((false, false));
-    if crate::clip_auto::away_timer_wanted(sharing, paused) {
+    if crate::clip_auto::away_timer_wanted(sharing, paused) && a_phone_to_ask(st) {
         arm_timer(hwnd, TIMER_AWAY, 250);
     } else {
         kill_timer(hwnd, TIMER_AWAY);
     }
+}
+
+/// The chosen phone may share the clipboard and is connected, or was lately.
+fn a_phone_to_ask(st: &State) -> bool {
+    let saved = st
+        .settings
+        .lock()
+        .map(|s| s.default_device.clone())
+        .unwrap_or_default();
+    let Some((id, _)) = st
+        .peers
+        .lock()
+        .ok()
+        .and_then(|g| crate::pages::home::shown_phone(&g, &saved))
+    else {
+        return false;
+    };
+    let connected = crate::core::link_of(&id)
+        .is_some_and(|l| l.link == pb_transport::presence::Link::Connected);
+    let seen_ago = if connected {
+        Some(0)
+    } else {
+        crate::core::contact(&id)
+            .last_seen
+            .map(|at| crate::timeline::now_unix().saturating_sub(at) * 1000)
+    };
+    crate::clip_auto::phone_to_ask(
+        crate::core::perms_of(&st.settings, &id.to_string()).clipboard,
+        seen_ago,
+    )
 }
 
 fn kill_timer(hwnd: HWND, id: usize) {
@@ -2833,6 +2888,9 @@ fn check_cleared(hwnd: HWND, st: &State) {
 fn toggle_control(hwnd: HWND, st: &State, via: &str) {
     if crate::control::is_active() {
         end_control(hwnd, "Back to this PC", via);
+    } else if let Some(why) = control_refusal(notify_ui().locked) {
+        st.log.line("CONTROL refused: this PC is locked");
+        crate::status::show(why, 4);
     } else {
         st.log.line(&format!("CONTROL asked for by {via}"));
         let _ = st.cmds.send(Cmd::ControlPhone);
@@ -4206,7 +4264,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // Input counts only as "back" when the session is unlocked; input at the lock screen keeps the PC away,
             // so the first input after the unlock asks.
             let locked = notify_ui().locked;
-            if let Some(idle) = idle_time() {
+            // Rests itself once the phone has not been seen for a day.
+            if !a_phone_to_ask(st) {
+                kill_timer(hwnd, TIMER_AWAY);
+            } else if let Some(idle) = idle_time() {
                 // The longest idle before this "back": tells a person coming back from a device that moves the
                 // input clock every few seconds (134 automatic pulls in 65 min with nobody there, 2026-12-01).
                 let idle_ms = idle.as_millis() as u64;
@@ -4595,6 +4656,8 @@ pub fn create(
             hwnd,
             windows::Win32::System::RemoteDesktop::NOTIFY_FOR_THIS_SESSION,
         );
+        // The changes arrive from here on; what it is now has to be asked.
+        notify_ui().locked = crate::link_open::locked_from_flags(session_lock_flags());
         // Universal Clipboard: get WM_CLIPBOARDUPDATE for every clipboard change.
         let _ = windows::Win32::System::DataExchange::AddClipboardFormatListener(hwnd);
         if let Some(st) = STATE.get() {
@@ -5093,5 +5156,12 @@ mod light_tests {
     fn a_failed_icon_is_tried_again() {
         let waits: Vec<Option<u32>> = (1..=4).map(super::icon_retry_ms).collect();
         assert_eq!(waits, [Some(1_000), Some(5_000), Some(30_000), None]);
+    }
+
+    #[test]
+    fn control_does_not_start_while_locked() {
+        assert!(super::NotifyUi::default().locked, "until Windows answers");
+        assert!(super::control_refusal(true).is_some());
+        assert!(super::control_refusal(false).is_none());
     }
 }
