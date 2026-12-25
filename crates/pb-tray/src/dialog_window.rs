@@ -40,7 +40,7 @@ use windows::{
                 ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY,
                 WM_DPICHANGED, WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
                 WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
@@ -266,8 +266,6 @@ fn enter_presses(d: &Dialog) -> Option<Button> {
 
 const WIDTH: i32 = 400;
 const MARGIN: i32 = 24;
-const HEADING_MAX: i32 = 44; // two lines
-const BODY_MAX: i32 = 108; // six lines
 const CODE_H: i32 = 76;
 const BUTTON_H: i32 = 32;
 const BUTTON_GAP: i32 = 8;
@@ -283,6 +281,15 @@ struct Layout {
     tertiary: Option<RECT>,
     /// Client height.
     height: i32,
+    /// How far the text can scroll: 0 when all of it shows.
+    scroll_max: i32,
+    /// How far it has scrolled.
+    scroll: i32,
+}
+
+thread_local! {
+    /// The tallest client area the work area has room for.
+    static MAX_CLIENT: std::cell::Cell<i32> = const { std::cell::Cell::new(i32::MAX / 2) };
 }
 
 fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
@@ -295,12 +302,9 @@ fn rect(l: i32, t: i32, r: i32, b: i32) -> RECT {
 }
 
 /// Stack heading, body, code card and buttons. `heading_h` and `body_h` are
-/// the measured heights of the wrapped text; they are capped so a long text
-/// is ellipsized instead of pushing into what is below it.
+/// the heights of the wrapped text as they are to show.
 fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, buttons: u8) -> Layout {
     let (m, left, right) = (px(s, MARGIN), px(s, MARGIN), px(s, WIDTH - MARGIN));
-    let heading_h = heading_h.min(px(s, HEADING_MAX));
-    let body_h = body_h.min(px(s, BODY_MAX));
     let mut y = m;
     let heading = rect(left, y, right, y + heading_h);
     y += heading_h;
@@ -353,6 +357,8 @@ fn layout(s: f32, heading_h: i32, body_h: i32, has_code: bool, buttons: u8) -> L
         secondary,
         tertiary,
         height: y + bh + m,
+        scroll_max: 0,
+        scroll: 0,
     }
 }
 
@@ -425,6 +431,9 @@ struct State {
     hover: [f32; 3],
     pressed: Option<Button>,
     focus: Option<Button>,
+    /// How far the text is scrolled, and whether the pointer drags its bar.
+    scroll: i32,
+    bar_held: bool,
     last_tick: Instant,
     outcome: Outcome<Box<dyn FnOnce(Answer)>>,
     /// Asked on every tick and before a button acts: false means the
@@ -449,33 +458,68 @@ fn idx(b: Button) -> usize {
     }
 }
 
-/// Height `s` takes wrapped to `width` in `font`, capped at `max` and cut
-/// to whole lines so a long text never shows half a line.
-fn text_height(font: Font, s: f32, t: &str, width: i32, max: i32) -> i32 {
+/// The height `t` takes wrapped to `width` in `font`, and the height of one line.
+fn text_height(font: Font, s: f32, t: &str, width: i32) -> (i32, i32) {
     let (h, line) = fluent::wrapped_height(font, s, t, width as f32);
-    if h <= 0.0 {
-        return 0;
-    }
-    let max = max as f32;
-    let h = if h > max && line > 0.0 {
-        (max / line).floor().max(1.0) * line
-    } else {
-        h
-    };
-    h.ceil() as i32
+    (h.max(0.0).ceil() as i32, line.ceil() as i32)
 }
 
-/// The layout for `d` at scale `s`, with its texts measured. Needs the
-/// dialog's surface to exist (DirectWrite).
+/// The layout for `d` at scale `s`, with its texts measured (DirectWrite). Buttons whose words do not fit beside
+/// each other are stacked, and a text the work area has no room for scrolls.
 fn measure(s: f32, d: &Dialog) -> Layout {
     let width = px(s, WIDTH - 2 * MARGIN);
-    layout(
-        s,
-        text_height(Font::Subtitle, s, &d.heading, width, px(s, HEADING_MAX)),
-        text_height(Font::Body, s, &d.body, width, px(s, BODY_MAX)),
-        d.code.is_some(),
-        d.buttons(),
-    )
+    let (heading, _) = text_height(Font::Subtitle, s, &d.heading, width);
+    let (full, line) = text_height(Font::Body, s, &d.body, width);
+    let n = d.buttons();
+    let fit = |body: i32| layout(s, heading, body, d.code.is_some(), n);
+    let mut l = fit(full);
+    let row = l.primary.right - l.primary.left - px(s, 16);
+    let stacked = [Some(&d.primary), d.secondary.as_ref(), d.tertiary.as_ref()]
+        .into_iter()
+        .flatten()
+        .any(|label| {
+            let (h, one) = text_height(Font::Body, s, label, row);
+            h > one * 3 / 2
+        });
+    let step = px(s, BUTTON_H + BUTTON_GAP);
+    let extra = if stacked { i32::from(n - 1) * step } else { 0 };
+    let over = l.height + extra - MAX_CLIENT.with(|m| m.get());
+    if over > 0 && full > line && line > 0 {
+        // Whole lines only, so no line shows half.
+        let shown = ((full - over) / line).max(1) * line;
+        l = fit(shown);
+        l.scroll_max = full - shown;
+    }
+    if stacked {
+        // The main answer on top, "no" at the bottom.
+        let (left, right) = (px(s, MARGIN), px(s, WIDTH - MARGIN));
+        let at = |i: i32| {
+            let top = l.primary.top + i * step;
+            rect(left, top, right, top + px(s, BUTTON_H))
+        };
+        l.tertiary = l.tertiary.map(|_| at(1));
+        l.secondary = l.secondary.map(|_| at(i32::from(n - 1)));
+        l.primary = at(0);
+        l.height += extra;
+    }
+    l
+}
+
+/// Says how tall the client area may be in `work` at scale `s`.
+fn fit_within(work: RECT, s: f32) {
+    let frame = frame_size(s, 0).1;
+    MAX_CLIENT.with(|m| m.set(work.bottom - work.top - frame - px(s, 2 * MARGIN)));
+}
+
+/// The scroll position after moving `by`.
+fn scrolled(at: i32, by: i32, max: i32) -> i32 {
+    at.saturating_add(by).clamp(0, max.max(0))
+}
+
+/// The scroll position for a pointer at `y` on the bar beside the text.
+fn bar_to(l: &Layout, y: i32) -> i32 {
+    let high = (l.body.bottom - l.body.top).max(1);
+    scrolled(0, (y - l.body.top) * l.scroll_max / high, l.scroll_max)
 }
 
 /// What one paint shows, copied out of the state.
@@ -500,14 +544,31 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         p.text,
         Align::Left,
     );
-    text_wrapped(
-        c,
-        Font::Body,
-        &d.body,
-        from_rect(l.body),
-        p.text2,
-        Align::Left,
-    );
+    let view = from_rect(l.body);
+    let all = RECT {
+        top: l.body.top - l.scroll,
+        bottom: l.body.bottom - l.scroll + l.scroll_max,
+        ..l.body
+    };
+    fluent::clipped(c, view, || {
+        text_wrapped(
+            c,
+            Font::Body,
+            &d.body,
+            from_rect(all),
+            p.text2,
+            Align::Left,
+        );
+    });
+    if l.scroll_max > 0 {
+        // The bar stands in the margin: how much shows, and where.
+        let (x, high) = (view.right + 8.0 * s, view.bottom - view.top);
+        let part = high / (high + l.scroll_max as f32);
+        let thumb = (high * part).max(24.0 * s);
+        let top = view.top + (high - thumb) * l.scroll as f32 / l.scroll_max as f32;
+        let bar = fluent::rectf(x, top, x + 4.0 * s, top + thumb);
+        round_rect(c, &bar, Some((p.text2, 1.0)), None, 2.0 * s, false);
+    }
     if let (Some(r), Some(code)) = (l.code, &d.code) {
         let r = from_rect(r);
         round_rect(
@@ -556,6 +617,8 @@ fn draw(hwnd: HWND) {
                 let st = st.as_mut()?;
                 // Re-measured each paint: the scale may have changed.
                 st.layout = measure(c.s, &st.dialog);
+                st.scroll = scrolled(st.scroll, 0, st.layout.scroll_max);
+                st.layout.scroll = st.scroll;
                 Some((
                     st.dialog.clone(),
                     st.layout,
@@ -615,6 +678,28 @@ fn answer(hwnd: HWND, a: Answer) {
     }
     // SAFETY: our own window, on its own thread.
     let _ = unsafe { DestroyWindow(hwnd) };
+}
+
+fn scroll_by(hwnd: HWND, by: i32) {
+    STATE.with(|st| {
+        if let Some(st) = st.borrow_mut().as_mut() {
+            st.scroll = scrolled(st.scroll, by, st.layout.scroll_max);
+        }
+    });
+    // SAFETY: repaint our own window.
+    let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
+}
+
+fn drag_bar(hwnd: HWND, y: i32) {
+    let by = STATE.with(|st| {
+        st.borrow()
+            .as_ref()
+            .filter(|s| s.bar_held)
+            .map(|s| bar_to(&s.layout, y) - s.scroll)
+    });
+    if let Some(by) = by {
+        scroll_by(hwnd, by);
+    }
 }
 
 fn press(hwnd: HWND, b: Button) {
@@ -833,7 +918,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             on_verdict(hwnd);
             LRESULT(0)
         }
+        WM_MOUSEWHEEL => {
+            // A notch moves three lines.
+            let turned = i32::from((wparam.0 >> 16) as i16);
+            scroll_by(hwnd, -turned * px(fluent::scale(hwnd), 60) / 120);
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
+            let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
+            drag_bar(hwnd, y);
             let mut track = TRACKMOUSEEVENT {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -856,6 +949,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // SAFETY: lParam is the suggested RECT Windows passes for this message.
             let sug = unsafe { *(lparam.0 as *const RECT) };
             let s = ((wparam.0 >> 16) & 0xffff).max(96) as f32 / 96.0;
+            fit_within(pointer_work_area(), s);
             let lay = STATE.with(|st| {
                 let mut st = st.borrow_mut();
                 let st = st.as_mut()?;
@@ -891,10 +985,18 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let b = STATE.with(|st| {
                 let mut st = st.borrow_mut();
                 let st = st.as_mut()?;
+                st.bar_held = st.layout.scroll_max > 0
+                    && x >= st.layout.body.right
+                    && (st.layout.body.top..st.layout.body.bottom).contains(&y);
                 st.pressed = hit(&st.layout, x, y);
                 st.focus = st.pressed.or(st.focus);
                 st.pressed
             });
+            if STATE.with(|st| st.borrow().as_ref().is_some_and(|s| s.bar_held)) {
+                // SAFETY: capture the mouse so the drag stays ours.
+                unsafe { SetCapture(hwnd) };
+                drag_bar(hwnd, y);
+            }
             if b.is_some() {
                 // SAFETY: capture the mouse so the release is ours.
                 unsafe { SetCapture(hwnd) };
@@ -913,6 +1015,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let hit_b = STATE.with(|st| {
                 let mut st = st.borrow_mut();
                 let st = st.as_mut()?;
+                st.bar_held = false;
                 let down = st.pressed.take();
                 let up = hit(&st.layout, x, y);
                 down.filter(|d| Some(*d) == up)
@@ -928,6 +1031,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_KEYDOWN => {
             let key = wparam.0 as u16;
+            let line = px(fluent::scale(hwnd), 20);
+            // Up, Down, Page up, Page down, Home, End.
+            let by = match key {
+                0x26 => -line,
+                0x28 => line,
+                0x21 => -5 * line,
+                0x22 => 5 * line,
+                0x24 => i32::MIN / 2,
+                0x23 => i32::MAX / 2,
+                _ => 0,
+            };
+            if by != 0 {
+                scroll_by(hwnd, by);
+            }
             if key == VK_ESCAPE.0 {
                 answer(hwnd, Answer::No);
             } else if key == VK_RETURN.0 && presses(key, lparam.0) {
@@ -1152,6 +1269,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
             }
         }
         let s = fluent::scale(hwnd);
+        fit_within(work, s);
         let lay = measure(s, &d);
         STATE.with(|st| {
             *st.borrow_mut() = Some(State {
@@ -1160,6 +1278,8 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
                 hover: [0.0; 3],
                 pressed: None,
                 focus: start_focus(&d),
+                scroll: 0,
+                bar_held: false,
                 last_tick: Instant::now(),
                 outcome: Outcome::new(done),
                 alive,
@@ -1195,6 +1315,51 @@ pub(crate) fn presses(vk: u16, lparam: isize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    fn wraps_to(font: Font, s: f32, t: &str, width: i32) -> i32 {
+        fluent::wrapped_height(font, s, t, width as f32).0.ceil() as i32
+    }
+
+    #[test]
+    fn the_file_question_shows_every_word() {
+        let d = Dialog::consent(
+            format!("Pixel 8 wants to send {}.pdf", "a_very_long_report_name_".repeat(5)),
+            "1 file, 24 MB, to Downloads.\n\n\"Always accept\" saves this phone's ordinary files without asking; programs and shortcuts still ask.".into(),
+            "Accept",
+            "Always accept files from this phone",
+            "Decline",
+        );
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            let l = measure(s, &d);
+            let w = px(s, WIDTH - 2 * MARGIN);
+            assert!(l.heading.bottom - l.heading.top >= wraps_to(Font::Subtitle, s, &d.heading, w));
+            assert!(l.body.bottom - l.body.top >= wraps_to(Font::Body, s, &d.body, w), "{s}");
+            let buttons = [l.primary, l.tertiary.unwrap(), l.secondary.unwrap()];
+            let labels = [&d.primary, d.tertiary.as_ref().unwrap(), d.secondary.as_ref().unwrap()];
+            for (r, label) in buttons.iter().zip(labels) {
+                let room = r.right - r.left - px(s, 16);
+                let line = fluent::wrapped_height(Font::Body, s, "", 1.0).1;
+                assert!(wraps_to(Font::Body, s, label, room) as f32 <= line * 1.5, "{label} at {s}");
+            }
+            assert!(buttons[0].bottom < buttons[1].top && buttons[1].bottom < buttons[2].top);
+        }
+        // Buttons whose words fit stay in one row.
+        let short = measure(1.0, &Dialog::consent("A?".into(), "B".into(), "Accept", "Always", "No"));
+        assert_eq!(short.primary.top, short.secondary.unwrap().top);
+    }
+
+    #[test]
+    fn a_long_notice_shows_all_its_text() {
+        let d = Dialog::notice("Details".into(), "word ".repeat(600));
+        MAX_CLIENT.with(|m| m.set(600));
+        let l = measure(1.0, &d);
+        let full = wraps_to(Font::Body, 1.0, &d.body, WIDTH - 2 * MARGIN);
+        let view = l.body.bottom - l.body.top;
+        assert!(l.height <= 600 && view > 108, "{} {view}", l.height);
+        assert!(view + l.scroll_max >= full, "{view} + {} of {full}", l.scroll_max);
+        assert!(l.primary.bottom < l.height);
+        assert_eq!(measure(1.0, &Dialog::notice("A".into(), "B".into())).scroll_max, 0);
+    }
+
     #[test]
     fn a_held_key_presses_once() {
         let held = 1 << 30;
@@ -1434,6 +1599,8 @@ mod tests {
                     hover: [0.0; 3],
                     pressed: None,
                     focus: None,
+                    scroll: 0,
+                    bar_held: false,
                     last_tick: Instant::now(),
                     outcome: Outcome::new(Box::new(move |a| told.send(a).unwrap())),
                     alive: None,
@@ -1594,13 +1761,14 @@ mod tests {
         }
     }
 
+    /// However long the text, the buttons stay below it and inside the work area.
     #[test]
     fn long_text_is_capped_not_pushed() {
-        let s = 1.0;
-        let l = layout(s, 10_000, 10_000, true, 2);
-        assert_eq!(l.heading.bottom - l.heading.top, px(s, HEADING_MAX));
-        assert_eq!(l.body.bottom - l.body.top, px(s, BODY_MAX));
-        assert!(l.height < px(s, 500));
+        MAX_CLIENT.with(|m| m.set(480));
+        let l = measure(1.0, &Dialog::pairing(&"Pixel ".repeat(20), "628183"));
+        assert!(l.primary.top >= l.code.unwrap().bottom);
+        let l = measure(1.0, &Dialog::notice("A".into(), "word ".repeat(2000)));
+        assert!(l.height <= 480 && l.primary.top >= l.body.bottom, "{}", l.height);
     }
 
     /// Every dialog button answers the pointer, the press and the keyboard, on itself only.
@@ -1735,9 +1903,10 @@ mod tests {
         let mut d = Dialog::pairing("RMX3561", "628183");
         d.body = "word ".repeat(200);
         for s in [1.0, 1.5, 2.0] {
+            MAX_CLIENT.with(|m| m.set(px(s, 600)));
             let l = measure(s, &d);
             let body = l.body.bottom - l.body.top;
-            assert!(body > 0 && body <= px(s, BODY_MAX), "capped at {s}: {body}");
+            assert!(body > 0 && l.height <= px(s, 600), "capped at {s}: {body}");
             let (_, line) = fluent::wrapped_height(fluent::Font::Body, s, "", 1.0);
             let lines = body as f32 / line;
             assert!((lines - lines.round()).abs() < 0.2, "whole lines: {lines}");
