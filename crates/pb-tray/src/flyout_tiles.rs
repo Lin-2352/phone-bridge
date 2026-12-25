@@ -23,11 +23,6 @@ pub struct Tile {
     pub enabled: bool,
 }
 
-/// A start's word on its tile.
-fn start_word(q: Quick) -> &'static str {
-    crate::starts::of(q).map_or("", |s| s.name)
-}
-
 /// The six tiles, in grid order: Camera, Screen, Audio, Clipboard, SendFile,
 /// Pair. All but Clipboard and Pair need a paired phone, except that a running
 /// camera, screen window or audio share stays clickable so it can be stopped.
@@ -43,7 +38,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     let camera = if camera_wait {
         "Cancel start".to_owned()
     } else if !m.camera_on {
-        start_word(Quick::Camera).to_owned()
+        Quick::Camera.label().to_owned()
     } else if m.camera_fps > 0 {
         format!("Camera, {} fps", m.camera_fps)
     } else {
@@ -63,7 +58,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
             label: if screen_wait {
                 "Cancel start"
             } else {
-                "Phone screen"
+                Quick::Screen.label()
             }
             .to_owned(),
             on: m.screen_on || screen_wait,
@@ -72,7 +67,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
         Tile {
             kind: TileKind::Audio,
             label: match audio {
-                crate::audio_state::Phase::Idle => start_word(Quick::PhoneAudio),
+                crate::audio_state::Phase::Idle => Quick::PhoneAudio.label(),
                 crate::audio_state::Phase::Asking => "Cancel start",
                 crate::audio_state::Phase::Running if m.audio_stalled => "Reconnecting…",
                 crate::audio_state::Phase::Retrying => "Reconnecting…",
@@ -97,7 +92,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
         Tile {
             kind: TileKind::Pair,
             label: if phone {
-                "Control phone"
+                Quick::Control.label()
             } else {
                 "Pair a phone"
             }
@@ -284,7 +279,7 @@ mod tests {
         }
         let plain = tiles(&paired());
         assert_eq!(plain[0].label, "Camera");
-        assert_eq!(plain[1].label, "Phone screen");
+        assert_eq!(plain[1].label, "Screen");
     }
 
     #[test]

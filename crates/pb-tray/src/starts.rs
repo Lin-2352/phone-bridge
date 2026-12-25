@@ -10,7 +10,6 @@ pub struct Start {
     #[allow(dead_code)] // the tray menu and the hints read it
     pub menu: &'static str,
     /// What ends it.
-    #[allow(dead_code)] // as above
     pub stop: &'static str,
     pub icon: char,
 }

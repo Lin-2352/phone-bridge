@@ -487,19 +487,15 @@ impl Quick {
         }
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Quick::SendFile => "Send files",
-            Quick::Clipboard => "Send clipboard",
-            Quick::Screen => "Phone screen",
-            Quick::Camera => "Camera",
-            Quick::Control => "Control phone",
-            Quick::PhoneAudio => crate::audio_state::Dir::PhoneToPc.tile(),
-            Quick::PcAudio => crate::audio_state::Dir::PcToPhone.tile(),
+    pub(crate) fn label(self) -> &'static str {
+        match crate::starts::of(self) {
+            Some(start) => start.name,
+            None if self == Quick::Clipboard => "Send clipboard",
+            None => "Send files",
         }
     }
 
-    pub(super) fn glyph(self) -> char {
+    pub(crate) fn glyph(self) -> char {
         match crate::starts::of(self) {
             Some(start) => start.icon,
             None if self == Quick::Clipboard => fluent::glyph::CLIPBOARD,
@@ -1792,7 +1788,7 @@ mod tests {
         m.paused = true;
         assert!(Quick::Screen.enabled(&m));
         m.screen_pending = false;
-        assert_eq!(Quick::Screen.label_for(&m), "Phone screen");
+        assert_eq!(Quick::Screen.label_for(&m), "Screen");
     }
 
     #[test]

@@ -45,14 +45,6 @@ impl Dir {
         }
     }
 
-    /// The short Home tile label.
-    pub fn tile(self) -> &'static str {
-        match self {
-            Dir::PhoneToPc => "Phone audio",
-            Dir::PcToPhone => "PC audio",
-        }
-    }
-
     /// The line under the title while it runs.
     pub fn running_meta(self) -> &'static str {
         match self {

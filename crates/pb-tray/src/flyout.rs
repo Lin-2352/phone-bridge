@@ -52,14 +52,13 @@ use crate::{
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS: PCWSTR = w!("PhoneBridgeFlyout");
 /// Logical (96-dpi) size of the flyout.
+use crate::pages::home::Quick;
 const W: i32 = 360;
 const H: i32 = 360;
 /// Logical width of the "Open Relay" button.
 const OPEN_W: i32 = 112;
 /// Characters the status line keeps before it is clipped with an ellipsis.
 const STATUS_CHARS: usize = 56;
-const CAMERA: char = '\u{E722}';
-const VOLUME: char = '\u{E767}';
 const CHEVRON: char = '\u{E76C}';
 
 /// What the flyout shows; filled in by the UI before opening and again
@@ -588,12 +587,12 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             p.text
         };
         let g = match t.kind {
-            TileKind::Camera => CAMERA,
-            TileKind::Screen => glyph::PHONE,
-            TileKind::Audio => VOLUME,
+            TileKind::Camera => Quick::Camera.glyph(),
+            TileKind::Screen => Quick::Screen.glyph(),
+            TileKind::Audio => Quick::PhoneAudio.glyph(),
             TileKind::Clipboard => glyph::CLIPBOARD,
             TileKind::SendFile => glyph::SEND,
-            TileKind::Pair if m.peer.is_some() => glyph::KEYBOARD,
+            TileKind::Pair if m.peer.is_some() => Quick::Control.glyph(),
             TileKind::Pair => glyph::ADD,
         };
         let (ir, tr) = tile_content(r, s, snap.relay);
@@ -1689,13 +1688,13 @@ mod tests {
             "Camera, 99 fps",
             "Camera on",
             "Cancel start",
-            "Phone screen",
+            "Screen",
             "Phone audio",
             "Reconnecting\u{2026}",
             "Stop audio",
             "Clipboard",
             "Send files",
-            "Control phone",
+            "Control",
             "Pair a phone",
         ];
         for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
@@ -1889,7 +1888,7 @@ mod tests {
             .into_iter()
             .find(|t| t.kind == TileKind::Pair)
             .unwrap();
-        assert_eq!(pair.label, "Control phone");
+        assert_eq!(pair.label, "Control");
     }
 
     #[test]

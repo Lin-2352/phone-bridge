@@ -59,11 +59,6 @@ const DOCKED: [Quick; 5] = [
     Quick::Control,
 ];
 
-/// A start's word on the dock.
-fn start_word(q: Quick) -> &'static str {
-    crate::starts::of(q).map_or("", |s| s.name)
-}
-
 /// The device bar, the start bar and the send box are one height, so what stands side by side lines up (logical px).
 const BAR: f32 = 64.0;
 const GAP: f32 = SPACE[2];
@@ -408,7 +403,7 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         MESSAGE => ("Send message".to_owned(), Action::SendDraft),
         id if (DOCK..DOCK + 5).contains(&id) => {
             let q = DOCKED[(id - DOCK) as usize];
-            let label = start_word(q);
+            let label = q.label();
             (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
         }
         id if id & !KEY == COPY => {
@@ -706,7 +701,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
 
     // The start tiles: an icon over a word. A running one is solid and says Stop.
     for (q, tile) in DOCKED.iter().zip(&p.cells) {
-        let label = &start_word(*q);
+        let label = &q.label();
         let (waiting, on) = (q.waiting(m), q.on(m));
         let (fill, icon, ink, word) = if waiting {
             (Some(0.12), pal.primary, pal.text, "Cancel")

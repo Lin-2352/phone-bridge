@@ -4,7 +4,7 @@
 //! the screen, camera or audio is on Home; other toggles are in Settings.
 //! Pure: the caller reads the real state each time the menu opens.
 
-use crate::{fluent::glyph, menu::Item, settings::Settings};
+use crate::{fluent::glyph, menu::Item, pages::home::Quick, settings::Settings};
 
 pub const ID_PAUSE: usize = 26;
 /// "Pause for an hour": pauses, and resumes by itself.
@@ -54,6 +54,13 @@ pub struct Inputs<'a> {
 
 use crate::strings::{NO_PEER, PAUSED};
 
+/// The entry that ends what `q` started.
+fn stop(q: Quick, id: usize) -> Item {
+    // Every caller passes one of the five starts; the two sends have nothing to stop.
+    let start = crate::starts::of(q).expect("a start");
+    Item::new(start.icon, start.stop, id)
+}
+
 pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     use crate::audio_state::{Dir, Phase};
     let s = i.settings;
@@ -83,34 +90,34 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         ));
     }
     if i.screen_open {
-        items.push(Item::new(glyph::PHONE, "Hide phone screen", ids.screen));
+        items.push(stop(Quick::Screen, ids.screen));
     }
     match i.camera {
         Camera::Pending => items.push(Item::new(
-            glyph::PHONE,
+            Quick::Camera.glyph(),
             "Cancel phone camera request",
             ids.camera,
         )),
-        Camera::Running => items.push(Item::new(glyph::PHONE, "Stop camera", ids.camera)),
+        Camera::Running => items.push(stop(Quick::Camera, ids.camera)),
         Camera::Idle => {}
     }
-    for (d, id, asking, running) in [
+    for (d, q, id, asking) in [
         (
             Dir::PhoneToPc,
+            Quick::PhoneAudio,
             ID_AUDIO_PHONE,
             "Cancel phone audio request",
-            "Stop phone audio on this PC",
         ),
         (
             Dir::PcToPhone,
+            Quick::PcAudio,
             ID_AUDIO_PC,
             "Cancel PC audio request",
-            "Stop PC audio on the phone",
         ),
     ] {
         match i.audio[d.index()] {
-            Phase::Asking => items.push(Item::new(glyph::PHONE, asking, id)),
-            Phase::Running | Phase::Retrying => items.push(Item::new(glyph::PHONE, running, id)),
+            Phase::Asking => items.push(Item::new(q.glyph(), asking, id)),
+            Phase::Running | Phase::Retrying => items.push(stop(q, id)),
             Phase::Idle => {}
         }
     }
@@ -298,7 +305,7 @@ mod tests {
         let mut i = inputs(&s);
         i.audio = [Phase::Retrying, Phase::Idle];
         let items = build(&i, &IDS);
-        assert!(labels(&items).contains(&"Stop phone audio on this PC"));
+        assert!(labels(&items).contains(&"Stop phone audio"));
     }
 
     #[test]
@@ -312,16 +319,13 @@ mod tests {
         assert_eq!(
             labels(&items)[..4],
             [
-                "Hide phone screen",
-                "Stop camera",
-                "Stop phone audio on this PC",
+                "Stop the screen",
+                "Stop the camera",
+                "Stop phone audio",
                 "Cancel PC audio request",
             ]
         );
-        assert_eq!(
-            find(&items, "Stop phone audio on this PC").id,
-            ID_AUDIO_PHONE
-        );
+        assert_eq!(find(&items, "Stop phone audio").id, ID_AUDIO_PHONE);
         assert_eq!(find(&items, "Cancel PC audio request").id, ID_AUDIO_PC);
         assert_eq!(labels(&items)[4..], IDLE);
         assert!(items[4].label.is_empty(), "a separator ends the live rows");
@@ -403,8 +407,8 @@ mod tests {
         i.screen_open = true;
         i.camera = Camera::Running;
         let items = build(&i, &IDS);
-        assert_eq!(find(&items, "Hide phone screen").disabled, None);
-        assert_eq!(find(&items, "Stop camera").disabled, None);
+        assert_eq!(find(&items, "Stop the screen").disabled, None);
+        assert_eq!(find(&items, "Stop the camera").disabled, None);
         assert_eq!(
             find(&items, "Send files\u{2026}").disabled.as_deref(),
             Some("Relay is paused")
