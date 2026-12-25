@@ -48,6 +48,7 @@ mod clip_image;
 mod clip_pull;
 #[cfg(any(windows, test))]
 mod clip_retry;
+#[cfg(windows)]
 mod contact_line;
 #[cfg(windows)]
 mod control;
