@@ -1047,7 +1047,8 @@ mod tests {
             let title = fluent::line_layout(Font::Title, 1.0, "Transfers")
                 .expect("measured")
                 .width();
-            let [all, queue, cancel] = head_buttons(line, 1.0, &m(relay)).map(|r| r.expect("shown"));
+            let [all, queue, cancel] =
+                head_buttons(line, 1.0, &m(relay)).map(|r| r.expect("shown"));
             assert!(
                 line.left + title + 8.0 <= all.left,
                 "relay {relay}: title ends {}, first button starts {}",

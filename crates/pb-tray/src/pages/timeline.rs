@@ -1494,7 +1494,11 @@ mod tests {
             let m = m.with_expansion(&Expansion::default());
             let [chev, label, count] = day_parts(item_rect(view, 1.0, &m, 0), 1.0, relay);
             near(chev.left, left + g.icon, &what("day chevron"));
-            near(label.left, left + g.icon + 20.0 + g.words, &what("day name"));
+            near(
+                label.left,
+                left + g.icon + 20.0 + g.words,
+                &what("day name"),
+            );
             near(count.right, right - g.end, &what("day count"));
             let row = item_rect(view, 1.0, &m, 1);
             near(row.left, left, &what("History card"));

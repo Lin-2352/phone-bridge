@@ -1567,7 +1567,9 @@ mod tests {
             assert!(
                 !actions(&on(page, model())).iter().any(|a| matches!(
                     a,
-                    Action::Settings(SAction::Remove(_) | SAction::Pair | SAction::PhoneClipboard(..))
+                    Action::Settings(
+                        SAction::Remove(_) | SAction::Pair | SAction::PhoneClipboard(..)
+                    )
                 )),
                 "{name}"
             );

@@ -72,8 +72,9 @@ pub struct Entry {
 /// Two entries are the same record whatever row each is.
 impl PartialEq for Entry {
     fn eq(&self, o: &Self) -> bool {
-        (self.kind, self.dir, self.at, &self.peer, &self.name, &self.path)
-            == (o.kind, o.dir, o.at, &o.peer, &o.name, &o.path)
+        (
+            self.kind, self.dir, self.at, &self.peer, &self.name, &self.path,
+        ) == (o.kind, o.dir, o.at, &o.peer, &o.name, &o.path)
             && (self.size, self.chars, self.dims, &self.app, &self.said)
                 == (o.size, o.chars, o.dims, &o.app, &o.said)
     }
