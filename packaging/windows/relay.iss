@@ -165,12 +165,10 @@ begin
     begin
       Gone := DeleteData('Relay');
       Gone := DeleteData('PhoneBridge') and Gone;
-      // A data folder beside the program (portable mode); the log in it tells it from someone's own folder.
-      if FileExists(ExpandConstant('{app}\data\tray.log')) then
-      begin
-        Gone := DelTree(ExpandConstant('{app}\data'), True, True, True) and Gone;
-        RemoveDir(ExpandConstant('{app}'));
-      end;
+      // A data folder beside the program (portable mode) may also hold files of your own: it is named, not deleted.
+      if DirExists(ExpandConstant('{app}\data')) then
+        MsgBox('This folder was left in place. Delete it yourself if it holds only Relay''s files:' + #13#10
+          + ExpandConstant('{app}\data'), mbInformation, MB_OK);
       if not Gone then
         MsgBox('Some of Relay''s data could not be deleted. It is in the Relay and PhoneBridge folders under '
           + ExpandConstant('{localappdata}') + '.', mbInformation, MB_OK);

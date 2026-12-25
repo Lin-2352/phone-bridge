@@ -21,8 +21,8 @@ to us: no statistics, no crash reports.
 - What you share: clipboard, files and links, notifications, the phone's screen and camera, audio, and control input.
   It travels between paired devices, encrypted (QUIC with TLS 1.3), with each device's key pinned at pairing.
 - Small search messages, sent when a paired device's address changed, so the two can find each other. They carry a
-  port number and a tag that changes every 30 minutes, and no names or keys. Someone on the same network can see that
-  they are sent.
+  port number and a tag that changes every 30 minutes, and no names or keys; the answer also carries the device's local
+  network addresses. None of this is encrypted, so someone on the same network can see it.
 
 ## What goes to a server
 
@@ -56,7 +56,7 @@ Logs leave a device only if you send them to someone. Read them first.
   uninstaller cleans up only the Windows account it runs under.
 - **Portable PC app:** turn off *Start with Windows* and *Explorer "Send to"*, remove the camera if you set it up,
   quit Relay, delete its folder and delete the *Relay* shortcut from the Start menu. One small registry entry for
-  notifications stays behind.
+  notifications stays behind, and so does any firewall rule Windows added when you allowed Relay.
 - **Phone:** uninstall the app, or clear its storage in Android's settings.
 
 Received files and a log folder you chose yourself are yours and are never deleted by these steps. Removing a paired
