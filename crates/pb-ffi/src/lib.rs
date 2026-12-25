@@ -138,6 +138,13 @@ pub struct PbLink {
     pub addr: Option<String>,
 }
 
+/// What one `sync_clipboard` did: the PCs that took the copy and those that refused it.
+#[derive(uniffi::Record, Clone, Debug, Default, PartialEq, Eq)]
+pub struct PbClipSent {
+    pub reached: Vec<String>,
+    pub refused: Vec<String>,
+}
+
 fn links_of(node: &Node) -> Vec<PbLink> {
     use pb_transport::presence::Link;
     node.link_states()
@@ -2736,14 +2743,14 @@ impl PbNode {
 
     /// Universal Clipboard, phone -> PC. Skips text that just arrived from
     /// the PC so the two clipboards never bounce the same text. The PCs in
-    /// `had` have this copy already. Returns the PCs it reached now: the app
-    /// tries again for those that missed it.
+    /// `had` have this copy already. Returns the PCs it reached now and those
+    /// that refused it: the app tries again only for the rest.
     pub async fn sync_clipboard(
         &self,
         text: String,
         sensitive: bool,
         had: Vec<String>,
-    ) -> Result<Vec<String>, PbError> {
+    ) -> Result<PbClipSent, PbError> {
         if !self
             .shared
             .clipboard_sync
@@ -2797,13 +2804,15 @@ impl PbNode {
                 (id, sent)
             })
             .collect();
-        let mut reached = Vec::new();
+        let mut out = PbClipSent::default();
         for (id, t) in tasks {
-            if matches!(t.await, Ok(Ok(()))) {
-                reached.push(id.to_string());
+            match t.await {
+                Ok(Ok(())) => out.reached.push(id.to_string()),
+                Ok(Err(pb_transport::Error::Declined)) => out.refused.push(id.to_string()),
+                _ => {}
             }
         }
-        Ok(reached)
+        Ok(out)
     }
 
     /// Register (service connected) or clear (service gone) the PC-control handler.
@@ -4030,6 +4039,35 @@ mod session_end_tests {
         drop(stop);
         publishing.join().unwrap();
         assert!(!free, "another thread could publish a newer value first");
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusing_pc_is_returned_apart_from_the_ones_reached() {
+        let (pc, mut pc_ev, phone, dir) = paired(94, "declined").await;
+        phone.set_clipboard_sync(true);
+        phone.set_clipboard_peers(vec![pc.peer_id().to_string()]);
+        let serving = tokio::spawn(async move {
+            while let Some(mut s) = pc_ev.sessions.recv().await {
+                tokio::spawn(async move {
+                    // Sharing is off on the PC for this phone.
+                    while let Ok(Some(m)) = s.recv().await {
+                        if matches!(m, ControlMsg::ClipboardUpdate(_)) {
+                            return s.close_declined();
+                        }
+                    }
+                });
+            }
+        });
+        let sent = phone
+            .sync_clipboard("a copy".into(), false, Vec::new())
+            .await
+            .unwrap();
+        assert_eq!(sent.refused, vec![pc.peer_id().to_string()]);
+        assert!(sent.reached.is_empty());
+        serving.abort();
         phone.shutdown().await;
         pc.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

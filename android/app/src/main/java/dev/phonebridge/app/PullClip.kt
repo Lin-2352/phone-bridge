@@ -119,6 +119,9 @@ class CopyMarks {
     fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { (of[it] ?: 0L) >= ts }
 }
 
+/** How one text push went: a PC [missed] it (try again), a PC [refused] it (tell the person, don't try again). */
+data class ClipPush(val missed: Boolean, val refused: Boolean)
+
 /** What to send for what is on the clipboard (the PC may only ask; the phone's switches decide). */
 sealed class PullAction {
     object SendText : PullAction()
@@ -174,16 +177,19 @@ object PullClip {
 
     /**
      * The text copied at [ts] to every PC sharing the clipboard; a PC that has this copy gets it only [again]. History
-     * lists the PCs it reached now. False: one missed it, and the next try goes there alone. Throws when none may have it.
+     * lists the PCs it reached now. A PC that refused it is done with it too. Throws when none may have it.
      */
-    suspend fun sendText(ctx: Context, text: String, sensitive: Boolean, ts: Long, again: Boolean = false): Boolean {
+    suspend fun sendText(ctx: Context, text: String, sensitive: Boolean, ts: Long, again: Boolean = false): ClipPush {
         val node = Bridge.awaitNode() ?: error("Relay is not running")
         val sharing = sharingPcs(ctx)
         val had = if (again || ts <= 0) emptyList() else sharing.filter { marks.allHave(listOf(it), ts) }
-        val reached = node.syncClipboard(text, sensitive, had)
-        reached.forEach { delivered(ctx, it, ts, text) }
-        noteSent(ctx, text, sensitive, reached)
-        return (sharing - had.toSet() - reached.toSet()).isEmpty().also { if (it) ClipFingerprints.remember(ctx, text) }
+        val sent = node.syncClipboard(text, sensitive, had)
+        val answered = sent.reached + sent.refused
+        answered.forEach { delivered(ctx, it, ts, text) }
+        noteSent(ctx, text, sensitive, sent.reached)
+        val missed = (sharing - had.toSet() - answered.toSet()).isNotEmpty()
+        if (!missed) ClipFingerprints.remember(ctx, text)
+        return ClipPush(missed, refused = sent.refused.isNotEmpty())
     }
 
     /** Text the PCs [ids] got, in History. */
@@ -287,8 +293,11 @@ object PullClip {
                 }
                 Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
-                    runCatching { check(sendText(app, text, sensitive, ts)) { "a PC missed it" } }
-                        .onFailure { Log.w(PTAG, "PUSH text not sent: $it"); textFailed(ts, undo) }
+                    runCatching {
+                        val out = sendText(app, text, sensitive, ts)
+                        if (out.refused) notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED)
+                        check(!out.missed) { "a PC missed it" }
+                    }.onFailure { Log.w(PTAG, "PUSH text not sent: $it"); textFailed(ts, undo) }
                 }
             }
         }
@@ -379,7 +388,8 @@ object PullClip {
                         }
                         .onFailure {
                             Log.w(PTAG, "PULL text not sent: $it")
-                            failed()
+                            // Refused: that PC is done with this copy, asking again would only be refused again.
+                            if (refusedByPc(it)) delivered(app, peerId, ts, text) else failed()
                         }
                 }
             }

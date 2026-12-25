@@ -155,6 +155,12 @@ class SendClipboardActivity : Activity() {
     }
 }
 
+/** A PC that does not share its clipboard with this phone refuses the copy; no way of sending one calls that sent. */
+const val CLIP_REFUSED = "Your PC didn't take the copy. Turn on Share clipboard for this phone on the PC"
+
+/** The failure's words for a refusal (pb-transport `Error::Declined`, pinned by a test there). */
+fun refusedByPc(t: Throwable): Boolean = t.message?.contains("the other device declined") == true
+
 /** Sends text to the default PC as a clipboard update; null when it went, else what to tell the user. */
 suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String? {
     if (clipTooLong(text)) return CLIP_TOO_LONG
@@ -169,8 +175,9 @@ suspend fun sendClipText(app: Context, text: String, sensitive: Boolean): String
         null
     } catch (t: Throwable) {
         Log.e(TAG, "SENDCLIP failed: $t")
-        Bridge.attemptDone(app, reached = false)
-        outdatedText(t.message, name) ?: "$name did not receive it"
+        // A refusal is an answer: the PC was reached.
+        Bridge.attemptDone(app, reached = refusedByPc(t))
+        if (refusedByPc(t)) CLIP_REFUSED else outdatedText(t.message, name) ?: "$name did not receive it"
     }
 }
 

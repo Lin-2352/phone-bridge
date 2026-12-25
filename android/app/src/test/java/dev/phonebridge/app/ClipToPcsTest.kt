@@ -16,6 +16,8 @@ import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbClipSent
+import uniffi.pb_ffi.PbException
 import uniffi.pb_ffi.PbNode
 import uniffi.pb_ffi.PbPeer
 
@@ -27,10 +29,17 @@ class ClipToPcsTest {
     private val app = RuntimeEnvironment.getApplication()
     private val away = HashSet<String>()
     private val got = ArrayList<String>()
+    private val refusing = HashSet<String>()
     private val node = object : PbNode(NoHandle) {
         override fun peers() = listOf(PbPeer("a", "Studio", "f1"), PbPeer("b", "Laptop", "f2"))
-        override suspend fun syncClipboard(text: String, sensitive: Boolean, had: List<String>): List<String> =
-            (listOf("a", "b") - had.toSet() - away).also(got::addAll)
+        override suspend fun syncClipboard(text: String, sensitive: Boolean, had: List<String>): PbClipSent {
+            val tried = (listOf("a", "b") - had.toSet() - away).also(got::addAll)
+            return PbClipSent(reached = tried - refusing, refused = tried.filter { it in refusing })
+        }
+
+        override suspend fun sendClipboard(peerId: String, text: String, sensitive: Boolean) {
+            if (peerId in refusing) throw PbException.Failed("the other device declined")
+        }
     }
 
     @Before fun two_pcs() {
@@ -51,7 +60,7 @@ class ClipToPcsTest {
 
     private fun send(ts: Long, again: Boolean = false): List<String> {
         got.clear()
-        runBlocking { PullClip.sendText(app, "hello", false, ts, again) }.let { assertEquals("told whether it is done", away.isEmpty(), it) }
+        runBlocking { PullClip.sendText(app, "hello", false, ts, again) }.let { assertEquals("told whether it is done", away.isEmpty(), !it.missed) }
         return got.toList()
     }
 
@@ -68,6 +77,21 @@ class ClipToPcsTest {
         away.clear()
         assertEquals("the same words copied again are a new copy", listOf("a", "b"), send(3_000))
         assertEquals("asked for by hand", listOf("a", "b"), send(3_000, again = true))
+    }
+
+    @Test fun a_refused_copy_is_never_called_sent() {
+        refusing += "b"
+        val out = runBlocking { PullClip.sendText(app, "hello", false, 9_000) }
+        assertTrue("the person is told", out.refused)
+        assertFalse("nothing to try again", out.missed)
+        assertEquals("only the one that took it is in History", listOf("Studio"), Timeline.entries.value.map { it.peer })
+        assertTrue("done with, so the next app focus leaves it alone", ClipFingerprints.unchanged(app, "hello"))
+        assertEquals("not sent again", emptyList<String>(), send(9_000))
+        // The tile and the text menu send to the default PC alone.
+        refusing += "a"
+        assertEquals(CLIP_REFUSED, runBlocking { sendClipText(app, "other", false) })
+        assertEquals("a refusal is not History", 1, Timeline.entries.value.size)
+        assertFalse("the PC answered, so it is not unreachable", Bridge.attemptFailed.value)
     }
 
     @Test fun a_screen_share_the_lock_ended_says_so() {

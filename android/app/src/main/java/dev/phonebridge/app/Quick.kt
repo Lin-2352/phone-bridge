@@ -361,8 +361,15 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
             return@launch
         }
         // Asked for by hand, it goes to every PC, also to one that has this copy.
-        runCatching { check(PullClip.sendText(app, text, sensitive, copiedAt, again = manual)) { "a PC missed it" } }
+        runCatching {
+            val out = PullClip.sendText(app, text, sensitive, copiedAt, again = manual)
+            // Told once also without a tap: a refused copy is not tried again.
+            if (out.refused) { if (manual) feedback(CLIP_REFUSED) else notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED) }
+            check(!out.missed) { "a PC missed it" }
+            out
+        }
             .onSuccess {
+                if (it.refused) return@onSuccess
                 Log.i(TAG, if (sensitive) "CLIPSYNC sent (marked sensitive)" else "CLIPSYNC sent ${text.length} chars")
                 feedback("Copied text sent to your enabled PCs")
             }
