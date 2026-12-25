@@ -54,9 +54,10 @@ class TransferRowsTest {
         assertEquals("an empty file", "0%", transferRow(item(1, TransferState.Running, size = 0), 0).status)
     }
 
+    /** P7: the list is this run's only, so an empty one must not say nothing was ever sent. */
     @Test
     fun empty_list_text() {
-        assertEquals("No transfers yet", emptyTransfersText())
+        assertEquals("Nothing on its way. Finished files are in History", emptyTransfersText())
     }
 }
 

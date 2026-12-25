@@ -80,7 +80,8 @@ fun TransfersScreen(onBack: () -> Unit) {
         },
     ) { pad ->
         if (rows.isEmpty()) {
-            EmptyState(emptyTransfersText(), "Files you send or receive show up here.", Modifier.padding(pad).padding(bottom = LocalUnderBar.current.all).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
+            val (title, body) = emptyTransfersText().split(". ")
+            EmptyState(title, body, Modifier.padding(pad).padding(bottom = LocalUnderBar.current.all).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
             return@Scaffold
         }
         val lit = LocalLit.current

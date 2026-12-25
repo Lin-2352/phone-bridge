@@ -103,4 +103,37 @@ class HomeRestTest {
         compose.mainClock.advanceTimeBy(6_000)
         compose.onNodeWithText("last seen 9 min ago", substring = true).assertExists()
     }
+
+    /** P8: the keyboard's movement moves the message box without composing the page again each frame. */
+    @Test
+    fun the_keyboard_moves_home_without_composing_it_again() {
+        Bridge.links.value = mapOf("a1" to PcLink(LinkState.Connected))
+        ThemeChoice.look.intValue = 1
+        lateinit var view: android.view.View
+        compose.setContent {
+            view = androidx.compose.ui.platform.LocalView.current
+            RelayTheme { RelayNavHost(Tab.Home) }
+        }
+        compose.mainClock.advanceTimeBy(3_000)
+        fun keyboard(px: Int) {
+            compose.runOnUiThread {
+                androidx.core.view.ViewCompat.dispatchApplyWindowInsets(
+                    view,
+                    androidx.core.view.WindowInsetsCompat.Builder()
+                        .setInsets(androidx.core.view.WindowInsetsCompat.Type.ime(), androidx.core.graphics.Insets.of(0, 0, 0, px))
+                        .build(),
+                )
+                androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
+            }
+            compose.mainClock.advanceTimeBy(500)
+        }
+        fun boxTop() = compose.onNode(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNode().boundsInRoot.top
+        keyboard(400)
+        val top = boxTop()
+        val before = changes()
+        keyboard(500)
+        keyboard(600)
+        org.junit.Assert.assertTrue("the box rides on the keyboard: $top then ${boxTop()}", boxTop() < top - 100)
+        assertEquals("Home was composed again while the keyboard moved", before, changes())
+    }
 }

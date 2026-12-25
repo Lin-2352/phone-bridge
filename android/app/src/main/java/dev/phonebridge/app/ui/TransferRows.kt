@@ -109,4 +109,4 @@ fun progressNote(items: List<TransferItem>, incoming: Boolean, now: Long): Progr
 }
 
 /** What an empty Transfers screen says. */
-fun emptyTransfersText(): String = "No transfers yet"
+fun emptyTransfersText(): String = "Nothing on its way. Finished files are in History"
