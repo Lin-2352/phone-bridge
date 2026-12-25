@@ -946,7 +946,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 });
                 // SAFETY: repaint our own window.
                 let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
-            } else if key == VK_SPACE.0 {
+            } else if key == VK_SPACE.0 && presses(key, lparam.0) {
                 let b = STATE.with(|st| st.borrow().as_ref().and_then(|s| s.focus));
                 if let Some(b) = b {
                     press(hwnd, b);

@@ -24,7 +24,7 @@ use windows::{
         UI::{
             Input::KeyboardAndMouse::{
                 GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
-                TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
+                TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_SHIFT,
                 VK_TAB,
             },
             WindowsAndMessaging::{
