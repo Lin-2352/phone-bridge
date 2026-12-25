@@ -1673,6 +1673,24 @@ mod tests {
     }
 
     #[test]
+    fn times_and_numbers_read_the_same_way() {
+        assert_eq!(running_for(100, 130), "under 1 min");
+        assert_eq!(running_for(100, 340), "4 min");
+        assert_eq!(running_for(0, 3_900), "1 h 5 min");
+        let mut m = base();
+        let card = m.phone.as_mut().expect("phone");
+        card.battery = Some((64, false));
+        let card = card.clone();
+        assert!(head_line(&card, &m).ends_with("64 %"));
+        let mut all = crate::review_samples::main_model();
+        all.fill_home();
+        let card = all.home.phone.as_mut().expect("phone");
+        card.connected = false;
+        card.last_seen = Some(all.home.now - 7_200);
+        assert_eq!(side_state(&all, 0), "Seen 2 h ago");
+    }
+
+    #[test]
     fn a_reset_phone_says_so() {
         let mut m = base();
         let card = m.phone.as_mut().expect("phone");
