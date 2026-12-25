@@ -130,6 +130,34 @@ class NotificationActionsTest {
         assertEquals(1, ctx.getSystemService(NotificationManager::class.java).activeNotifications.size)
     }
 
+    /** A question's body opens the window that answers it. */
+    @Test
+    fun tapping_a_question_opens_its_window() {
+        val svc = Robolectric.buildService(PbService::class.java).get()
+        PcAsks(svc, EventNotes(svc)).camera(uniffi.pb_ffi.PbEvent.CameraRequest(3uL, "Desk PC", "pc1", 0u, 1280u, 720u, byteArrayOf(2), false))
+        val note = ctx.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
+        assertEquals(CameraConsentActivity::class.java.name, shadowOf(note.contentIntent).savedIntent.component?.className)
+    }
+
+    @Test
+    fun copy_on_a_clipboard_note_puts_the_text_on_the_clipboard() {
+        synchronized(Bridge.pendingClips) { Bridge.pendingClips[43] = "invented words" to false }
+        CopyReceiver().onReceive(ctx, Intent().putExtra("id", 43))
+        val clip = ctx.getSystemService(android.content.ClipboardManager::class.java).primaryClip
+        assertEquals("invented words", clip?.getItemAt(0)?.text?.toString())
+    }
+
+    /** After a restart the text is gone: Copy takes the note away instead of pretending. */
+    @Test
+    fun a_clipboard_note_from_before_a_restart_leaves_when_tapped() {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        EventNotes(ctx).clip("Desk PC", "invented words", sensitive = false)
+        val id = nm.activeNotifications.single().id
+        synchronized(Bridge.pendingClips) { Bridge.pendingClips.clear() }
+        CopyReceiver().onReceive(ctx, Intent().putExtra("id", id))
+        assertEquals(0, nm.activeNotifications.size)
+    }
+
     /** Only the newest ten texts are kept: an older note must not stay with a Copy that does nothing. */
     @Test
     fun a_clipboard_note_leaves_with_its_text() {

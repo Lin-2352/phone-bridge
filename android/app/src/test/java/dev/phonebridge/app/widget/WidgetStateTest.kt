@@ -15,6 +15,25 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 @ConscryptMode(ConscryptMode.Mode.OFF)
 class WidgetStateTest {
+    @Test
+    fun the_widget_line_follows_what_is_running_now() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = dev.phonebridge.app.Bridge
+        val prefs = dev.phonebridge.app.Prefs(ctx)
+        try {
+            // A fresh process, as after a restart.
+            assertEquals("$APP_NAME is off", widgetLine(ctx))
+            bridge.running.value = true
+            assertEquals("Starting\u2026", widgetLine(ctx))
+            prefs.identityLost = true
+            assertEquals("$APP_NAME can't open its keys", widgetLine(ctx).substringBefore(" \u00b7"))
+            assertTrue(widgetLine(ctx), "reset and pair again" in widgetLine(ctx))
+        } finally {
+            bridge.running.value = false
+            prefs.identityLost = false
+        }
+    }
+
     /** F10: a PC in control is said on the widget, as on the status notification. */
     @Test
     fun the_widget_says_that_a_pc_is_in_control() {
