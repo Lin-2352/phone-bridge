@@ -328,12 +328,12 @@ pub const fn grid(relay: bool) -> Grid {
     } else {
         Grid {
             side: 24.0,
-            first: 64.0,
+            first: 72.0,
             foot: 24.0,
             icon: 12.0,
             words: 12.0,
-            end: 12.0,
-            buttons: 12.0,
+            end: 16.0,
+            buttons: 8.0,
         }
     }
 }
