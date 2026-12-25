@@ -6488,6 +6488,20 @@ mod tests {
             st.drag = None;
             st.slide = Some(Anim::new(0.0, 1.0, now, motion::NORMAL_MS));
             assert!(st.in_motion(now), "the side bar slides");
+            st.slide = None;
+            st.enter = Some(crate::ease::Enter::start_with(
+                false,
+                now,
+                motion::NORMAL_MS,
+                PAGE_TRAVEL,
+            ));
+            assert!(st.in_motion(now), "the page comes in");
+            st.enter = None;
+            let sc = &mut st.scroll[st.page.index()];
+            *sc = Scroll::new(3000.0, 500.0);
+            sc.ease_to(500.0, now);
+            let gliding = sc.animating();
+            assert_eq!(st.in_motion(now), gliding, "the page scrolls");
         });
         STATE.with(|c| *c.borrow_mut() = None);
         // SAFETY: our own hidden test window.
