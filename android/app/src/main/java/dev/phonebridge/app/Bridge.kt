@@ -255,13 +255,14 @@ object Bridge {
         // A share already running learns a new Control answer at once (Never = view only).
         if (kind == dev.phonebridge.app.devices.ConsentKind.Control) ScreenShare.controlChanged()
         if (allow != dev.phonebridge.app.devices.Allow.Never) return
-        // Sessions carry the PC's name (its own, or the one given to it here), not its id.
+        // Control carries only the PC's name (its own, or the one given to it here).
+        // shortcut: a Control session begun before a rename goes on; compare ids once it keeps one.
         fun its(name: String?) = name != null && (name == p.name || name == pcs.value.name(p.id))
         when (kind) {
             dev.phonebridge.app.devices.ConsentKind.Control -> if (its(controlledBy.value)) node?.stopControl()
-            dev.phonebridge.app.devices.ConsentKind.Screen -> if (its(ScreenShare.sharingWith.value)) ScreenShare.stop(userStopped = true)
-            dev.phonebridge.app.devices.ConsentKind.Camera -> if (its(CameraShare.usedBy.value)) CameraShare.stop(userStopped = true)
-            dev.phonebridge.app.devices.ConsentKind.Audio -> if (its(AudioShare.sharingWith.value) || its(AudioShare.heldFor.value)) AudioShare.stop(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
+            dev.phonebridge.app.devices.ConsentKind.Screen -> if (ScreenShare.sharingWith.value != null && ScreenShare.ask?.peerId == p.id) ScreenShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Camera -> if (CameraShare.usedBy.value != null && CameraShare.usedById == p.id) CameraShare.stop(userStopped = true)
+            dev.phonebridge.app.devices.ConsentKind.Audio -> if (AudioShare.sharesWith(p.id)) AudioShare.stop(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
         }
     }
 

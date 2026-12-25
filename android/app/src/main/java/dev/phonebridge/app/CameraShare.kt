@@ -468,6 +468,9 @@ object CameraShare : CameraListener {
     /** Name of the PC using this camera, or null. */
     val usedBy = mutableStateOf<String?>(null)
 
+    /** The id of the PC [usedBy] names: it can be renamed while it looks. */
+    @Volatile internal var usedById = ""
+
     /** The link died: the camera waits for the same PC; [usedBy] stays so Stop works, but nothing is in contact. */
     val waiting = mutableStateOf(false)
 
@@ -505,6 +508,8 @@ object CameraShare : CameraListener {
         sender = s
         ask = a
         c.attach(s)
+        // The consent window was opened with the PC's id.
+        usedById = (ctx as? android.app.Activity)?.intent?.getStringExtra("peerId").orEmpty()
         usedBy.value = a.peer
         PbService.instance?.let { notifyCamera(it, a.peer) }
         Log.i(TAG, "CAMERA streaming to ${a.peer}")

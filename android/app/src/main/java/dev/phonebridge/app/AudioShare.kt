@@ -117,12 +117,16 @@ object AudioShare {
     /** Notification, tile and widget read [heldFor] and the share state: redraw them when either changes. */
     private fun redraw() { PbService.instance?.updateStatus() }
 
+    /** This phone's audio goes to PC [id], or a capture is held for it. */
+    fun sharesWith(id: String): Boolean =
+        (sharingWith.value != null && peerIdOf[AudioDirection.PHONE_TO_PC.ordinal] == id) || heldPcId() == id
+
     /** Either direction's PC, for the "Connected" answer. */
     fun activePeer(): String? = sharingWith.value ?: playingFrom.value
 
     private val startedAt = LongArray(AudioDirection.entries.size)
     private val peerOf = arrayOfNulls<String>(AudioDirection.entries.size)
-    private val peerIdOf = arrayOfNulls<String>(AudioDirection.entries.size)
+    internal val peerIdOf = arrayOfNulls<String>(AudioDirection.entries.size)
 
     private val out = AtomicReference<PbAudioOut?>(null)
     @Volatile private var player: AudioPlayer? = null

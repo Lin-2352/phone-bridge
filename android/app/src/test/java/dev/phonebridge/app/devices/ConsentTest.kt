@@ -1,11 +1,60 @@
 package dev.phonebridge.app.devices
 
+import dev.phonebridge.app.AudioShare
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.CameraShare
+import dev.phonebridge.app.ScreenAsk
+import dev.phonebridge.app.ScreenShare
+import dev.phonebridge.app.audio.AudioDirection
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.ConscryptMode
+import uniffi.pb_ffi.PbPeer
 
+@RunWith(RobolectricTestRunner::class)
+@ConscryptMode(ConscryptMode.Mode.OFF)
+@Config(sdk = [34])
 class ConsentTest {
+    /** Names were compared, so a share begun before a rename went on after *Never*. */
+    @Test fun never_after_a_rename_ends_the_share() {
+        val app = RuntimeEnvironment.getApplication()
+        fun running() {
+            ScreenShare.ask = ScreenAsk(1uL, "Old name", 1920, false, false, emptyList(), peerId = "a")
+            ScreenShare.sharingWith.value = "Old name"
+            CameraShare.usedById = "a"
+            CameraShare.usedBy.value = "Old name"
+            AudioShare.peerIdOf[AudioDirection.PHONE_TO_PC.ordinal] = "a"
+            AudioShare.sharingWith.value = "Old name"
+        }
+        fun never(id: String, kind: ConsentKind) = Bridge.answer(app, PbPeer(id, "Desk PC", "f1"), kind, Allow.Never)
+        try {
+            running()
+            for (kind in listOf(ConsentKind.Screen, ConsentKind.Camera, ConsentKind.Audio)) never("b", kind)
+            assertEquals("another PC's Never", "Old name", ScreenShare.sharingWith.value)
+            assertEquals("Old name", CameraShare.usedBy.value)
+            assertEquals("Old name", AudioShare.sharingWith.value)
+            never("a", ConsentKind.Screen)
+            never("a", ConsentKind.Camera)
+            never("a", ConsentKind.Audio)
+            assertEquals(null, ScreenShare.sharingWith.value)
+            assertEquals(null, CameraShare.usedBy.value)
+            assertEquals(null, AudioShare.sharingWith.value)
+        } finally {
+            ScreenShare.ask = null
+            ScreenShare.sharingWith.value = null
+            CameraShare.usedById = ""
+            CameraShare.usedBy.value = null
+            AudioShare.peerIdOf[AudioDirection.PHONE_TO_PC.ordinal] = null
+            AudioShare.sharingWith.value = null
+        }
+    }
+
     @Test
     fun never_denies_without_asking() {
         assertEquals(ConsentStep.AutoDeny, consentStep(Allow.Never, keyguardLocked = false))

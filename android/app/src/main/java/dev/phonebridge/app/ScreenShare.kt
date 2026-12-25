@@ -468,7 +468,7 @@ object ScreenShare : ScreenListener {
         private set
     val ready = mutableStateOf(false)
     @Volatile private var screen: PbScreen? = null
-    @Volatile private var ask: ScreenAsk? = null
+    @Volatile internal var ask: ScreenAsk? = null
     private val main = Handler(Looper.getMainLooper())
     private val graceEnd = Runnable {
         val peer = sharingWith.value
