@@ -94,7 +94,7 @@ class NotificationActionsTest {
         val asked = java.util.concurrent.CountDownLatch(1)
         var onMain = false
         val real = PullClip.unchangedCheck
-        PullClip.unchangedCheck = { _, _ ->
+        PullClip.unchangedCheck = { _, _, _ ->
             onMain = Looper.myLooper() == Looper.getMainLooper()
             asked.countDown()
             true
@@ -137,6 +137,15 @@ class NotificationActionsTest {
         PcAsks(svc, EventNotes(svc)).camera(uniffi.pb_ffi.PbEvent.CameraRequest(3uL, "Desk PC", "pc1", 0u, 1280u, 720u, byteArrayOf(2), false))
         val note = ctx.getSystemService(NotificationManager::class.java).activeNotifications.single().notification
         assertEquals(CameraConsentActivity::class.java.name, shadowOf(note.contentIntent).savedIntent.component?.className)
+    }
+
+    /** No new process can answer an old question. */
+    @Test
+    fun a_question_does_not_outlive_its_process() {
+        val svc = Robolectric.buildService(PbService::class.java).get()
+        PcAsks(svc, EventNotes(svc)).camera(uniffi.pb_ffi.PbEvent.CameraRequest(3uL, "Desk PC", "pc1", 0u, 1280u, 720u, byteArrayOf(2), false))
+        clearStaleSharing(ctx)
+        assertEquals(0, ctx.getSystemService(NotificationManager::class.java).activeNotifications.size)
     }
 
     @Test

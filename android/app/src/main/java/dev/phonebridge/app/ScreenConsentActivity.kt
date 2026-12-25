@@ -181,6 +181,7 @@ class ScreenConsentActivity : FragmentActivity() {
         runCatching { startActivityForResult(captureIntent(mpm), REQ_CAPTURE) }
             .onFailure {
                 Log.e(TAG, "SCREEN capture prompt failed: $it")
+                notStarted()
                 decline()
             }
     }
@@ -239,7 +240,7 @@ class ScreenConsentActivity : FragmentActivity() {
     }
 
     /** The person said yes, so silence would read as sharing. */
-    private fun notStarted() = notifyInfo(this, "Screen sharing did not start", "Android didn't let it start. Ask again from the PC.")
+    private fun notStarted() = notifyInfo(this, "Screen sharing did not start", "It couldn't start. Ask again from the PC.")
 
     private fun decline() {
         answered = true

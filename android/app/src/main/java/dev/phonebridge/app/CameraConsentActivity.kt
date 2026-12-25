@@ -209,7 +209,7 @@ class CameraConsentActivity : FragmentActivity() {
     }
 
     /** The person said yes, so silence would read as a running camera. */
-    private fun notStarted() = notifyInfo(this, "The camera did not start", "Android didn't let it start. Ask again from the PC.")
+    private fun notStarted() = notifyInfo(this, "The camera did not start", "It couldn't start. Ask again from the PC.")
 
     private fun decline() {
         answered = true

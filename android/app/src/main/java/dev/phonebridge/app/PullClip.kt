@@ -39,7 +39,7 @@ enum class AutoVerdict { NOTHING, UNCHANGED, SEND }
  */
 fun autoPullVerdict(copyTs: Long, nowMs: Long, lastSent: Long, pcChangedAgoMs: Long): AutoVerdict = when {
     copyTs <= 0 -> AutoVerdict.NOTHING
-    copyTs <= pastMark(lastSent, nowMs) -> AutoVerdict.UNCHANGED
+    copyTs <= pastMark(lastSent, nowMs, copyTs) -> AutoVerdict.UNCHANGED
     pcChangedAgoMs > 0 && nowMs - copyTs >= pcChangedAgoMs -> AutoVerdict.UNCHANGED
     else -> AutoVerdict.SEND
 }
@@ -52,9 +52,11 @@ fun receivedClipGuardTs(deliveredAtMs: Long): Long = deliveredAtMs + RECEIVED_GU
 
 /**
  * A stored copy time, or 0 when it lies in the future (the clock was set back): it would hold every new copy back.
- * The guard of a delivered clip ([receivedClipGuardTs]) is a moment ahead on purpose.
+ * The guard of a delivered clip ([receivedClipGuardTs]) is a moment ahead on purpose. A copy stamped in the future
+ * itself ([copyTs]) is from before the clock went back: its mark stands, or it would be sent at every look.
  */
-fun pastMark(mark: Long, nowMs: Long): Long = if (mark > nowMs + RECEIVED_GUARD_MS) 0L else mark
+fun pastMark(mark: Long, nowMs: Long, copyTs: Long = 0): Long =
+    if (mark > nowMs + RECEIVED_GUARD_MS && copyTs <= nowMs + RECEIVED_GUARD_MS) 0L else mark
 
 /** How many times in all a copied picture that failed on a lost link is sent after touch pauses. */
 const val PICTURE_TRIES = 3
@@ -111,10 +113,10 @@ class CopyMarks {
     private val of = HashMap<String, Long>()
 
     @Synchronized
-    fun last(id: String, forAll: Long, now: Long = System.currentTimeMillis()): Long = maxOf(pastMark(forAll, now), pastMark(of[id] ?: 0L, now))
+    fun last(id: String, forAll: Long, now: Long = System.currentTimeMillis(), copyTs: Long = 0): Long = maxOf(pastMark(forAll, now, copyTs), pastMark(of[id] ?: 0L, now, copyTs))
 
     @Synchronized
-    fun mark(id: String, ts: Long) { of[id] = maxOf(ts, pastMark(of[id] ?: 0L, System.currentTimeMillis())) }
+    fun mark(id: String, ts: Long) { of[id] = maxOf(ts, pastMark(of[id] ?: 0L, System.currentTimeMillis(), ts)) }
 
     /** The send to PC [id] failed: it may ask for the copy made at [ts] again. */
     @Synchronized
@@ -122,7 +124,7 @@ class CopyMarks {
 
     /** Whether every one of [ids] has the copy made at [ts]. */
     @Synchronized
-    fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { pastMark(of[it] ?: 0L, System.currentTimeMillis()) >= ts }
+    fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { pastMark(of[it] ?: 0L, System.currentTimeMillis(), ts) >= ts }
 }
 
 /** Whether an automatic send should speak up about a refusal: once, then not again until a copy is taken. */
@@ -161,7 +163,7 @@ object PullClip {
     private val textTries = PictureTries()
 
     /** Asks the Keystore (see [ClipFingerprints.unchanged]); a test watches which thread asks. */
-    internal var unchangedCheck: (Context, String) -> Boolean = { ctx, text -> ClipFingerprints.unchanged(ctx, text) }
+    internal var unchangedCheck: (Context, String, String?) -> Boolean = { ctx, text, last -> ClipFingerprints.unchanged(ctx, text, last) }
 
     /** The undo of a text push given up: run when a PC connects. */
     @Volatile
@@ -190,7 +192,7 @@ object PullClip {
         marks.mark(id, ts)
         if (!marks.allHave(sharingPcs(ctx) - id, ts)) return
         val prefs = Prefs(ctx)
-        prefs.lastPullSentTs = maxOf(pastMark(prefs.lastPullSentTs, System.currentTimeMillis()), ts)
+        prefs.lastPullSentTs = maxOf(pastMark(prefs.lastPullSentTs, System.currentTimeMillis(), ts), ts)
         text?.let { ClipFingerprints.remember(ctx, it) }
     }
 
@@ -248,7 +250,7 @@ object PullClip {
     ) { cm ->
         val desc = cm.primaryClipDescription
         val ts = desc?.timestamp ?: 0L
-        val last = marks.last(peerId, Prefs(app).lastPullSentTs)
+        val last = marks.last(peerId, Prefs(app).lastPullSentTs, copyTs = ts)
         // No content: only the copy time, its clock base, and the kinds of data, to diagnose "nothing arrives".
         Log.i(PTAG, "PULL auto: copyTs=$ts wall=${System.currentTimeMillis()} uptime=${SystemClock.elapsedRealtime()} lastSent=$last pcChangedAgo=$pcChangedAgoMs types=${(0 until (desc?.mimeTypeCount ?: 0)).map { desc!!.getMimeType(it) }}")
         when (autoPullVerdict(ts, System.currentTimeMillis(), last, pcChangedAgoMs)) {
@@ -307,9 +309,11 @@ object PullClip {
             } else {
                 val text = item?.text?.toString()
                 if (text.isNullOrEmpty() || (sensitive && !prefs.sendSensitive)) return@withFocus
-                // The Keystore is asked off the main thread.
+                // The Keystore is asked off the main thread. What it is compared with is taken now, with the text: a text
+                // that arrives from the PC meanwhile must not make this one look new.
+                val last = ClipFingerprints.last(app)
                 Bridge.scope.launch {
-                    if (unchangedCheck(app, text)) return@launch
+                    if (unchangedCheck(app, text, last)) return@launch
                     if (clipTooLong(text)) {
                         Log.i(PTAG, "PUSH text not sent: too long")
                         notifyInfo(app, "Couldn't send the clipboard", CLIP_TOO_LONG)
@@ -393,10 +397,12 @@ object PullClip {
             // repeat the refusal, and the notice, every few seconds.
             is PullAction.Refuse -> refuse(peerId, a.reason)
             PullAction.SendText -> {
+                // Taken with the text, as in [pushIfNew].
+                val last = ClipFingerprints.last(app)
                 Bridge.scope.launch {
                     // Text the PC itself sent is stamped here a moment after the PC copied it, so the copy time alone
                     // can read as newer: an automatic pull never hands the PC its own text back.
-                    if (auto && unchangedCheck(app, text!!)) {
+                    if (auto && unchangedCheck(app, text!!, last)) {
                         Log.i(PTAG, "PULL auto: that text came from the PC, nothing new")
                         runCatching { Bridge.awaitNode()?.answerClipboardUnchanged(peerId) }
                         return@launch

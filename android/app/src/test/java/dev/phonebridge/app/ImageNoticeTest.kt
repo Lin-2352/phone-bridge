@@ -54,6 +54,7 @@ class ImageNoticeTest {
 
     @Test
     fun no_message_still_gives_a_sentence() {
-        assertTrue(imageSendNotice(null).isNotBlank())
+        // Callers pass null when the picture could not be read, not when the PC is away.
+        assertEquals("The picture couldn't be read, so it wasn't sent", imageSendNotice(null))
     }
 }

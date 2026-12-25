@@ -186,7 +186,7 @@ object ClipImages {
         } catch (t: Throwable) {
             Log.e(TAG, "CLIPIMG send failed: $t")
             if (report) Bridge.attemptDone(ctx, reached = false)
-            PictureSendFailure(imageSendNotice(t.message), pictureFailure(t.message))
+            PictureSendFailure(imageSendNotice(t.message.orEmpty()), pictureFailure(t.message))
         } finally {
             tmp.delete()
         }

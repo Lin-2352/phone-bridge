@@ -15,7 +15,7 @@ fun pictureFailure(error: String?): PictureFailure {
 }
 
 /** What to tell the user when sending a picture to the PC failed; [error] is the node's message, if any. */
-fun imageSendNotice(error: String?): String = when (pictureFailure(error)) {
+fun imageSendNotice(error: String?): String = when (if (error == null) PictureFailure.NotAPicture else pictureFailure(error)) {
     PictureFailure.Refused -> "Your PC didn't take the picture. Turn on Share clipboard and Share images in $APP_NAME on the PC"
     PictureFailure.TooLarge -> "The picture is over 10 MB, so it wasn't sent"
     PictureFailure.NotAPicture -> "The picture couldn't be read, so it wasn't sent"

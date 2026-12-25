@@ -1,6 +1,7 @@
 package dev.phonebridge.app
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AutoPullTest {
@@ -57,6 +58,19 @@ class AutoPullTest {
         val marks = CopyMarks()
         marks.mark("desk", now + 3_600_000)
         assertEquals(0L, marks.last("desk", now + 3_600_000, now))
+    }
+
+    /** Copied and sent before the clock went back: copy and mark are both ahead, and it is not sent again. */
+    @Test
+    fun a_copy_from_before_the_clock_went_back_is_not_sent_again() {
+        val ts = now + 3_600_000
+        assertEquals(AutoVerdict.UNCHANGED, verdict(copyTs = ts, lastSent = ts))
+        val marks = CopyMarks()
+        marks.mark("desk", ts)
+        assertEquals(AutoVerdict.UNCHANGED, autoPullVerdict(ts, System.currentTimeMillis(), marks.last("desk", 0, copyTs = System.currentTimeMillis() + 3_600_000), 0))
+        val later = System.currentTimeMillis() + 3_600_000
+        marks.mark("desk", later)
+        assertTrue(marks.allHave(listOf("desk"), later))
     }
 
     /** A picture the PC just put on this clipboard is stamped a moment after the PC copied it: never hand it back. */
