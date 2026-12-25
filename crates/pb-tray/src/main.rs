@@ -409,11 +409,20 @@ fn main() {
         let other = opts.pair_on_start || send_clipboard || !send_files.is_empty();
         let ui_request = ipc::second_launch_ui(ui_request, other);
         let mut ok = true;
+        // A Relay that is still starting has no pipe yet: give it a moment before saying it took nothing.
+        let send = |r: &ipc::Request| {
+            (0..30).any(|n| {
+                if n > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                ipc::send_request(r)
+            })
+        };
         if opts.pair_on_start {
-            ok &= ipc::send_request(&ipc::Request::Pair);
+            ok &= send(&ipc::Request::Pair);
         }
         if send_clipboard {
-            ok &= ipc::send_request(&ipc::Request::SendClipboard);
+            ok &= send(&ipc::Request::SendClipboard);
         }
         if let Some(r) = &ui_request {
             // The running tray raises a window for it: let it take the
@@ -426,10 +435,19 @@ fn main() {
                     windows::Win32::UI::WindowsAndMessaging::ASFW_ANY,
                 );
             }
-            ok &= ipc::send_request(r);
+            ok &= send(r);
         }
         if !send_files.is_empty() {
-            ok &= ipc::send_request(&ipc::Request::Send(send_files));
+            ok &= send(&ipc::Request::Send(send_files));
+        }
+        if let Some(notice) = ipc::unreached_notice(ok) {
+            let (answer, answered) = std::sync::mpsc::channel();
+            dialog_window::ask(notice, move |yes| {
+                let _ = answer.send(yes);
+            });
+            if answered.recv() == Ok(true) {
+                ui::restart_other();
+            }
         }
         std::process::exit(if ok { 0 } else { 1 });
     }

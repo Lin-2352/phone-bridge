@@ -44,6 +44,22 @@ pub fn old_is_mine(old: Option<&str>, exe: &std::path::Path) -> bool {
     old.is_some_and(|v| starts_exe(v, exe))
 }
 
+/// Whether "Start with Windows" is really on for `exe`: the entry starts this program, and Task Manager has not
+/// turned it off (`approved` is the `StartupApproved\Run` value: an odd first byte is off).
+pub fn is_on(value: Option<&str>, approved: Option<&[u8]>, exe: &std::path::Path) -> bool {
+    value.is_some_and(|v| starts_exe(v, exe)) && !approved.is_some_and(|a| a.first().is_some_and(|b| b & 1 == 1))
+}
+
+/// Whether an entry's quoted program is not there any more, so that it can be rewritten for this one. An unquoted
+/// command line is left alone: where its program ends is a guess.
+pub fn program_is_gone(value: &str, exists: impl Fn(&str) -> bool) -> bool {
+    value
+        .trim_start()
+        .strip_prefix('"')
+        .and_then(|rest| rest.split_once('"'))
+        .is_some_and(|(program, _)| !program.is_empty() && !exists(program))
+}
+
 /// Whether the Run value's command line `value` starts `exe` (quoted or not, any case).
 pub fn starts_exe(value: &str, exe: &std::path::Path) -> bool {
     let v = value.trim_start();
@@ -100,5 +116,19 @@ mod tests {
         assert!(starts_exe(r"C:\Apps\Relay\Relay.exe --minimized", exe));
         assert!(!starts_exe(r#""D:\test\Relay.exe""#, exe));
         assert!(!starts_exe("", exe));
+    }
+    #[test]
+    fn an_entry_for_another_folder_is_not_on() {
+        let exe = std::path::Path::new(r"C:\Apps\Relay\Relay.exe");
+        let mine = r#""C:\Apps\Relay\Relay.exe" --minimized"#;
+        let other = r#""D:\portable\Relay.exe""#;
+        assert!(is_on(Some(mine), None, exe));
+        assert!(is_on(Some(mine), Some(&[2, 0, 0]), exe));
+        assert!(!is_on(Some(mine), Some(&[3, 0, 0]), exe), "off in Task Manager");
+        assert!(!is_on(Some(other), None, exe));
+        assert!(!is_on(None, None, exe));
+        assert!(program_is_gone(other, |_| false));
+        assert!(!program_is_gone(other, |p| p == r"D:\portable\Relay.exe"), "another Relay that exists stays");
+        assert!(!program_is_gone(r"C:\Program Files\x.exe", |_| false), "unquoted: left alone");
     }
 }

@@ -18,7 +18,7 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
+                Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD,
                 NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
             },
             WindowsAndMessaging::{
@@ -65,6 +65,23 @@ pub fn core_failed(hwnd_raw: isize, msg: String) {
 /// Starts a new tray (same data folder) a moment after this one is gone
 /// (the single-instance mutex is released then), and quits this one.
 fn restart_app(raw: isize) {
+    start_after_quit();
+    post_command(raw, ID_QUIT);
+}
+
+/// From a second launch: asks the running tray to quit and starts a new one after it.
+pub fn restart_other() {
+    // SAFETY: looks up our own window class and posts it the Quit command.
+    let posted = unsafe {
+        windows::Win32::UI::WindowsAndMessaging::FindWindowW(CLASS, None)
+            .and_then(|w| PostMessageW(Some(w), WM_COMMAND, WPARAM(ID_QUIT), LPARAM(0)))
+    };
+    if posted.is_ok() {
+        start_after_quit();
+    }
+}
+
+fn start_after_quit() {
     if let Ok(exe) = std::env::current_exe() {
         use std::os::windows::process::CommandExt;
         let _ = std::process::Command::new("cmd")
@@ -72,7 +89,6 @@ fn restart_app(raw: isize) {
             .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
             .spawn();
     }
-    post_command(raw, ID_QUIT);
 }
 
 /// The user said yes to "a transfer is running, quit anyway?".
@@ -228,6 +244,11 @@ const TIMER_CLIP_RETRY: usize = 13;
 const TIMER_AWAY: usize = 14;
 /// Checks a timed pause against the clock while one waits.
 const TIMER_PAUSE: usize = 15;
+/// The tray icon could not be put up.
+const TIMER_ICON: usize = 16;
+/// Another app holds Ctrl+Alt+P, or Ctrl+Alt+V: Settings says so.
+static CONTROL_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PULL_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// How long the device stays after the last window, for a quick reopen.
 const RELEASE_AFTER_MS: u32 = 30_000;
 /// The timeline timer is armed (set before SetTimer, cleared after KillTimer).
@@ -473,18 +494,69 @@ fn legacy_sendto_link() -> Option<std::path::PathBuf> {
     sendto_folder().map(|d| d.join(crate::app_name::LEGACY_LINK_NAME))
 }
 
-/// Whether the Send to entry exists (under either name).
-fn sendto_enabled() -> bool {
+/// The program a shortcut starts, unreadable or missing: `None`.
+fn link_target(link: &std::path::Path) -> Option<String> {
+    use windows::{
+        core::{Interface, HSTRING},
+        Win32::{
+            System::Com::{
+                CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER,
+                COINIT_APARTMENTTHREADED, STGM_READ,
+            },
+            UI::Shell::{IShellLinkW, ShellLink},
+        },
+    };
+    if !link.exists() {
+        return None;
+    }
+    // SAFETY: standard IShellLink usage on this thread's apartment; the buffer outlives the call.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
+        let pf: IPersistFile = sl.cast().ok()?;
+        pf.Load(&HSTRING::from(link.as_os_str()), STGM_READ).ok()?;
+        let mut buf = [0u16; 1024];
+        sl.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end])).filter(|p| !p.is_empty())
+    }
+}
+
+/// The Send to entries (either name) that start this program; another copy's is not ours.
+fn my_sendto_links() -> Vec<std::path::PathBuf> {
+    let Ok(exe) = std::env::current_exe() else {
+        return Vec::new();
+    };
     [sendto_link(), legacy_sendto_link()]
         .into_iter()
         .flatten()
-        .any(|l| l.exists())
+        .filter(|l| {
+            link_target(l)
+                .is_some_and(|t| crate::run_entry::starts_exe(&format!("\"{t}\""), &exe))
+        })
+        .collect()
+}
+
+fn sendto_enabled() -> bool {
+    !my_sendto_links().is_empty()
 }
 
 /// Create (or remove) the Explorer "Send to > Phone Bridge" shortcut. Explorer
 /// runs it as `pb-tray.exe --send <selected files>`, which reaches the running
 /// tray over the local pipe.
 fn toggle_sendto() -> Result<bool, String> {
+    let mine = my_sendto_links();
+    if !mine.is_empty() {
+        for l in mine {
+            std::fs::remove_file(&l).map_err(|e| e.to_string())?;
+        }
+        return Ok(false);
+    }
+    write_sendto(&sendto_link().ok_or("no APPDATA folder")?)?;
+    Ok(true)
+}
+
+fn write_sendto(link: &std::path::Path) -> Result<(), String> {
     use windows::{
         core::{Interface, HSTRING},
         Win32::{
@@ -495,18 +567,6 @@ fn toggle_sendto() -> Result<bool, String> {
             UI::Shell::{IShellLinkW, ShellLink},
         },
     };
-    let link = sendto_link().ok_or("no APPDATA folder")?;
-    if sendto_enabled() {
-        for l in [Some(link.clone()), legacy_sendto_link()]
-            .into_iter()
-            .flatten()
-        {
-            if l.exists() {
-                std::fs::remove_file(&l).map_err(|e| e.to_string())?;
-            }
-        }
-        return Ok(false);
-    }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     // SAFETY: standard IShellLink usage on this thread's STA; strings are
     // HSTRINGs that outlive each call.
@@ -526,7 +586,7 @@ fn toggle_sendto() -> Result<bool, String> {
         pf.Save(&HSTRING::from(link.as_os_str()), true)
             .map_err(|e| e.to_string())?;
     }
-    Ok(true)
+    Ok(())
 }
 
 /// `--dir`/`--name` first (so a portable copy keeps its folder), then `--send`,
@@ -1612,7 +1672,7 @@ fn current_tip(st: &State) -> String {
 
 fn set_tip(hwnd: HWND, tip: &str) {
     let mut nid = icon_data(hwnd);
-    nid.uFlags = NIF_TIP;
+    nid.uFlags = TIP_FLAGS;
     copy_into(&mut nid.szTip, tip);
     // SAFETY: as in `balloon`.
     let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
@@ -3005,6 +3065,8 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         relay: crate::fluent::look() == crate::look::Look::Relay,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
+        control_taken: CONTROL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
+        pull_taken: PULL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
         sendto: facts.sendto,
         startup: facts.startup,
         log_dir: crate::applog::dir().display().to_string(),
@@ -3491,14 +3553,74 @@ fn old_startup_is_mine() -> bool {
     std::env::current_exe().is_ok_and(|e| crate::run_entry::old_is_mine(old.as_deref(), &e))
 }
 
+const APPROVED_KEY: PCWSTR =
+    w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run");
+
+/// What Task Manager's Startup tab decided about the entry `name` (`None`: nothing).
+fn approved_value(name: &str) -> Option<Vec<u8>> {
+    use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_BINARY};
+    let n = wide(name);
+    let mut buf = [0u8; 64];
+    let mut size = buf.len() as u32;
+    // SAFETY: NUL-terminated names; `size` is the buffer's length in bytes.
+    unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            APPROVED_KEY,
+            PCWSTR(n.as_ptr()),
+            RRF_RT_REG_BINARY,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+        .ok()
+        .ok()?;
+    }
+    Some(buf[..(size as usize).min(buf.len())].to_vec())
+}
+
 fn startup_enabled() -> bool {
-    run_value(RUN_NAME).is_some() || old_startup_is_mine()
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    [RUN_NAME, crate::app_name::LEGACY_RUN_NAME]
+        .into_iter()
+        .any(|n| {
+            crate::run_entry::is_on(run_value(n).as_deref(), approved_value(n).as_deref(), &exe)
+        })
 }
 
 /// At start: an old "Phone Bridge" Run entry that starts this exe becomes one entry named Relay (Task
 /// Manager's Startup tab then shows Relay). An entry for another copy is left alone.
 /// Returns the log line to write when it did something.
 pub fn migrate_startup_entry() -> Option<String> {
+    let repaired = repair_entries();
+    migrate_old_startup_entry().or(repaired)
+}
+
+/// An entry whose program is gone (Relay's folder was moved) is rewritten for this one.
+fn repair_entries() -> Option<String> {
+    let gone = |v: &str| {
+        crate::run_entry::program_is_gone(v, |p| std::path::Path::new(p).exists())
+    };
+    let mut said = None;
+    if run_value(RUN_NAME).is_some_and(|v| gone(&v)) {
+        said = Some(match run_steps(&[crate::run_entry::RunStep::WriteNew]) {
+            Ok(()) => "STARTUP entry rewritten: its program was gone".to_owned(),
+            Err(e) => format!("STARTUP entry not rewritten: {e}"),
+        });
+    }
+    if let Some(link) = sendto_link() {
+        if link_target(&link).is_some_and(|t| gone(&format!("\"{t}\""))) {
+            if let Err(e) = write_sendto(&link) {
+                said = Some(format!("SENDTO entry not rewritten: {e}"));
+            }
+        }
+    }
+    said
+}
+
+fn migrate_old_startup_entry() -> Option<String> {
     let old = run_value(crate::app_name::LEGACY_RUN_NAME)?;
     let mine = std::env::current_exe().is_ok_and(|e| crate::run_entry::starts_exe(&old, &e));
     let steps = crate::run_entry::migrate_steps(true, run_value(RUN_NAME).is_some(), mine);
@@ -3515,7 +3637,17 @@ pub fn migrate_startup_entry() -> Option<String> {
 fn set_startup(on: bool) -> Result<(), String> {
     let old = old_startup_is_mine();
     let new = run_value(RUN_NAME).is_some();
-    run_steps(&crate::run_entry::set_steps(old, new, on))
+    run_steps(&crate::run_entry::set_steps(old, new, on))?;
+    // Turned off in Task Manager before: On here has to mean on.
+    if on && approved_value(RUN_NAME).is_some() {
+        use windows::Win32::System::Registry::{RegDeleteKeyValueW, HKEY_CURRENT_USER};
+        let n = wide(RUN_NAME);
+        // SAFETY: removes Windows' note about our own entry; `n` is NUL-terminated.
+        unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, APPROVED_KEY, PCWSTR(n.as_ptr())) }
+            .ok()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Folder picker for "Save received files to"; runs on its own thread.
@@ -4059,6 +4191,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             LRESULT(0)
         }
+        windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_ICON => {
+            kill_timer(hwnd, TIMER_ICON);
+            add_icon(hwnd, &current_tip(st));
+            LRESULT(0)
+        }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_PAUSE => {
             if let Some(st) = STATE.get() {
                 sync_pause_timer(hwnd, st);
@@ -4471,7 +4608,7 @@ pub fn create(
             ));
         }
         // Ctrl+Alt+P: drive the phone with this PC's mouse and keyboard.
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
+        let control = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
             Some(hwnd),
             HOTKEY_CONTROL,
             windows::Win32::UI::Input::KeyboardAndMouse::MOD_CONTROL
@@ -4479,8 +4616,9 @@ pub fn create(
                 | windows::Win32::UI::Input::KeyboardAndMouse::MOD_NOREPEAT,
             0x50,
         );
+        CONTROL_TAKEN.store(control.is_err(), std::sync::atomic::Ordering::Relaxed);
         // Ctrl+Alt+V: get the phone's clipboard.
-        let _ = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
+        let pull = windows::Win32::UI::Input::KeyboardAndMouse::RegisterHotKey(
             Some(hwnd),
             HOTKEY_PULL,
             windows::Win32::UI::Input::KeyboardAndMouse::MOD_CONTROL
@@ -4488,12 +4626,14 @@ pub fn create(
                 | windows::Win32::UI::Input::KeyboardAndMouse::MOD_NOREPEAT,
             0x56,
         )
-        .map_err(|e| {
-            crate::applog::error(
+;
+        PULL_TAKEN.store(pull.is_err(), std::sync::atomic::Ordering::Relaxed);
+        if let Err(e) = pull {
+            crate::applog::emit(crate::applog::error(
                 "hotkey",
                 &format!("Ctrl+Alt+V is taken by another program: {e}"),
-            );
-        });
+            ));
+        }
         Ok(hwnd.0 as isize)
     }
 }
@@ -4501,12 +4641,23 @@ pub fn create(
 /// Message Explorer broadcasts when the taskbar is (re)created.
 static TASKBAR_CREATED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// The notification-area flags that carry the tooltip.
+const TIP_FLAGS: windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS =
+    windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(NIF_TIP.0 | NIF_SHOWTIP.0);
+
+/// How long to wait before putting the tray icon up again after `failed` tries (`None`: stop).
+fn icon_retry_ms(failed: u32) -> Option<u32> {
+    [1_000, 5_000, 30_000]
+        .get(failed.saturating_sub(1) as usize)
+        .copied()
+}
+
 fn add_icon(hwnd: HWND, tip: &str) {
     // SAFETY: icon data refers to our window; resource 1 is the app icon
     // embedded by build.rs.
     unsafe {
         let mut nid = icon_data(hwnd);
-        nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+        nid.uFlags = NIF_ICON | NIF_MESSAGE | TIP_FLAGS;
         nid.uCallbackMessage = WM_TRAY;
         nid.hIcon = GetModuleHandleW(None)
             .ok()
@@ -4520,9 +4671,18 @@ fn add_icon(hwnd: HWND, tip: &str) {
             .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
             .unwrap_or_default();
         copy_into(&mut nid.szTip, tip);
-        let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        let added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
         nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
+        // The shell may not be ready (sign-in, Explorer restarting): try again, a few times only.
+        static FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        if added {
+            FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
+        } else if let Some(ms) =
+            icon_retry_ms(FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
+        {
+            arm_timer(hwnd, TIMER_ICON, ms);
+        }
     }
 }
 
@@ -4921,5 +5081,17 @@ mod light_tests {
         assert_eq!(surface(true, true), Surface::Toast);
         assert_eq!(surface(true, false), Surface::Pill);
         assert_eq!(surface(false, false), Surface::Balloon);
+    }
+
+    #[test]
+    fn the_icon_asks_for_its_tooltip() {
+        use windows::Win32::UI::Shell::{NIF_SHOWTIP, NIF_TIP};
+        assert!(super::TIP_FLAGS.contains(NIF_TIP) && super::TIP_FLAGS.contains(NIF_SHOWTIP));
+    }
+
+    #[test]
+    fn a_failed_icon_is_tried_again() {
+        let waits: Vec<Option<u32>> = (1..=4).map(super::icon_retry_ms).collect();
+        assert_eq!(waits, [Some(1_000), Some(5_000), Some(30_000), None]);
     }
 }

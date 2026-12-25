@@ -197,6 +197,9 @@ pub struct Model {
     pub theme: u8,
     /// 0 native glass, 1 Relay glass.
     pub look: u8,
+    /// Another app holds Ctrl+Alt+P, or Ctrl+Alt+V.
+    pub control_taken: bool,
+    pub pull_taken: bool,
     /// The Relay look is on.
     pub relay: bool,
     pub share: bool,
@@ -451,7 +454,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::Share,
             crate::strings::SHARE_CLIPBOARD,
-            "Copy on one device, paste on the other",
+            if m.pull_taken {
+                "Ctrl+Alt+V is used by another app"
+            } else {
+                "Copy on one device, paste on the other"
+            },
         ),
         Row::Toggle(
             Key::ShareImages,
@@ -576,7 +583,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::Control,
             "Let my phone control this PC",
-            "Use the phone as a touchpad and keyboard",
+            if m.control_taken {
+                "Ctrl+Alt+P is used by another app"
+            } else {
+                "Use the phone as a touchpad and keyboard"
+            },
         ),
         Row::Toggle(
             Key::UnlockGate,
@@ -1031,6 +1042,29 @@ mod tests {
         let t: Vec<String> = rows(&Model::default()).iter().map(title).collect();
         let at = t.iter().position(|x| x == "Share clipboard").unwrap();
         assert_eq!(t[at + 1], "Share images");
+    }
+
+    #[test]
+    fn a_taken_shortcut_is_named() {
+        let said = |m: &Model| {
+            rows(m)
+                .iter()
+                .filter_map(|r| match r {
+                    Row::Toggle(_, _, about) => Some(*about),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
+        let free = said(&Model::default());
+        assert!(!free.contains("used by another app"), "{free}");
+        let taken = said(&Model {
+            control_taken: true,
+            pull_taken: true,
+            ..Model::default()
+        });
+        assert!(taken.contains("Ctrl+Alt+P is used by another app"), "{taken}");
+        assert!(taken.contains("Ctrl+Alt+V is used by another app"), "{taken}");
     }
 }
 

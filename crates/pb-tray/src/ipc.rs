@@ -30,6 +30,18 @@ pub fn second_launch_ui(asked: Option<Request>, other_request: bool) -> Option<R
     }
 }
 
+/// What a second launch says when the running Relay did not take its request.
+pub fn unreached_notice(reached: bool) -> Option<crate::dialog_window::Dialog> {
+    (!reached).then(|| {
+        crate::dialog_window::Dialog::question(
+            "Relay isn't answering".into(),
+            "Relay is running in the background but did not take the request. Restart it to use it again.".into(),
+            "Restart Relay",
+            "Close",
+        )
+    })
+}
+
 /// What a second instance can ask for.
 pub enum Request {
     Pair,
@@ -522,5 +534,12 @@ mod tests {
         let system = std::env::var("SystemRoot").expect("SystemRoot");
         let theirs = std::fs::File::open(format!(r"{system}\System32\ntdll.dll")).expect("ntdll");
         assert!(!owned_by_me(&theirs));
+    }
+    #[test]
+    fn a_second_launch_that_reaches_nobody_says_so() {
+        assert!(super::unreached_notice(true).is_none());
+        let d = super::unreached_notice(false).expect("a message");
+        assert_eq!(d.primary, "Restart Relay");
+        assert!(d.secondary.is_some(), "and a way to leave it");
     }
 }
