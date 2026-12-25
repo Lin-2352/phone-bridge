@@ -72,7 +72,7 @@ class SoundRoute(
     private val held: Int,
     private val maxIndex: Int,
     startLevel: Int,
-    private val canCover: Boolean,
+    private var canCover: Boolean,
 ) {
     enum class Mode { GUARDED, PROBING, COVERED, BYPASS, FOLLOWING }
 
@@ -158,6 +158,12 @@ class SoundRoute(
                 }
             }
         }
+    }
+
+    /** Another app took the silencing effect: nothing covers any sound from now. */
+    fun onEffectLost(): RouteActions {
+        canCover = false
+        return if (mode == Mode.GUARDED) RouteActions() else guard()
     }
 
     /** Earphones were plugged in or out, and the mute stays wanted. */

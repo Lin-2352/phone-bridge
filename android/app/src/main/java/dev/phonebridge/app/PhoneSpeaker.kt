@@ -211,6 +211,13 @@ object PhoneSpeaker {
         adjust(ctx, AudioManager.ADJUST_MUTE)
     }
 
+    /** Sound the effect no longer covers would play aloud: mute, and keep it muted. */
+    @Synchronized
+    fun effectLost() {
+        val ctx = app ?: return
+        route?.let { act(ctx, it.onEffectLost()) }
+    }
+
     /** A share of this phone's audio started. */
     @Synchronized
     fun begin(ctx: Context, frameMs: Int) {

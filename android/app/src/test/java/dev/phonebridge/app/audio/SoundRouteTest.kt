@@ -4,6 +4,17 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class SoundRouteTest {
+    /** Q3: with the effect gone the phone's own bar would play aloud. */
+    @Test fun losing_the_effect_mutes_at_once_and_stays_muted() {
+        val r = covered()
+        val a = r.onEffectLost()
+        assertEquals(true, a.muted)
+        assertEquals(true, r.muteHeld)
+        r.onPlayers(setOf(2))
+        assertEquals("never looked at again", RouteActions(), r.onLook(captured = true, mixAudible = true))
+        assertEquals(true, r.muteHeld)
+    }
+
     /** With a player of media sound active. */
     private fun route(level: Int = 8, canCover: Boolean = true) =
         SoundRoute(held = 1, maxIndex = 16, startLevel = level, canCover = canCover).also { it.onPlayers(setOf(1)) }

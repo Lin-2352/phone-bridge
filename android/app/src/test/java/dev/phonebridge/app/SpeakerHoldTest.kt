@@ -83,6 +83,9 @@ class SpeakerHoldTest {
     /** Turning Relay off must not freeze the screen: the effect, the capture and history end behind it. */
     @Test fun turning_relay_off_returns_at_once_and_still_gives_the_volume_back() {
         val svc = PbService.instance!!
+        // Once on a service of no consequence, so that loading classes is not timed.
+        Robolectric.buildService(PbService::class.java).get().onDestroy()
+        assertTrue(dev.phonebridge.app.audio.VolumeJobs.shared.runAndWait(3_000) {})
         PhoneSpeaker.begin(app, 10)
         val released = java.util.concurrent.CountDownLatch(1)
         val slow = object : AudioCapture {
@@ -104,6 +107,20 @@ class SpeakerHoldTest {
         assertTrue("the capture is still released", released.await(3, java.util.concurrent.TimeUnit.SECONDS))
         assertTrue(dev.phonebridge.app.audio.VolumeJobs.shared.runAndWait(3_000) {})
         assertEquals("the volume comes back", 6, volume)
+    }
+
+    /** Q3: the effect reports that it lost control while the phone's own bar is in use. */
+    @Test fun another_app_taking_the_effect_never_leaves_the_phone_aloud() {
+        PhoneSpeaker.begin(app, 10)
+        val route = dev.phonebridge.app.audio.SoundRoute(held = 1, maxIndex = 15, startLevel = 8, canCover = true)
+        route.onPlayers(setOf(1))
+        route.onLook(captured = true, mixAudible = false)
+        route.onLook(captured = true, mixAudible = true)
+        PhoneSpeaker::class.java.getDeclaredField("route").apply { isAccessible = true }.set(PhoneSpeaker, route)
+        shadow.setIsStreamMute(AudioManager.STREAM_MUSIC, false)
+        SpeakerSilencer.controlLost()
+        assertTrue(dev.phonebridge.app.audio.VolumeJobs.shared.runAndWait(3_000) {})
+        assertTrue("muted", am.isStreamMute(AudioManager.STREAM_MUSIC))
     }
 
     /** The process died between the share and the unplugging: only the saved volume is left. */

@@ -55,6 +55,13 @@ object SpeakerSilencer {
     /** The meter's last reading in millibels, for the log. */
     val lastPeakMb: Int get() = reading.mPeak
 
+    /** Android says another app has the effect now, or turned it off. */
+    fun controlLost() {
+        Log.i(TAG, "AUDIO another app took the silencing effect: muting")
+        // Off the callback's thread (main): the volume work takes PhoneSpeaker's lock.
+        dev.phonebridge.app.audio.VolumeJobs.shared.submit { PhoneSpeaker.effectLost() }
+    }
+
     private fun newEffect(): DynamicsProcessing {
         val config = DynamicsProcessing.Config.Builder(
             DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION, STEREO, false, 0, false, 0, false, 0, false,
@@ -62,7 +69,7 @@ object SpeakerSilencer {
         val fx = DynamicsProcessing(EFFECT_PRIORITY, 0, config)
         fx.setInputGainAllChannelsTo(SILENCE_DB)
         fx.enabled = true
-        val lost = { Log.i(TAG, "AUDIO another app took the silencing effect: the mute still holds") }
+        val lost = ::controlLost
         fx.setControlStatusListener(AudioEffect.OnControlStatusChangeListener { _, granted -> if (!granted) lost() })
         fx.setEnableStatusListener(AudioEffect.OnEnableStatusChangeListener { _, enabled -> if (!enabled) lost() })
         return fx
