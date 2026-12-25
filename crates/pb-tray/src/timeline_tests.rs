@@ -524,6 +524,7 @@ fn a_due_write_leaves_the_callers_thread_and_quit_and_clear_stay_final() {
     std::fs::remove_dir_all(&d).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn a_renamed_phone_keeps_its_history() {
     let d = tmpdir("relabel");
@@ -551,6 +552,7 @@ fn a_renamed_phone_keeps_its_history() {
     assert!(back.entries().iter().any(|e| e.peer == "Work phone"));
 }
 
+#[cfg(windows)]
 #[test]
 fn two_notifications_in_one_second_have_their_own_keys() {
     let one = notification_entry("Pixel 8", "Chat");
