@@ -13,7 +13,7 @@ use crate::{
     pages::{Action, Hit},
     settings_groups::{label_of, page_of, page_title_of, pages, search},
     settings_rows::{self, rows, Action as SAction, CameraAct, ChoiceKey, Key, Model, Row},
-    tokens::{RADIUS, SPACE},
+    tokens::SPACE,
     widgets,
 };
 
@@ -135,8 +135,8 @@ const SEARCH_H: f32 = crate::search_box::HEIGHT;
 const SEARCH_W: f32 = 320.0;
 /// From the search box to the first row.
 const LIST_GAP: f32 = 12.0;
-/// Native's page links start here under the title's top, and its search box sits a little down in the title's line.
-const LINKS_TOP: f32 = 48.0;
+/// Native's page links and first row start here under the title's top, and its search box sits a little down in the title's line.
+const LINKS_TOP: f32 = widgets::grid(false).first - PAD;
 const SEARCH_TOP: f32 = 2.0;
 /// Around the page links in Relay's panel.
 const PANEL_PAD: f32 = SPACE[1];
@@ -155,7 +155,7 @@ const fn first_row(relay: bool) -> f32 {
     if relay {
         widgets::grid(true).first
     } else {
-        PAD + SEARCH_TOP + SEARCH_H + LIST_GAP
+        widgets::grid(false).first
     }
 }
 
@@ -169,21 +169,13 @@ fn item_height(i: &Item) -> f32 {
         Item::Message(..) => 56.0,
         Item::Row(r) => match r {
             Row::Header(_) => 40.0,
-            Row::Theme | Row::Look => 64.0,
-            Row::Toggle(..) => 68.0,
+            Row::Theme | Row::Look | Row::Toggle(..) => 68.0,
             Row::Choice(..) => 100.0,
-            Row::App(_) => 56.0,
-            Row::Folder => 76.0,
-            Row::Device(_) => 64.0,
-            Row::PhoneClipboard(_) => 56.0,
-            Row::Pair => 60.0,
-            Row::About => 68.0,
+            Row::App(_) | Row::Folder | Row::About => 68.0,
             Row::CameraStatus => 120.0,
             Row::CameraWindow => 68.0,
             Row::ClearHistory => 68.0,
-            Row::LogFolder => 76.0,
-            Row::ClearLogs => 68.0,
-            Row::Updates => 68.0,
+            Row::LogFolder | Row::ClearLogs | Row::Updates => 68.0,
         },
     }
 }
@@ -191,7 +183,6 @@ fn item_height(i: &Item) -> f32 {
 /// Hit ids: the page links by position; every other control by a hash of what it does.
 const LINK: u32 = 1;
 const APP_BIT: u32 = 0x1000_0000;
-const DEVICE_BIT: u32 = 0x2000_0000;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
 fn hash28(v: impl std::hash::Hash) -> u32 {
@@ -201,7 +192,7 @@ fn hash28(v: impl std::hash::Hash) -> u32 {
     (h.finish() as u32) & KEY_MASK
 }
 
-/// An app goes by its name and a device by its name and fingerprint (and which of the same it is), so focus or a
+/// An app goes by its name (and which of the same it is), so focus or a
 /// click in flight stays on it when the list changes around it.
 fn id_of(a: &SAction, m: &Model) -> u32 {
     match *a {
@@ -209,14 +200,6 @@ fn id_of(a: &SAction, m: &Model) -> u32 {
             let name = &m.apps[i].0;
             let nth = m.apps[..i].iter().filter(|a| a.0 == *name).count();
             APP_BIT | hash28((name, nth))
-        }
-        // Not by the wanted value: focus stays on the switch when it flips.
-        SAction::PhoneClipboard(ref id, _) => DEVICE_BIT | hash28(("clipboard", id)),
-        SAction::Remove(i) => {
-            let (name, fp, _) = &m.devices[i];
-            let same = |d: &&(String, String, bool)| d.0 == *name && d.1 == *fp;
-            let nth = m.devices[..i].iter().filter(same).count();
-            DEVICE_BIT | hash28((name, fp, nth))
         }
         _ => hash28(a),
     }
@@ -343,11 +326,11 @@ fn right_button(card: RectF, s: f32, w: f32, top: f32) -> RectF {
     rectf((rr - w * s).max(l), t, rr, t + BUTTON_H * s)
 }
 
-/// `N` equal buttons ending at the card's inset, in its middle, each at most `w` wide. Native ends them 4 px short.
+/// `N` equal buttons ending at the card's inset, in its middle, each at most `w` wide.
 fn right_segments<const N: usize>(card: RectF, s: f32, w: f32, relay: bool) -> [RectF; N] {
     let (l, rr) = inner(card, s);
     let gap = if relay { SPACE[1] } else { SPACE[0] } * s;
-    let end = if relay { rr + gap } else { rr };
+    let end = rr + gap;
     let seg = (w * s).min((rr - l) * 0.66 / N as f32);
     let cy = (card.top + card.bottom) / 2.0;
     std::array::from_fn(|k| {
@@ -374,7 +357,7 @@ fn choice_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
     } else {
         (6.0, 34.0)
     };
-    let end = if relay { rr + gap * s } else { rr };
+    let end = rr + gap * s;
     let seg = (end - l) / 3.0;
     let t = card.top + 50.0 * s;
     std::array::from_fn(|k| {
@@ -402,7 +385,7 @@ fn toggle_line<'a>(m: &'a Model, k: Key, line: &'a str) -> &'a str {
 
 /// (Open, Change) of the folder row.
 fn folder_buttons(card: RectF, s: f32) -> (RectF, RectF) {
-    let change = right_button(card, s, 76.0, 22.0);
+    let change = right_button(card, s, 76.0, 18.0);
     let (l, _) = inner(card, s);
     let open = rectf(
         (change.left - 84.0 * s).max(l),
@@ -456,15 +439,6 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
             let (open, change) = folder_buttons(card, s);
             vec![(SAction::OpenFolder, open), (SAction::ChangeFolder, change)]
         }
-        Row::Device(i) if *i < m.devices.len() => button(SAction::Remove(*i), 88.0, 16.0),
-        Row::Device(_) => Vec::new(),
-        Row::PhoneClipboard(i) => m
-            .phones
-            .get(*i)
-            .map(|p| (SAction::PhoneClipboard(p.id.clone(), !p.on), card))
-            .into_iter()
-            .collect(),
-        Row::Pair => button(SAction::Pair, 128.0, 14.0),
         Row::CameraStatus => {
             let (b, r) = camera_buttons(card, s, camera_repair(m));
             let mut v = vec![(SAction::Camera(CameraAct::Toggle), b)];
@@ -553,19 +527,6 @@ pub fn cuts(id: u32, r: RectF, s: f32, m: &SettingsModel) -> (Option<String>, bo
             Row::App(i) if id_of(&SAction::Mute(i), &m.rows) == id => {
                 return (m.rows.apps.get(i).and_then(|a| named(&a.0, room)), false);
             }
-            Row::Device(i) if id_of(&SAction::Remove(i), &m.rows) == id => {
-                let grid = widgets::grid(m.rows.relay);
-                let gl = if m.rows.relay {
-                    card.left + grid.icon * s
-                } else {
-                    il
-                };
-                let edge = gl + 20.0 * s;
-                let l = edge + grid.words * s;
-                let b = right_button(card, s, 88.0, 16.0);
-                let room = left_of(edge, b.left, s) - l;
-                return (m.rows.devices.get(i).and_then(|d| named(&d.0, room)), false);
-            }
             _ => {}
         }
     }
@@ -644,16 +605,6 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             )
             .title("Include")
         }
-        (Row::PhoneClipboard(i), _) => {
-            let name = &rm.devices.get(*i)?.0;
-            toggle(
-                format!("Share clipboard with {name}"),
-                rm.phones.get(*i)?.on,
-            )
-            .title("Share clipboard")
-            .hint("What you copy goes to this phone, and what it copies comes here")
-            .off((!rm.share).then_some(SHARE_OFF))
-        }
         (Row::Toggle(key, title, line), _) => {
             let mut d = toggle((*title).to_owned(), rm.get(*key));
             d.title = short_title(*key);
@@ -667,18 +618,13 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             }
         }
         (_, SAction::Toggle(_) | SAction::Choice(..)) => return None,
-        (_, SAction::PhoneClipboard(..)) => return None,
+        (_, SAction::PhoneClipboard(..) | SAction::Remove(_) | SAction::Pair) => return None,
         (_, SAction::Mute(i)) => {
             let (name, shown) = &rm.apps[*i];
             toggle(format!("Show notifications from {name}"), *shown)
                 .hint("Shows or mutes this app's notifications on this PC")
                 .off((!rm.notify).then_some(NOTIFY_OFF))
         }
-        (_, SAction::Remove(i)) => button(
-            &format!("Remove {}", rm.devices[*i].0),
-            "Asks first, then unpairs this phone",
-        )
-        .title("Remove"),
         (_, SAction::OpenFolder) => button(
             "Open received files folder",
             "Opens the folder where files are saved",
@@ -689,10 +635,6 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             "Pick where received files are saved",
         )
         .title("Change"),
-        (_, SAction::Pair) => button(
-            crate::strings::PAIR_DEVICE,
-            "Shows a code to scan with the phone",
-        ),
         (_, SAction::Camera(CameraAct::Toggle)) => button(
             "Camera: start or stop",
             "Uses the phone as a webcam, or stops",
@@ -725,7 +667,7 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
 /// What the link to a Settings page says it holds.
 fn page_hint(page: Page) -> &'static str {
     match page {
-        Page::Devices => "Phones you've paired and what each may do",
+        Page::Devices => "Pause, Windows Hello for a phone, and removed phones",
         Page::Clipboard => "What is shared when you copy",
         Page::Notifications => "Which phone notifications appear here, and how",
         Page::Camera => "Your phone as a webcam",
@@ -752,7 +694,6 @@ fn short_title(k: Key) -> Option<&'static str> {
         Key::SendTo => "Explorer \u{201c}Send to\u{201d}",
         Key::Control => "Let phone control PC",
         Key::UnlockGate => "Ask for Windows Hello",
-        Key::GateFiles => "Hello for saving files",
         Key::AudioSkipConfirm => "Play PC audio unasked",
         _ => return None,
     })
@@ -891,7 +832,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
         Row::Folder => {
             let (open, change) = folder_buttons(card, s);
             let right = left_of(il, open.left, s);
-            let t = rectf(il, card.top + 14.0 * s, right, card.top + 36.0 * s);
+            let t = rectf(il, card.top + 13.0 * s, right, card.top + 35.0 * s);
             text(
                 c,
                 Font::Body,
@@ -900,67 +841,12 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
                 p.text,
                 Align::Left,
             );
-            let pr = rectf(il, card.top + 36.0 * s, right, card.top + 58.0 * s);
+            let pr = rectf(il, card.top + 35.0 * s, right, card.top + 55.0 * s);
             let w = pr.right - pr.left;
             let shown = shorten_path(&m.save_dir, |t| text_width(c, Font::Caption, t) <= w);
             text(c, Font::Caption, &shown, pr, p.text2, Align::Left);
             fluent::button(c, open, "Open", false);
             fluent::button(c, change, "Change", true);
-        }
-        Row::Device(i) => {
-            let Some((name, fp, changed)) = m.devices.get(*i) else {
-                return;
-            };
-            let b = right_button(card, s, 88.0, 16.0);
-            let grid = widgets::grid(m.relay);
-            let gl = if m.relay {
-                card.left + grid.icon * s
-            } else {
-                il
-            };
-            let g = rectf(gl, cy - 10.0 * s, gl + 20.0 * s, cy + 10.0 * s);
-            let tint = if *changed { p.danger } else { p.primary };
-            widgets::lead_icon(c, fluent::glyph::PHONE, g, tint, tint);
-            let (l, right) = (g.right + grid.words * s, left_of(g.right, b.left, s));
-            let t = rectf(l, card.top + 11.0 * s, right, card.top + 33.0 * s);
-            text(c, Font::Body, name, t, p.text, Align::Left);
-            let mut note = settings_rows::device_note(fp, *changed);
-            // These rows are narrow: the whole advice is on the Devices page.
-            if *changed && text_width(c, Font::Caption, &note) > right - l {
-                note = "Other device answers".into();
-            }
-            let n = rectf(l, card.top + 33.0 * s, right, card.top + 53.0 * s);
-            let rgb = if *changed { p.danger } else { p.text2 };
-            text(c, Font::Caption, &note, n, rgb, Align::Left);
-            if p.relay {
-                // Red is for the warning, not for a button that asks again before it removes anything.
-                fluent::button(c, b, "Remove", false);
-            } else {
-                let radius = RADIUS[0] * s;
-                round_rect(c, &b, Some((p.card, 1.0)), Some(p.stroke), radius, false);
-                text(c, Font::Body, "Remove", b, p.danger, Align::Center);
-            }
-        }
-        Row::Pair => {
-            let b = right_button(card, s, 128.0, 14.0);
-            let label = if m.devices.is_empty() {
-                "No phone paired"
-            } else {
-                "Add another phone"
-            };
-            let tr = rectf(il, card.top, left_of(il, b.left, s), card.bottom);
-            text(c, Font::Body, label, tr, p.text, Align::Left);
-            fluent::button(c, b, crate::strings::PAIR_DEVICE, true);
-        }
-        Row::PhoneClipboard(i) => {
-            let Some(phone) = m.phones.get(*i) else {
-                return;
-            };
-            let tr = rectf(il, card.top, left_of(il, ir - 40.0 * s, s), card.bottom);
-            let rgb = if m.share { p.text } else { p.text2 };
-            let words = "Share clipboard with this phone";
-            text(c, Font::Body, words, tr, rgb, Align::Left);
-            fluent::toggle_at(c, ir, cy, knob(phone.on, None), m.share);
         }
         Row::About => {
             let version = format!("{} {}", APP_NAME, env!("CARGO_PKG_VERSION"));
@@ -1417,12 +1303,7 @@ mod tests {
             set(SAction::Look(1)),
             set(SAction::ChangeFolder),
             set(SAction::OpenFolder),
-            set(SAction::Pair),
-            set(SAction::Remove(0)),
-            set(SAction::Remove(1)),
             set(SAction::Include("b".into())),
-            set(SAction::PhoneClipboard("a".into(), false)),
-            set(SAction::PhoneClipboard("b".into(), true)),
             set(SAction::Mute(0)),
             set(SAction::Mute(1)),
             set(SAction::Camera(CameraAct::Toggle)),
@@ -1554,6 +1435,42 @@ mod tests {
     }
 
     #[test]
+    fn both_settings_panes_start_level() {
+        for relay in [false, true] {
+            // Relay's content is its pane; Native's is padded alike at the top and the left.
+            let view = pane();
+            let r = if relay { view } else { content() };
+            let rows = Model { relay, ..model() };
+            for (page, name) in pages() {
+                let m = on(page, rows.clone());
+                let pad = if relay { PANEL_PAD } else { 0.0 };
+                let list = link_rect(r, view, 1.0, 0, relay).top - pad;
+                assert_eq!(placed(r, 1.0, &m)[0].1.top, list, "{name}, relay {relay}");
+            }
+        }
+    }
+
+    /// One phone list is enough: the Devices page has it, and Pair a phone is in the side bar.
+    #[test]
+    fn settings_rows_are_one_height_and_no_phone_is_listed_again() {
+        for (page, name) in pages() {
+            for item in items(&model(), page, "") {
+                let Item::Row(row) = &item else { continue };
+                if !matches!(row, Row::Choice(..) | Row::CameraStatus) {
+                    assert_eq!(item_height(&item), 68.0, "{name}: {row:?}");
+                }
+            }
+            assert!(
+                !actions(&on(page, model())).iter().any(|a| matches!(
+                    a,
+                    Action::Settings(SAction::Remove(_) | SAction::Pair | SAction::PhoneClipboard(..))
+                )),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn search_lists_matches_from_every_page() {
         let it = items(&model(), Page::Devices, "camera");
         assert!(it.iter().any(|i| matches!(i, Item::PageName("Camera"))));
@@ -1571,7 +1488,7 @@ mod tests {
     }
 
     #[test]
-    fn hit_ids_follow_their_app_or_device() {
+    fn hit_ids_follow_their_app() {
         let m = on(Page::Apps, model());
         let gmail = layout(content(), pane(), 1.0, &m)
             .into_iter()
@@ -1582,20 +1499,6 @@ mod tests {
         rows.apps.insert(0, ("Calendar".into(), true));
         let m2 = on(Page::Apps, rows);
         assert_eq!(click(&gmail, &m2), Some(set(SAction::Mute(2))));
-        // Same for a device.
-        let m = on(Page::Devices, model());
-        let galaxy = layout(content(), pane(), 1.0, &m)
-            .into_iter()
-            .find(|h| click(h, &m) == Some(set(SAction::Remove(1))))
-            .expect("Galaxy");
-        let mut rows = model();
-        rows.devices.remove(0);
-        let m2 = on(Page::Devices, rows);
-        assert_eq!(click(&galaxy, &m2), Some(set(SAction::Remove(0))));
-        // Gone: nothing.
-        let mut rows = model();
-        rows.devices.clear();
-        assert_eq!(click(&galaxy, &on(Page::Devices, rows)), None);
     }
 
     #[test]

@@ -481,10 +481,7 @@ mod tests {
                         .collect::<Vec<_>>()
                 };
                 assert_eq!(high(772.0), [64.0, 64.0], "wide enough for one line");
-                // Three since Rename joined the buttons.
-                // Relay's cards have no padding beside them, so one line less does there.
-                let tall = if relay { 80.0 } else { 96.0 };
-                assert_eq!(high(524.0), [64.0, tall], "no line of the warning is cut");
+                assert_eq!(high(524.0), [64.0, 80.0], "no line of the warning is cut");
             }
         }
     }

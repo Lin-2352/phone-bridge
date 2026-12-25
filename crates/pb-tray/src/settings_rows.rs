@@ -394,9 +394,13 @@ pub enum Action {
     Toggle(Key),
     ChangeFolder,
     OpenFolder,
+    /// The Devices page removes and pairs by its own actions; the tray still knows these two.
+    #[allow(dead_code)]
     Remove(usize),
     Include(String),
     PhoneClipboard(String, bool),
+    /// See `Remove`.
+    #[allow(dead_code)]
     Pair,
     Choice(ChoiceKey, u8),
     /// Flip the phone app at this index between shown and muted.
@@ -422,9 +426,6 @@ pub enum Row {
     /// A phone app, by index into `Model::apps`.
     App(usize),
     Folder,
-    Device(usize),
-    PhoneClipboard(usize),
-    Pair,
     About,
     /// The camera status card with its buttons.
     CameraStatus,
@@ -514,7 +515,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::NotifyClear,
             "Clearing here clears on the phone",
-            "Off: clears only on this PC",
+            "A notification you clear here is cleared on the phone too",
         ),
         Row::Toggle(
             Key::NotifyOpen,
@@ -535,7 +536,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::NoteExpire,
             "Remove Relay\u{2019}s notifications automatically",
-            "Off: they stay in the notification centre until you dismiss them",
+            "They leave the notification centre by themselves",
         ),
         Row::Choice(
             ChoiceKey::NoteTime,
@@ -596,18 +597,18 @@ pub fn rows(m: &Model) -> Vec<Row> {
         ),
         Row::Toggle(
             Key::GateFiles,
-            "Hello for saving incoming files",
-            "Off: files you accept are saved without asking for Hello",
+            "Hello before saving files",
+            "Windows Hello asks before files from a phone are saved",
         ),
         Row::Toggle(
             Key::GateAudio,
-            "Hello for audio sharing",
-            "Off: allowing audio sharing does not ask for Hello",
+            "Hello before sharing sound",
+            "Windows Hello asks before this PC\u{2019}s sound goes to a phone",
         ),
         Row::Toggle(
             Key::GateControl,
-            "Hello for phone control",
-            "Off: allowing the phone to control this PC does not ask for Hello",
+            "Hello before a phone controls this PC",
+            "Windows Hello asks before a phone may move the pointer and type here",
         ),
         Row::Header("Audio"),
         Row::Toggle(
@@ -630,15 +631,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         ),
         Row::LogFolder,
         Row::ClearLogs,
-        Row::Header("Devices"),
     ]);
-    for i in 0..m.devices.len() {
-        v.push(Row::Device(i));
-        if i < m.phones.len() {
-            v.push(Row::PhoneClipboard(i));
-        }
-    }
-    v.push(Row::Pair);
     v.push(Row::Toggle(
         Key::Pause,
         "Pause Relay",
@@ -646,8 +639,8 @@ pub fn rows(m: &Model) -> Vec<Row> {
     ));
     v.push(Row::Toggle(
         Key::FollowRemoval,
-        "Remove on both devices",
-        "When a phone removes this PC, remove the phone here too",
+        "When a phone removes this PC",
+        "Remove the phone here too",
     ));
     v.push(Row::Header("About"));
     v.push(Row::About);
@@ -692,9 +685,8 @@ pub fn log_size_text(bytes: u64) -> String {
 /// longer reachable when it answers with a new identity.
 pub fn device_note(fingerprint: &str, changed: bool) -> String {
     if changed {
-        // One line even in the narrowest window (about 57 characters fit);
-        // it does not claim a reinstall (another device can cause this).
-        "Other device answers. If reinstalled, remove & re-pair.".into()
+        // One line even in the narrowest window (about 57 characters fit).
+        "This phone was reset. Remove it and pair again.".into()
     } else {
         format!("Fingerprint {fingerprint}")
     }
@@ -761,20 +753,6 @@ mod tests {
         share_with(&mut d, a, false);
         assert!(!d.perms(a).clipboard);
         assert!(d.perms(b).clipboard);
-        // Every phone has its own row, under its own entry, and the row names that phone only.
-        let m = Model {
-            devices: vec![
-                ("Pixel 8".into(), "18CF".into(), false),
-                ("Galaxy".into(), "AB12".into(), false),
-            ],
-            phones: vec![phone("a", true), phone("b", false)],
-            ..Default::default()
-        };
-        let r = rows(&m);
-        for i in 0..2 {
-            let at = r.iter().position(|x| *x == Row::Device(i)).unwrap();
-            assert_eq!(r[at + 1], Row::PhoneClipboard(i));
-        }
     }
 
     #[test]
@@ -954,11 +932,70 @@ mod tests {
     fn a_device_that_was_reinstalled_says_so_instead_of_showing_a_fingerprint() {
         assert_eq!(device_note("18CF-F6D8", false), "Fingerprint 18CF-F6D8");
         let n = device_note("18CF-F6D8", true);
-        assert_eq!(n, "Other device answers. If reinstalled, remove & re-pair.");
+        assert_eq!(n, "This phone was reset. Remove it and pair again.");
         // Fits one line in the narrowest window (about 57 characters).
         assert!(n.chars().count() <= 55, "{} chars", n.chars().count());
-        assert!(n.contains("reinstalled"));
+        assert!(n.contains("reset"));
         assert!(!n.contains("18CF"));
+    }
+
+    #[test]
+    fn the_words_say_what_each_switch_does() {
+        let all = rows(&Model {
+            devices: vec![("Pixel 8".into(), "18CF".into(), false)],
+            ..Default::default()
+        });
+        let said = |key| {
+            all.iter()
+                .find_map(|r| match r {
+                    Row::Toggle(k, t, l) if *k == key => Some((*t, *l)),
+                    _ => None,
+                })
+                .expect("a row")
+        };
+        assert_eq!(
+            said(Key::GateAudio),
+            (
+                "Hello before sharing sound",
+                "Windows Hello asks before this PC\u{2019}s sound goes to a phone"
+            )
+        );
+        assert_eq!(
+            said(Key::GateControl),
+            (
+                "Hello before a phone controls this PC",
+                "Windows Hello asks before a phone may move the pointer and type here"
+            )
+        );
+        assert_eq!(
+            said(Key::GateFiles),
+            (
+                "Hello before saving files",
+                "Windows Hello asks before files from a phone are saved"
+            )
+        );
+        assert_eq!(
+            said(Key::NotifyClear),
+            (
+                "Clearing here clears on the phone",
+                "A notification you clear here is cleared on the phone too"
+            )
+        );
+        assert_eq!(
+            said(Key::NoteExpire),
+            (
+                "Remove Relay\u{2019}s notifications automatically",
+                "They leave the notification centre by themselves"
+            )
+        );
+        assert_eq!(
+            said(Key::FollowRemoval),
+            ("When a phone removes this PC", "Remove the phone here too")
+        );
+        assert_eq!(
+            device_note("18CF", true),
+            "This phone was reset. Remove it and pair again."
+        );
     }
 
     fn title(r: &Row) -> String {

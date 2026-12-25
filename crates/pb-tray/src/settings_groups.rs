@@ -24,7 +24,6 @@ pub const OPTIONS: &[&str] = &[
     "Look",
     "Show hints",
     "Share clipboard",
-    "Share clipboard with this phone",
     "Share images",
     "Passwords and codes",
     "Keep received text in clipboard history",
@@ -51,9 +50,9 @@ pub const OPTIONS: &[&str] = &[
     "Show in Explorer \u{201c}Send to\u{201d}",
     "Start with Windows",
     "Ask for Windows Hello before sensitive actions",
-    "Hello for saving incoming files",
-    "Hello for audio sharing",
-    "Hello for phone control",
+    "Hello before saving files",
+    "Hello before sharing sound",
+    "Hello before a phone controls this PC",
     "Let my phone control this PC",
     "Play PC audio without asking",
     "Keep history",
@@ -62,9 +61,7 @@ pub const OPTIONS: &[&str] = &[
     "Log folder",
     "Clear all logs",
     "Check for updates",
-    "Paired device",
-    "Pair a phone",
-    "Remove on both devices",
+    "When a phone removes this PC",
     "Pause Relay",
     "About",
 ];
@@ -77,9 +74,6 @@ pub fn label_of(row: &Row) -> Option<&'static str> {
         Row::Look => "Look",
         Row::App(_) => "Phone app",
         Row::Folder => "Save received files to",
-        Row::Device(_) => "Paired device",
-        Row::PhoneClipboard(_) => "Share clipboard with this phone",
-        Row::Pair => "Pair a phone",
         Row::About => "About",
         Row::CameraStatus => "Camera status",
         Row::CameraWindow => "Camera window",
@@ -109,12 +103,10 @@ pub fn pages() -> [(Page, &'static str); 8] {
 pub fn page_of(option: &str) -> Page {
     match option {
         "Paired device"
-        | "Share clipboard with this phone"
-        | "Pair a phone"
         | "Play PC audio without asking"
-        | "Hello for audio sharing"
-        | "Hello for phone control"
-        | "Remove on both devices"
+        | "Hello before sharing sound"
+        | "Hello before a phone controls this PC"
+        | "When a phone removes this PC"
         | "Pause Relay" => Page::Devices,
         "Share clipboard"
         | "Share images"
@@ -140,7 +132,7 @@ pub fn page_of(option: &str) -> Page {
         "Accept files automatically"
         | "Announce received files"
         | "Save received files to"
-        | "Hello for saving incoming files"
+        | "Hello before saving files"
         | "Show in Explorer \u{201c}Send to\u{201d}" => Page::Files,
         // "Keep history", "Clear history", "Theme", "Start with Windows" ...
         _ => Page::General,
@@ -162,14 +154,6 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
         Row::Look => vec!["Look".into(), "Native glass Relay glass".into()],
         Row::App(i) => m.apps.get(*i).map(|(n, _)| n.clone()).into_iter().collect(),
         Row::Folder => vec!["Save received files to".into(), m.save_dir.clone()],
-        Row::Device(i) => m
-            .devices
-            .get(*i)
-            .map(|(n, _, _)| n.clone())
-            .into_iter()
-            .collect(),
-        Row::PhoneClipboard(_) => vec!["Share clipboard with this phone".into()],
-        Row::Pair => vec!["Pair a phone".into(), "Add another phone".into()],
         Row::About => vec![format!(
             "{} {}",
             crate::app_name::APP_NAME,
@@ -353,7 +337,7 @@ mod tests {
 
     #[test]
     fn options_land_on_the_page_a_person_would_look_for() {
-        assert_eq!(page_of("Pair a phone"), Page::Devices);
+        assert_eq!(page_of("Pause Relay"), Page::Devices);
         assert_eq!(page_of("Share clipboard"), Page::Clipboard);
         assert_eq!(page_of("Share images"), Page::Clipboard);
         assert_eq!(
