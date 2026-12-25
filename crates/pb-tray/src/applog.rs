@@ -361,7 +361,7 @@ fn map_file(r: &str) -> Option<Ev> {
         let mbps: f64 = tail.split(' ').next()?.parse().ok()?;
         return Some(file_done(
             "received",
-            file_name_of(path),
+            file_name_of(path.trim_matches('"')),
             size.parse().ok()?,
             mbps,
         ));

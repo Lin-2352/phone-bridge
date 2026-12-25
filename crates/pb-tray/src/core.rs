@@ -1746,6 +1746,31 @@ fn rotate_if_large(path: &std::path::Path, max: u64) -> bool {
     std::fs::rename(path, &old).is_ok()
 }
 
+/// Every device and file name in a log line is quoted: what the quotes hold is cut to what
+/// [`pb_log::redact_name`] keeps. A line naming a file and a device is cut at its ` to "` or ` from "`, so the
+/// sizes between them stay; otherwise first quote to last, so a quote inside a name leaks nothing.
+/// A `test-hooks` build (never shipped) keeps the names for the local harness and the speed scripts.
+fn redact_quoted(msg: &str) -> String {
+    if cfg!(feature = "test-hooks") {
+        return msg.to_string();
+    }
+    let joint = [" to \"", " from \""]
+        .iter()
+        .filter_map(|j| msg.rfind(j))
+        .max()
+        .unwrap_or(msg.len());
+    let cut = |part: &str| match (part.find('"'), part.rfind('"')) {
+        (Some(a), Some(b)) if a < b => format!(
+            "{}{}{}",
+            &part[..=a],
+            pb_log::redact_name(&part[a + 1..b]),
+            &part[b..]
+        ),
+        _ => part.to_string(),
+    };
+    cut(&msg[..joint]) + &cut(&msg[joint..])
+}
+
 impl Log {
     pub fn open(path: PathBuf) -> Self {
         let rotated = rotate_if_large(&path, MAX_TRAY_LOG);
@@ -1762,6 +1787,7 @@ impl Log {
     }
 
     pub fn line(&self, msg: &str) {
+        let msg = &redact_quoted(msg);
         if let Ok(mut g) = self.0.lock() {
             if let Some(f) = g.as_mut() {
                 let _ = writeln!(f, "[{:>8.3}] {msg}", self.1.elapsed().as_secs_f64());
@@ -2877,7 +2903,7 @@ pub async fn run(
                     continue;
                 }
                 next_id += 1;
-                log.line(&format!("SAS={} peer=\"{}\"", p.sas, p.peer_name));
+                log.line(&sas_log_line(&p.sas, &p.peer_name));
                 ui(UiEvent::Sas { id: next_id, peer_name: p.peer_name.clone(), sas: p.sas.clone() });
                 let (gone, id, tx) = (p.withdrawn(), next_id, gone_tx.clone());
                 tokio::spawn(async move {
@@ -3456,6 +3482,11 @@ async fn pump(
     .await;
 }
 
+/// The log line for a pairing question.
+fn sas_log_line(_sas: &str, peer_name: &str) -> String {
+    format!("SAS shown to compare, peer=\"{peer_name}\"")
+}
+
 /// The log line for a new pairing code. The code holds a one-time secret, so only the round is written; a
 /// `test-hooks` build (never shipped: CI checks release exes for test-hook strings) keeps the code for the
 /// local harness that pairs its CLI from the log.
@@ -3849,7 +3880,7 @@ async fn pump_session(
                         }
                         let mbps = size as f64 / 1e6 / started.elapsed().as_secs_f64().max(1e-3);
                         log.line(&format!(
-                            "FILE received {} ({size} bytes, {mbps:.1} MB/s) from \"{from}\"",
+                            "FILE received \"{}\" ({size} bytes, {mbps:.1} MB/s) from \"{from}\"",
                             path.display()
                         ));
                         let name = path
@@ -4530,6 +4561,24 @@ mod tests {
             !line.contains("pb1:") && !line.contains("SECRETTOKEN"),
             "{line}"
         );
+    }
+
+    /// The six digits and the names of devices and files never reach tray.log, which *Keep logs* does not stop.
+    #[test]
+    #[cfg(not(feature = "test-hooks"))]
+    fn the_log_holds_no_pairing_code() {
+        let path = std::env::temp_dir().join(format!("pb-log-code-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let log = super::Log::open(path.clone());
+        log.line(&super::sas_log_line("482913", "Pixel 8"));
+        log.line("FILE send \"Q3 plan.pdf\" 4 bytes to \"Ann \"the\" Pixel\"");
+        drop(log);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        for secret in ["482913", "Pixel", "Q3 plan", "Ann", "the"] {
+            assert!(!text.contains(secret), "{secret}: {text}");
+        }
+        assert!(text.contains("\" 4 bytes to \""), "{text}");
     }
 
     /// Test builds keep the code: the local test harness pairs its CLI from it.
