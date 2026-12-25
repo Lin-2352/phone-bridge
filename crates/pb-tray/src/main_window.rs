@@ -863,6 +863,8 @@ struct State {
     pointer: Option<(f32, f32)>,
     /// The hint follows the focus ring (Tab, arrows) until the pointer moves.
     keys_hint: bool,
+    /// The wheel moved the page under the pointer: it points at nothing for the hint until it moves.
+    wheeled: bool,
     /// The clickable thing under the pointer (hover fill, hand cursor).
     hover: Option<Target>,
     /// What the Timeline model was built from (the host's, every day on its
@@ -913,9 +915,84 @@ enum Drag {
 }
 
 impl State {
+    /// A window just made, before anything has happened to it.
+    fn new(
+        hwnd: HWND,
+        page: Page,
+        model: Model,
+        tl_base: Arc<timeline::TimelineModel>,
+        rect: SavedRect,
+        opened: Instant,
+        timing: Timing,
+    ) -> State {
+        let now = Instant::now();
+        State {
+            enter: None,
+            slide: None,
+            slide_pace: Default::default(),
+            moving: Vec::new(),
+            mark: None,
+            rows_live: false,
+            undo_was: 0,
+            was: None,
+            side: SideBar {
+                folded: HOST
+                    .get()
+                    .and_then(|h| h.settings.lock().ok().map(|s| s.side_folded))
+                    .unwrap_or(false),
+                over: false,
+                width: None,
+            },
+            hwnd: hwnd.0 as isize,
+            page,
+            model,
+            scale: fluent::scale(hwnd),
+            active: true,
+            cap_hover: None,
+            cap_pressed: None,
+            nc_tracking: false,
+            tracking: false,
+            pointer: None,
+            keys_hint: false,
+            wheeled: false,
+            hover: None,
+            glow: Vec::new(),
+            pressed: None,
+            focus: None,
+            scroll: std::array::from_fn(|_| Scroll::new(0.0, 0.0)),
+            pace: Default::default(),
+            bar_hover: false,
+            bar_fade: Anim::new(0.0, 0.0, now, 0),
+            drag: None,
+            tl_base,
+            tquery: String::new(),
+            hidden: Default::default(),
+            undo: None,
+            normal: Some(rect),
+            opened,
+            timing,
+            sub: settings::Page::Devices,
+            query: String::new(),
+            search_focused: false,
+            menu_row: None,
+            field_focus_saved: false,
+            box_click: None,
+            entered: None,
+        }
+    }
+
     /// The scroll bar's thumb or track is held (not a text selection in the search field).
     fn bar_drag(&self) -> bool {
         matches!(self.drag, Some(Drag::Thumb { .. } | Drag::Track { .. }))
+    }
+
+    /// The page or a control on it is on its way somewhere: no hint is worked out for these frames.
+    fn in_motion(&self, now: Instant) -> bool {
+        self.bar_drag()
+            || self.enter.is_some_and(|e| e.running(now))
+            || self.slide.is_some()
+            || !self.moving.is_empty()
+            || self.scroll.iter().any(Scroll::animating)
     }
 
     fn animating(&self, now: Instant) -> bool {
@@ -1657,7 +1734,8 @@ fn undo_desc() -> pages::Desc {
 fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::hint::Hint)> {
     use pages::Desc;
     // Nothing is on anything: no layout for it in every frame.
-    if st.pointer.is_none() && st.cap_hover.is_none() && !st.keys_hint {
+    let pointer = st.pointer.filter(|_| !st.keys_hint && !st.wheeled);
+    if pointer.is_none() && st.cap_hover.is_none() && !st.keys_hint {
         return None;
     }
     let (f, hits) = layout_now(hwnd, st);
@@ -1665,7 +1743,6 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
     let done = |id: u64, r: RectF, d: &Desc, cut: Option<String>| {
         crate::hint::card(d, on, cut.as_deref()).map(|h| (id, r, h))
     };
-    let pointer = st.pointer.filter(|_| !st.keys_hint);
     if let Some(ht) = st.cap_hover.filter(|_| !st.keys_hint) {
         let r = if ht == HTCLOSE {
             f.cap.close
@@ -1754,7 +1831,20 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
 /// Tells the hint what the pointer or the keyboard is on now. Call with no borrow of the state held.
 fn sync_hint(hwnd: HWND) {
     let on = hints_on();
-    let over = with(hwnd, |st| hint_target(hwnd, st, on)).flatten();
+    let now = Instant::now();
+    let Some((over, held)) = with(hwnd, |st| {
+        let over = (!st.in_motion(now)).then(|| hint_target(hwnd, st, on));
+        (over, st.bar_drag())
+    }) else {
+        return;
+    };
+    let Some(over) = over else {
+        // The motion may end before anything else asks for a frame; a held thumb repaints when let go.
+        if !held {
+            crate::frame_clock::request(hwnd);
+        }
+        return;
+    };
     let over = over.map(|(id, r, hint)| {
         let mut a = POINT {
             x: r.left as i32,
@@ -3258,6 +3348,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Windows also sends a move when a window appears under a resting pointer.
                 if st.pointer.replace((x, y)) != Some((x, y)) {
                     st.keys_hint = false;
+                    st.wheeled = false;
                 }
             });
             let r = with(hwnd, |st| {
@@ -3522,6 +3613,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_MOUSEWHEEL => {
             let delta = hi(wparam.0 as isize);
             let moved = with(hwnd, |st| {
+                st.wheeled = true;
                 let sc = &mut st.scroll[st.page.index()];
                 let before = sc.offset;
                 sc.wheel(delta, now);
@@ -3894,62 +3986,9 @@ fn create(page: Page, opened: Instant) {
         }
     };
     fluent::frame(hwnd, false);
-    let now = Instant::now();
     SURFACE.with(|cell| *cell.borrow_mut() = Some((hwnd.0 as isize, surface)));
-    STATE.with(|cell| {
-        *cell.borrow_mut() = Some(State {
-            enter: None,
-            slide: None,
-            slide_pace: Default::default(),
-            moving: Vec::new(),
-            mark: None,
-            rows_live: false,
-            undo_was: 0,
-            was: None,
-            side: SideBar {
-                folded: HOST
-                    .get()
-                    .and_then(|h| h.settings.lock().ok().map(|s| s.side_folded))
-                    .unwrap_or(false),
-                over: false,
-                width: None,
-            },
-            hwnd: hwnd.0 as isize,
-            page,
-            model,
-            scale: fluent::scale(hwnd),
-            active: true,
-            cap_hover: None,
-            cap_pressed: None,
-            nc_tracking: false,
-            tracking: false,
-            pointer: None,
-            keys_hint: false,
-            hover: None,
-            glow: Vec::new(),
-            pressed: None,
-            focus: None,
-            scroll: std::array::from_fn(|_| Scroll::new(0.0, 0.0)),
-            pace: Default::default(),
-            bar_hover: false,
-            bar_fade: Anim::new(0.0, 0.0, now, 0),
-            drag: None,
-            tl_base,
-            tquery: String::new(),
-            hidden: Default::default(),
-            undo: None,
-            normal: Some(rect),
-            opened,
-            timing,
-            sub: settings::Page::Devices,
-            query: String::new(),
-            search_focused: false,
-            menu_row: None,
-            field_focus_saved: false,
-            box_click: None,
-            entered: None,
-        })
-    });
+    let state = State::new(hwnd, page, model, tl_base, rect, opened, timing);
+    STATE.with(|cell| *cell.borrow_mut() = Some(state));
     match SearchBox::new(hwnd, ID_SEARCH) {
         Ok(sb) => {
             // UTF-16 units: never more characters than the query keeps.
@@ -6399,6 +6438,58 @@ mod tests {
                 .expect("draw");
         }
         drop(surface);
+        // SAFETY: our own hidden test window.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    }
+
+    /// A wheel scroll puts another row under a still pointer: it gets no card until the mouse really moves.
+    #[test]
+    fn a_wheel_under_a_resting_pointer_leaves_no_hint_until_the_mouse_moves() {
+        let rect = (100, 100, 1000, 700);
+        let (hwnd, surface, timing) = make_window(rect, false).expect("window");
+        drop(surface);
+        let model = Model::default();
+        let tl = model.timeline.clone();
+        let st = State::new(hwnd, Page::Home, model, tl, rect, Instant::now(), timing);
+        STATE.with(|c| *c.borrow_mut() = Some(st));
+        let target = || with(hwnd, |st| hint_target(hwnd, st, true).map(|t| t.0)).unwrap();
+        let send = |msg, w: usize, x: i32, y: i32| {
+            let l = LPARAM(((y << 16) | x) as isize);
+            wndproc(hwnd, msg, WPARAM(w), l);
+        };
+        let r = with(hwnd, |st| layout_now(hwnd, st).0.nav[0].0).unwrap();
+        let (x, y) = (r.left as i32 + 4, r.top as i32 + 4);
+        send(WM_MOUSEMOVE, 0, x, y);
+        assert!(target().is_some(), "the pointer is on a side bar row");
+        let down = (-120i16 as u16 as usize) << 16;
+        send(WM_MOUSEWHEEL, down, x, y);
+        assert_eq!(target(), None, "after the wheel");
+        // Windows also sends a move to the same place when a window appears or goes under the pointer.
+        send(WM_MOUSEMOVE, 0, x, y);
+        assert_eq!(target(), None, "a move that goes nowhere");
+        send(WM_MOUSEMOVE, 0, x + 1, y);
+        assert!(target().is_some(), "a real move");
+        // The focus ring's card does not depend on the pointer.
+        with(hwnd, |st| {
+            st.focus = Some(focus_id(Target::Nav(Page::Devices)));
+            st.keys_hint = true;
+        });
+        send(WM_MOUSEWHEEL, down, x, y);
+        assert!(target().is_some(), "the keyboard's card");
+        with(hwnd, |st| {
+            let now = Instant::now();
+            st.scroll = std::array::from_fn(|_| Scroll::new(0.0, 0.0));
+            assert!(!st.in_motion(now), "at rest");
+            st.drag = Some(Drag::Thumb {
+                grab_y: 0.0,
+                start: 0.0,
+            });
+            assert!(st.in_motion(now), "the thumb is held");
+            st.drag = None;
+            st.slide = Some(Anim::new(0.0, 1.0, now, motion::NORMAL_MS));
+            assert!(st.in_motion(now), "the side bar slides");
+        });
+        STATE.with(|c| *c.borrow_mut() = None);
         // SAFETY: our own hidden test window.
         let _ = unsafe { DestroyWindow(hwnd) };
     }

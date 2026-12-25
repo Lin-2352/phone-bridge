@@ -26,7 +26,6 @@ pub enum SurfaceKind {
     ScreenBars,
     Camera,
     /// The card that names a button and says what it does.
-    #[allow(dead_code)] // its window draws it once hints exist
     Hint,
 }
 

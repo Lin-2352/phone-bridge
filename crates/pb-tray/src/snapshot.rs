@@ -20,16 +20,16 @@ pub const SURFACES: [(SurfaceKind, &str); 10] = [
     (SurfaceKind::Hint, "hint"),
 ];
 
-/// Surfaces with an ignored review-render test (`cargo test -p pb-tray -- --ignored review_pngs`).
-pub const REVIEWED: [&str; 5] = ["main", "flyout", "menu", "dialog", "status"];
+/// Surfaces with an ignored review-render test (`cargo test -p pb-tray -- --ignored review_pngs`; the hint's is
+/// `hint_pictures`).
+pub const REVIEWED: [&str; 6] = ["main", "flyout", "menu", "dialog", "status", "hint"];
 
 /// Surfaces without one yet, and why. Each is drawn when its screen is redrawn (plan Part 12, 5.6).
-pub const NOT_YET: [(&str, &str); 5] = [
+pub const NOT_YET: [(&str, &str); 4] = [
     ("qr", "its painter reads the clock and a lock while drawing"),
     ("transfers", "its card paints from window state"),
     ("screen", "its bars are painted inside the screen window"),
     ("camera", "its bars are painted inside the camera window"),
-    ("hint", "its window is not built yet"),
 ];
 
 /// The name of each render: `<surface>-<look>-<mode>`, for the 10 surfaces, 2 looks and 2 modes.
