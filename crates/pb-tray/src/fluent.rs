@@ -850,6 +850,10 @@ pub fn wheel_lines() -> u32 {
 /// Visual effects): animations should jump to their end. Asked each time
 /// (a cheap system call), so a change applies at once.
 pub fn reduced_motion() -> bool {
+    // Tests must not depend on this machine's setting (CI runners have it off); they pass the flag in.
+    if cfg!(test) {
+        return false;
+    }
     use windows::Win32::UI::WindowsAndMessaging::{
         SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
     };
