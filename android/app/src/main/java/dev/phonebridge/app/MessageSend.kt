@@ -29,20 +29,37 @@ suspend fun deliverText(app: Context, node: PbNode, peer: PbPeer, text: String, 
     }
 }
 
-/** What is being typed to each PC (by its id); it outlives the screen. */
+/** What is being typed to each PC (by its id); it outlives the screen and the process. Never logged. */
 object Drafts {
     val of = mutableStateMapOf<String, String>()
+
+    fun set(ctx: Context, peerId: String, text: String) {
+        if (text.isEmpty()) of.remove(peerId) else of[peerId] = text
+        Prefs(ctx).setDraft(peerId, text)
+    }
+
+    /** What an earlier run left typed. */
+    fun load(ctx: Context) {
+        for ((id, text) in Prefs(ctx).drafts()) of.getOrPut(id) { text }
+    }
+
+    /** [text] could not leave: it goes back in front of whatever was typed meanwhile. */
+    fun failed(ctx: Context, peerId: String, text: String) {
+        val typed = of[peerId].orEmpty()
+        set(ctx, peerId, if (typed.isEmpty()) text else "$text\n$typed")
+    }
 
     /** Sends the draft for [peerId] and empties the box; one that could not leave comes back. */
     fun send(ctx: Context, peerId: String) {
         val text = of[peerId]?.trimEnd().orEmpty()
         if (text.isBlank()) return
-        of.remove(peerId)
         val app = ctx.applicationContext
+        set(app, peerId, "")
         Bridge.scope.launch {
             val to = OutgoingShare.target(app, peerId)
             val sent = to != null && deliverText(app, to.first, to.second, text, isLink = false)
-            if (!sent && of[peerId].isNullOrEmpty()) of[peerId] = text
+            // On the main thread, where typing happens: the two never overwrite each other.
+            if (!sent) kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) { failed(app, peerId, text) }
         }
     }
 }

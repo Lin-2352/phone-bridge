@@ -633,6 +633,13 @@ class Prefs(context: Context) {
     }
 
     /** When this PC was last in contact (wall-clock ms), 0 if never. */
+    /** Typed to a PC and not sent yet. Under the PC's id, so removing the PC removes it. */
+    fun setDraft(id: String, text: String) =
+        sp.edit().apply { if (text.isEmpty()) remove("$id/draft") else putString("$id/draft", text) }.apply()
+
+    fun drafts(): Map<String, String> =
+        sp.all.entries.filter { it.key.endsWith("/draft") }.associate { it.key.substringBefore('/') to it.value as String }
+
     fun pcLastSeenMs(id: String): Long = sp.getLong("$id/last_seen_ms", 0L)
 
     fun setPcLastSeenMs(id: String, ms: Long) = sp.edit().putLong("$id/last_seen_ms", ms).apply()
