@@ -147,7 +147,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     val status by remember(resumed, defaultId, homeLink) {
         derivedStateOf {
             val seen = dev.phonebridge.app.lastSeenFor(homeLink, defaultId?.let { prefs.pcLastSeenMs(it) } ?: 0L, maxOf(Bridge.lastSeen.longValue, prefs.lastSeenMs))
-            pcStatus(homeLink?.state, seen, clock.value, dev.phonebridge.app.LanRoute.fact)
+            pcStatus(homeLink?.state, seen, clock.value, dev.phonebridge.app.LanRoute.fact, Bridge.via(defaultId))
         }
     }
     val list = rememberNeeds(resumed, paired = pc != null, connected = linkUp)

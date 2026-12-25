@@ -75,10 +75,10 @@ class PbService : Service() {
 
     /** A network or the VPN changed: bind again if needed, measure the route, and tell the node and every surface. */
     private fun lanChanged() {
-        if (LanRoute.refresh(this)) {
-            rediscoverSoon()
-            updateStatus()
-        }
+        val route = LanRoute.refresh(this)
+        if (route) rediscoverSoon()
+        // New networks alone only change the name shown.
+        if (Bridge.netsChanged(this) || route) updateStatus()
     }
 
     /** This phone's own hotspot changes no network Android reports: looked at when somebody looks at the phone. */

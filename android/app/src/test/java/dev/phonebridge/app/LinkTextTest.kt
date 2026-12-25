@@ -41,6 +41,19 @@ class LinkTextTest {
         assertEquals("Not connected\nThis phone isn't on Wi-Fi", linkStatus(null, LanFact.NoLan))
     }
 
+    /** Task 1.4: a connected link names the network it runs over, where the PC is already named. */
+    @Test fun a_connected_link_names_its_network() {
+        assertEquals("Connected · Campus WiFi", linkStatus(LinkState.Connected, via = "Campus WiFi"))
+        assertEquals("no name known", "Connected", linkStatus(LinkState.Connected, via = null))
+        assertEquals("Connecting…", linkStatus(LinkState.Connecting, via = "Campus WiFi"))
+        assertEquals("Not connected", linkStatus(LinkState.Ready, via = "Campus WiFi"))
+        assertEquals("the word stays: \"Connected to X\" is built from it", "Connected", linkWord(LinkState.Connected))
+        val status = relayStatus(true, true, "Desk PC", LinkState.Connected, via = "Campus WiFi")
+        assertEquals("Connected to Desk PC", status.title)
+        assertEquals("Campus WiFi", status.detail)
+        assertEquals("a name keeps its capital", "Connected to Desk PC · Campus WiFi", status.line)
+    }
+
     /** Audit d5: Home's "last seen" is that PC's own, not the last contact with any PC. */
     /** Ruling P17 (2026-12-01): what this phone knows itself comes first; nothing is said that it does not know. */
     @Test fun the_reason_is_what_this_phone_knows_first() {

@@ -63,7 +63,6 @@ import dev.phonebridge.app.StatusInput
 import dev.phonebridge.app.groupTitle
 import dev.phonebridge.app.hasNotifyAccess
 import dev.phonebridge.app.isBatteryUnrestricted
-import dev.phonebridge.app.linkWord
 import dev.phonebridge.app.searchSettings
 import dev.phonebridge.app.statusLine
 import dev.phonebridge.app.treeLabel
@@ -166,7 +165,7 @@ fun SettingsTab() {
             CompositionLocalProvider(LocalSought provides at.sought) {
                 val pc = at.pc?.let { id -> pcs.peers.firstOrNull { it.id == id } }
                 when {
-                    pc != null -> Page(pcs.name(pc.id) ?: pc.name, linkWord(Bridge.links.value[pc.id]?.state), goBack) { PcPage(pc) { nav = nav.copy(pc = null) } }
+                    pc != null -> Page(pcs.name(pc.id) ?: pc.name, Bridge.linkLine(pc.id), goBack) { PcPage(pc) { nav = nav.copy(pc = null) } }
                     at.page != null -> Page(groupTitle(at.page), null, goBack) { GroupPage(at.page, say) { nav = nav.copy(pc = it) } }
                     else -> Page("Settings", null, null, top) { Overview(nav, { nav = nav.copy(query = it) }) { g, title -> nav = nav.open(g, title) } }
                 }

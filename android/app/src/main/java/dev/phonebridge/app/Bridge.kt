@@ -101,6 +101,27 @@ object Bridge {
         linked.value = if (live == null) null else now.name(now.defaultId)
     }
 
+    /** This phone's networks, for the name after "Connected". */
+    val netView = mutableStateOf(NetView())
+
+    /** Reads the networks again; true when they changed. Not for the main thread. */
+    fun netsChanged(ctx: Context): Boolean {
+        val now = readNetView(ctx)
+        if (now == netView.value) return false
+        netView.value = now
+        return true
+    }
+
+    /** The name of the network the link to PC [id] runs over, or null. */
+    fun via(id: String?): String? {
+        val link = links.value[id]?.takeIf { it.state == LinkState.Connected } ?: return null
+        val v = netView.value
+        return networkLabel(link.address, v.nets, v.wifiIface, v.wifiGateway, link.network)
+    }
+
+    /** The link to PC [id] in one line, for a place that already names the PC. */
+    fun linkLine(id: String): String = linkStatus(links.value[id]?.state, via = via(id)).substringBefore('\n')
+
     /** The default PC's link (what the notification, tile and widget describe). */
     fun defaultLink(): LinkState? = links.value.stateOf(pcs.value.defaultId)
 
@@ -111,6 +132,8 @@ object Bridge {
 
     /** A `Links` event of the node started as generation [gen]: keep it, save each PC's last contact, redraw every surface. */
     fun linksChanged(ctx: Context, all: List<uniffi.pb_ffi.PbLink>, gen: Long) {
+        // Android reports no change for this phone's own hotspot: a link change is when to look again.
+        netsChanged(ctx)
         val (before, after) = synchronized(linksLock) {
             // A node that stopped or was replaced may still have events queued: its "Connected" must not come back.
             if (!nodeGen.isCurrent(gen)) {
@@ -118,7 +141,9 @@ object Bridge {
                 return
             }
             val before = links.value
-            val after = all.associate { it.peerId to PcLink(linkStateOf(it.state), it.lastContactMs.toLong()) }
+            val after = all.associate {
+                it.peerId to PcLink(linkStateOf(it.state), it.lastContactMs.toLong(), it.network, it.addr, it.battery?.toInt(), it.charging)
+            }
             // Saved before the map is published: Home reads both when it redraws.
             saveLastSeen(ctx, before, after, after.keys)
             links.value = after
@@ -194,6 +219,7 @@ object Bridge {
             identityLost = Prefs(ctx).identityLost,
             audioHeld = AudioShare.heldFor.value,
             net = LanRoute.fact,
+            via = via(pcs.value.defaultId),
         )
     }
 

@@ -69,14 +69,13 @@ import uniffi.pb_ffi.PbPeer
 internal fun PcsPage(onPc: (String) -> Unit) {
     val ctx = LocalContext.current
     val pcs = Bridge.pcs.value
-    val links = Bridge.links.value
     val prefs = remember { Prefs(ctx) }
     RelayCard(Modifier.sought("Paired PCs")) {
         // The row below says how to pair; this one only states the fact.
         if (pcs.peers.isEmpty()) RelayRow("No PC paired")
         pcs.peers.forEachIndexed { i, p ->
             if (i > 0) RowDivider(inset = true)
-            val word = dev.phonebridge.app.linkWord(links[p.id]?.state)
+            val word = Bridge.linkLine(p.id)
             RelayRow(
                 // The name gets the room: one line, cut with an ellipsis; everything about the PC is on its page.
                 title = pcs.name(p.id) ?: p.name,
@@ -166,6 +165,9 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
         ) {
             Text("It will no longer be able to connect. You can pair again later by scanning its QR code.", style = MaterialTheme.typography.bodyMedium)
         }
+    }
+    dev.phonebridge.app.batteryText(Bridge.links.value[p.id])?.let { level ->
+        RelayCard { RelayRow(title = "PC battery", supporting = level) }
     }
     SectionHeader("When this PC asks to")
     RelayCard {

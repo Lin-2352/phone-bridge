@@ -7,7 +7,21 @@ package dev.phonebridge.app
  */
 enum class LinkState { Unknown, Connecting, Connected, Ready, Away, CantReach }
 
-data class PcLink(val state: LinkState, val lastContactMs: Long = 0L)
+/** [network] is the Wi-Fi name the PC sent and [address] the PC's own, both only while linked and never saved. */
+data class PcLink(
+    val state: LinkState,
+    val lastContactMs: Long = 0L,
+    val network: String? = null,
+    val address: String? = null,
+    val battery: Int? = null,
+    val charging: Boolean = false,
+)
+
+/** The PC's battery for its page, while linked. */
+fun batteryText(link: PcLink?): String? {
+    val percent = link?.takeIf { it.state == LinkState.Connected }?.battery ?: return null
+    return if (link.charging) "$percent%, charging" else "$percent%"
+}
 
 fun Map<String, PcLink>.stateOf(id: String?): LinkState? = id?.let { this[it]?.state }
 
@@ -48,11 +62,12 @@ fun linkWord(state: LinkState?): String = when (state) {
 }
 
 /**
- * Home's line under the PC's name: [linkWord], then while not connected the last contact ([seenAgo], "5 min ago";
+ * Home's line under the PC's name: [linkWord] (connected, with the network's name [via]), then while not connected the last contact ([seenAgo], "5 min ago";
  * last seen lives on Home only, owner 2026-11-09) and, on a line of its own, [linkReason].
  */
-fun linkStatus(state: LinkState?, net: LanFact = LanFact.Ok, seenAgo: String? = null): String {
+fun linkStatus(state: LinkState?, net: LanFact = LanFact.Ok, seenAgo: String? = null, via: String? = null): String {
     val word = linkWord(state)
+    if (state == LinkState.Connected && via != null) return "$word \u00b7 $via"
     if (state == LinkState.Connected || state == LinkState.Connecting) return word
     val head = if (seenAgo != null) "$word · last seen $seenAgo" else word
     return linkReason(state, net)?.let { "$head\n$it" } ?: head

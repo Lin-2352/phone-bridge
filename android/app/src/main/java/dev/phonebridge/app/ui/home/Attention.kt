@@ -111,8 +111,8 @@ private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean): List<N
  * notification, tile, widget and PC; this adds only how long ago the PC was last in contact ([lastSeenMs] 0: never
  * known, so nothing is said about it).
  */
-fun pcStatus(link: dev.phonebridge.app.LinkState?, lastSeenMs: Long, nowMs: Long, net: dev.phonebridge.app.LanFact = dev.phonebridge.app.LanFact.Ok): String =
-    dev.phonebridge.app.linkStatus(link, net, if (lastSeenMs > 0L) ago(lastSeenMs, nowMs) else null)
+fun pcStatus(link: dev.phonebridge.app.LinkState?, lastSeenMs: Long, nowMs: Long, net: dev.phonebridge.app.LanFact = dev.phonebridge.app.LanFact.Ok, via: String? = null): String =
+    dev.phonebridge.app.linkStatus(link, net, if (lastSeenMs > 0L) ago(lastSeenMs, nowMs) else null, via)
 
 private fun ago(atMs: Long, nowMs: Long): String {
     val d = (nowMs - atMs).coerceAtLeast(0L) / 1000
