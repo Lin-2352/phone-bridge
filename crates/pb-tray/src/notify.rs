@@ -448,6 +448,7 @@ impl Mirror {
         self.by_tag.get(&tag(&e.peer, &e.key))?.note.as_deref()
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.by_tag.is_empty()
     }
