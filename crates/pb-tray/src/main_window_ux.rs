@@ -844,7 +844,7 @@ fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
     let pr = scrolled(f.content, s, &snap.scroll);
     for h in pages::layout(snap.page, pr, view_of(snap.page, &f), s, &snap.model) {
         let on_head = f.head.is_some() && pages::on_head(snap.page, h.id);
-        let lit = highlight(relay, f.head.is_some(), s, h.r);
+        let lit = highlight(relay, f.head.is_some(), snap.page, s, h.r);
         let shown = if on_head || snap.page == Page::Home {
             h.r
         } else {
@@ -1098,5 +1098,11 @@ fn sheet(path: &std::path::Path, tiles: &[Tile]) {
 #[test]
 fn the_clipboard_switch_rows_light_has_room_around_its_words() {
     let bad = faults(|name| name.starts_with("Devices-"));
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn a_history_rows_light_stays_clear_of_its_cards_edge() {
+    let bad = faults(|name| name.starts_with(&format!("{:?}", Page::Timeline)));
     assert!(bad.is_empty(), "{bad:#?}");
 }

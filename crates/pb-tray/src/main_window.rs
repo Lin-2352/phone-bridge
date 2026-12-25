@@ -3023,10 +3023,12 @@ fn tint(snap: &Snapshot, t: Target) -> Option<f32> {
     (lit > 0.0).then_some(0.06 * lit)
 }
 
-/// Where the pointer's light lies on a control at `r`.
-fn highlight(relay: bool, has_head: bool, s: f32, r: RectF) -> RectF {
-    let tall = relay && r.bottom - r.top >= 40.0 * s;
-    let d = if tall && has_head { SPACE[0] * s } else { 0.0 };
+/// Where the pointer's light lies on a control at `r`. A tall row that runs to its card's edges (Relay's rows,
+/// and History's in both looks) keeps 4 px clear of them.
+fn highlight(relay: bool, has_head: bool, page: Page, s: f32, r: RectF) -> RectF {
+    let tall = r.bottom - r.top >= 40.0 * s;
+    let in_card = if relay { has_head } else { page == Page::Timeline };
+    let d = if tall && in_card { SPACE[0] * s } else { 0.0 };
     rectf(r.left + d, r.top + d, r.right - d, r.bottom - d)
 }
 
@@ -3162,7 +3164,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             // The shape under it: a button's corner, or in Relay's look a tile's or a tall row's. A row of a card stays
             // clear of the card's round corners.
             let tall = p.relay && h.r.bottom - h.r.top >= 40.0 * s;
-            let r = highlight(p.relay, f.head.is_some(), s, h.r);
+            let r = highlight(p.relay, f.head.is_some(), snap.page, s, h.r);
             let radius = if tall {
                 fluent::row_radius(c)
             } else {
