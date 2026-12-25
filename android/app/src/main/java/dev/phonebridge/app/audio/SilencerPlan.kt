@@ -52,10 +52,11 @@ fun isEarphones(type: Int): Boolean = when (type) {
 
 /**
  * Whether a volume hold left by a process that died is walked back: only while the stream is still as Relay left it,
- * muted and at the held step. Otherwise someone has set it since, and walking back could make the speaker louder than
- * they chose.
+ * muted and at the held step, or at the step Relay set last while it was playing ([lastSet], -1 for none). Otherwise
+ * someone has set it since, and walking back could make the speaker louder than they chose.
  */
-fun staleHoldGoesBack(wasMuted: Boolean, indexAfterUnmute: Int, held: Int): Boolean = wasMuted && indexAfterUnmute == held
+fun staleHoldGoesBack(wasMuted: Boolean, indexAfterUnmute: Int, held: Int, lastSet: Int = -1): Boolean =
+    (wasMuted && indexAfterUnmute == held) || (lastSet >= 0 && indexAfterUnmute == lastSet)
 
 /** Whether a stream that is not walked back gets its mute again: it was unmuted only to read its step. */
 fun mutesAgain(wasMuted: Boolean, walkedBack: Boolean): Boolean = wasMuted && !walkedBack

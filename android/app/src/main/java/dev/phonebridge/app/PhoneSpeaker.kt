@@ -266,6 +266,7 @@ object PhoneSpeaker {
             r.onPlayers(mediaPlayers(am.activePlaybackConfigurations))
             am.registerAudioPlaybackCallback(players, main)
         }
+        noteSet(appCtx)
         listen(ctx)
         audibleFrames.set(0)
         seenFrames.set(0)
@@ -322,6 +323,17 @@ object PhoneSpeaker {
         }
         a.castBar?.let { PcVolumeKeys.setActive(it) }
         if (a.reclaimKeys) PcVolumeKeys.reclaim()
+        noteSet(ctx)
+    }
+
+    /** Where Relay leaves the stream, so that a process that dies here can still be put right (see [giveBack]). */
+    private fun noteSet(ctx: Context) {
+        val p = Prefs(ctx)
+        // Nothing held: no volume to give back, so nothing to recognise later.
+        if (p.audioHeldIndex(earphonesOn) < 0) return
+        val am = audio(ctx)
+        // A muted stream reads 0; the muted case is known by the held step.
+        p.setAudioLastSet(earphonesOn, if (am.isStreamMute(AudioManager.STREAM_MUSIC)) -1 else am.getStreamVolume(AudioManager.STREAM_MUSIC))
     }
 
     @Synchronized
@@ -335,6 +347,7 @@ object PhoneSpeaker {
             apply(ctx)
         } else {
             adjust(ctx, AudioManager.ADJUST_MUTE)
+            noteSet(ctx)
         }
     }
 
@@ -368,11 +381,13 @@ object PhoneSpeaker {
             SpeakerAction.UNMUTE_TO_CHECK -> {
                 Log.i(TAG, "AUDIO silence while muted: unmuting to check the capture")
                 adjust(ctx, AudioManager.ADJUST_UNMUTE)
+                noteSet(ctx)
                 return false
             }
             SpeakerAction.MUTE_AGAIN -> {
                 Log.i(TAG, "AUDIO the content is just quiet: muting again")
                 adjust(ctx, AudioManager.ADJUST_MUTE)
+                noteSet(ctx)
                 return false
             }
             SpeakerAction.GIVE_UP -> {
@@ -426,7 +441,7 @@ object PhoneSpeaker {
         p.audioMutedByRelay = false
         // Another output has its own volume, so only the mute can be compared there.
         val index = if (p.audioHeldIndex(earphonesOn) >= 0) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
-        if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX)) {
+        if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX, p.audioLastSet(earphonesOn))) {
             p.holdAudioIndex(earphonesOn, -1)
             // The mute may be the person's own.
             if (mutesAgain(wasMuted, walkedBack = false)) adjust(ctx, AudioManager.ADJUST_MUTE)
@@ -448,6 +463,7 @@ object PhoneSpeaker {
         val am = audio(ctx)
         stepIndex(ctx, index - am.getStreamVolume(AudioManager.STREAM_MUSIC))
         p.holdAudioIndex(earphonesOn, -1)
+        p.setAudioLastSet(earphonesOn, -1)
         Log.i(TAG, "AUDIO phone speaker restored to $index, reads ${am.getStreamVolume(AudioManager.STREAM_MUSIC)}")
     }
 }

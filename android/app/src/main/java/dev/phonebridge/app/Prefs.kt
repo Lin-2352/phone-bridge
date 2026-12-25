@@ -308,6 +308,13 @@ class Prefs(context: Context) {
         sp.edit().putInt(heldKey(earphones), index).commit()
     }
 
+    /** The step Relay left that output's stream playing at, -1 while muted or not sharing (survives a kill). */
+    fun audioLastSet(earphones: Boolean): Int = sp.getInt(heldKey(earphones) + "_last_set", -1)
+
+    fun setAudioLastSet(earphones: Boolean, index: Int) {
+        sp.edit().putInt(heldKey(earphones) + "_last_set", index).commit()
+    }
+
     /** The one-time pairing is done: Relay may start the helper by itself. */
     var audioHelperPaired: Boolean
         get() = sp.getBoolean("audio_helper_paired", false)

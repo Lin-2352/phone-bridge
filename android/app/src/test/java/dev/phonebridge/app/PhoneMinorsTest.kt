@@ -33,6 +33,12 @@ class PhoneMinorsTest {
         assertFalse("moved while muted", staleHoldGoesBack(wasMuted = true, indexAfterUnmute = 4, held = 1))
     }
 
+    /** Relay killed during sound sharing with the phone's own bar at the PC's level: the phone stayed that loud. */
+    @Test fun the_step_relay_set_last_is_walked_back() {
+        assertTrue(staleHoldGoesBack(wasMuted = false, indexAfterUnmute = 12, held = 1, lastSet = 12))
+        assertFalse("set since by someone else", staleHoldGoesBack(wasMuted = false, indexAfterUnmute = 9, held = 1, lastSet = 12))
+    }
+
     /** The unmute was only to read the step: a stream left alone stays muted, or the phone gets louder than they chose. */
     @Test fun a_volume_left_alone_keeps_its_mute() {
         assertTrue(mutesAgain(wasMuted = true, walkedBack = false))
