@@ -18,8 +18,9 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Shell::{
-                Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIIF_INFO, NIM_ADD,
-                NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW, NOTIFYICON_VERSION_4,
+                Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP,
+                NIIF_INFO, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION, NOTIFYICONDATAW,
+                NOTIFYICON_VERSION_4,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, LoadIconW,
@@ -551,8 +552,7 @@ fn my_sendto_links() -> Vec<std::path::PathBuf> {
         .into_iter()
         .flatten()
         .filter(|l| {
-            link_target(l)
-                .is_some_and(|t| crate::run_entry::starts_exe(&format!("\"{t}\""), &exe))
+            link_target(l).is_some_and(|t| crate::run_entry::starts_exe(&format!("\"{t}\""), &exe))
         })
         .collect()
 }
@@ -3658,9 +3658,7 @@ pub fn migrate_startup_entry() -> Option<String> {
 
 /// An entry whose program is gone (Relay's folder was moved) is rewritten for this one.
 fn repair_entries() -> Option<String> {
-    let gone = |v: &str| {
-        crate::run_entry::program_is_gone(v, |p| std::path::Path::new(p).exists())
-    };
+    let gone = |v: &str| crate::run_entry::program_is_gone(v, |p| std::path::Path::new(p).exists());
     let mut said = None;
     if run_value(RUN_NAME).is_some_and(|v| gone(&v)) {
         said = Some(match run_steps(&[crate::run_entry::RunStep::WriteNew]) {
@@ -4688,8 +4686,7 @@ pub fn create(
                 | windows::Win32::UI::Input::KeyboardAndMouse::MOD_ALT
                 | windows::Win32::UI::Input::KeyboardAndMouse::MOD_NOREPEAT,
             0x56,
-        )
-;
+        );
         PULL_TAKEN.store(pull.is_err(), std::sync::atomic::Ordering::Relaxed);
         if let Err(e) = pull {
             crate::applog::emit(crate::applog::error(

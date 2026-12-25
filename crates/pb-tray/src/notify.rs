@@ -1076,8 +1076,15 @@ mod tests {
         m.set_expiry(&a, std::time::Instant::now());
         assert!(m.vanished(&HashSet::new()).is_empty());
         assert_eq!(m.recent(5).len(), 1, "Home still lists it");
-        assert!(m.vanished(&HashSet::new()).is_empty(), "and never reports it");
-        assert_eq!(m.remove_key(&peer(1), "a"), Some(a), "the phone's removal finds it");
+        assert!(
+            m.vanished(&HashSet::new()).is_empty(),
+            "and never reports it"
+        );
+        assert_eq!(
+            m.remove_key(&peer(1), "a"),
+            Some(a),
+            "the phone's removal finds it"
+        );
     }
 
     #[test]
@@ -1093,14 +1100,20 @@ mod tests {
         assert!(m.vanished(&hist(&tags[1..])).is_empty());
         assert!(m.get(&tags[0]).is_some());
         // One cleared later makes room; the pushed-out one still was not cleared by anyone.
-        assert_eq!(m.vanished(&hist(&tags[2..])), vec![entry(peer(1), "1", "p")]);
+        assert_eq!(
+            m.vanished(&hist(&tags[2..])),
+            vec![entry(peer(1), "1", "p")]
+        );
     }
 
     #[test]
     fn one_from_before_the_last_run_is_not_new() {
         let newest = Some(1_000);
         assert!(from_before(999_000, newest));
-        assert!(!from_before(1_001_000, newest), "one that came while Relay was closed gets in");
+        assert!(
+            !from_before(1_001_000, newest),
+            "one that came while Relay was closed gets in"
+        );
         assert!(!from_before(0, newest), "no time: taken as new");
         assert!(!from_before(999_000, None), "nothing in History yet");
     }

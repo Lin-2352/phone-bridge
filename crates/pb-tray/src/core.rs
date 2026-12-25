@@ -1225,7 +1225,12 @@ pub fn update_devices(f: impl FnOnce(&mut crate::devices::DeviceStore) -> bool) 
     let changed = f(&mut g);
     drop(g);
     if changed {
-        keep_saved(store, path, std::time::Duration::from_secs(10), devices_not_saved);
+        keep_saved(
+            store,
+            path,
+            std::time::Duration::from_secs(10),
+            devices_not_saved,
+        );
     }
     changed
 }
@@ -4702,10 +4707,16 @@ mod tests {
         let files: Vec<String> = (0..30).map(|n| format!("{n}.jpg")).collect();
         let said = super::queue_notices("Pixel 8", &files, &[]);
         assert_eq!(said.len(), 1, "{said:?}");
-        assert!(said[0].contains("30 files") && said[0].contains("Resume queue"), "{said:?}");
+        assert!(
+            said[0].contains("30 files") && said[0].contains("Resume queue"),
+            "{said:?}"
+        );
         let both = super::queue_notices("Pixel 8", &files[..1], &files[1..]);
         assert_eq!(both.len(), 1, "{both:?}");
-        assert!(both[0].contains("0.jpg") && both[0].contains("29 files were not added"), "{both:?}");
+        assert!(
+            both[0].contains("0.jpg") && both[0].contains("29 files were not added"),
+            "{both:?}"
+        );
         assert!(super::queue_notices("Pixel 8", &[], &[]).is_empty());
     }
 
@@ -4714,7 +4725,10 @@ mod tests {
         let mut s = crate::settings::Settings::default();
         (s.screen_pinned, s.screen_dim, s.screen_touch) = (true, true, false);
         let shared = std::sync::Arc::new(std::sync::Mutex::new(s));
-        assert_eq!(super::window_switches(&shared, (false, false, true)), (true, true, false));
+        assert_eq!(
+            super::window_switches(&shared, (false, false, true)),
+            (true, true, false)
+        );
     }
 
     #[test]
@@ -4732,7 +4746,11 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         let lines: Vec<&str> = text.lines().collect();
         assert_eq!(lines.len(), 4, "{text}");
-        let number = |l: &str| l.split('#').nth(1).map(|r| r.split(' ').next().unwrap().to_string());
+        let number = |l: &str| {
+            l.split('#')
+                .nth(1)
+                .map(|r| r.split(' ').next().unwrap().to_string())
+        };
         assert_eq!(number(lines[0]), number(lines[3]), "{text}");
         assert_eq!(number(lines[1]), number(lines[2]), "{text}");
         assert_ne!(number(lines[0]), number(lines[1]), "{text}");

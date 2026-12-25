@@ -224,7 +224,10 @@ pub fn map_line(msg: &str) -> Option<Ev> {
             None => (r, session_open()),
         };
         // The number that pairs a session's two lines.
-        if let Some(n) = head.rsplit_once('#').and_then(|(_, n)| n.parse::<i64>().ok()) {
+        if let Some(n) = head
+            .rsplit_once('#')
+            .and_then(|(_, n)| n.parse::<i64>().ok())
+        {
             e.fields.push(("n", n.into()));
         }
         return Some(e);

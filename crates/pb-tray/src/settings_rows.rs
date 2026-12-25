@@ -1063,8 +1063,14 @@ mod tests {
             pull_taken: true,
             ..Model::default()
         });
-        assert!(taken.contains("Ctrl+Alt+P is used by another app"), "{taken}");
-        assert!(taken.contains("Ctrl+Alt+V is used by another app"), "{taken}");
+        assert!(
+            taken.contains("Ctrl+Alt+P is used by another app"),
+            "{taken}"
+        );
+        assert!(
+            taken.contains("Ctrl+Alt+V is used by another app"),
+            "{taken}"
+        );
     }
 }
 

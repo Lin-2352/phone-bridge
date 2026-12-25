@@ -395,11 +395,21 @@ mod tests {
     fn clearing_toasts_while_paused_is_quiet() {
         use pb_protocol::control::NotifyActionKind as K;
         let peer = pb_identity::Identity::from_seed([8; 32]).peer_id();
-        let act = |kind| Cmd::NotifyAction { peer, key: "k".into(), kind, index: 0, text: String::new() };
+        let act = |kind| Cmd::NotifyAction {
+            peer,
+            key: "k".into(),
+            kind,
+            index: 0,
+            text: String::new(),
+        };
         let mut held = Held::default();
         assert_eq!(held.refuse(act(K::Dismiss)), None);
         assert_eq!(held.refuse(act(K::Dismiss)), None);
-        assert_eq!(held.refuse(act(K::Reply)), Some("Relay is paused"), "a reply is not sent later");
+        assert_eq!(
+            held.refuse(act(K::Reply)),
+            Some("Relay is paused"),
+            "a reply is not sent later"
+        );
         assert_eq!(held.take().len(), 2);
         assert!(held.take().is_empty());
     }

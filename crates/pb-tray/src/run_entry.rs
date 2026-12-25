@@ -47,7 +47,8 @@ pub fn old_is_mine(old: Option<&str>, exe: &std::path::Path) -> bool {
 /// Whether "Start with Windows" is really on for `exe`: the entry starts this program, and Task Manager has not
 /// turned it off (`approved` is the `StartupApproved\Run` value: an odd first byte is off).
 pub fn is_on(value: Option<&str>, approved: Option<&[u8]>, exe: &std::path::Path) -> bool {
-    value.is_some_and(|v| starts_exe(v, exe)) && !approved.is_some_and(|a| a.first().is_some_and(|b| b & 1 == 1))
+    value.is_some_and(|v| starts_exe(v, exe))
+        && !approved.is_some_and(|a| a.first().is_some_and(|b| b & 1 == 1))
 }
 
 /// Whether an entry's quoted program is not there any more, so that it can be rewritten for this one. An unquoted
@@ -124,11 +125,20 @@ mod tests {
         let other = r#""D:\portable\Relay.exe""#;
         assert!(is_on(Some(mine), None, exe));
         assert!(is_on(Some(mine), Some(&[2, 0, 0]), exe));
-        assert!(!is_on(Some(mine), Some(&[3, 0, 0]), exe), "off in Task Manager");
+        assert!(
+            !is_on(Some(mine), Some(&[3, 0, 0]), exe),
+            "off in Task Manager"
+        );
         assert!(!is_on(Some(other), None, exe));
         assert!(!is_on(None, None, exe));
         assert!(program_is_gone(other, |_| false));
-        assert!(!program_is_gone(other, |p| p == r"D:\portable\Relay.exe"), "another Relay that exists stays");
-        assert!(!program_is_gone(r"C:\Program Files\x.exe", |_| false), "unquoted: left alone");
+        assert!(
+            !program_is_gone(other, |p| p == r"D:\portable\Relay.exe"),
+            "another Relay that exists stays"
+        );
+        assert!(
+            !program_is_gone(r"C:\Program Files\x.exe", |_| false),
+            "unquoted: left alone"
+        );
     }
 }
