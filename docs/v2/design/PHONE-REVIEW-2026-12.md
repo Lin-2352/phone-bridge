@@ -57,4 +57,4 @@ new renders; what only a phone can show is in `docs/v2/DEVICE-CHECKS.md`.
 
 ## The review of the finished work
 
-One Opus review of the whole change found 1 blocking, 11 other and 8 minor points; all blocking and should-fix ones are fixed (`8a0c274`), and the missing Transfers parts are built (`196392d`): "3 of 10", Open, Share, thumbnail and Save again on a received file's row.
+One Opus review of the whole change found 1 blocking, 11 other and 8 minor points; all blocking and should-fix ones are fixed (`4f62e37`), and the missing Transfers parts are built (`eddd515`): "3 of 10", Open, Share, thumbnail and Save again on a received file's row.

@@ -287,7 +287,7 @@ The sources disagree (idle CPU 0.1% vs 0.5%, RAM 25 vs 45 MB, camera 55 vs 35 ms
 - Sensitive clipboard content is never synced without explicit user action.
 
 ## Phase 4.1 device results: phone screen on the PC (2026-10-21, realme RMX3561, Android Studio closed)
-Measured on the final build (`83f75be`), 864 x 1920 H.265 at 60 fps over the hotspot:
+Measured on the final build (`8aa1d11`), 864 x 1920 H.265 at 60 fps over the hotspot:
 
 | Check | Result |
 |---|---|
@@ -359,7 +359,7 @@ Not tested on the device (need the user): Cancel and Repair on screen, the lens 
   - Not sent: a password-flagged PC picture; a non-screenshot picture saved in `Pictures/`; the same picture twice; a picture that just arrived (no echo between devices).
   - Phone offline: the PC logs "timed out", stays responsive, and sends again once Relay is on.
 - **Not verified on the device:** a phone-side picture over 10 MB (covered by unit tests only); a revoked READ_MEDIA_IMAGES permission and the home banner (revoking would need a re-grant by the user); the tile after a phone restart.
-- **Found on the way.** The Linux CI job had been failing since the settings window work: `settings_rows.rs` (built everywhere) imports `camera_status`, which was gated to Windows. It is pure, so it now builds on every platform (`bb07dfe` on `phase3`, same change on this branch).
+- **Found on the way.** The Linux CI job had been failing since the settings window work: `settings_rows.rs` (built everywhere) imports `camera_status`, which was gated to Windows. It is pure, so it now builds on every platform (the commit on `phase3`, kept on the owner's PC; same change on this branch).
 - **Left alone.** An oversize picture copied on the PC is dropped without a log line.
 
 ## Phase 8 (2026-11-02): UI v2 budgets on the PC (Task 13, `feature/ui-v2`)
@@ -820,7 +820,7 @@ The owner asked, while away, for a whole-app audit against one written standard,
 - **The transfers card takes no keyboard focus** (it must never steal typing); keyboard users act on the same rows on the main window's Transfers page. Cost: a keyboard-only user opens the main window for Cancel or Retry.
 - **No application manifest on Relay.exe:** DPI awareness is set in code, and Common Controls v6 would load a DLL from WinSxS against the System32-only rule; the exe now has version info naming Relay. The Startup entry moves from "Phone Bridge" to "Relay" only when the old entry starts this very exe, so a test instance never rewrites the real install's entry.
 - **The phone asks for the unlock wherever protection is lowered** (one rule in `security/SwitchGate.kt` for the Quick panel and Settings), one prompt at a time, never from a window that has stopped, and a prompt nobody answers gives up after 120 s. Turning anything off never asks. *Disconnect everything* asks first.
-- **After the final review (47342de, 70f7b06):** an old "Phone Bridge" Startup entry counts as "Start with Windows" being on, and may be deleted, only when it starts this very exe (another copy's entry is never read or touched). Every "could not" in the PC app says "couldn't", logs included (no script reads them; the one match on another crate's error text, "could not save", is kept). Screens that drop taps made through another app's overlay hide those overlays first on Android 12 and later (the share question, the PC list, the Settings confirmations), as the consent screens do; on the two activities this also marks the window data-sensitive for accessibility tools on Android 14 and later. **Still open:** on Android 10 and 11 overlays cannot be hidden, so with a screen dimmer only Back works on the share question (before this branch Cancel also worked).
+- **After the final review (5aa3dc8, bb2c342):** an old "Phone Bridge" Startup entry counts as "Start with Windows" being on, and may be deleted, only when it starts this very exe (another copy's entry is never read or touched). Every "could not" in the PC app says "couldn't", logs included (no script reads them; the one match on another crate's error text, "could not save", is kept). Screens that drop taps made through another app's overlay hide those overlays first on Android 12 and later (the share question, the PC list, the Settings confirmations), as the consent screens do; on the two activities this also marks the window data-sensitive for accessibility tools on Android 14 and later. **Still open:** on Android 10 and 11 overlays cannot be hidden, so with a screen dimmer only Back works on the share question (before this branch Cancel also worked).
 - **Not built in this part, listed in AUDIT-2026-12:** the phone's Home rows, banners, empty states and search fields made one (AND-9 rest), the Transfers screen's look (AND-12), toasts (AND-8), notification channels, tile icons and widget targets (AND-14), a search hit scrolling to its row, inline IME composition, the PC field's clear button.
 
 ## Part 12: fewer wake-ups, no lost files (2026-12-04, owner away)
