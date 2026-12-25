@@ -151,6 +151,12 @@ class NotifyListener : NotificationListenerService() {
         val onlyOnce = sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0
         val quiet = (ranked && (r.importance < NotificationManager.IMPORTANCE_DEFAULT || !r.matchesInterruptionFilter())) ||
             (update && onlyOnce)
+        // The CPU may sleep again as soon as this returns: held until the send has had its turn.
+        runCatching {
+            getSystemService(android.os.PowerManager::class.java)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "relay:notify")
+                .acquire(3_000L)
+        }
         bg.execute {
             try {
                 node.notifyPosted(toPb(sbn, quiet, withMedia = true))

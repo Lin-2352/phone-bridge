@@ -56,6 +56,15 @@ class PhoneMinorsTest {
         }
     }
 
+    /** A notification could wait on a sleeping CPU: the lock is held before the send is queued, as for a link close. */
+    @Test fun a_wake_lock_is_taken_before_a_notification_is_queued() {
+        val src = File("src/main/java/dev/phonebridge/app/NotifyListener.kt").readText()
+        val posted = src.substringAfter("val update = live.put(").substringBefore("fun withdrawBlocked()")
+        val lock = posted.indexOf("acquire(3_000L)")
+        assertTrue("no lock", lock >= 0 && "PARTIAL_WAKE_LOCK" in posted)
+        assertTrue("taken before the send is queued", lock < posted.indexOf("bg.execute"))
+    }
+
     /** Whatever else recreates it (language, text size) must not answer for the person. */
     @Test fun a_recreated_audio_question_is_not_declined() {
         val src = File("src/main/java/dev/phonebridge/app/AudioConsentActivity.kt").readText()
