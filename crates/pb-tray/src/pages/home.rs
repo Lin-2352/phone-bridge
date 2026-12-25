@@ -12,7 +12,10 @@ use crate::{
     flyout,
     main_window::Page,
     notify,
-    pages::{Action, Hit},
+    pages::{
+        transfers::{Kind, TransferRow},
+        Action, Hit,
+    },
     settings::Settings,
     settings_rows, timeline,
     tokens::SPACE,
@@ -73,12 +76,69 @@ pub struct NoteRow {
     pub line: String,
 }
 
+/// Which way something passes: sending is this PC to the phone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Way {
+    Sending,
+    Receiving,
+}
+
+/// A file on its way; no percentage while it waits to be accepted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Moving {
+    pub id: u64,
+    pub name: String,
+    pub way: Way,
+    pub percent: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failed {
+    pub id: u64,
+    pub name: String,
+    pub reason: String,
+}
+
+/// The transfer registry's rows with the phone `peer_id` (hex) that are on their way, and those that failed.
+pub fn transfers_of(rows: &[TransferRow], peer_id: &str) -> (Vec<Moving>, Vec<Failed>) {
+    let (mut moving, mut failed) = (Vec::new(), Vec::new());
+    for r in rows.iter().filter(|r| r.peer_id == peer_id) {
+        match r.kind {
+            Kind::Running | Kind::Waiting => moving.push(Moving {
+                id: r.id,
+                name: r.name.clone(),
+                way: if r.outgoing {
+                    Way::Sending
+                } else {
+                    Way::Receiving
+                },
+                percent: (r.kind == Kind::Running).then(|| r.percent.min(100) as u8),
+            }),
+            Kind::Failed => failed.push(Failed {
+                id: r.id,
+                name: r.name.clone(),
+                reason: r.status.clone(),
+            }),
+            Kind::Done | Kind::Cancelled => {}
+        }
+    }
+    (moving, failed)
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeModel {
     /// The Relay look: Home draws the contact, and puts what passed beside the stage when wide.
     pub relay: bool,
     /// A file on its way, shown as the dot on the contact.
     pub passing: Option<crate::contact_line::Passing>,
+    /// The shown phone's files on their way, for their percentage and Cancel.
+    pub moving: Vec<Moving>,
+    /// The shown phone's files that failed, for Retry (`Model::transfers` says which can).
+    pub failed: Vec<Failed>,
+    /// The start the phone refused, and until when (Unix seconds) to say so.
+    pub declined: Option<(SessionKind, u64)>,
+    /// The shown phone says it does not pass its notifications on.
+    pub notes_off: bool,
     /// Local time minus UTC in seconds, for the day labels.
     pub tz: i64,
     pub phone: Option<PhoneCard>,
@@ -312,6 +372,10 @@ pub fn build(i: Inputs) -> HomeModel {
     HomeModel {
         relay: false,
         passing: None,
+        moving: Vec::new(),
+        failed: Vec::new(),
+        declined: None,
+        notes_off: false,
         tz: 0,
         phone,
         sessions,
@@ -1501,6 +1565,40 @@ mod tests {
             click(&stops[1], &m),
             Some(Action::Stop(SessionKind::Control))
         );
+    }
+
+    #[test]
+    fn only_the_shown_phones_files_move_or_fail() {
+        let row = |id, peer: &str, kind| TransferRow {
+            id,
+            name: "photo.jpg".into(),
+            peer_id: peer.into(),
+            peer: "Pixel 8".into(),
+            outgoing: id == 1,
+            kind,
+            done: 0,
+            total: 10,
+            percent: 40,
+            status: "The phone is away".into(),
+            can_cancel: true,
+            can_retry: true,
+            path: None,
+        };
+        let rows = [
+            row(1, "a", Kind::Running),
+            row(2, "a", Kind::Waiting),
+            row(3, "a", Kind::Failed),
+            row(4, "a", Kind::Done),
+            row(5, "b", Kind::Running),
+        ];
+        let (moving, failed) = transfers_of(&rows, "a");
+        let got: Vec<_> = moving.iter().map(|m| (m.id, m.way, m.percent)).collect();
+        assert_eq!(
+            got,
+            [(1, Way::Sending, Some(40)), (2, Way::Receiving, None)]
+        );
+        assert_eq!(failed.len(), 1);
+        assert_eq!((failed[0].id, &*failed[0].reason), (3, "The phone is away"));
     }
 
     #[test]

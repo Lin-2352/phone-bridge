@@ -4,6 +4,7 @@
 // On Home (Relay look); the flyout takes it later.
 #![allow(dead_code, unsafe_code)]
 
+pub use crate::pages::home::Way;
 use pb_transport::presence::Link;
 
 /// How the line is drawn.
@@ -19,13 +20,6 @@ pub enum Wire {
     Paused,
     /// Open, and the right icon is a dashed outline.
     NothingPaired,
-}
-
-/// Which way something passes: sending goes left to right, receiving right to left.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Way {
-    Sending,
-    Receiving,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

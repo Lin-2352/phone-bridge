@@ -1140,7 +1140,8 @@ fn page_model(st: &State) -> crate::pages::Model {
     };
     let now = crate::timeline::now_unix();
     let (timeline, recent) = timeline_model(settings.keep_history, now);
-    let elsewhere = elsewhere(st, phone.as_ref().map(|p| p.0));
+    let shown = phone.as_ref().map(|p| p.0);
+    let elsewhere = elsewhere(st, shown);
     let phone = phone.map(phone_in);
     let mut home_model = home::build(home::Inputs {
         phone,
@@ -1185,6 +1186,12 @@ fn page_model(st: &State) -> crate::pages::Model {
         .map(|p| p.name.clone());
     home_model.recent = home::conversation(&recent, only.as_deref());
     home_model.tz = local_offset_s();
+    if let Some(id) = shown {
+        (home_model.moving, home_model.failed) =
+            home::transfers_of(&transfers.rows, &id.to_string());
+        home_model.notes_off =
+            crate::core::device_state(&id).is_some_and(|d| d.notifications == Some(false));
+    }
     home_model.passing = running.map(|r| crate::contact_line::Passing {
         // This PC is on the left: sending goes left to right.
         way: if r.outgoing {

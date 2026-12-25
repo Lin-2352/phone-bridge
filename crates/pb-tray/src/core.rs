@@ -68,6 +68,11 @@ pub fn is_changed(id: &PeerId) -> bool {
     CHANGED.lock().map(|g| g.contains(id)).unwrap_or(false)
 }
 
+/// What the phone last said about itself; `None` with no link to it.
+pub fn device_state(id: &PeerId) -> Option<pb_protocol::control::DeviceState> {
+    NODE.get()?.device_state(id)
+}
+
 /// Where the transport's "changed" flags come from: the node (or a test
 /// stand-in).
 pub(crate) trait ChangedFlags {
