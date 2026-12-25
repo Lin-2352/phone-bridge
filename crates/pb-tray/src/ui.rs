@@ -396,21 +396,59 @@ fn set_clipboard_own(hwnd: HWND, text: &str, sensitive: bool) -> std::io::Result
 /// Send the image on the clipboard to the core as a PNG, converting a DIB on a worker
 /// thread (a large screenshot takes a moment to encode). Nothing happens if the
 /// clipboard has no shareable image.
-fn read_clipboard_png(hwnd: HWND, cmds: UnboundedSender<Cmd>) {
+fn read_clipboard_png(hwnd: HWND, st: &State) {
     use clipboard::ClipImage;
+    let seq = clipboard_seq();
     // A private image (from a password manager) is never shared.
-    let Ok((Some(img), false)) = clipboard::get_image(Some(hwnd)) else {
-        return;
+    let img = match clipboard::get_image(Some(hwnd)) {
+        Ok((Some(img), false)) => img,
+        Ok(_) => return,
+        Err(e) => {
+            st.log
+                .line(&format!("CLIPSYNC skipped: picture couldn't be read ({e})"));
+            // The platform's words for a picture it refuses to read for its size.
+            if e.to_string() == "clipboard image is too large" {
+                say_unread_too_large(seq, &st.settings, &st.peers, &st.log, true);
+            }
+            return;
+        }
     };
+    let (cmds, settings, peers, log) = (
+        st.cmds.clone(),
+        st.settings.clone(),
+        st.peers.clone(),
+        st.log.clone(),
+    );
     std::thread::spawn(move || {
         let png = match img {
-            ClipImage::Png(p) => Some(p),
-            ClipImage::Dib(d) => pb_platform_win::dib::dib_to_png(&d).ok(),
+            ClipImage::Png(p) => Ok(p),
+            ClipImage::Dib(d) => pb_platform_win::dib::dib_to_png(&d),
         };
-        if let Some(png) = png {
-            let _ = cmds.send(Cmd::ClipboardImageChanged { png });
+        match png {
+            Ok(png) => {
+                let _ = cmds.send(Cmd::ClipboardImageChanged { png });
+            }
+            Err(e) => {
+                log.line(&format!("CLIPSYNC skipped: picture couldn't be converted ({e})"));
+                if e == "the image is too large to share" {
+                    say_unread_too_large(seq, &settings, &peers, &log, true);
+                }
+            }
         }
     });
+}
+
+/// A copy refused for its size before it could be read whole: the clipboard's sequence number stands for it.
+fn say_unread_too_large(
+    seq: u32,
+    settings: &crate::core::SharedSettings,
+    peers: &Peers,
+    log: &crate::core::Log,
+    image: bool,
+) {
+    if crate::core::copies_go_somewhere(settings, peers, image) {
+        crate::core::say_if_too_large(&seq.to_le_bytes(), 1, 0, log);
+    }
 }
 
 fn sendto_folder() -> Option<std::path::PathBuf> {
@@ -3881,9 +3919,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                             st.log.line(&format!(
                                 "CLIPSYNC skipped: clipboard couldn't be read ({e})"
                             ));
+                            if e.to_string() == "clipboard text is too large" {
+                                let seq = clipboard_seq();
+                                say_unread_too_large(seq, &st.settings, &st.peers, &st.log, false);
+                            }
                         }
                         if crate::clip_image::enabled(on, images) {
-                            read_clipboard_png(hwnd, st.cmds.clone());
+                            read_clipboard_png(hwnd, st);
                         }
                     }
                 }

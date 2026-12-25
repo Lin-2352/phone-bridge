@@ -573,6 +573,27 @@ fn retry_after(e: &pb_transport::Error) -> bool {
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
 
+/// Whether any paired phone would be sent what is copied on this PC now.
+pub fn copies_go_somewhere(settings: &SharedSettings, peers: &Peers, image: bool) -> bool {
+    let phones = peers.lock().map(|g| g.clone()).unwrap_or_default();
+    phones
+        .iter()
+        .any(|(id, _)| clipboard_allowed(settings, &id.to_string(), false, image))
+}
+
+/// Whether a copy of `len` bytes is over `max` and so is not shared; said once per copy, in a pill and the log.
+pub fn say_if_too_large(content: &[u8], len: usize, max: usize, log: &Log) -> bool {
+    static SAID: std::sync::LazyLock<Mutex<crate::clip_image::EchoGuard>> =
+        std::sync::LazyLock::new(Default::default);
+    let h = Sha256::digest(content).into();
+    let mut said = SAID.lock().unwrap_or_else(|p| p.into_inner());
+    if crate::clip_image::over_limit(&mut said, h, len, max, Instant::now()) {
+        log.line("CLIPSYNC skipped: the copy is over the size limit");
+        crate::ui::pill("Not shared: the copy is too large", 6);
+    }
+    len > max
+}
+
 /// When the automatic request in flight went out; `None` for a key press, whose answer is always wanted.
 fn auto_since(pull: &crate::clip_pull::PullState) -> Option<Instant> {
     pull.is_auto().then(|| pull.started_at()).flatten()
@@ -2188,12 +2209,13 @@ pub async fn run(
                 }
                 Some(Cmd::ClipboardChanged { text, sensitive }) => {
                     let on = settings.lock().map(|s| s.universal_clipboard).unwrap_or(false);
-                    if !on || text.is_empty() || text.len() > MAX_CLIPBOARD_TEXT {
+                    if !on || text.is_empty() {
                         continue;
                     }
                     let targets: Vec<(PeerId, String)> = peers.lock().map(|g| g.clone()).unwrap_or_default()
                         .into_iter().filter(|(id, _)| clipboard_allowed(&settings, &id.to_string(), false, false)).collect();
                     if targets.is_empty() { continue; }
+                    if say_if_too_large(text.as_bytes(), text.len(), MAX_CLIPBOARD_TEXT, &log) { continue; }
                     let h = clip_hash(&text);
                     {
                         let mut c = clip.lock().unwrap_or_else(|p| p.into_inner());
@@ -2260,6 +2282,7 @@ pub async fn run(
                     let targets: Vec<(PeerId, String)> = peers.lock().map(|g| g.clone()).unwrap_or_default()
                         .into_iter().filter(|(id, _)| clipboard_allowed(&settings, &id.to_string(), false, true)).collect();
                     if targets.is_empty() { continue; }
+                    if say_if_too_large(&png, png.len(), pb_protocol::control::MAX_CLIPBOARD_IMAGE, &log) { continue; }
                     let Some(h) = clip.lock().unwrap_or_else(|p| p.into_inner()).image.should_send(&png) else {
                         continue;
                     };

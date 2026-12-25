@@ -56,6 +56,11 @@ impl EchoGuard {
     }
 }
 
+/// Whether a copy of `len` bytes, over `max`, is to be said now: once per copy.
+pub fn over_limit(said: &mut EchoGuard, h: [u8; 32], len: usize, max: usize, now: Instant) -> bool {
+    len > max && said.should_send(h, now)
+}
+
 /// Echo guard for pictures: hashes the PNG and defers to [`EchoGuard`].
 #[derive(Default)]
 pub struct ImageGuard {
@@ -190,5 +195,17 @@ mod tests {
         assert!(g.should_send(h(1), t0));
         g.send_failed(h(1));
         assert!(g.should_send(h(1), t0 + std::time::Duration::from_millis(100)));
+    }
+
+    #[test]
+    fn a_copy_over_the_limit_is_said_once() {
+        let t0 = std::time::Instant::now();
+        let mut said = EchoGuard::default();
+        assert!(!over_limit(&mut said, h(1), 10, 10, t0), "at the limit it goes");
+        assert!(over_limit(&mut said, h(1), 11, 10, t0));
+        // The clipboard reports one copy twice.
+        assert!(!over_limit(&mut said, h(1), 11, 10, t0 + std::time::Duration::from_millis(300)));
+        assert!(over_limit(&mut said, h(2), 11, 10, t0 + std::time::Duration::from_millis(400)));
+        assert!(over_limit(&mut said, h(1), 11, 10, t0 + REPEAT * 3));
     }
 }
