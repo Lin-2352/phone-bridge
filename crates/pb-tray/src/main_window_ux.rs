@@ -795,6 +795,7 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
     crate::pages::timeline::files::record(file, crate::pages::timeline::FileState::Present);
     let now = crate::review_samples::NOW;
     there.timeline = std::sync::Arc::new(crate::pages::timeline::build(&entries, true, now, 0));
+    there.set_relay(relay);
     states.push(("History-files".into(), Page::Timeline, there));
     {
         use crate::pages::home::{Failed, Moving, Session, SessionKind, Way};
@@ -869,6 +870,7 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
     over.model = base(relay);
     // Nothing of the page under the bar, so that only the bar's own words are measured.
     over.model.transfers = Default::default();
+    over.model.set_relay(relay);
     over.side = SideBar {
         folded: false,
         over: true,
