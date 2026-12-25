@@ -80,5 +80,13 @@ fi
 if grep -rqi "burned after 3" docs/WIRE_PROTOCOL.md docs/THREAT_MODEL.md; then
     fail "docs/WIRE_PROTOCOL.md or docs/THREAT_MODEL.md says a code is \"burned after 3\" wrong tokens; pairing.rs blocks the source after 3 and burns the code after 10 from all sources"
 fi
+# 7. The basics table (31 places x 28 expectations): no row may be lost and no cell left empty.
+basics=docs/v2/design/basics.tsv
+if [ ! -f "$basics" ]; then
+    fail "$basics is missing"
+else
+    n="$(awk -F'\t' 'NR>1 && $3 ~ /^(done|n\/a|open) ./' "$basics" | wc -l)"
+    [ "$n" -eq 868 ] || fail "$basics has $n filled rows, expected 868"
+fi
 [ "$status" -eq 0 ] && echo "docs match the code"
 exit "$status"
