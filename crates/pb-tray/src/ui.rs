@@ -1280,8 +1280,7 @@ fn since(prev: Option<u64>, on: bool, now: u64) -> Option<u64> {
 fn time_sessions() {
     use crate::audio_state::{Dir, Phase};
     let (_, _, camera, _, control) = session_flags();
-    let audio =
-        |d| matches!(crate::audio::phase(d), Phase::Running | Phase::Retrying);
+    let audio = |d| matches!(crate::audio::phase(d), Phase::Running | Phase::Retrying);
     // In `SessionKind` order; the screen's time comes from the core.
     let on = [
         false,
@@ -4263,9 +4262,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
 /// OLE on this thread, which drag and drop needs; it also makes the thread single-threaded for COM.
 fn start_ole() -> windows::core::Result<()> {
     // SAFETY: COM init on this thread, which lives as long as the process.
-    unsafe {
-        windows::Win32::System::Ole::OleInitialize(None)
-    }
+    unsafe { windows::Win32::System::Ole::OleInitialize(None) }
 }
 
 /// Create the hidden window and tray icon. Returns the window as an integer
@@ -4762,9 +4759,15 @@ mod tests {
             let s = &src[src.find(from).expect(from)..];
             s[..s.find(to).expect(to)].to_owned()
         };
-        let chosen = part("Action::MakeDefault(i) => {", "// The registry's own cancel");
+        let chosen = part(
+            "Action::MakeDefault(i) => {",
+            "// The registry's own cancel",
+        );
         assert!(chosen.contains("post_settings_action(raw)"));
-        let woken = part("        WM_SETTINGS_ACTION => {", "        WM_SETTINGCHANGE => {");
+        let woken = part(
+            "        WM_SETTINGS_ACTION => {",
+            "        WM_SETTINGCHANGE => {",
+        );
         assert!(woken.contains("main_window::refresh()"));
         assert!(woken.contains("refresh_flyout(st)"));
     }
@@ -4849,7 +4852,10 @@ mod tests {
         .expect("the OLE thread");
         let src = include_str!("ui.rs");
         let body = &src[src.find("pub fn create(").expect("create")..];
-        assert!(body.find("start_ole()").expect("called") < body.find("CreateWindowExW(").expect("window"));
+        assert!(
+            body.find("start_ole()").expect("called")
+                < body.find("CreateWindowExW(").expect("window")
+        );
     }
 }
 
