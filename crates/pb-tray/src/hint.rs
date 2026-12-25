@@ -73,7 +73,7 @@ pub fn card(d: &Desc, on: bool, cut: Option<&str>) -> Option<Hint> {
 }
 
 /// Before the first hint.
-const FIRST: Duration = Duration::from_millis(400);
+const FIRST: Duration = Duration::from_millis(700);
 /// Before the next one, when a hint was open a moment ago.
 const NEXT: Duration = Duration::from_millis(100);
 /// How long ago still counts as a moment.
@@ -668,11 +668,11 @@ mod tests {
         let t0 = Instant::now();
         let mut t = Timing::default();
         t.over(Some(1), t0);
-        t.tick(ms(t0, 399));
+        t.tick(ms(t0, 699));
         assert_eq!(t.shown(), None);
         // Still on it: the wait goes on rather than starting again.
-        t.over(Some(1), ms(t0, 399));
-        t.tick(ms(t0, 400));
+        t.over(Some(1), ms(t0, 699));
+        t.tick(ms(t0, 700));
         assert_eq!(t.shown(), Some(1));
         t.over(None, ms(t0, 1000));
         t.tick(ms(t0, 1150));
@@ -686,9 +686,9 @@ mod tests {
         t.over(None, ms(t0, 2000));
         t.tick(ms(t0, 2150));
         t.over(Some(3), ms(t0, 3000));
-        t.tick(ms(t0, 3399));
+        t.tick(ms(t0, 3699));
         assert_eq!(t.shown(), None);
-        t.tick(ms(t0, 3400));
+        t.tick(ms(t0, 3700));
         assert_eq!(t.shown(), Some(3));
     }
 
@@ -697,7 +697,7 @@ mod tests {
         let t0 = Instant::now();
         let mut t = Timing::default();
         t.over(Some(1), t0);
-        t.tick(ms(t0, 400));
+        t.tick(ms(t0, 700));
         // Off the control, over the gap, onto the card.
         t.over(None, ms(t0, 1000));
         t.tick(ms(t0, 1149));
@@ -734,16 +734,16 @@ mod tests {
         let t0 = Instant::now();
         let mut t = Timing::default();
         t.over(Some(1), t0);
-        t.tick(ms(t0, 400));
-        t.close(ms(t0, 500));
+        t.tick(ms(t0, 700));
+        t.close(ms(t0, 800));
         assert_eq!((t.shown(), t.due()), (None, None));
         // The pointer has not moved: the card stays away.
-        t.over(Some(1), ms(t0, 510));
+        t.over(Some(1), ms(t0, 810));
         t.tick(ms(t0, 5000));
         assert_eq!(t.shown(), None);
         // Another control (another page's controls have other ids) gets its own.
         t.over(Some(2), ms(t0, 5000));
-        t.tick(ms(t0, 5400));
+        t.tick(ms(t0, 5700));
         assert_eq!(t.shown(), Some(2));
     }
 
