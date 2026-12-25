@@ -175,66 +175,110 @@ async fn pair_then_exchange_clipboard_both_ways() {
     assert_eq!(s2.peer, pc.peer_id());
 }
 
-/// A text "sent" into a link that has died must not read as delivered; one the peer took reads as delivered.
-#[tokio::test(flavor = "multi_thread")]
-async fn finish_says_whether_the_peer_has_what_was_sent() {
-    // A direct path found around the relay makes a run meaningless: then run it again.
-    for _ in 0..3 {
-        if unconfirmed_through_a_dead_link().await {
-            return;
-        }
-    }
-    panic!("a text written into a dead link reads as delivered");
+/// What the phone thread can be told to do.
+enum PhoneCmd {
+    /// Freeze the phone's whole runtime until the second channel hears something.
+    Freeze(
+        tokio::sync::oneshot::Sender<()>,
+        std::sync::mpsc::Receiver<()>,
+    ),
+    Stop,
 }
 
-async fn unconfirmed_through_a_dead_link() -> bool {
-    use std::sync::atomic::Ordering::SeqCst;
+/// A text reads as delivered only when the peer took it; one written to a phone that has stopped does not.
+#[tokio::test(flavor = "multi_thread")]
+async fn finish_is_ok_only_for_a_text_the_reader_took() {
     let (pc, mut pc_ev, pc_store) = node(71, "PC").await;
-    let (phone, mut phone_ev, _) = node(72, "Phone").await;
-    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
-    assert!(h.is_ok() && j.is_ok());
-    let (port, dark) = dark_relay(phone.port()).await;
-    let mut p = lock(&pc_store).get(&phone.peer_id()).unwrap();
-    p.addrs = vec![format!("127.0.0.1:{port}")];
+    let code = pc.open_pairing(loopback(&pc)).unwrap();
+    let (code_tx, code_rx) = tokio::sync::oneshot::channel();
+    let (up_tx, up_rx) = tokio::sync::oneshot::channel();
+    let (cmd, mut cmds) = tokio::sync::mpsc::unbounded_channel::<PhoneCmd>();
+    let heard = Arc::new(Mutex::new(Vec::<String>::new()));
+    let list = heard.clone();
+    // The phone has a thread and runtime of its own, so that it can be stopped cold.
+    let phone_thread = std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        rt.block_on(async move {
+            let (phone, mut ev, _) = node(72, "Phone").await;
+            up_tx.send((phone.peer_id(), phone.port())).unwrap();
+            let joining = phone.join(&code_rx.await.unwrap()).await.unwrap();
+            joining.decide(true).await.unwrap();
+            loop {
+                tokio::select! {
+                    Some(mut s) = ev.sessions.recv() => {
+                        let list = list.clone();
+                        tokio::spawn(async move {
+                            while let Ok(Some(m)) = s.recv().await {
+                                if let ControlMsg::ClipboardText(c) = m {
+                                    lock(&list).push(c.text);
+                                }
+                            }
+                        });
+                    }
+                    cmd = cmds.recv() => match cmd {
+                        Some(PhoneCmd::Freeze(frozen, thaw)) => {
+                            let _ = frozen.send(());
+                            let _ = thaw.recv();
+                        }
+                        _ => break,
+                    },
+                }
+            }
+            phone.shutdown().await;
+        });
+    });
+    let (phone_id, phone_port) = up_rx.await.unwrap();
+    assert!(code_tx.send(code).is_ok());
+    pc_ev
+        .pairings
+        .recv()
+        .await
+        .unwrap()
+        .decide(true)
+        .await
+        .unwrap();
+    let mut p = lock(&pc_store).get(&phone_id).unwrap();
+    p.addrs = vec![format!("127.0.0.1:{phone_port}")];
     lock(&pc_store).pin(p);
-    // A fresh endpoint with the same identity: the old one remembers the phone's real address from pairing.
-    drop(pc_ev);
-    pc.shutdown().await;
-    let (pc, _pc_ev) = Node::bind(
-        &Identity::from_seed([71; 32]),
-        pc_store.clone(),
-        NodeConfig {
-            device_name: "PC".into(),
-            port: None,
-            discovery_port: None,
-            tuning: Default::default(),
-        },
-    )
-    .await
-    .unwrap();
     let say = |t: &str| {
         ControlMsg::ClipboardText(ClipboardText {
             text: t.into(),
             sensitive: false,
         })
     };
-    // The phone takes what arrives and lets the session go at its end, as the app does.
-    let reader = tokio::spawn(async move {
-        while let Some(mut s) = phone_ev.sessions.recv().await {
-            tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} });
-        }
-    });
-    let s = pc.connect(&phone.peer_id()).await.unwrap();
+
+    // 1: a phone that reads confirms, and it has the text.
+    let s = pc.connect(&phone_id).await.unwrap();
     s.send(say("taken")).await.unwrap();
-    s.finish().await.expect("a live link confirms");
-    let s = pc.connect(&phone.peer_id()).await.unwrap();
-    dark.store(true, SeqCst);
+    s.finish().await.expect("a phone that reads confirms");
+    for _ in 0..50 {
+        if !lock(&heard).is_empty() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(*lock(&heard), ["taken"]);
+
+    // 2: a phone that stopped after connecting: an error, and nothing arrived.
+    let s = pc.connect(&phone_id).await.unwrap();
+    let (frozen_tx, frozen_rx) = tokio::sync::oneshot::channel();
+    let (thaw_tx, thaw_rx) = std::sync::mpsc::channel();
+    assert!(cmd.send(PhoneCmd::Freeze(frozen_tx, thaw_rx)).is_ok());
+    frozen_rx.await.unwrap();
     s.send(say("lost")).await.unwrap();
-    let reported = s.finish().await.is_err();
-    reader.abort();
+    assert!(
+        s.finish().await.is_err(),
+        "a text to a stopped phone reads as delivered"
+    );
+    assert_eq!(*lock(&heard), ["taken"]);
+
+    thaw_tx.send(()).unwrap();
+    assert!(cmd.send(PhoneCmd::Stop).is_ok());
+    phone_thread.join().unwrap();
     pc.shutdown().await;
-    phone.shutdown().await;
-    reported
 }
 
 #[tokio::test(flavor = "multi_thread")]
