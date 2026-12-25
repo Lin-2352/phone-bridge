@@ -398,6 +398,10 @@ fn watch_links(node: &Node, log: Log, peers: Peers, ui: Arc<dyn Fn(UiEvent) + Se
                     .unwrap_or_else(|| "phone".into());
                 log.line(&format!("LINK \"{name}\" {link:?}"));
                 with_contact(peer, |c| after_link(c, *link));
+                // A link this PC dialled has no session of its own to note the path from.
+                if *link == pb_transport::presence::Link::Connected && contact(peer).addr.is_none() {
+                    seen(&node, peer);
+                }
             }
             // Home, the flyout and the tooltip read the state when they draw: repaint them now.
             ui(UiEvent::PeersChecked);
@@ -457,15 +461,113 @@ fn seen(node: &Node, id: &PeerId) {
     seen_at(id, addr);
 }
 
+/// What a linked phone is told about this PC.
+fn told_state(
+    path: &crate::netpath::Path,
+    battery: Option<u32>,
+    charging: bool,
+) -> pb_protocol::control::DeviceState {
+    pb_protocol::control::DeviceState {
+        // Only a shared Wi-Fi's own name means anything on the phone.
+        network: match path {
+            crate::netpath::Path::Wifi(name) if !name.is_empty() => Some(name.clone()),
+            _ => None,
+        },
+        battery,
+        charging,
+        notifications: None,
+    }
+}
+
+/// Keeps what was found for `asked`; true when the contact changed.
+fn apply_path(c: &mut Contact, asked: std::net::SocketAddr, path: crate::netpath::Path) -> bool {
+    if c.addr.map(|a| a.ip()) != Some(asked.ip()) || c.path == path {
+        return false;
+    }
+    c.path = path;
+    true
+}
+
+/// The running node, for what is learnt away from its own loop (set once by `run`).
+static NODE: std::sync::OnceLock<Node> = std::sync::OnceLock::new();
+
+/// This PC's battery in percent and whether it is charging.
+static POWER: Mutex<(Option<u32>, bool)> = Mutex::new((None, false));
+
+pub fn set_power(battery: Option<u32>, charging: bool) {
+    *POWER.lock().unwrap_or_else(|p| p.into_inner()) = (battery, charging);
+    tell_phones();
+}
+
+/// Tells each paired phone how this PC is; the link sends it on when it differs.
+fn tell_phones() {
+    let Some(node) = NODE.get() else {
+        return;
+    };
+    let (battery, charging) = *POWER.lock().unwrap_or_else(|p| p.into_inner());
+    for p in node.paired_peers() {
+        node.set_device_state(&p.id, told_state(&contact(&p.id).path, battery, charging));
+    }
+}
+
+/// Asks Windows, off this thread, how `addr` is reached and keeps the answer if the phone is still there.
+fn look_again(id: PeerId, addr: std::net::SocketAddr) {
+    let Ok(rt) = tokio::runtime::Handle::try_current() else {
+        return;
+    };
+    rt.spawn_blocking(move || {
+        let mut phone = vec![addr.ip()];
+        if let Some(p) = NODE
+            .get()
+            .and_then(|n| n.paired_peers().into_iter().find(|p| p.id == id))
+        {
+            phone.extend(
+                p.addrs
+                    .iter()
+                    .filter_map(|a| a.parse::<std::net::SocketAddr>().ok())
+                    .map(|a| a.ip()),
+            );
+        }
+        let path = crate::netpath::look(addr, &phone);
+        let mut changed = false;
+        with_contact(&id, |c| changed = apply_path(c, addr, path));
+        if changed {
+            tell_phones();
+            changed_cache();
+        }
+    });
+}
+
+/// This PC's network changed: phones with a session open are looked up again, the others' answers are dropped.
+fn refresh_paths() {
+    let all = CONTACT.lock().unwrap_or_else(|p| p.into_inner()).clone();
+    for (id, c) in all {
+        let Some(addr) = c.addr else {
+            continue;
+        };
+        let linked =
+            link_of(&id).is_some_and(|l| l.link == pb_transport::presence::Link::Connected);
+        if c.open > 0 || linked {
+            look_again(id, addr);
+        } else {
+            with_contact(&id, |c| c.path = crate::netpath::Path::Unknown);
+        }
+    }
+    tell_phones();
+}
+
 /// Contact with `id` over `addr` (when known): stamp it and note the path.
 fn seen_at(id: &PeerId, addr: Option<std::net::SocketAddr>) {
     touch(id);
     if let Some(a) = addr {
-        // Outside the lock: a quick routing-table query.
-        let path = crate::netpath::path_to(a);
         let mut ask = None;
+        let mut unnamed = false;
         with_contact(id, |c| {
-            c.path = path;
+            // The last answer holds while the address is the same.
+            if c.addr.map(|x| x.ip()) != Some(a.ip()) {
+                c.path = crate::netpath::Path::Unknown;
+            }
+            unnamed = c.path == crate::netpath::Path::Unknown;
             c.addr = Some(a);
             c.here = false;
             c.own_vpn = false;
@@ -473,6 +575,9 @@ fn seen_at(id: &PeerId, addr: Option<std::net::SocketAddr>) {
             ask = crate::neighbor::lookup_ip(Some(a))
                 .filter(|ip| c.mac.map(|(at, _)| at) != Some(*ip));
         });
+        if unnamed {
+            look_again(*id, a);
+        }
         if let (Some(ip), Ok(rt)) = (ask, tokio::runtime::Handle::try_current()) {
             let id = *id;
             rt.spawn_blocking(move || {
@@ -1631,6 +1736,8 @@ pub async fn run(
         let node = node.clone();
         async move { node.rediscover().await }
     });
+    let _ = NODE.set(node.clone());
+    tell_phones();
     watch_links(&node, log.clone(), peers.clone(), ui.clone());
     node.set_follow_removal(settings.lock().map(|s| s.follow_removal).unwrap_or(false));
     // Started paused: peers read this PC as away until it is resumed.
@@ -1799,6 +1906,7 @@ pub async fn run(
                                     sync_mirror(&settings);
                                     on_paired(&node);
                                     refresh(&node, &peers);
+                                    tell_phones();
                                     let sharing = settings.lock().map(|s| s.universal_clipboard).unwrap_or(false);
                                     ui(UiEvent::Info(paired_notice(&peer.name, sharing)));
                                 }
@@ -1843,6 +1951,7 @@ pub async fn run(
                         for wait in [0u64, 5] {
                             tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                             node.rediscover().await;
+                            refresh_paths();
                         }
                     });
                 }
@@ -4556,6 +4665,39 @@ mod tests {
             // The copy lands while the picture is still arriving.
             let since = super::auto_since(&pull);
             assert_eq!(crate::clip_auto::superseded(since, copied), older, "auto={auto}");
+        }
+    }
+
+    #[test]
+    fn a_late_network_name_is_dropped_after_the_address_changed() {
+        use crate::netpath::Path;
+        let old: std::net::SocketAddr = "192.0.2.7:47200".parse().unwrap();
+        let new: std::net::SocketAddr = "192.0.2.9:47200".parse().unwrap();
+        let mut c = super::Contact {
+            addr: Some(new),
+            ..Default::default()
+        };
+        assert!(!super::apply_path(&mut c, old, Path::Wifi("Campus WiFi".into())));
+        assert_eq!(c.path, Path::Unknown);
+        assert!(super::apply_path(&mut c, new, Path::Usb));
+        assert_eq!(c.path, Path::Usb);
+    }
+
+    #[test]
+    fn only_a_shared_wifi_is_named_to_the_phone() {
+        use crate::netpath::Path;
+        let named = super::told_state(&Path::Wifi("Campus WiFi".into()), Some(80), true);
+        assert_eq!(named.network.as_deref(), Some("Campus WiFi"));
+        assert_eq!((named.battery, named.charging), (Some(80), true));
+        for path in [
+            Path::Wifi(String::new()),
+            Path::PhoneHotspot,
+            Path::PcHotspot,
+            Path::Usb,
+            Path::Network,
+            Path::Unknown,
+        ] {
+            assert_eq!(super::told_state(&path, None, false).network, None, "{path:?}");
         }
     }
 }

@@ -2090,6 +2090,11 @@ fn answer_consent(
     waited
 }
 
+fn tell_power() {
+    let (battery, charging) = crate::netpath::battery();
+    crate::core::set_power(battery, charging);
+}
+
 /// Clears a copied one-time code while it is still on the clipboard. One that can't be read or cleared stays
 /// pending and is tried again.
 fn clear_otp(hwnd: HWND) {
@@ -4021,7 +4026,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         windows::Win32::UI::WindowsAndMessaging::WM_POWERBROADCAST => {
             const PBT_APMSUSPEND: usize = 0x4;
             const PBT_APMRESUMESUSPEND: usize = 0x7;
+            const PBT_APMPOWERSTATUSCHANGE: usize = 0xA;
             const PBT_APMRESUMEAUTOMATIC: usize = 0x12;
+            // The phones show this PC's battery: read when Windows says it changed, never on a timer.
+            if matches!(wparam.0, PBT_APMPOWERSTATUSCHANGE | PBT_APMRESUMEAUTOMATIC) {
+                tell_power();
+            }
             if let Some(st) = STATE.get() {
                 let paused = st.settings.lock().map(|s| s.paused).unwrap_or(false);
                 match wparam.0 {
@@ -4160,6 +4170,7 @@ pub fn create(
                 "Relay (starting)".to_owned()
             },
         );
+        tell_power();
         // Real toasts with Phone Bridge's identity; balloons if that fails.
         let raw = hwnd.0 as isize;
         let push = move |ev: ToastEvent| {
@@ -4179,13 +4190,14 @@ pub fn create(
             let cmds = st.cmds.clone();
             let gate = std::sync::Mutex::new(crate::netwatch::Debounce::default());
             let started = crate::netwatch::start(move || {
-                if gate
+                let due = gate
                     .lock()
                     .map(|mut g| g.due(std::time::Instant::now()))
-                    .unwrap_or(false)
-                {
+                    .unwrap_or(false);
+                if due {
                     let _ = cmds.send(Cmd::NetworkChanged);
                 }
+                due
             });
             st.log
                 .line(&format!("NETWORK change watch started={started}"));

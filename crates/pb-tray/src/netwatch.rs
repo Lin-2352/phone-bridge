@@ -7,7 +7,10 @@
 // Its only caller is the Windows tray window; elsewhere the module is built for its tests only.
 #![cfg_attr(not(windows), allow(dead_code))]
 
-use std::time::{Duration, Instant};
+use std::{
+    net::IpAddr,
+    time::{Duration, Instant},
+};
 
 /// Changes closer together than this are one change (an adapter flapping sends many).
 pub const QUIET: Duration = Duration::from_secs(5);
@@ -30,35 +33,96 @@ impl Debounce {
     }
 }
 
-/// Calls `on_change` (on a system thread) whenever an IP interface of this PC changes. Once per process; false when
-/// Windows refuses or it was started before. No administrator needed.
+/// The connected adapters' addresses as they were when a probe last went out.
+#[derive(Default)]
+pub struct Addresses(Vec<IpAddr>);
+
+impl Addresses {
+    pub fn differs(&self, now: &[IpAddr]) -> bool {
+        let mut now = now.to_vec();
+        now.sort();
+        now.dedup();
+        now != self.0
+    }
+
+    pub fn note(&mut self, mut now: Vec<IpAddr>) {
+        now.sort();
+        now.dedup();
+        self.0 = now;
+    }
+}
+
+/// The addresses of this PC's connected adapters.
 #[cfg(windows)]
-pub fn start(on_change: impl Fn() + Send + Sync + 'static) -> bool {
-    use std::sync::OnceLock;
+fn connected() -> Vec<IpAddr> {
+    crate::netpath::adapters()
+        .into_iter()
+        .filter(|a| a.up)
+        .flat_map(|a| a.own)
+        .filter(|ip| !ip.is_loopback())
+        .collect()
+}
+
+/// Calls `on_change` (on a system thread) when the connected adapters' addresses change. It answers whether it
+/// sent a probe: a change it held back still counts at the next notification. Once per process; false when Windows
+/// refuses or it was started before. No administrator needed.
+#[cfg(windows)]
+pub fn start(on_change: impl Fn() -> bool + Send + Sync + 'static) -> bool {
+    use std::sync::{Mutex, OnceLock};
     use windows::Win32::{
         Foundation::HANDLE,
         NetworkManagement::IpHelper::{
-            NotifyIpInterfaceChange, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+            NotifyIpInterfaceChange, NotifyUnicastIpAddressChange, MIB_IPINTERFACE_ROW,
+            MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
         },
         Networking::WinSock::AF_UNSPEC,
     };
-    static CALLBACK: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
+    static CALLBACK: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
+    static SEEN: Mutex<Addresses> = Mutex::new(Addresses(Vec::new()));
+    fn look() {
+        let now = connected();
+        let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+        if seen.differs(&now) && CALLBACK.get().is_some_and(|f| f()) {
+            seen.note(now);
+        }
+    }
     unsafe extern "system" fn changed(
         _ctx: *const core::ffi::c_void,
         _row: *const MIB_IPINTERFACE_ROW,
         _kind: MIB_NOTIFICATION_TYPE,
     ) {
-        if let Some(f) = CALLBACK.get() {
-            f();
-        }
+        look();
+    }
+    // An address can arrive after its interface's last notification (a slow DHCP lease).
+    unsafe extern "system" fn address_changed(
+        _ctx: *const core::ffi::c_void,
+        _row: *const MIB_UNICASTIPADDRESS_ROW,
+        _kind: MIB_NOTIFICATION_TYPE,
+    ) {
+        look();
     }
     if CALLBACK.set(Box::new(on_change)).is_err() {
         return false;
     }
-    let mut handle = HANDLE::default();
+    SEEN.lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .note(connected());
+    let (mut handle, mut address_handle) = (HANDLE::default(), HANDLE::default());
     // SAFETY: `changed` has the callback's signature and uses no context; the registration lives for the whole
     // process (the handle is never closed), and the callback only reads the `OnceLock`.
-    unsafe { NotifyIpInterfaceChange(AF_UNSPEC, Some(changed), None, false, &mut handle) }.is_ok()
+    let interfaces =
+        unsafe { NotifyIpInterfaceChange(AF_UNSPEC, Some(changed), None, false, &mut handle) };
+    // SAFETY: as above, for the address callback.
+    let addresses = unsafe {
+        NotifyUnicastIpAddressChange(
+            AF_UNSPEC,
+            Some(address_changed),
+            None,
+            false,
+            &mut address_handle,
+        )
+    };
+    interfaces.is_ok() && addresses.is_ok()
 }
 
 #[cfg(test)]
@@ -94,5 +158,18 @@ mod tests {
             d.due(t0 + Duration::from_secs(5)),
             "measured from the last probe, not the last change"
         );
+    }
+
+    #[test]
+    fn an_unchanged_address_set_is_no_change() {
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let (a, b) = (ip("192.0.2.20"), ip("2001:db8::20"));
+        let mut seen = Addresses::default();
+        assert!(seen.differs(&[a, b]));
+        seen.note(vec![a, b]);
+        assert!(!seen.differs(&[b, a]), "the order says nothing");
+        assert!(!seen.differs(&[a, b, a]), "nor does a repeat");
+        assert!(seen.differs(&[a]));
+        assert!(seen.differs(&[]));
     }
 }
