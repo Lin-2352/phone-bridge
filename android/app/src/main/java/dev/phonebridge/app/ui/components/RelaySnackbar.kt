@@ -21,7 +21,7 @@ import dev.phonebridge.app.Spacing
  */
 @Composable
 fun RelaySnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
-    SnackbarHost(state, modifier.padding(bottom = LocalUnderBar.current.all)) { data ->
+    SnackbarHost(state, modifier.padding(underBarPadding { it.all })) { data ->
         val colors = MaterialTheme.colorScheme
         Snackbar(
             modifier = Modifier.padding(Spacing.md),

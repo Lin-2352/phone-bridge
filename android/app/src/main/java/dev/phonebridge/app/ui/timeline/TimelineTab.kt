@@ -66,7 +66,7 @@ import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLit
-import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.underBarPadding
 import dev.phonebridge.app.ui.components.Part
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayMenu
@@ -194,7 +194,7 @@ fun TimelineTab() {
         LazyColumn(
             Modifier.padding(pad).fillMaxSize().pageRows { list.canScrollBackward },
             list,
-            if (lit) PaddingValues(start = Spacing.lg, end = Spacing.lg, bottom = LocalUnderBar.current.room) else PaddingValues(0.dp),
+            if (lit) underBarPadding(start = Spacing.lg, end = Spacing.lg) { it.room } else PaddingValues(0.dp),
         ) {
             // The Relay look keeps this switch in the menu: it is set once, and the page is for the list.
             if (!lit) item(key = "keep") {

@@ -272,7 +272,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
     }
     val lit = dev.phonebridge.app.ui.components.LocalLit.current
     Scaffold(
-        modifier = Modifier.padding(bottom = dev.phonebridge.app.ui.components.LocalUnderBar.current.all),
+        modifier = Modifier.padding(dev.phonebridge.app.ui.components.underBarPadding { it.all }),
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         snackbarHost = { RelaySnackbarHost(snack) },
         topBar = {

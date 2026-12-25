@@ -1,5 +1,9 @@
 package dev.phonebridge.app.ui.components
 
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.State
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.gestures.BringIntoViewSpec
 import androidx.compose.foundation.layout.padding
@@ -36,18 +40,35 @@ fun underBar(nav: Dp, keyboard: Dp, tabs: Dp, dock: Dp): UnderBar {
 
 /** What is brought into view, by a search or a keyboard, comes to stand clear of the head's fade and of the bar's [room]. */
 @OptIn(ExperimentalFoundationApi::class)
-class ClearOfBars(private val fade: Float, private val room: Float) : BringIntoViewSpec {
+class ClearOfBars(private val fade: Float, private val room: () -> Float) : BringIntoViewSpec {
+    constructor(fade: Float, room: Float) : this(fade, { room })
+
     override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
-        super.calculateScrollDistance(offset - fade, size, containerSize - fade - room)
+        super.calculateScrollDistance(offset - fade, size, containerSize - fade - room())
 }
 
-/** The page's own; nothing where no bar floats over it. */
-val LocalUnderBar = compositionLocalOf { UnderBar() }
+/** The page's own; nothing where no bar floats over it. A [State], so that it is read while the page is laid out. */
+val LocalUnderBar = compositionLocalOf<State<UnderBar>> { mutableStateOf(UnderBar()) }
+
+/**
+ * A padding whose [bottom] comes from the bar, asked only while the page is measured: the keyboard moves the bar on
+ * every frame, and nothing is composed again for it.
+ */
+@Composable
+fun underBarPadding(start: Dp = 0.dp, top: Dp = 0.dp, end: Dp = 0.dp, bottom: (UnderBar) -> Dp): PaddingValues {
+    val under = LocalUnderBar.current
+    return object : PaddingValues {
+        override fun calculateLeftPadding(layoutDirection: LayoutDirection) = if (layoutDirection == LayoutDirection.Ltr) start else end
+        override fun calculateRightPadding(layoutDirection: LayoutDirection) = if (layoutDirection == LayoutDirection.Ltr) end else start
+        override fun calculateTopPadding() = top
+        override fun calculateBottomPadding() = bottom(under.value)
+    }
+}
 
 /** The rows of a page: they fade out under its head while there are any above ([hidden]), and run on under the bar. */
 @Composable
 fun Modifier.pageRows(hidden: () -> Boolean): Modifier =
-    padding(bottom = LocalUnderBar.current.foot).lensSource(LocalLens.current).fadesUnderHead(hidden)
+    padding(underBarPadding { it.foot }).lensSource(LocalLens.current).fadesUnderHead(hidden)
 
 /** How far down from its head a page's rows fade. */
 internal val Fades = Spacing.xl

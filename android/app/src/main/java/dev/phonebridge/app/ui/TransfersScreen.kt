@@ -5,7 +5,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -50,7 +49,7 @@ import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.fileEntry
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLit
-import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.underBarPadding
 import dev.phonebridge.app.ui.components.Part
 import dev.phonebridge.app.ui.components.RelayCard
 import dev.phonebridge.app.ui.components.RelayTopBar
@@ -81,7 +80,7 @@ fun TransfersScreen(onBack: () -> Unit) {
     ) { pad ->
         if (rows.isEmpty()) {
             val (title, body) = emptyTransfersText().split(". ")
-            EmptyState(title, body, Modifier.padding(pad).padding(bottom = LocalUnderBar.current.all).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
+            EmptyState(title, body, Modifier.padding(pad).padding(underBarPadding { it.all }).fillMaxSize().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.SwapVert)
             return@Scaffold
         }
         val lit = LocalLit.current
@@ -90,7 +89,7 @@ fun TransfersScreen(onBack: () -> Unit) {
         LazyColumn(
             Modifier.padding(pad).fillMaxSize().pageRows { list.canScrollBackward },
             list,
-            PaddingValues(top = gap, bottom = if (lit) LocalUnderBar.current.room else Spacing.lg),
+            underBarPadding(top = gap) { if (lit) it.room else Spacing.lg },
         ) {
             itemsIndexed(rows, key = { _, id -> id }) { i, id ->
                 val item = remember(id) { derivedStateOf { Transfers.items.firstOrNull { it.id == id } } }.value ?: return@itemsIndexed

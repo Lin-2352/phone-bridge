@@ -68,7 +68,7 @@ import dev.phonebridge.app.statusLine
 import dev.phonebridge.app.treeLabel
 import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.LocalModes
-import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.underBarPadding
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.OnTabAgain
 import dev.phonebridge.app.ui.ThemeChoice
@@ -182,7 +182,7 @@ private fun Page(title: String, state: String?, onBack: (() -> Unit)?, scroll: S
         val lit = LocalLit.current
         Column(
             Modifier.fillMaxSize().pageRows { scroll.canScrollBackward }.verticalScroll(scroll)
-                .padding(top = if (lit) Spacing.sm else 0.dp, bottom = if (lit) LocalUnderBar.current.room else Spacing.xl),
+                .padding(underBarPadding(top = if (lit) Spacing.sm else 0.dp) { if (lit) it.room else Spacing.xl }),
             content = rows,
         )
     }

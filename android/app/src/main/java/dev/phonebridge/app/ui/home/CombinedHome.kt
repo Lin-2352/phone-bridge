@@ -109,7 +109,7 @@ import dev.phonebridge.app.ui.Tokens
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.LocalLit
 import dev.phonebridge.app.ui.components.LocalModes
-import dev.phonebridge.app.ui.components.LocalUnderBar
+import dev.phonebridge.app.ui.components.underBarPadding
 import dev.phonebridge.app.ui.components.Mood
 import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.fieldColor
@@ -194,7 +194,7 @@ fun CombinedHome(
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.Bottom),
             // The margin is the list's own: a card's shadow reaches into it.
-            contentPadding = PaddingValues(start = HOME_MARGIN, top = Spacing.md, end = HOME_MARGIN, bottom = LocalUnderBar.current.room),
+            contentPadding = underBarPadding(HOME_MARGIN, Spacing.md, HOME_MARGIN) { it.room },
         ) {
             // Newest at the bottom: the list is laid out from the bottom up.
             items(sessions, key = { it.kind }, contentType = { "session" }) { Box(glides()) { SessionLine(it) } }

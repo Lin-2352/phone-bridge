@@ -68,6 +68,7 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavHostController
 import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -205,6 +206,12 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
                 val density = LocalDensity.current
                 Column(
                     Modifier
+                        // It floats over the pages, so it tells the Scaffold no height: else every frame of the keyboard would
+                        // hand the content a new padding and compose it again.
+                        .layout { bar, room ->
+                            val drawn = bar.measure(room)
+                            layout(drawn.width, 0) { drawn.place(0, -drawn.height) }
+                        }
                         .windowInsetsPadding(NavigationBarDefaults.windowInsets.union(WindowInsets.ime))
                         .padding(horizontal = HOME_MARGIN, vertical = Spacing.sm)
                         .pane(HOME_CORNER, Tier.Floating)
@@ -229,25 +236,10 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
             }
         },
     ) { pad ->
-        val modes = LocalModes.current
-        NavHost(
-            nav,
-            startDestination = Tab.Home.route,
-            // The bar's height (with the gesture inset) is consumed, so the tabs do not pad for it twice.
-            // The Relay look lays its floating bar over the screens: they take the room themselves, below.
-            modifier = if (lit) Modifier else Modifier.padding(pad).consumeWindowInsets(pad),
-            // A tab comes in from its own side of the bar, a page above the tabs from the right; both go back that way.
-            enterTransition = { comesIn(if (goesRight(initialState, targetState)) 1 else -1, modes) },
-            exitTransition = { leaves(if (goesRight(initialState, targetState)) -1 else 1, modes) },
-        ) {
-            composable(Tab.Home.route) {
-                Under(lit, lens, tabsHigh, dockHigh) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }) }
-            }
-            composable(TRANSFERS_ROUTE) { Under(lit, lens, tabsHigh) { TransfersScreen(onBack = { nav.popBackStack() }) } }
-            composable(Tab.Timeline.route) { Under(lit, lens, tabsHigh) { TimelineTab() } }
-            composable(Tab.Remote.route) { Above(lit, tabsHigh) { RemoteTab() } }
-            composable(Tab.Settings.route) { Under(lit, lens, tabsHigh) { SettingsTab() } }
-        }
+        // A composable of its own: the keyboard re-measures this Scaffold on every frame, and this is skipped then.
+        // The bar's height (with the gesture inset) is consumed, so the tabs do not pad for it twice.
+        // The Relay look lays its floating bar over the screens: they take the room themselves, in [Under].
+        Pages(nav, if (lit) Modifier else Modifier.padding(pad).consumeWindowInsets(pad), lit, lens, tabsHigh, dockHigh, go)
         // After the NavHost so its graph is set when this runs.
         var handled by rememberSaveable { mutableIntStateOf(-1) }
         LaunchedEffect(startKey) {
@@ -267,6 +259,30 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
     }
 }
 
+/** The screens themselves. */
+@Composable
+private fun Pages(nav: NavHostController, modifier: Modifier, lit: Boolean, lens: LensSource, tabsHigh: Dp, dockHigh: Dp, go: (Tab) -> Unit) {
+    val modes = LocalModes.current
+    NavHost(
+        nav,
+        startDestination = Tab.Home.route,
+        // The bar's height (with the gesture inset) is consumed, so the tabs do not pad for it twice.
+        // The Relay look lays its floating bar over the screens: they take the room themselves, below.
+        modifier = modifier,
+        // A tab comes in from its own side of the bar, a page above the tabs from the right; both go back that way.
+        enterTransition = { comesIn(if (goesRight(initialState, targetState)) 1 else -1, modes) },
+        exitTransition = { leaves(if (goesRight(initialState, targetState)) -1 else 1, modes) },
+    ) {
+        composable(Tab.Home.route) {
+            Under(lit, lens, tabsHigh, dockHigh) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }) }
+        }
+        composable(TRANSFERS_ROUTE) { Under(lit, lens, tabsHigh) { TransfersScreen(onBack = { nav.popBackStack() }) } }
+        composable(Tab.Timeline.route) { Under(lit, lens, tabsHigh) { TimelineTab() } }
+        composable(Tab.Remote.route) { Above(lit, tabsHigh) { RemoteTab() } }
+        composable(Tab.Settings.route) { Under(lit, lens, tabsHigh) { SettingsTab() } }
+    }
+}
+
 /** Where each tab's icon is, and how far the marker has come, both in the window's coordinates. */
 private class Pill {
     val at = mutableStateMapOf<Tab, Offset>()
@@ -279,17 +295,19 @@ private class Pill {
 /** The one marker of the bar: a tonal pill behind the open tab's icon, that glides to the next one. */
 @Composable
 private fun Modifier.markedTab(pill: Pill, current: Tab, colour: Color): Modifier {
-    val to = pill.at[current]
+    // Only across: the keyboard moves the icons up and down on every frame, which is the drawing's business alone.
+    val across by remember(pill, current) { derivedStateOf { pill.at[current]?.x } }
     val travels = moves()
     val spec = motion<Float>(Tokens.Springs.Emphasised)
-    LaunchedEffect(current, to?.x) {
-        val x = to?.x ?: return@LaunchedEffect
+    LaunchedEffect(current, across) {
+        val x = across ?: return@LaunchedEffect
         val from = pill.tab
         pill.tab = current
         if (travels && from != null && from != current) pill.x.animateTo(x, spec) else pill.x.snapTo(x)
     }
     return onGloballyPositioned { pill.bar = it.positionInRoot() }.drawBehind {
-        val y = to?.y ?: return@drawBehind
+        val to = pill.at[current] ?: return@drawBehind
+        val y = to.y
         val x = pill.x.value.takeUnless { it.isNaN() } ?: to.x
         val s = Size(64.dp.toPx(), 32.dp.toPx())
         drawRoundRect(colour, Offset(x - pill.bar.x - s.width / 2, y - pill.bar.y - s.height / 2), s, CornerRadius(s.height / 2))
@@ -352,8 +370,14 @@ fun RelayPage(content: @Composable () -> Unit) {
 @Composable
 private fun Under(lit: Boolean, lens: LensSource, tabs: Dp, dock: Dp = 0.dp, page: @Composable () -> Unit) {
     if (!lit) return page()
-    val under = underBar(WindowInsets.navigationBars.high(), WindowInsets.ime.high(), tabs, dock)
-    val clear = with(LocalDensity.current) { ClearOfBars(Fades.toPx(), under.room.toPx()) }
+    val density = LocalDensity.current
+    val nav = WindowInsets.navigationBars
+    val keyboard = WindowInsets.ime
+    // Derived and handed down unread: the keyboard changes it every frame, and only the layout may follow.
+    val under = remember(density, nav, keyboard, tabs, dock) {
+        derivedStateOf { with(density) { underBar(nav.getBottom(this).toDp(), keyboard.getBottom(this).toDp(), tabs, dock) } }
+    }
+    val clear = remember(density, under) { with(density) { ClearOfBars(Fades.toPx()) { under.value.room.toPx() } } }
     CompositionLocalProvider(LocalUnderBar provides under, LocalLens provides lens, LocalBringIntoViewSpec provides clear) {
         Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) { page() }
     }
