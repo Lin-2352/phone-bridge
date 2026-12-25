@@ -126,11 +126,10 @@ impl Key {
     }
 }
 
-/// What Windows Hello must confirm before this change is made, and the words it asks with: every change that lets a
-/// phone do more, or that makes Relay ask less.
 /// `Include` of this id lets every paired phone in.
 pub const EVERY_PHONE: &str = "";
 
+/// What a click on the tray window's Clipboard tile does.
 pub fn clipboard_tile_action(lit: bool, some: bool) -> Action {
     if some && !lit {
         Action::Include(EVERY_PHONE.into())
@@ -139,6 +138,8 @@ pub fn clipboard_tile_action(lit: bool, some: bool) -> Action {
     }
 }
 
+/// What Windows Hello must confirm before this change is made, and the words it asks with: every change that lets a
+/// phone do more, or that makes Relay ask less.
 pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
     match a {
         Action::Toggle(Key::Share) if !s.universal_clipboard => {

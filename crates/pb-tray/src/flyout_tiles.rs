@@ -45,7 +45,11 @@ pub fn desc(t: &Tile) -> Desc {
         ),
         TileKind::Clipboard => (
             "Share clipboard",
-            "Turns automatic clipboard sharing on or off",
+            if t.label == "No phone" {
+                "Shares the clipboard with your phones again"
+            } else {
+                "Turns automatic clipboard sharing on or off"
+            },
             "",
         ),
         TileKind::SendFile => ("Send files", "Pick files to send to the phone", ""),
