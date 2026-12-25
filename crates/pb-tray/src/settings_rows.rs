@@ -603,7 +603,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::GateAudio,
             "Hello before sharing sound",
-            "Windows Hello asks before this PC\u{2019}s sound goes to a phone",
+            "Windows Hello asks before this PC's sound goes to a phone",
         ),
         Row::Toggle(
             Key::GateControl,
@@ -957,7 +957,7 @@ mod tests {
             said(Key::GateAudio),
             (
                 "Hello before sharing sound",
-                "Windows Hello asks before this PC\u{2019}s sound goes to a phone"
+                "Windows Hello asks before this PC's sound goes to a phone"
             )
         );
         assert_eq!(

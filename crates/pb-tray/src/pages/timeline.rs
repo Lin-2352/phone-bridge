@@ -1450,6 +1450,10 @@ mod tests {
         for relay in [false, true] {
             for w in [640.0, 752.0, 1000.0, 1920.0] {
                 let mut model = crate::review_samples::main_model();
+                let entries: Vec<Entry> = (0..30).map(|k| text(DAY - k * 60)).collect();
+                model.timeline = std::sync::Arc::new(build(&entries, true, DAY, 0));
+                let phone = model.devices.devices[0].clone();
+                model.devices.devices = vec![phone; 12];
                 model.set_relay(relay);
                 let r = if relay {
                     relay_list(w, 480.0, 1.0).1
@@ -1471,7 +1475,12 @@ mod tests {
                         let (width, height) = (h.r.right - h.r.left, h.r.bottom - h.r.top);
                         assert!(width >= 32.0 && height >= 32.0, "{at}: {h:?}");
                         assert!(h.r.left >= r.left && h.r.right <= r.right, "{at}: {h:?}");
-                        assert!(h.r.bottom <= end.max(r.top + 480.0) + 0.5, "{at}: {h:?}");
+                        // Everything that scrolls ends within the page's height; Settings' links stay put.
+                        let fixed = matches!(
+                            crate::pages::click(page, &h, &model),
+                            Some(crate::pages::Action::SettingsPage(_))
+                        );
+                        assert!(fixed || h.r.bottom <= end + 0.5, "{at}: {h:?} {end}");
                     }
                 }
             }

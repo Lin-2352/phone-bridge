@@ -1292,7 +1292,6 @@ pub fn restore_draft(text: &str) {
     }
 }
 
-/// Starts the Settings rows from the top (a new page or a new search).
 /// Back to the list of Settings pages, where a narrow window shows one or the other.
 fn list_settings(st: &mut State) {
     if std::mem::take(&mut st.model.settings.open) {
@@ -1303,6 +1302,7 @@ fn list_settings(st: &mut State) {
     }
 }
 
+/// Starts the Settings rows from the top (a new page or a new search).
 fn rewind_settings(st: &mut State) {
     let sc = &mut st.scroll[Page::Settings.index()];
     *sc = Scroll::new(sc.content, sc.view);
@@ -2578,6 +2578,10 @@ fn activate(hwnd: HWND, t: Target) {
     }
     sync_search(hwnd);
     note_page(hwnd);
+    // Settings may have gone back to its shorter list without the page changing.
+    if with(hwnd, |st| st.page == Page::Settings) == Some(true) {
+        fit_scroll(hwnd);
+    }
     repaint(hwnd);
 }
 
@@ -5399,6 +5403,37 @@ mod tests {
         }
     }
 
+    /// The narrowest window's pages, for a person to look at: `cargo test -p pb-tray -- --ignored narrow_review`.
+    #[test]
+    #[ignore]
+    fn write_narrow_review_pngs() {
+        let kind = crate::look::SurfaceKind::MainWindow;
+        let size = |s: f32| ((640.0 * s) as u32, (480.0 * s) as u32);
+        let shots = [
+            ("list", Page::Settings, settings::Page::Devices, false),
+            ("general", Page::Settings, settings::Page::General, true),
+            ("apps-empty", Page::Settings, settings::Page::Apps, true),
+            (
+                "appearance",
+                Page::Settings,
+                settings::Page::Appearance,
+                true,
+            ),
+            ("transfers", Page::Transfers, settings::Page::Devices, true),
+        ];
+        for (name, page, sub, open) in shots {
+            let stem = format!("narrow-{name}");
+            crate::d2d::write_review(kind, &stem, size, |c, area, shot| {
+                let mut snap = review_snapshot(page, shot.look);
+                (snap.model.settings.sub, snap.model.settings.open) = (sub, open);
+                if name == "apps-empty" {
+                    snap.model.settings.rows.apps.clear();
+                }
+                draw(c, area, &snap);
+            });
+        }
+    }
+
     /// Review renders of every main-window page, both looks, light and dark, over the simulated backdrop:
     /// `cargo test -p pb-tray -- --ignored review_pngs`. Nothing reads the screen or the real install.
     #[test]
@@ -7117,6 +7152,30 @@ mod tests {
         activate(hwnd, hit(&pick).expect("its link"));
         activate(hwnd, Target::Nav(Page::Settings));
         assert!(!open(), "the side bar's Settings goes back");
+        // The list scrolls as far as the list goes, not as far as the page left behind.
+        let long = pages::Action::SettingsPage(settings::Page::General);
+        let measured = || {
+            with(hwnd, |st| {
+                let (w, h) = client_size(hwnd);
+                let f = st.frame(w, h);
+                let width = f.content.right - f.content.left;
+                let want = pages::content_height(st.page, width, st.scale, &st.model);
+                (st.scroll[Page::Settings.index()].content, want)
+            })
+            .unwrap()
+        };
+        for way in ["Back", "Esc", "side bar"] {
+            activate(hwnd, hit(&long).expect("its link"));
+            match way {
+                "Back" => activate(hwnd, hit(&back).expect("a way back")),
+                "Esc" => {
+                    wndproc(hwnd, WM_KEYDOWN, WPARAM(0x1B), LPARAM(0));
+                }
+                _ => activate(hwnd, Target::Nav(Page::Settings)),
+            }
+            let (got, want) = measured();
+            assert_eq!(got, want, "{way}");
+        }
         STATE.with(|c| c.borrow_mut().take());
         // SAFETY: our own hidden test window.
         let _ = unsafe { DestroyWindow(hwnd) };

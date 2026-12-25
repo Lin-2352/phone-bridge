@@ -204,7 +204,9 @@ const BUTTON_H: f32 = 32.0;
 
 fn item_height(i: &Item) -> f32 {
     match i {
-        Item::Back | Item::PageName(..) => 32.0,
+        // 32 px of button and, with the gap, 8 px under it.
+        Item::Back => 36.0,
+        Item::PageName(..) => 32.0,
         Item::Message(..) => 56.0,
         Item::Row(r) => match r {
             Row::Header(_) => 40.0,
@@ -533,7 +535,10 @@ fn item_controls(item: &Item, card: RectF, s: f32, m: &Model) -> Vec<(u32, RectF
     match item {
         Item::Back => {
             let right = (card.left + BACK_W * s).min(card.right);
-            vec![(BACK, rectf(card.left, card.top, right, card.bottom))]
+            vec![(
+                BACK,
+                rectf(card.left, card.top, right, card.top + BUTTON_H * s),
+            )]
         }
         Item::Row(row) => controls(row, card, s, m)
             .into_iter()
@@ -1550,6 +1555,27 @@ mod tests {
                 let pad = if relay { PANEL_PAD } else { 0.0 };
                 let list = link_rect(r, view, 1.0, 0, relay).top - pad;
                 assert_eq!(placed(r, 1.0, &m)[0].1.top, list, "{name}, relay {relay}");
+            }
+        }
+    }
+
+    /// Buttons in a row of choices end where the switches and other buttons do.
+    #[test]
+    fn choices_end_on_the_rows_inset_in_both_looks() {
+        for relay in [false, true] {
+            let card = rectf(0.0, 0.0, 600.0, 100.0);
+            let rows_of = Model { relay, ..model() };
+            for (page, name) in pages() {
+                for item in items(&rows_of, page, "") {
+                    let Item::Row(row @ (Row::Theme | Row::Look | Row::Choice(..))) = item else {
+                        continue;
+                    };
+                    let end = controls(&row, card, 1.0, &rows_of)
+                        .iter()
+                        .map(|c| c.1.right)
+                        .fold(0.0, f32::max);
+                    assert!((end - 584.0).abs() < 0.05, "{name} {relay}: {end}");
+                }
             }
         }
     }

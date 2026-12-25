@@ -102,8 +102,7 @@ pub fn pages() -> [(Page, &'static str); 8] {
 /// Page of an option label; anything unknown lands on General.
 pub fn page_of(option: &str) -> Page {
     match option {
-        "Paired device"
-        | "Play PC audio without asking"
+        "Play PC audio without asking"
         | "Hello before sharing sound"
         | "Hello before a phone controls this PC"
         | "When a phone removes this PC"
