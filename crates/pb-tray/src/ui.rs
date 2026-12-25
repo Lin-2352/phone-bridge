@@ -683,11 +683,7 @@ fn flyout_model(st: &State) -> crate::flyout::Model {
         peer,
         phone,
         now: minute_now(),
-        clipboard_on: st
-            .settings
-            .lock()
-            .map(|s| s.universal_clipboard)
-            .unwrap_or(false),
+        clipboard_on: crate::flyout_tiles::clipboard_lit(&clipboard_reach(st)),
         screen_on: crate::screen_window::is_open(),
         camera_on: crate::camera::is_running(),
         camera_fps: crate::camera::fps(),
@@ -2730,6 +2726,7 @@ fn show_menu(hwnd: HWND) {
                 crate::audio::phase(crate::audio_state::Dir::PcToPhone),
             ],
             hidden_transfers: crate::transfer_window::hidden_running(),
+            clipboard: &clipboard_reach(st),
         },
         &Ids {
             open: ID_OPEN_MAIN,
@@ -2910,6 +2907,14 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         update_open,
         logs_failed: crate::applog::handle().is_none(),
         devices: paired_devices(st),
+        share_line: crate::settings_rows::share_words(&clipboard_reach(st)),
+        phones: paired_ids(st)
+            .into_iter()
+            .map(|id| crate::settings_rows::PhoneShare {
+                on: crate::core::perms_of(&st.settings, &id).clipboard,
+                id,
+            })
+            .collect(),
         my_fingerprint: MY_FINGERPRINT.lock().map(|f| f.clone()).unwrap_or_default(),
         camera: crate::main_window::wants_camera().then(|| camera_summary(st)),
         ..crate::settings_rows::Model::of(&n)
@@ -2987,6 +2992,53 @@ fn let_hello_come_forward() -> Option<isize> {
     }
 }
 
+fn toggle_share(hwnd: HWND, st: &State) {
+    let on = st
+        .settings
+        .lock()
+        .map(|mut s| {
+            s.universal_clipboard = !s.universal_clipboard;
+            s.universal_clipboard
+        })
+        .unwrap_or(false);
+    if on {
+        // The switch speaks for every paired phone: each phone's own clipboard permission follows it on,
+        // or the screen says On while nothing is shared.
+        crate::core::set_all_perms(&st.settings, &paired_ids(st), |p| p.clipboard = true);
+    }
+    save_settings(st);
+    sync_away_timer(hwnd, st);
+    st.log.line(&format!("SETTING universal_clipboard={on}"));
+    refresh_flyout(st);
+    balloon(
+        hwnd,
+        "Share clipboard",
+        if on {
+            "On: what you copy is shared with your devices"
+        } else {
+            "Off"
+        },
+    );
+}
+
+/// One phone's own clipboard permission; a phone removed meanwhile is not brought back.
+fn set_phone_clipboard(hwnd: HWND, st: &State, id: &str, on: bool) {
+    if !paired_ids(st).iter().any(|p| p == id) {
+        return;
+    }
+    crate::core::update_devices(|d| crate::settings_rows::share_with(d, id, on));
+    st.log
+        .line(&format!("SETTING clipboard phone={id} on={on}"));
+    sync_away_timer(hwnd, st);
+    refresh_flyout(st);
+}
+
+/// Where this PC's copies go now.
+fn clipboard_reach(st: &State) -> crate::clip_access::Reach {
+    let phones = st.peers.lock().map(|g| g.clone()).unwrap_or_default();
+    crate::core::clipboard_reach(&st.settings, &phones)
+}
+
 fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action) {
     use crate::settings_rows::{Action, CameraAct, ChoiceKey, Key};
     // Guarded settings ask for Windows Hello first. Once the person unlocked (the grace then holds), the same
@@ -3054,7 +3106,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
             crate::fluent::on_theme_change();
             save_settings(st);
         }
-        Action::Toggle(Key::Share) => command(hwnd, st, ID_TOGGLE_CLIP),
+        Action::Toggle(Key::Share) => toggle_share(hwnd, st),
         Action::Toggle(Key::Passwords) => command(hwnd, st, ID_TOGGLE_PRIVATE),
         Action::Toggle(Key::Auto) => command(hwnd, st, ID_TOGGLE_AUTO),
         Action::Toggle(Key::SendTo) => command(hwnd, st, ID_SENDTO),
@@ -3203,6 +3255,8 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         Action::Toggle(_) => {}
         Action::OpenFolder => command(hwnd, st, ID_OPEN_FOLDER),
         Action::Remove(i) => command(hwnd, st, ID_UNPAIR_BASE + i),
+        Action::Include(id) => set_phone_clipboard(hwnd, st, &id, true),
+        Action::PhoneClipboard(id, on) => set_phone_clipboard(hwnd, st, &id, on),
         Action::Pair => command(hwnd, st, ID_PAIR),
         // The same commands as the tray entry and the camera window.
         Action::Camera(CameraAct::Toggle) => command(hwnd, st, ID_CAMERA),
@@ -3524,32 +3578,13 @@ fn command(hwnd: HWND, st: &State, id: usize) {
                 });
             }
         }
+        // Through the same door as Settings, so turning it on asks Windows Hello here too.
         ID_TOGGLE_CLIP => {
-            let on = st
-                .settings
-                .lock()
-                .map(|mut s| {
-                    s.universal_clipboard = !s.universal_clipboard;
-                    s.universal_clipboard
-                })
-                .unwrap_or(false);
-            if on {
-                // The switch speaks for every paired phone: each phone's own clipboard permission follows it on,
-                // or the screen says On while nothing is shared.
-                crate::core::set_all_perms(&st.settings, &paired_ids(st), |p| p.clipboard = true);
-            }
-            save_settings(st);
-            sync_away_timer(hwnd, st);
-            st.log.line(&format!("SETTING universal_clipboard={on}"));
-            balloon(
-                hwnd,
-                "Share clipboard",
-                if on {
-                    "On: what you copy is shared with your devices"
-                } else {
-                    "Off"
-                },
-            );
+            use crate::settings_rows::{Action, Key};
+            apply_settings_action(hwnd, st, Action::Toggle(Key::Share));
+            // The tile flipped itself on the click: show what is so, also while Hello is still asking.
+            refresh_flyout(st);
+            post_settings_action(hwnd.0 as isize);
         }
         ID_TOGGLE_PRIVATE => {
             let _ = st
@@ -3586,6 +3621,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         // Takes access away and asks nothing: no confirmation and no unlock (it only removes access).
         crate::menu_model::ID_DISCONNECT => disconnect_everything(hwnd, st),
         crate::menu_model::ID_SHOW_TRANSFERS => crate::transfer_window::show_again(),
+        crate::menu_model::ID_CLIPBOARD_STATE => command(hwnd, st, ID_SETTINGS),
         // The menu's quick settings run the Settings page's own setters.
         crate::menu_model::ID_TOGGLE_ALLOW_CONTROL => apply_settings_action(
             hwnd,
@@ -4453,6 +4489,8 @@ mod tests {
             crate::menu_model::ID_PAUSE,
             crate::menu_model::ID_DISCONNECT,
             crate::menu_model::ID_SHOW_TRANSFERS,
+            crate::menu_model::ID_CLIPBOARD_STATE,
+            ID_PULL_CLIPBOARD,
         ];
         let mut sorted = ids.to_vec();
         sorted.sort_unstable();

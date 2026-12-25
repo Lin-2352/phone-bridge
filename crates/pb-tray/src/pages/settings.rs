@@ -185,6 +185,7 @@ fn item_height(i: &Item) -> f32 {
             Row::App(_) => 56.0,
             Row::Folder => 76.0,
             Row::Device(_) => 64.0,
+            Row::PhoneClipboard(_) => 56.0,
             Row::Pair => 60.0,
             Row::About => 68.0,
             Row::CameraStatus => 120.0,
@@ -219,6 +220,8 @@ fn id_of(a: &SAction, m: &Model) -> u32 {
             let nth = m.apps[..i].iter().filter(|a| a.0 == *name).count();
             APP_BIT | hash28((name, nth))
         }
+        // Not by the wanted value: focus stays on the switch when it flips.
+        SAction::PhoneClipboard(ref id, _) => DEVICE_BIT | hash28(("clipboard", id)),
         SAction::Remove(i) => {
             let (name, fp, _) = &m.devices[i];
             let same = |d: &&(String, String, bool)| d.0 == *name && d.1 == *fp;
@@ -390,6 +393,23 @@ fn choice_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
     })
 }
 
+/// Include, left of the Share clipboard switch.
+fn include_button(card: RectF, s: f32) -> RectF {
+    let mut b = right_button(card, s, 80.0, 18.0);
+    let shift = (40.0 + SPACE[2]) * s;
+    b.left -= shift;
+    b.right -= shift;
+    b
+}
+
+/// A switch's line as shown: Share clipboard says who is left out.
+fn toggle_line<'a>(m: &'a Model, k: Key, line: &'a str) -> &'a str {
+    match (k, &m.share_line) {
+        (Key::Share, Some(said)) => said,
+        _ => line,
+    }
+}
+
 /// (Open, Change) of the folder row.
 fn folder_buttons(card: RectF, s: f32) -> (RectF, RectF) {
     let change = right_button(card, s, 76.0, 22.0);
@@ -425,7 +445,17 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
         Row::Header(_) | Row::About => Vec::new(),
         Row::Theme => one_of(&SAction::Theme, &theme_buttons(card, s, m.relay)),
         Row::Look => one_of(&SAction::Look, &look_buttons(card, s, m.relay)),
-        Row::Toggle(k, ..) => vec![(SAction::Toggle(*k), card)],
+        // Include comes first: the first hit under the pointer wins, and the switch's hit is the whole card.
+        Row::Toggle(k, ..) => {
+            let include = (*k == Key::Share)
+                .then(|| m.include_target())
+                .flatten()
+                .map(|id| (SAction::Include(id.to_owned()), include_button(card, s)));
+            include
+                .into_iter()
+                .chain([(SAction::Toggle(*k), card)])
+                .collect()
+        }
         Row::Choice(k, ..) => one_of(
             &|i| SAction::Choice(*k, i),
             &choice_buttons(card, s, m.relay),
@@ -438,6 +468,12 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
         }
         Row::Device(i) if *i < m.devices.len() => button(SAction::Remove(*i), 88.0, 16.0),
         Row::Device(_) => Vec::new(),
+        Row::PhoneClipboard(i) => m
+            .phones
+            .get(*i)
+            .map(|p| (SAction::PhoneClipboard(p.id.clone(), !p.on), card))
+            .into_iter()
+            .collect(),
         Row::Pair => button(SAction::Pair, 128.0, 14.0),
         Row::CameraStatus => {
             let (b, r) = camera_buttons(card, s, camera_repair(m));
@@ -521,6 +557,7 @@ pub fn cuts(id: u32, r: RectF, s: f32, m: &SettingsModel) -> (Option<String>, bo
         let named = |name: &str, room: f32| wider(Font::Body, name, room).then(|| name.to_owned());
         match row {
             Row::Toggle(k, title, line) if id_of(&SAction::Toggle(k), &m.rows) == id => {
+                let line = toggle_line(&m.rows, k, line);
                 return (named(title, room), wider(Font::Caption, line, room));
             }
             Row::App(i) if id_of(&SAction::Mute(i), &m.rows) == id => {
@@ -608,6 +645,25 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             });
             one_of(title, labels[usize::from(*k)], rm.choice(*key) == *k, hint).off(off)
         }
+        (_, SAction::Include(_)) => {
+            let i = rm.phones.iter().position(|p| !p.on)?;
+            let name = &rm.devices.get(i)?.0;
+            button(
+                &format!("Include {name} in Share clipboard"),
+                "Shares the clipboard with this phone",
+            )
+            .title("Include")
+        }
+        (Row::PhoneClipboard(i), _) => {
+            let name = &rm.devices.get(*i)?.0;
+            toggle(
+                format!("Share clipboard with {name}"),
+                rm.phones.get(*i)?.on,
+            )
+            .title("Share clipboard")
+            .hint("What you copy goes to this phone, and what it copies comes here")
+            .off((!rm.share).then_some(SHARE_OFF))
+        }
         (Row::Toggle(key, title, line), _) => {
             let mut d = toggle((*title).to_owned(), rm.get(*key));
             d.title = short_title(*key);
@@ -617,10 +673,11 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
                 Key::Auto => d.hint("Turning on asks for Windows Hello"),
                 Key::Control => d.hint("Off means Relay asks each time"),
                 Key::KeepHistory => d.hint("Turning off asks first, then deletes history"),
-                _ => d.hint(*line).on_screen(),
+                _ => d.hint(toggle_line(rm, *key, line).to_owned()).on_screen(),
             }
         }
         (_, SAction::Toggle(_) | SAction::Choice(..)) => return None,
+        (_, SAction::PhoneClipboard(..)) => return None,
         (_, SAction::Mute(i)) => {
             let (name, shown) = &rm.apps[*i];
             toggle(format!("Show notifications from {name}"), *shown)
@@ -808,8 +865,13 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
         Row::Toggle(k, title, sub) => {
             let enabled = toggle_enabled(m, *k);
             let rgb = if enabled { p.text } else { p.text2 };
-            let right = left_of(il, ir - 40.0 * s, s);
-            two_lines(c, card, il, right, title, sub, rgb);
+            let include =
+                (*k == Key::Share && m.include_target().is_some()).then(|| include_button(card, s));
+            let right = left_of(il, include.map_or(ir - 40.0 * s, |b| b.left), s);
+            two_lines(c, card, il, right, title, toggle_line(m, *k, sub), rgb);
+            if let Some(b) = include {
+                fluent::button(c, b, "Include", false);
+            }
             let t = motion.knobs.iter().find(|n| n.0 == *k).map(|n| n.1);
             fluent::toggle_at(c, ir, cy, knob(m.get(*k), t), enabled);
         }
@@ -899,6 +961,16 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
             let tr = rectf(il, card.top, left_of(il, b.left, s), card.bottom);
             text(c, Font::Body, label, tr, p.text, Align::Left);
             fluent::button(c, b, crate::strings::PAIR_DEVICE, true);
+        }
+        Row::PhoneClipboard(i) => {
+            let Some(phone) = m.phones.get(*i) else {
+                return;
+            };
+            let tr = rectf(il, card.top, left_of(il, ir - 40.0 * s, s), card.bottom);
+            let rgb = if m.share { p.text } else { p.text2 };
+            let words = "Share clipboard with this phone";
+            text(c, Font::Body, words, tr, rgb, Align::Left);
+            fluent::toggle_at(c, ir, cy, knob(phone.on, None), m.share);
         }
         Row::About => {
             let version = format!("{} {}", APP_NAME, env!("CARGO_PKG_VERSION"));
@@ -1210,6 +1282,17 @@ mod tests {
                 ("Pixel 8".into(), "18CF-F6D8".into(), false),
                 ("Galaxy".into(), "AB12-CD34".into(), true),
             ],
+            phones: vec![
+                settings_rows::PhoneShare {
+                    id: "a".into(),
+                    on: true,
+                },
+                settings_rows::PhoneShare {
+                    id: "b".into(),
+                    on: false,
+                },
+            ],
+            share_line: Some("On, but not for Galaxy".into()),
             ..Default::default()
         }
     }
@@ -1348,6 +1431,9 @@ mod tests {
             set(SAction::Pair),
             set(SAction::Remove(0)),
             set(SAction::Remove(1)),
+            set(SAction::Include("b".into())),
+            set(SAction::PhoneClipboard("a".into(), false)),
+            set(SAction::PhoneClipboard("b".into(), true)),
             set(SAction::Mute(0)),
             set(SAction::Mute(1)),
             set(SAction::Camera(CameraAct::Toggle)),

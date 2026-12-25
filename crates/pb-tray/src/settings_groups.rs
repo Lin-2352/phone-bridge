@@ -24,6 +24,7 @@ pub const OPTIONS: &[&str] = &[
     "Look",
     "Show hints",
     "Share clipboard",
+    "Share clipboard with this phone",
     "Share images",
     "Passwords and codes",
     "Keep received text in clipboard history",
@@ -77,6 +78,7 @@ pub fn label_of(row: &Row) -> Option<&'static str> {
         Row::App(_) => "Phone app",
         Row::Folder => "Save received files to",
         Row::Device(_) => "Paired device",
+        Row::PhoneClipboard(_) => "Share clipboard with this phone",
         Row::Pair => "Pair a phone",
         Row::About => "About",
         Row::CameraStatus => "Camera status",
@@ -107,6 +109,7 @@ pub fn pages() -> [(Page, &'static str); 8] {
 pub fn page_of(option: &str) -> Page {
     match option {
         "Paired device"
+        | "Share clipboard with this phone"
         | "Pair a phone"
         | "Play PC audio without asking"
         | "Hello for audio sharing"
@@ -165,6 +168,7 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
             .map(|(n, _, _)| n.clone())
             .into_iter()
             .collect(),
+        Row::PhoneClipboard(_) => vec!["Share clipboard with this phone".into()],
         Row::Pair => vec!["Pair a phone".into(), "Add another phone".into()],
         Row::About => vec![format!(
             "{} {}",

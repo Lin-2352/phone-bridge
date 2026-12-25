@@ -17,6 +17,9 @@ pub const ID_DISCONNECT: usize = 32;
 /// Bring back the file-transfer window the person hid while transfers run.
 pub const ID_SHOW_TRANSFERS: usize = 33;
 
+/// The line that says where copies go; opens Settings.
+pub const ID_CLIPBOARD_STATE: usize = 35;
+
 /// The ids the actions already had in the tray's command table.
 pub struct Ids {
     pub open: usize,
@@ -50,9 +53,26 @@ pub struct Inputs<'a> {
     pub audio: [crate::audio_state::Phase; 2],
     /// File transfers still running whose window the person hid (0 when the window is up or nothing runs).
     pub hidden_transfers: usize,
+    /// Where this PC's copies go.
+    pub clipboard: &'a crate::clip_access::Reach,
 }
 
 use crate::strings::{NO_PEER, PAUSED};
+
+/// The menu's line about Share clipboard; a click opens Settings, where it is changed.
+pub fn clipboard_entry(r: &crate::clip_access::Reach) -> String {
+    use crate::clip_access::Reach;
+    let state = match r {
+        Reach::Off => "off".to_owned(),
+        Reach::Paused => "paused".to_owned(),
+        Reach::On => "on".to_owned(),
+        Reach::OnExcept(_) => {
+            let words = crate::settings_rows::share_words(r).unwrap_or_default();
+            words.replacen("On,", "on,", 1)
+        }
+    };
+    format!("Clipboard: {state}")
+}
 
 /// The entry that ends what `q` started.
 fn stop(q: Quick, id: usize) -> Item {
@@ -128,6 +148,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         Item::new(glyph::PHONE, "Open Relay", ids.open),
         send(glyph::SEND, "Send files\u{2026}", ids.send_files),
         send(glyph::CLIPBOARD, "Send clipboard now", ids.send_clipboard),
+        Item::new(' ', &clipboard_entry(i.clipboard), ID_CLIPBOARD_STATE),
         Item::new(glyph::FOLDER, "Open received files", ids.open_folder),
         Item::separator(),
         toggle("Pause Relay", ID_PAUSE, s.paused),
@@ -173,6 +194,7 @@ pub fn toggle_labels() -> Vec<String> {
         camera: Camera::Idle,
         audio: Default::default(),
         hidden_transfers: 0,
+        clipboard: &crate::clip_access::Reach::On,
     };
     build(&inputs, &ids)
         .into_iter()
@@ -206,6 +228,7 @@ mod tests {
             camera: Camera::Idle,
             audio: Default::default(),
             hidden_transfers: 0,
+            clipboard: &crate::clip_access::Reach::On,
         }
     }
 
@@ -254,10 +277,11 @@ mod tests {
         items.iter().find(|i| i.label == label).expect(label)
     }
 
-    const IDLE: [&str; 11] = [
+    const IDLE: [&str; 12] = [
         "Open Relay",
         "Send files\u{2026}",
         "Send clipboard now",
+        "Clipboard: on",
         "Open received files",
         "Pause Relay",
         "Pause for an hour",

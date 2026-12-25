@@ -65,6 +65,12 @@ pub fn desc(t: &Tile) -> Desc {
         .off(t.off)
 }
 
+/// Whether the Clipboard tile is lit: only while copies really go somewhere.
+pub fn clipboard_lit(r: &crate::clip_access::Reach) -> bool {
+    use crate::clip_access::Reach;
+    matches!(r, Reach::On | Reach::OnExcept(_))
+}
+
 /// The six tiles, in grid order: Camera, Screen, Audio, Clipboard, SendFile,
 /// Pair. All but Clipboard and Pair need a paired phone, except that a running
 /// camera, screen window or audio share stays clickable so it can be stopped.

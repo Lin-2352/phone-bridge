@@ -130,6 +130,12 @@ impl Key {
 /// phone do more, or that makes Relay ask less.
 pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
     match a {
+        Action::Toggle(Key::Share) if !s.universal_clipboard => {
+            Some((Guarded::AlwaysAllow, "Share the clipboard with my phones"))
+        }
+        Action::Include(_) | Action::PhoneClipboard(_, true) => {
+            Some((Guarded::AlwaysAllow, "Share the clipboard with this phone"))
+        }
         Action::Toggle(Key::Control) if !s.allow_control => {
             Some((Guarded::AlwaysAllow, "Let my phone control this PC"))
         }
@@ -212,6 +218,10 @@ pub struct Model {
     pub log_bytes: u64,
     /// The log writer could not open: Keep logs may read On but nothing is recorded.
     pub logs_failed: bool,
+    /// What [`share_words`] says now.
+    pub share_line: Option<String>,
+    /// By the same index as `devices`.
+    pub phones: Vec<PhoneShare>,
     /// (name, fingerprint, answers as a different device now)
     pub devices: Vec<(String, String, bool)>,
     pub my_fingerprint: String,
@@ -323,6 +333,13 @@ impl Model {
         }
     }
 
+    /// The phone the Include button lets in: the only one left out while sharing runs.
+    pub fn include_target(&self) -> Option<&str> {
+        let mut out = self.phones.iter().filter(|p| !p.on);
+        let one = out.next().filter(|_| out.next().is_none())?;
+        (self.share && !self.paused).then_some(one.id.as_str())
+    }
+
     pub fn choice(&self, k: ChoiceKey) -> u8 {
         match k {
             ChoiceKey::Content => self.content,
@@ -360,6 +377,8 @@ pub enum Action {
     ChangeFolder,
     OpenFolder,
     Remove(usize),
+    Include(String),
+    PhoneClipboard(String, bool),
     Pair,
     Choice(ChoiceKey, u8),
     /// Flip the phone app at this index between shown and muted.
@@ -386,6 +405,7 @@ pub enum Row {
     App(usize),
     Folder,
     Device(usize),
+    PhoneClipboard(usize),
     Pair,
     About,
     /// The camera status card with its buttons.
@@ -586,7 +606,12 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::ClearLogs,
         Row::Header("Devices"),
     ]);
-    v.extend((0..m.devices.len()).map(Row::Device));
+    for i in 0..m.devices.len() {
+        v.push(Row::Device(i));
+        if i < m.phones.len() {
+            v.push(Row::PhoneClipboard(i));
+        }
+    }
     v.push(Row::Pair);
     v.push(Row::Toggle(
         Key::Pause,
@@ -602,6 +627,34 @@ pub fn rows(m: &Model) -> Vec<Row> {
     v.push(Row::About);
     v.push(Row::Updates);
     v
+}
+
+/// The line under Share clipboard when the switch alone doesn't say what happens; none keeps the row's own.
+pub fn share_words(r: &crate::clip_access::Reach) -> Option<String> {
+    use crate::clip_access::Reach;
+    Some(match r {
+        Reach::Off | Reach::On => return None,
+        Reach::Paused => "Paused: nothing is shared until you resume".to_owned(),
+        Reach::OnExcept(out) => match out.as_slice() {
+            [one] => format!("On, but not for {one}"),
+            _ => format!("On, but not for {} phones", out.len()),
+        },
+    })
+}
+
+/// Sets one phone's own clipboard permission; the others keep theirs. True when something changed.
+pub fn share_with(d: &mut crate::devices::DeviceStore, id: &str, on: bool) -> bool {
+    let new = d.mark_new(id);
+    let mut p = d.perms(id);
+    p.clipboard = on;
+    d.set_perms(id, &p) | new
+}
+
+/// One paired phone's own clipboard permission.
+#[derive(Clone, Default, Debug, PartialEq)]
+pub struct PhoneShare {
+    pub id: String,
+    pub on: bool,
 }
 
 /// The logs' size, in the one size format ("12 MB", "820 KB").
@@ -624,6 +677,140 @@ pub fn device_note(fingerprint: &str, changed: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use crate::clip_access::Reach;
+
+    fn phone(id: &str, on: bool) -> PhoneShare {
+        PhoneShare { id: id.into(), on }
+    }
+
+    fn except(names: &[&str]) -> Reach {
+        Reach::OnExcept(names.iter().map(|n| (*n).to_owned()).collect())
+    }
+
+    #[test]
+    fn the_row_names_who_is_left_out() {
+        assert_eq!(share_words(&Reach::Off), None);
+        assert_eq!(share_words(&Reach::On), None);
+        assert_eq!(
+            share_words(&except(&["Galaxy"])).as_deref(),
+            Some("On, but not for Galaxy")
+        );
+        assert_eq!(
+            share_words(&except(&["Galaxy", "Pixel 8"])).as_deref(),
+            Some("On, but not for 2 phones")
+        );
+        assert_eq!(
+            share_words(&Reach::Paused).as_deref(),
+            Some("Paused: nothing is shared until you resume")
+        );
+        let mut m = Model {
+            share: true,
+            share_line: share_words(&except(&["Galaxy"])),
+            phones: vec![phone("a", true), phone("b", false)],
+            ..Default::default()
+        };
+        assert_eq!(m.include_target(), Some("b"));
+        m.phones[0].on = false;
+        assert_eq!(m.include_target(), None, "several: no one button for them");
+        m.phones[0].on = true;
+        m.paused = true;
+        assert_eq!(m.include_target(), None);
+        m.paused = false;
+        m.share = false;
+        assert_eq!(m.include_target(), None);
+    }
+
+    #[test]
+    fn one_phones_switch_leaves_the_others_alone() {
+        // The store takes only real device ids.
+        let (a, b) = (&"a".repeat(64), &"b".repeat(64));
+        let mut d = crate::devices::DeviceStore::default();
+        share_with(&mut d, a, false);
+        share_with(&mut d, b, false);
+        assert!(share_with(&mut d, a, true));
+        assert!(d.perms(a).clipboard);
+        assert!(!d.perms(b).clipboard);
+        share_with(&mut d, b, true);
+        share_with(&mut d, a, false);
+        assert!(!d.perms(a).clipboard);
+        assert!(d.perms(b).clipboard);
+        // Every phone has its own row, under its own entry, and the row names that phone only.
+        let m = Model {
+            devices: vec![
+                ("Pixel 8".into(), "18CF".into(), false),
+                ("Galaxy".into(), "AB12".into(), false),
+            ],
+            phones: vec![phone("a", true), phone("b", false)],
+            ..Default::default()
+        };
+        let r = rows(&m);
+        for i in 0..2 {
+            let at = r.iter().position(|x| *x == Row::Device(i)).unwrap();
+            assert_eq!(r[at + 1], Row::PhoneClipboard(i));
+        }
+    }
+
+    #[test]
+    fn turning_clipboard_sharing_on_asks_hello_and_off_does_not() {
+        let off = Settings {
+            universal_clipboard: false,
+            ..Settings::default()
+        };
+        let on = Settings {
+            universal_clipboard: true,
+            ..Settings::default()
+        };
+        let area = |s: &Settings, a: Action| asks_hello(s, &a).map(|x| x.0);
+        for s in [&off, &on] {
+            for a in [
+                Action::Include("a".into()),
+                Action::PhoneClipboard("a".into(), true),
+            ] {
+                assert_eq!(area(s, a), Some(Guarded::AlwaysAllow));
+            }
+            assert_eq!(area(s, Action::PhoneClipboard("a".into(), false)), None);
+        }
+        assert_eq!(
+            area(&off, Action::Toggle(Key::Share)),
+            Some(Guarded::AlwaysAllow)
+        );
+        assert_eq!(area(&on, Action::Toggle(Key::Share)), None);
+    }
+
+    #[test]
+    fn settings_tray_and_menu_agree() {
+        let cases = [
+            (Reach::Off, None, false, "Clipboard: off"),
+            (
+                Reach::Paused,
+                Some("Paused: nothing is shared until you resume"),
+                false,
+                "Clipboard: paused",
+            ),
+            (Reach::On, None, true, "Clipboard: on"),
+            (
+                except(&["Galaxy"]),
+                Some("On, but not for Galaxy"),
+                true,
+                "Clipboard: on, but not for Galaxy",
+            ),
+        ];
+        for (reach, line, lit, entry) in cases {
+            assert_eq!(share_words(&reach).as_deref(), line, "{reach:?}");
+            let tiles = crate::flyout_tiles::tiles(&crate::flyout::Model {
+                clipboard_on: crate::flyout_tiles::clipboard_lit(&reach),
+                paused: reach == Reach::Paused,
+                ..Default::default()
+            });
+            let tile = tiles
+                .iter()
+                .find(|t| t.kind == crate::flyout_tiles::TileKind::Clipboard)
+                .unwrap();
+            assert_eq!(tile.on, lit, "{reach:?}");
+            assert_eq!(crate::menu_model::clipboard_entry(&reach), entry);
+        }
+    }
 
     fn switches() -> Vec<Key> {
         let all = rows(&Model::default());
@@ -661,6 +848,7 @@ mod tests {
     #[test]
     fn hello_is_asked_for_what_loosens_and_never_for_what_tightens() {
         let tight = Settings {
+            universal_clipboard: false,
             allow_control: false,
             open_links_now: false,
             auto_accept: false,
@@ -672,6 +860,7 @@ mod tests {
             ..Settings::default()
         };
         let loose = Settings {
+            universal_clipboard: true,
             allow_control: true,
             open_links_now: true,
             auto_accept: true,
@@ -700,6 +889,7 @@ mod tests {
                 (Key::GateControl, Guarded::GateOff),
                 (Key::GateFiles, Guarded::GateOff),
                 (Key::OpenLinks, Guarded::AlwaysAllow),
+                (Key::Share, Guarded::AlwaysAllow),
                 (Key::UnlockGate, Guarded::GateOff),
             ]
         );
