@@ -745,7 +745,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 });
                 repaint();
             }
-            if vk == VK_RETURN.0 || vk == VK_SPACE.0 {
+            if crate::dialog_window::presses(vk, lparam.0) {
                 if let Some((id, a)) = UI.with(|u| u.borrow().focus) {
                     if let Some(row) = shown_rows().iter().find(|r| r.id == id) {
                         act(row, a);

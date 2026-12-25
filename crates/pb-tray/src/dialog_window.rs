@@ -930,7 +930,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let key = wparam.0 as u16;
             if key == VK_ESCAPE.0 {
                 answer(hwnd, Answer::No);
-            } else if key == VK_RETURN.0 {
+            } else if key == VK_RETURN.0 && presses(key, lparam.0) {
                 let b =
                     STATE.with(|st| st.borrow().as_ref().and_then(|s| enter_presses(&s.dialog)));
                 if let Some(b) = b {
@@ -1188,8 +1188,23 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
     drop(SURFACE.with(|cell| cell.borrow_mut().take()));
 }
 
+/// Whether a key-down is a fresh Enter or Space: a held key presses a control once. Tab and the arrows repeat.
+pub(crate) fn presses(vk: u16, lparam: isize) -> bool {
+    matches!(vk, 0x0D | 0x20) && !crate::main_window::is_key_repeat(lparam)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_held_key_presses_once() {
+        let held = 1 << 30;
+        for vk in [0x0D, 0x20] {
+            assert!(presses(vk, 0));
+            assert!(!presses(vk, held), "{vk}");
+        }
+        assert!(!presses(0x09, 0));
+    }
+
     use super::*;
     use std::cell::Cell;
 

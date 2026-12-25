@@ -1164,7 +1164,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(st) = g.as_mut() {
                     let order = tab_order(&st.model);
                     match vk {
-                        0x0D | 0x20 => {
+                        0x0D | 0x20 if crate::dialog_window::presses(vk, lparam.0) => {
                             run = st
                                 .focus
                                 .filter(|&h| clickable(&st.model, h))

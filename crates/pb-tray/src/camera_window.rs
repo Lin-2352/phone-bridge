@@ -557,7 +557,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let _ = InvalidateRect(Some(hwnd), None, false);
                     return LRESULT(0);
                 }
-                if vk == 0x0D || vk == 0x20 {
+                if crate::dialog_window::presses(vk, lparam.0) {
                     let f = CURRENT
                         .lock()
                         .ok()
