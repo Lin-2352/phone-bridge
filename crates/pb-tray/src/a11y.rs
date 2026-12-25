@@ -153,6 +153,7 @@ mod tests {
                 devices: vec![("Pixel 8".into(), "AB".into(), false)],
                 default: Some(0),
                 relay: false,
+                ..Default::default()
             },
             ..Default::default()
         };

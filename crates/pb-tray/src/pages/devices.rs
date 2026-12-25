@@ -20,6 +20,10 @@ pub struct DevicesModel {
     pub default: Option<usize>,
     /// The Relay look is on.
     pub relay: bool,
+    /// Share clipboard is on.
+    pub share: bool,
+    /// Each paired phone's own clipboard switch, in the order of `devices`.
+    pub phones: Vec<settings_rows::PhoneShare>,
 }
 
 impl DevicesModel {
@@ -42,6 +46,7 @@ pub const PAIR_HEAD: u32 = 2;
 const REMOVE: u32 = 10;
 const MAKE_DEFAULT: u32 = 1000;
 const RENAME: u32 = 500;
+const SHARE: u32 = 2000;
 
 /// Sizes in logical px.
 const EMPTY_H: f32 = 184.0;
@@ -52,6 +57,8 @@ const RENAME_W: f32 = 32.0;
 const DEFAULT_W: f32 = 120.0;
 const PAIR_W: f32 = 136.0;
 const BUTTON_H: f32 = 32.0;
+/// The line under a device's row with its clipboard switch.
+const SHARE_H: f32 = 40.0;
 
 /// A row whose warning takes two lines.
 const TALL_ROW_H: f32 = 80.0;
@@ -66,6 +73,7 @@ struct DeviceRow {
     remove: RectF,
     make_default: RectF,
     rename: RectF,
+    share: Option<RectF>,
 }
 
 /// Where everything goes, in pixels.
@@ -158,6 +166,8 @@ fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
             };
             let row = rectf(left, y, right, y + h);
             y = row.bottom;
+            let share = (k < m.phones.len()).then(|| rectf(words, y, end, y + SHARE_H * s));
+            y = share.map_or(y, |r| r.bottom);
             let cy = (row.top + row.bottom) / 2.0;
             // The words are centred as one block, whichever height they have.
             let mid = cy - (lines - 18.0 * s) / 2.0;
@@ -171,6 +181,7 @@ fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
                 remove: button(remove_l, end),
                 make_default: button(default_l, default_r),
                 rename: button(rename_l, rename_r),
+                share,
             }
         })
         .collect();
@@ -221,6 +232,12 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
             id: RENAME + k as u32,
             r: row.rename,
         });
+    }
+    for (k, row) in p.rows.iter().enumerate() {
+        hits.extend(row.share.map(|r| Hit {
+            id: SHARE + k as u32,
+            r,
+        }));
     }
     hits.push(Hit {
         id: if m.relay && !m.devices.is_empty() {
@@ -298,6 +315,14 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
         fluent::button(c, row.rename, "", false);
         fluent::icon(c, fluent::glyph::RENAME, row.rename, pal.text);
         fluent::button(c, row.remove, "Remove", false);
+        if let (Some(r), Some(phone)) = (row.share, m.phones.get(k)) {
+            let words = rectf(r.left, r.top, (r.right - 48.0 * s).max(r.left), r.bottom);
+            let rgb = if m.share { pal.text } else { pal.text2 };
+            let label = "Share clipboard with this phone";
+            text(c, Font::Body, label, words, rgb, Align::Left);
+            let cy = (r.top + r.bottom) / 2.0;
+            fluent::toggle(c, r.right, cy, phone.on, m.share);
+        }
     }
     if !m.relay || m.devices.is_empty() {
         fluent::button(c, p.pair, crate::strings::PAIR_DEVICE, true);
@@ -309,7 +334,7 @@ pub fn name_cut(id: u32, r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Opt
     let k = match id {
         REMOVE..RENAME => id - REMOVE,
         RENAME..MAKE_DEFAULT => id - RENAME,
-        MAKE_DEFAULT.. => id - MAKE_DEFAULT,
+        MAKE_DEFAULT..SHARE => id - MAKE_DEFAULT,
         _ => return None,
     } as usize;
     let name = &m.devices.get(k)?.0;
@@ -340,7 +365,7 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
                 .icon_only(),
             Action::StartRename(at(RENAME)),
         ),
-        MAKE_DEFAULT.. => (
+        MAKE_DEFAULT..SHARE => (
             d(format!(
                 "Make {} the default device",
                 name(at(MAKE_DEFAULT))?
@@ -349,6 +374,17 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
             .hint("Sends go to this phone unless you pick another"),
             Action::MakeDefault(at(MAKE_DEFAULT)),
         ),
+        SHARE.. => {
+            let phone = m.phones.get(at(SHARE))?;
+            let name = format!("Share clipboard with {}", name(at(SHARE))?);
+            let mut desc = super::Desc::new(name, super::Role::Toggle)
+                .title("Share clipboard")
+                .hint("What you copy goes to this phone, and what it copies comes here")
+                .off((!m.share).then_some("Turn on Share clipboard first"));
+            desc.toggled = Some(phone.on);
+            let flip = settings_rows::Action::PhoneClipboard(phone.id.clone(), !phone.on);
+            (desc, Action::Settings(flip))
+        }
         _ => return None,
     };
     Some((desc, action))
@@ -385,6 +421,7 @@ mod tests {
             ],
             default: Some(0),
             relay: false,
+            ..Default::default()
         }
     }
 
@@ -499,10 +536,47 @@ mod tests {
             devices: vec![("Pixel 8".into(), "18CF-F6D8".into(), false)],
             default: Some(0),
             relay: false,
+            ..Default::default()
         };
         assert!(!layout(page(), page(), 1.0, &one)
             .iter()
             .any(|h| h.id >= MAKE_DEFAULT));
+    }
+
+    #[test]
+    fn each_phone_has_its_own_clipboard_switch() {
+        let phone = |id: &str, on| settings_rows::PhoneShare { id: id.into(), on };
+        let m = DevicesModel {
+            share: true,
+            phones: vec![phone("a", true), phone("b", false)],
+            ..model()
+        };
+        let switches = |m: &DevicesModel| -> Vec<(super::super::Desc, Action, RectF)> {
+            layout(page(), page(), 1.0, m)
+                .iter()
+                .filter_map(|h| Some((describe(h, m)?, click(h, m)?, h.r)))
+                .filter(|(d, ..)| d.name.starts_with("Share clipboard with"))
+                .collect()
+        };
+        let got = switches(&m);
+        let act =
+            |id: &str, on| Action::Settings(settings_rows::Action::PhoneClipboard(id.into(), on));
+        // The same action as the switch in Settings: Hello is asked for on, not for off.
+        assert_eq!(
+            got.iter().map(|g| g.1.clone()).collect::<Vec<_>>(),
+            [act("a", false), act("b", true)]
+        );
+        assert_eq!(got[1].0.name, "Share clipboard with Galaxy");
+        assert_eq!(
+            (got[0].0.toggled, got[1].0.toggled),
+            (Some(true), Some(false))
+        );
+        assert!(got.iter().all(|g| g.0.off.is_none()));
+        let bottom = content_height(800.0, 1.0, &m);
+        assert!(got[0].2.bottom <= got[1].2.top && got[1].2.bottom <= bottom);
+        // Dimmed while the global switch is off, as in Settings.
+        let off = DevicesModel { share: false, ..m };
+        assert!(switches(&off).iter().all(|g| g.0.off.is_some()));
     }
 
     #[test]

@@ -1213,6 +1213,12 @@ fn page_model(st: &State) -> crate::pages::Model {
             devices: paired_devices(st),
             default: default_index(st),
             relay,
+            share: st
+                .settings
+                .lock()
+                .map(|s| s.universal_clipboard)
+                .unwrap_or(false),
+            phones: phone_shares(st),
         },
         transfers,
         // The window adds its own sub-page and query. The rows (a registry
@@ -2910,17 +2916,22 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         logs_failed: crate::applog::handle().is_none(),
         devices: paired_devices(st),
         share_line: crate::settings_rows::share_words(&clipboard_reach(st)),
-        phones: paired_ids(st)
-            .into_iter()
-            .map(|id| crate::settings_rows::PhoneShare {
-                on: crate::core::perms_of(&st.settings, &id).clipboard,
-                id,
-            })
-            .collect(),
+        phones: phone_shares(st),
         my_fingerprint: MY_FINGERPRINT.lock().map(|f| f.clone()).unwrap_or_default(),
         camera: crate::main_window::wants_camera().then(|| camera_summary(st)),
         ..crate::settings_rows::Model::of(&n)
     }
+}
+
+/// Each paired phone's own clipboard switch, in the tray's peer order.
+fn phone_shares(st: &State) -> Vec<crate::settings_rows::PhoneShare> {
+    paired_ids(st)
+        .into_iter()
+        .map(|id| crate::settings_rows::PhoneShare {
+            on: crate::core::perms_of(&st.settings, &id).clipboard,
+            id,
+        })
+        .collect()
 }
 
 /// What the camera is doing, from the same model the camera window uses

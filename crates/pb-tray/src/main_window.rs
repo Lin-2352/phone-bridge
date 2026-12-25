@@ -4383,6 +4383,7 @@ mod tests {
                             .collect(),
                         default: None,
                         relay: true,
+                        ..Default::default()
                     };
                     let block: Vec<RectF> = f
                         .side

@@ -666,7 +666,7 @@ pub fn share_with(d: &mut crate::devices::DeviceStore, id: &str, on: bool) -> bo
 }
 
 /// One paired phone's own clipboard permission.
-#[derive(Clone, Default, Debug, PartialEq)]
+#[derive(Clone, Default, Debug, PartialEq, Eq)]
 pub struct PhoneShare {
     pub id: String,
     pub on: bool,

@@ -169,6 +169,13 @@ pub(crate) fn main_model() -> Model {
             devices: devices.clone(),
             default: Some(0),
             relay: false,
+            share: true,
+            phones: (0..devices.len())
+                .map(|k| crate::settings_rows::PhoneShare {
+                    id: k.to_string(),
+                    on: k == 0,
+                })
+                .collect(),
         },
         transfers: transfers(),
         settings: SettingsModel {

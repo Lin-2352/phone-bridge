@@ -1622,6 +1622,7 @@ mod tests {
                     devices: vec![("Galaxy".into(), "AB12-CD34".into(), true)],
                     default: Some(0),
                     relay: false,
+                    ..Default::default()
                 };
                 devices::draw(&mut c, view, view, &d);
                 devices::draw(&mut c, view, view, &devices::DevicesModel::default());
