@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.ui.test.hasText
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -186,10 +187,19 @@ class BasicsSweepTest {
         org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
         Bridge.pcs.value = Pcs(listOf(peer), mapOf("pc" to "Desk PC"), "pc")
         ThemeChoice.look.intValue = 1
+        // Connected, so that Home has its message box and Remote its touchpad.
+        Bridge.running.value = true
+        Bridge.nodeReady.value = true
+        Bridge.linked.value = "Desk PC"
+        Bridge.links.value = mapOf("pc" to dev.phonebridge.app.PcLink(dev.phonebridge.app.LinkState.Connected))
     }
 
     @org.junit.After fun clear() {
         Bridge.pcs.value = Pcs()
+        Bridge.running.value = false
+        Bridge.nodeReady.value = false
+        Bridge.linked.value = null
+        Bridge.links.value = emptyMap()
         Transfers.items.clear()
         dev.phonebridge.app.Timeline.clear()
     }
@@ -258,6 +268,29 @@ class BasicsSweepTest {
         sweep(pages.map { (name, page) -> name to @Composable { Column(Modifier.verticalScroll(rememberScrollState())) { page() } } })
     }
 
+    @Test fun history_rows_stand_on_the_lines_of_transfers() {
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        dev.phonebridge.app.Timeline.init(app)
+        for (i in 1..2) {
+            dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dev.phonebridge.app.TlDir.ToPhone, "Desk PC", System.currentTimeMillis() - i, "file-$i.txt", null))
+            Transfers.items.add(TransferItem(i.toLong(), i.toLong(), "", "Desk PC", "file-$i.txt", 100, 100, true, TransferState.Done))
+        }
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            key(scene.value) { RelayTheme { if (scene.value == 0) TransfersScreen(onBack = {}) else RelayNavHost(Tab.Timeline, Tab.Timeline.ordinal) } }
+        }
+        fun lines(at: Int): Pair<Float, Float> {
+            compose.runOnUiThread { scene.value = at }
+            compose.mainClock.advanceTimeBy(2_000)
+            val (a, b) = listOf("file-1.txt", "file-2.txt").map { compose.onNode(hasText(it, substring = true), useUnmergedTree = true).fetchSemanticsNode().boundsInRoot }
+            return a.left to kotlin.math.abs(b.top - a.top)
+        }
+        val transfers = lines(0)
+        val history = lines(1)
+        assertEquals("left edge of the words", transfers.first, history.first, 1f)
+        assertEquals("from one row to the next", transfers.second, history.second, 1f)
+    }
+
     @Test fun questions_and_the_pc_list() {
         val icon = dev.phonebridge.app.ui.home.SessionKind.Screen.icon
         sweep(
@@ -268,9 +301,9 @@ class BasicsSweepTest {
         )
     }
 
-    @Test fun quick_panel_and_scanner() {
+    @Test fun quick_panel_scanner_and_touchpad() {
         compose.mainClock.autoAdvance = false
-        val found = listOf("quick panel" to dev.phonebridge.app.QuickPanelActivity::class.java, "scanner" to dev.phonebridge.app.ScanActivity::class.java).flatMap { (name, activity) ->
+        val found = listOf("quick panel" to dev.phonebridge.app.QuickPanelActivity::class.java, "scanner" to dev.phonebridge.app.ScanActivity::class.java, "touchpad" to dev.phonebridge.app.TouchpadActivity::class.java).flatMap { (name, activity) ->
             val shown = org.robolectric.Robolectric.buildActivity(activity).setup()
             compose.mainClock.advanceTimeBy(2_000)
             faults(name).also { shown.pause().stop().destroy() }
