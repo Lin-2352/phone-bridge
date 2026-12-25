@@ -363,8 +363,9 @@ fun shareClipboardIfChanged(ctx: Context, prefs: Prefs, manual: Boolean = false)
         // Asked for by hand, it goes to every PC, also to one that has this copy.
         runCatching {
             val out = PullClip.sendText(app, text, sensitive, copiedAt, again = manual)
-            // Told once also without a tap: a refused copy is not tried again.
-            if (out.refused) { if (manual) feedback(CLIP_REFUSED) else notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED) }
+            // Without a tap it is said once until a copy is taken again; a tap is always answered.
+            val news = autoRefusal.say(out.refused)
+            if (out.refused && manual) feedback(CLIP_REFUSED) else if (news) notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED)
             check(!out.missed) { "a PC missed it" }
             out
         }

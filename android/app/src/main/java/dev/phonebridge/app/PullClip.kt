@@ -119,6 +119,16 @@ class CopyMarks {
     fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { (of[it] ?: 0L) >= ts }
 }
 
+/** Whether an automatic send should speak up about a refusal: once, then not again until a copy is taken. */
+class RefusalNote {
+    private var said = false
+
+    @Synchronized
+    fun say(refused: Boolean): Boolean = (refused && !said).also { said = refused }
+}
+
+val autoRefusal = RefusalNote()
+
 /** How one text push went: a PC [missed] it (try again), a PC [refused] it (tell the person, don't try again). */
 data class ClipPush(val missed: Boolean, val refused: Boolean)
 
@@ -295,7 +305,7 @@ object PullClip {
                 Bridge.scope.launch {
                     runCatching {
                         val out = sendText(app, text, sensitive, ts)
-                        if (out.refused) notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED)
+                        if (autoRefusal.say(out.refused)) notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED)
                         check(!out.missed) { "a PC missed it" }
                     }.onFailure { Log.w(PTAG, "PUSH text not sent: $it"); textFailed(ts, undo) }
                 }
