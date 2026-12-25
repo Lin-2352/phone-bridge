@@ -261,7 +261,10 @@ pub fn battery() -> (Option<u32>, bool) {
     if s.BatteryFlag == 255 || s.BatteryFlag & 128 != 0 || s.BatteryLifePercent > 100 {
         return (None, false);
     }
-    (Some(u32::from(s.BatteryLifePercent)), s.BatteryFlag & 8 != 0)
+    (
+        Some(u32::from(s.BatteryLifePercent)),
+        s.BatteryFlag & 8 != 0,
+    )
 }
 
 /// Whether this PC's route to `addr` leaves through a tunnel adapter (its own VPN).
@@ -429,19 +432,75 @@ mod tests {
         let campus = Some("Campus WiFi".to_owned());
         let wifi = || Path::Wifi("Campus WiFi".into());
         let rows = [
-            (71, "Intel(R) Wi-Fi 6 Wi-Fi", own, phone, &campus, Path::PhoneHotspot),
+            (
+                71,
+                "Intel(R) Wi-Fi 6 Wi-Fi",
+                own,
+                phone,
+                &campus,
+                Path::PhoneHotspot,
+            ),
             (71, "Intel(R) Wi-Fi 6 Wi-Fi", own, router, &campus, wifi()),
-            (71, "Intel(R) Wi-Fi 6 Wi-Fi", own, router, &None, Path::Wifi(String::new())),
+            (
+                71,
+                "Intel(R) Wi-Fi 6 Wi-Fi",
+                own,
+                router,
+                &None,
+                Path::Wifi(String::new()),
+            ),
             (53, "Some VPN Tunnel", own, phone, &campus, Path::Unknown),
-            (6, "Remote NDIS based Internet Sharing Device", own, phone, &None, Path::Usb),
+            (
+                6,
+                "Remote NDIS based Internet Sharing Device",
+                own,
+                phone,
+                &None,
+                Path::Usb,
+            ),
             (6, "UsbNcm Host Device", own, phone, &None, Path::Usb),
-            (71, "Microsoft Wi-Fi Direct Virtual Adapter", own, router, &None, Path::PcHotspot),
-            (71, "Some adapter", ip("192.168.137.1"), router, &None, Path::PcHotspot),
+            (
+                71,
+                "Microsoft Wi-Fi Direct Virtual Adapter",
+                own,
+                router,
+                &None,
+                Path::PcHotspot,
+            ),
+            (
+                71,
+                "Some adapter",
+                ip("192.168.137.1"),
+                router,
+                &None,
+                Path::PcHotspot,
+            ),
             (6, "Intel(R) Ethernet", own, router, &None, Path::Network),
-            (6, "Realtek USB GbE Family Controller", own, router, &None, Path::Network),
-            (71, "Realtek 8811CU Wireless LAN 802.11ac USB Adapter", own, router, &campus, wifi()),
+            (
+                6,
+                "Realtek USB GbE Family Controller",
+                own,
+                router,
+                &None,
+                Path::Network,
+            ),
+            (
+                71,
+                "Realtek 8811CU Wireless LAN 802.11ac USB Adapter",
+                own,
+                router,
+                &campus,
+                wifi(),
+            ),
             // The session runs over IPv6; the gateway is the phone's IPv4.
-            (71, "Intel(R) Wi-Fi 6 Wi-Fi", ip("2001:db8::20"), phone, &None, Path::PhoneHotspot),
+            (
+                71,
+                "Intel(R) Wi-Fi 6 Wi-Fi",
+                ip("2001:db8::20"),
+                phone,
+                &None,
+                Path::PhoneHotspot,
+            ),
         ];
         for (if_type, names, own, gateway, ssid, want) in rows {
             let got = decide(if_type, names, &[own], &[gateway], &phones, ssid.clone());

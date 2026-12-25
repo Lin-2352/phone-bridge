@@ -201,11 +201,26 @@ mod tests {
     fn a_copy_over_the_limit_is_said_once() {
         let t0 = std::time::Instant::now();
         let mut said = EchoGuard::default();
-        assert!(!over_limit(&mut said, h(1), 10, 10, t0), "at the limit it goes");
+        assert!(
+            !over_limit(&mut said, h(1), 10, 10, t0),
+            "at the limit it goes"
+        );
         assert!(over_limit(&mut said, h(1), 11, 10, t0));
         // The clipboard reports one copy twice.
-        assert!(!over_limit(&mut said, h(1), 11, 10, t0 + std::time::Duration::from_millis(300)));
-        assert!(over_limit(&mut said, h(2), 11, 10, t0 + std::time::Duration::from_millis(400)));
+        assert!(!over_limit(
+            &mut said,
+            h(1),
+            11,
+            10,
+            t0 + std::time::Duration::from_millis(300)
+        ));
+        assert!(over_limit(
+            &mut said,
+            h(2),
+            11,
+            10,
+            t0 + std::time::Duration::from_millis(400)
+        ));
         assert!(over_limit(&mut said, h(1), 11, 10, t0 + REPEAT * 3));
     }
 }

@@ -119,7 +119,10 @@ mod tests {
         assert_eq!(at(true, true), Reach::Paused);
         assert_eq!(at(false, false), Reach::Off);
         assert_eq!(at(false, true), Reach::Off);
-        assert_eq!(reach(true, false, [("Pixel 8", true)].into_iter()), Reach::On);
+        assert_eq!(
+            reach(true, false, [("Pixel 8", true)].into_iter()),
+            Reach::On
+        );
         assert_eq!(reach(true, false, std::iter::empty()), Reach::On);
     }
 }

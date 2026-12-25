@@ -429,7 +429,9 @@ fn read_clipboard_png(hwnd: HWND, st: &State) {
                 let _ = cmds.send(Cmd::ClipboardImageChanged { png });
             }
             Err(e) => {
-                log.line(&format!("CLIPSYNC skipped: picture couldn't be converted ({e})"));
+                log.line(&format!(
+                    "CLIPSYNC skipped: picture couldn't be converted ({e})"
+                ));
                 if e == "the image is too large to share" {
                     say_unread_too_large(seq, &settings, &peers, &log, true);
                 }

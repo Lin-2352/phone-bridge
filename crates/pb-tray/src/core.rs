@@ -399,7 +399,8 @@ fn watch_links(node: &Node, log: Log, peers: Peers, ui: Arc<dyn Fn(UiEvent) + Se
                 log.line(&format!("LINK \"{name}\" {link:?}"));
                 with_contact(peer, |c| after_link(c, *link));
                 // A link this PC dialled has no session of its own to note the path from.
-                if *link == pb_transport::presence::Link::Connected && contact(peer).addr.is_none() {
+                if *link == pb_transport::presence::Link::Connected && contact(peer).addr.is_none()
+                {
                     seen(&node, peer);
                 }
             }
@@ -4767,7 +4768,11 @@ mod tests {
             assert!(pull.image_started(t0, "Pixel 8").is_some());
             // The copy lands while the picture is still arriving.
             let since = super::auto_since(&pull);
-            assert_eq!(crate::clip_auto::superseded(since, copied), older, "auto={auto}");
+            assert_eq!(
+                crate::clip_auto::superseded(since, copied),
+                older,
+                "auto={auto}"
+            );
         }
     }
 
@@ -4780,7 +4785,11 @@ mod tests {
             addr: Some(new),
             ..Default::default()
         };
-        assert!(!super::apply_path(&mut c, old, Path::Wifi("Campus WiFi".into())));
+        assert!(!super::apply_path(
+            &mut c,
+            old,
+            Path::Wifi("Campus WiFi".into())
+        ));
         assert_eq!(c.path, Path::Unknown);
         assert!(super::apply_path(&mut c, new, Path::Usb));
         assert_eq!(c.path, Path::Usb);
@@ -4800,7 +4809,11 @@ mod tests {
             Path::Network,
             Path::Unknown,
         ] {
-            assert_eq!(super::told_state(&path, None, false).network, None, "{path:?}");
+            assert_eq!(
+                super::told_state(&path, None, false).network,
+                None,
+                "{path:?}"
+            );
         }
     }
 
@@ -4855,6 +4868,10 @@ mod tests {
         assert!(!taken(Err(pb_transport::Error::Timeout)));
         assert!(taken(Ok(())));
         assert!(!taken(refused()));
-        assert_eq!(pills.lock().unwrap().len(), 2, "said again after it changed");
+        assert_eq!(
+            pills.lock().unwrap().len(),
+            2,
+            "said again after it changed"
+        );
     }
 }
