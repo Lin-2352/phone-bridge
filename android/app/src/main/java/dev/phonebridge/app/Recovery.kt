@@ -183,8 +183,7 @@ private fun exitRecords(ctx: Context): List<ExitRecord>? {
     val exits = runCatching {
         ctx.getSystemService(android.app.ActivityManager::class.java)
             .getHistoricalProcessExitReasons(ctx.packageName, 0, 5)
-    }.getOrNull().orEmpty()
-    if (exits.isEmpty()) return null
+    }.getOrNull() ?: return null
     return exits.map {
         ExitRecord(
             it.timestamp,
@@ -201,10 +200,11 @@ class UserStopVerdict(val newSeen: Long, val stopped: Boolean)
 
 /**
  * [seen]: newest exit already looked at (0 = never checked). Returns the new mark and whether a
- * by-user-request exit is newer than [seen]. [consume]: only advance the mark, never report a stop.
+ * by-user-request exit is newer than [seen]. [consume]: only advance the mark, never report a stop. With no records at
+ * the first check (a fresh install) the mark is [now], so the first Stop after it counts.
  */
-fun userStopVerdict(seen: Long, exits: List<ExitRecord>, consume: Boolean = false): UserStopVerdict {
-    val newest = exits.maxOfOrNull { it.timestamp } ?: return UserStopVerdict(seen, false)
+fun userStopVerdict(seen: Long, exits: List<ExitRecord>, consume: Boolean = false, now: Long = System.currentTimeMillis()): UserStopVerdict {
+    val newest = exits.maxOfOrNull { it.timestamp } ?: return UserStopVerdict(if (seen == 0L) now else seen, false)
     val newSeen = maxOf(seen, newest)
     // First run with this check: only remember where history starts.
     if (seen == 0L || consume) return UserStopVerdict(newSeen, false)
