@@ -120,9 +120,13 @@ class ShareActivity : FragmentActivity() {
         // Covered taps are dropped, so other apps' overlays are hidden first (Android 12+), as on the consent screens.
         SecureWindow.apply(this)
         picking = savedInstanceState?.getBoolean(KEY_PICKING) ?: false
+        val starting = Bridge.node == null
+        if (starting) showStarting { cancel() }
         lifecycleScope.launch {
             // Relay may be starting only now: which PC is meant is decided when its list is there, never on an empty one.
-            if (Bridge.awaitNode() == null) return@launch leave("$APP_NAME couldn't start. Try again")
+            val node = Bridge.awaitNode()
+            if (isFinishing) return@launch
+            if (node == null) return@launch leave("$APP_NAME couldn't start. Try again")
             withContext(Dispatchers.IO) { Bridge.pcsChanged(this@ShareActivity) }
             val pcs = Bridge.pcs.value
             val paired = pcs.peers.map { it.id }
@@ -138,9 +142,11 @@ class ShareActivity : FragmentActivity() {
             // and nothing shared comes from the media store.
             val ask = savedInstanceState != null || uris.any { isMediaAuthority(it.authority) } ||
                 shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this@ShareActivity), chosenId in paired)
-            if (ask) showSheet(uris.size, toSend) else decide(chosenId)
+            if (!ask) decide(chosenId)
+            // A sheet that says "Starting" gives way at once.
+            if (ask || starting) showSheet(uris.size, toSend)
             // Not asked and not quick: the sheet, so it is plain that nothing has gone yet, and there is a Cancel.
-            val slow = if (ask) null else launch { delay(SLOW_OPEN_MS); showSheet(uris.size, toSend) }
+            val slow = if (ask || starting) null else launch { delay(SLOW_OPEN_MS); showSheet(uris.size, toSend) }
             // While this activity still holds the sender's permission (it ends with finish()); a slow provider must not
             // hold up the sheet.
             val opened = open(uris)
@@ -273,6 +279,18 @@ class ShareActivity : FragmentActivity() {
         }
         Toast.makeText(this, shareToast(Bridge.pcs.value.name(peerId), opened.size, toSend != null, dropped), Toast.LENGTH_SHORT).show()
         finish()
+    }
+}
+
+/** What an entry window shows while it waits for Relay to start: what is happening, and a way out. */
+internal fun FragmentActivity.showStarting(onCancel: () -> Unit) {
+    ThemeChoice.loadFrom(Prefs(this))
+    setContent {
+        RelayTheme {
+            RelayDialog(title = "Starting $APP_NAME…", onDismissRequest = onCancel, confirmText = null, dismissText = "Cancel") {
+                IgnoreObscuredTouches()
+            }
+        }
     }
 }
 

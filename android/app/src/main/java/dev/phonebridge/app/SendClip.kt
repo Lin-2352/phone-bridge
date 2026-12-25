@@ -70,7 +70,16 @@ class ChoosePcActivity : FragmentActivity() {
             finish()
             return
         }
-        lifecycleScope.launch { show(Bridge.awaitNode()?.peers().orEmpty()) }
+        if (Bridge.node == null) {
+            SecureWindow.apply(this)
+            showStarting { finish() }
+        }
+        lifecycleScope.launch {
+            val node = Bridge.awaitNode()
+            if (isFinishing) return@launch
+            if (node == null) Toast.makeText(this@ChoosePcActivity, "$APP_NAME couldn't start. Try again", Toast.LENGTH_LONG).show()
+            show(node?.peers().orEmpty())
+        }
     }
 
     private fun show(peers: List<uniffi.pb_ffi.PbPeer>) {

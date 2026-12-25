@@ -20,6 +20,7 @@ import java.time.Duration
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -149,5 +150,26 @@ class ShareSlowFileTest {
             "no word about the unsent file: ${ShadowToast.getTextOfLatestToast()}",
             ShadowToast.getTextOfLatestToast()?.startsWith("Not sent") == true,
         )
+    }
+
+    /** P2: a share that has to start Relay first says so at once, and can be called off. */
+    @Test
+    fun while_relay_starts_the_sheet_says_so_and_cancel_closes() {
+        Bridge.node = null
+        val sheet = share()
+        await("the starting sheet") { shows("Starting Relay…") }
+        compose.onNodeWithText("Cancel").performClick()
+        await("closing") { sheet.get().isFinishing }
+    }
+
+    /** P2: the PC list's own window too, and it does not close without a word when Relay never comes up. */
+    @Test
+    fun the_pc_choice_says_relay_is_starting_and_why_it_gave_up() {
+        Bridge.node = null
+        val sheet = Robolectric.buildActivity(ChoosePcActivity::class.java).setup()
+        await("the starting sheet") { shows("Starting Relay…") }
+        repeat(110) { settle() }
+        assertTrue(sheet.get().isFinishing)
+        assertEquals("Relay couldn't start. Try again", ShadowToast.getTextOfLatestToast())
     }
 }
