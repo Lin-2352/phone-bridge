@@ -60,6 +60,8 @@ mod d2d;
 mod devices;
 #[cfg(windows)]
 mod dialog_window;
+#[cfg(windows)]
+mod drop_target;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod ease;
 #[cfg(windows)]

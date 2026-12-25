@@ -1,8 +1,8 @@
-//! Fluent-style flyout opened by left-clicking the tray icon: a header with
-//! the phone's name and status (the Home hero card's builder), a drop zone
-//! for files, Quick Settings style toggle tiles (Camera, Phone screen,
-//! Phone audio, Clipboard, Send files, Control phone or Pair a phone) in one even grid,
-//! a status line with "Open Relay", plus settings and close.
+//! The tray window, opened by left-clicking the tray icon: the phone's name
+//! and state with "Open Relay", six tiles (the five starts and Clipboard),
+//! "Send files" and "Send clipboard" side by side, and the last transfer in
+//! one line. A box to drop into covers it only while files are dragged over
+//! it (`drop_target`).
 //! Drawn with Direct2D over Mica (opaque token surface when Mica is
 //! unavailable). Hover and press fade in and out (`ease`). It stays open
 //! when another window is clicked, so files can be dragged in from
@@ -24,14 +24,13 @@ use windows::{
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
             Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE},
-            Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetCursorPos, GetWindowRect,
-                LoadCursorW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
-                HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
-                SW_SHOW, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETOBJECT,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-                WM_SIZE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                LoadCursorW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos,
+                ShowWindow, HTCLIENT, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE, SWP_NOSIZE,
+                SWP_NOZORDER, SW_SHOW, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
+                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WM_SETCURSOR, WM_SIZE, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -57,11 +56,12 @@ const CLASS: PCWSTR = w!("PhoneBridgeFlyout");
 /// Logical (96-dpi) size of the flyout.
 use crate::pages::home::Quick;
 const W: i32 = 360;
-const H: i32 = 360;
+const H: i32 = 308;
 /// Logical width of the "Open Relay" button.
-const OPEN_W: i32 = 112;
-/// Characters the status line keeps before it is clipped with an ellipsis.
-const STATUS_CHARS: usize = 56;
+const OPEN_W: i32 = 88;
+/// A tile; three make the 328 between the margins with 8 px gaps.
+const TILE_W: i32 = 104;
+const TILE_H: i32 = 64;
 const CHEVRON: char = '\u{E76C}';
 
 /// What the flyout shows; filled in by the UI before opening and again
@@ -89,8 +89,12 @@ pub struct Model {
     pub audio: [crate::audio_state::Phase; 2],
     /// Phone audio is running but no frame has arrived for `audio_state::STALL_MS`.
     pub audio_stalled: bool,
+    /// This PC is driving the phone.
+    pub control_on: bool,
+    /// The last transfer, verb first, and the file's name inside it.
     pub last: String,
-    /// Relay is paused: tiles and the drop zone are disabled, the header says so.
+    pub last_file: Option<String>,
+    /// Relay is paused: tiles and the send buttons are disabled, the header says so.
     pub paused: bool,
     /// The core stopped: nothing works until Relay restarts.
     pub stopped: bool,
@@ -108,11 +112,14 @@ pub enum Action {
     ShowScreen,
     ToggleCamera,
     TogglePhoneAudio,
+    TogglePcAudio,
+    SendClipboard,
     CameraWindow,
-    Settings,
     /// The main window on Home.
     OpenRelay,
     Dropped(Vec<std::path::PathBuf>),
+    /// Windows refused the drop target: files cannot be dragged in.
+    DropsOff(String),
 }
 
 struct State {
@@ -121,6 +128,8 @@ struct State {
     hover: Option<Hit>,
     /// Where the left button went down, until it is released or leaves.
     pressed: Option<Hit>,
+    /// Files are being dragged over the window.
+    dragging: bool,
     /// Keyboard focus (Tab, arrows), shown as a ring.
     focus: Option<Hit>,
     /// The hint follows the focus ring until the pointer moves.
@@ -141,44 +150,68 @@ struct State {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Hit {
-    Drop,
     Tile(TileKind),
     /// The chevron on the camera tile: the camera status window.
     CameraInfo,
-    Settings,
+    SendFiles,
+    SendClipboard,
+    /// The one button that replaces the two sends when there is nothing to send to.
+    Wide,
     Close,
     OpenRelay,
 }
 
-const SLOTS: usize = 11;
+const SLOTS: usize = 12;
 
 impl Hit {
     fn slot(self) -> usize {
         match self {
-            Hit::Drop => 0,
-            Hit::Tile(TileKind::Camera) => 1,
-            Hit::Tile(TileKind::Screen) => 2,
+            Hit::Tile(TileKind::Screen) => 0,
+            Hit::Tile(TileKind::Control) => 1,
+            Hit::Tile(TileKind::Camera) => 2,
             Hit::Tile(TileKind::Audio) => 3,
-            Hit::Tile(TileKind::Clipboard) => 4,
-            Hit::Tile(TileKind::SendFile) => 5,
-            Hit::Tile(TileKind::Pair) => 6,
-            Hit::CameraInfo => 7,
-            Hit::Settings => 8,
-            Hit::Close => 9,
-            Hit::OpenRelay => 10,
+            Hit::Tile(TileKind::PcAudio) => 4,
+            Hit::Tile(TileKind::Clipboard) => 5,
+            Hit::CameraInfo => 6,
+            Hit::SendFiles => 7,
+            Hit::SendClipboard => 8,
+            Hit::Wide => 9,
+            Hit::Close => 10,
+            Hit::OpenRelay => 11,
         }
     }
 }
 
-/// False for a dimmed tile, which neither highlights nor reacts to clicks.
-fn clickable(m: &Model, h: Hit) -> bool {
+/// What the one wide button does, when it takes the place of the two sends: nothing can be sent with
+/// Relay stopped or with no phone.
+fn wide(m: &Model) -> Option<&'static str> {
+    if m.stopped {
+        Some("Restart Relay")
+    } else if m.peer.is_none() {
+        Some("Pair a phone")
+    } else {
+        None
+    }
+}
+
+/// Whether `h` is in the window right now.
+fn present(m: &Model, h: Hit) -> bool {
     match h {
-        Hit::Tile(k) => tiles(m).iter().any(|t| t.kind == k && t.enabled),
-        // Like the dimmed Send files tile: nothing to send to without a phone.
-        // Stopped, it is the Restart button.
-        Hit::Drop => m.stopped || (m.peer.is_some() && !m.paused),
+        Hit::Wide => wide(m).is_some(),
+        Hit::SendFiles | Hit::SendClipboard => wide(m).is_none(),
         _ => true,
     }
+}
+
+/// False for a dimmed tile or button, which neither highlights nor reacts to clicks.
+fn clickable(m: &Model, h: Hit) -> bool {
+    present(m, h)
+        && match h {
+            Hit::Tile(k) => tiles(m).iter().any(|t| t.kind == k && t.enabled),
+            Hit::SendFiles | Hit::SendClipboard => !m.paused,
+            Hit::Wide => m.stopped || !m.paused,
+            _ => true,
+        }
 }
 
 static CURRENT: Mutex<Option<State>> = Mutex::new(None);
@@ -196,88 +229,61 @@ thread_local! {
 
 /// Layout rectangles in physical pixels for a given DPI scale.
 struct Layout {
-    /// Phone badge, name and status; not a hit, so it drags the flyout.
+    /// The card behind the name, state and header buttons.
     header: RECT,
-    badge: RECT,
-    settings: RECT,
+    /// The name and state; not a hit, so it drags the window.
+    words: RECT,
+    open_relay: RECT,
     close: RECT,
-    drop: RECT,
-    /// The rule above the status line (Native).
-    divider: RECT,
-    /// Indexed like `Hit::slot` minus one: Camera, Screen, Audio, Clipboard,
-    /// SendFile, Pair.
+    /// Indexed like `Hit::slot`: Screen, Control, Camera, Audio, PcAudio, Clipboard.
     tiles: [RECT; 6],
     camera_info: RECT,
+    send_files: RECT,
+    send_clipboard: RECT,
+    wide: RECT,
     status: RECT,
-    open_relay: RECT,
+    /// Where the drop box goes: everything between the margins.
+    drop: RECT,
 }
 
 fn tile_index(k: TileKind) -> usize {
-    Hit::Tile(k).slot() - 1
+    Hit::Tile(k).slot()
 }
 
-/// The flyout's lines from top to bottom, logical px: header, header buttons, drop zone, tiles, tiles, footer.
-/// Relay: 16 all round, 12 between the parts, 8 between the tiles both ways, nothing ruled off.
-const fn lines(relay: bool) -> [i32; 6] {
-    if relay {
-        [16, 28, 84, 148, 228, 312]
-    } else {
-        [16, 20, 72, 136, 220, 312]
-    }
-}
-
-fn layout(s: f32, relay: bool) -> Layout {
-    let [head, head_btn, drop, row1, row2, foot] = lines(relay);
-    // A tile, and how far the header's own content stands in from its edge.
-    let (tile_h, pad) = if relay { (72, 8) } else { (76, 0) };
+/// One geometry for both looks: 16 all round, 12 between the parts, 8 between the tiles both ways.
+/// Header 16 to 72, tiles 84 to 220, buttons 232 to 264, the last transfer 276 to 292.
+fn layout(s: f32) -> Layout {
     let p = |v: i32| px(s, v);
-    let sq = |l: i32, t: i32, n: i32| RECT {
+    let rect = |l: i32, t: i32, r: i32, b: i32| RECT {
         left: p(l),
         top: p(t),
-        right: p(l + n),
-        bottom: p(t + n),
-    };
-    let row = |t: i32, b: i32| RECT {
-        left: p(16),
-        top: p(t),
-        right: p(W - 16),
+        right: p(r),
         bottom: p(b),
     };
-    // Three columns: Camera, Screen, Audio on the first row; Clipboard, Send
-    // files | Pair on the second.
-    let tw = (p(W) - 2 * p(16) - 2 * p(8)) / 3;
-    let col = |c: i32| p(16) + c * (tw + p(8));
-    let cell = |c: i32, top: i32| RECT {
-        left: col(c),
-        top: p(top),
-        right: col(c) + tw,
-        bottom: p(top + tile_h),
+    let cell = |c: i32, r: i32| {
+        let (l, t) = (16 + c * (TILE_W + 8), 84 + r * (TILE_H + 8));
+        rect(l, t, l + TILE_W, t + TILE_H)
     };
-    let camera = cell(0, row1);
-    let settings = sq(W - 16 - pad - 32 - 36, head_btn, 32);
-    let open_relay = RECT {
-        left: p(W - 16 - OPEN_W),
-        ..row(foot, foot + 32)
-    };
+    // The card's buttons stand 12 in from its edges, as its words do.
+    let close = rect(W - 16 - 12 - 32, 28, W - 16 - 12, 60);
+    let open_relay = rect(W - 60 - 4 - OPEN_W, 28, W - 60 - 4, 60);
+    let camera = cell(2, 0);
+    let half = (W - 32 - 8) / 2;
     Layout {
-        header: RECT {
-            left: p(16),
-            top: p(head + pad),
-            right: settings.left - p(4),
-            bottom: p(head + pad + 40),
+        header: rect(16, 16, W - 16, 72),
+        words: RECT {
+            right: open_relay.left - p(8),
+            ..rect(28, 24, 0, 64)
         },
-        badge: sq(16 + pad, head + pad, 40),
-        settings,
-        close: sq(W - 16 - pad - 32, head_btn, 32),
-        drop: row(drop, drop + 52),
-        divider: row(304, 305),
+        open_relay,
+        close,
         tiles: [
+            cell(0, 0),
+            cell(1, 0),
             camera,
-            cell(1, row1),
-            cell(2, row1),
-            cell(0, row2),
-            cell(1, row2),
-            cell(2, row2),
+            cell(0, 1),
+            cell(1, 1),
+            cell(2, 1),
         ],
         camera_info: RECT {
             left: camera.right - p(32),
@@ -285,90 +291,61 @@ fn layout(s: f32, relay: bool) -> Layout {
             right: camera.right - p(4),
             bottom: camera.top + p(32),
         },
-        status: RECT {
-            right: open_relay.left - p(8),
-            ..row(foot, foot + 32)
-        },
-        open_relay,
+        send_files: rect(16, 232, 16 + half, 264),
+        send_clipboard: rect(W - 16 - half, 232, W - 16, 264),
+        wide: rect(16, 232, W - 16, 264),
+        status: rect(16, 276, W - 16, 292),
+        drop: rect(16, 16, W - 16, H - 16),
     }
 }
 
-/// Where a tile's icon and label go. Native keeps its corner layout; the Relay look centres both on the
-/// tile's centre line, as Home's quick tiles do.
-fn tile_content(r: RectF, s: f32, relay: bool) -> (RectF, RectF) {
-    if !relay {
-        return (
-            rectf(
-                r.left + 12.0 * s,
-                r.top + 10.0 * s,
-                r.left + 36.0 * s,
-                r.top + 34.0 * s,
-            ),
-            rectf(
-                r.left + 12.0 * s,
-                r.top + 38.0 * s,
-                r.right - 6.0 * s,
-                r.bottom - 4.0 * s,
-            ),
-        );
-    }
+/// The drop box, while there is one.
+fn drop_box(l: &Layout, dragging: bool) -> Option<RECT> {
+    dragging.then_some(l.drop)
+}
+
+/// Where a tile's icon and label go: both on the tile's centre line, as Home's quick tiles are.
+fn tile_content(r: RectF, s: f32) -> (RectF, RectF) {
     let cx = (r.left + r.right) / 2.0;
     (
         rectf(
             cx - 12.0 * s,
-            r.top + 12.0 * s,
+            r.top + 10.0 * s,
             cx + 12.0 * s,
-            r.top + 36.0 * s,
+            r.top + 34.0 * s,
         ),
         rectf(
             r.left + 4.0 * s,
-            r.top + 40.0 * s,
+            r.top + 38.0 * s,
             r.right - 4.0 * s,
-            r.bottom - 12.0 * s,
+            r.bottom - 10.0 * s,
         ),
     )
 }
 
-/// The drop zone's icon and hint. Native: the icon at the left, the hint after it. Relay: the two are one
-/// group, with a hint `text_w` wide, centred in the zone.
-fn drop_content(drop: RectF, s: f32, relay: bool, text_w: f32) -> (RectF, RectF) {
-    if !relay {
-        let ic = rectf(
-            drop.left + 16.0 * s,
-            drop.top,
-            drop.left + 44.0 * s,
-            drop.bottom,
-        );
-        return (
-            ic,
-            rectf(
-                ic.right + 8.0 * s,
-                drop.top,
-                drop.right - 12.0 * s,
-                drop.bottom,
-            ),
-        );
-    }
-    let room = (drop.right - drop.left) - 2.0 * 16.0 * s - 36.0 * s;
-    let group = 28.0 * s + 8.0 * s + text_w.min(room.max(0.0));
-    let start = (drop.left + drop.right) / 2.0 - group / 2.0;
-    let ic = rectf(start, drop.top, start + 28.0 * s, drop.bottom);
+/// The drop box's icon over its hint, both centred in the box.
+fn drop_content(drop: RectF, s: f32) -> (RectF, RectF) {
+    let (cx, cy) = (
+        (drop.left + drop.right) / 2.0,
+        (drop.top + drop.bottom) / 2.0,
+    );
     (
-        ic,
-        // A little slack past the measured width, so the last letter is never trimmed.
+        rectf(cx - 16.0 * s, cy - 36.0 * s, cx + 16.0 * s, cy - 4.0 * s),
         rectf(
-            ic.right + 8.0 * s,
-            drop.top,
-            start + group + 2.0 * s,
-            drop.bottom,
+            drop.left + 16.0 * s,
+            cy + 4.0 * s,
+            drop.right - 16.0 * s,
+            cy + 44.0 * s,
         ),
     )
 }
 
 /// What `paint` needs, copied out of the state.
 struct Snapshot {
-    /// The Relay look: its tiles and drop zone centre their content.
+    /// The Relay look: its buttons are capsules.
     relay: bool,
+    /// Files are being dragged over the window.
+    dragging: bool,
     model: Model,
     focus: Option<Hit>,
     hover_t: [f32; SLOTS],
@@ -387,6 +364,7 @@ fn paint(hwnd: HWND) {
             .map(|st| Snapshot {
                 relay: relay_now(),
                 model: st.model.clone(),
+                dragging: st.dragging,
                 focus: st.focus,
                 hover_t: st.hover_t,
                 press_t: st.press_t,
@@ -453,62 +431,59 @@ fn tile_edge(p: &fluent::Palette, enabled: bool) -> u32 {
 /// `a`: how opaque the cards are over the backdrop (`card_alpha`; 1.0 on a solid surface).
 fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let (s, p) = (c.s, c.p);
-    let l = layout(s, snap.relay);
+    let l = layout(s);
     let m = &snap.model;
     let hov = |h: Hit| snap.hover_t[h.slot()];
     let prs = |h: Hit| snap.press_t[h.slot()];
-    let (small, big) = (RADIUS[0] * s, RADIUS[1] * s);
-    // The Relay look's one family of corners: capsules for buttons, 12 for tiles and the panes of this small window.
+    let small = RADIUS[0] * s;
+    // One family of corners: capsules (Native 4) for buttons, the row radius for tiles and panes.
     let tile_r = fluent::row_radius(c);
-    let big = if snap.relay { tile_r } else { big };
     let button_r = |r: &RectF| if snap.relay { fluent::pill(r) } else { small };
 
-    // Header: the phone as Home's hero card shows it, settings and close.
-    let badge = from_rect(l.badge);
-    let (title, sub, sub_rgb, tint) = match m.phone.as_ref().filter(|_| !m.stopped) {
+    if let Some(drop) = drop_box(&l, snap.dragging) {
+        let drop = from_rect(drop);
+        round_rect(c, &drop, Some((p.card, 1.0)), None, tile_r, false);
+        round_rect(c, &drop, None, Some(p.outline_strong), tile_r, true);
+        let (ic, lr) = drop_content(drop, s);
+        fluent::icon_sized(c, Font::IconLarge, glyph::UPLOAD, ic, p.text);
+        text_wrapped(c, Font::Body, &drop_label(m), lr, p.text, Align::Center);
+        return;
+    }
+
+    // Header: the phone as Home's hero card shows it, "Open Relay" and close.
+    let (title, sub, sub_rgb) = match m.phone.as_ref().filter(|_| !m.stopped) {
         Some(card) => {
-            let tint = if card.connected { p.primary } else { p.text2 };
             // Only the reinstalled-phone note replaces the status line here; Home shows the other notes under it.
             match home::warning(card).filter(|_| card.changed) {
-                Some(w) => (card.name.clone(), w, p.warning, tint),
+                Some(w) => (card.name.clone(), w, p.warning),
                 None => (
                     card.name.clone(),
                     home::status_text(card, m.now, m.paused),
                     p.text2,
-                    tint,
                 ),
             }
         }
         None => {
             let (title, sub) = header_words(m).unwrap_or_default();
-            (title.to_owned(), sub.to_owned(), p.text2, p.text2)
+            (title.to_owned(), sub.to_owned(), p.text2)
         }
     };
     let (band_rgb, band_alpha) = header_fill(&p);
-    let band = if snap.relay {
-        let d = from_rect(l.drop);
-        rectf(d.left, 16.0 * s, d.right, 72.0 * s)
-    } else {
-        rectf(8.0 * s, 8.0 * s, px(s, W - 8) as f32, 64.0 * s)
-    };
-    round_rect(c, &band, Some((band_rgb, band_alpha)), None, big, false);
     round_rect(
         c,
-        &badge,
-        Some((tint, 0.14)),
+        &from_rect(l.header),
+        Some((band_rgb, band_alpha)),
         None,
-        fluent::pill(&badge),
+        tile_r,
         false,
     );
-    fluent::icon_sized(c, Font::IconLarge, glyph::PHONE, badge, tint);
-    let h = from_rect(l.header);
-    let tx = badge.right + 12.0 * s;
+    let h = from_rect(l.words);
     let mid = (h.top + h.bottom) / 2.0;
     text(
         c,
         Font::Subtitle,
         &title,
-        rectf(tx, h.top, h.right, mid),
+        rectf(h.left, h.top, h.right, mid),
         p.text,
         Align::Left,
     );
@@ -516,47 +491,20 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
         c,
         Font::Caption,
         &sub,
-        rectf(tx, mid, h.right, h.bottom),
+        rectf(h.left, mid, h.right, h.bottom),
         sub_rgb,
         Align::Left,
     );
-    for (r, g, hit) in [
-        (l.settings, glyph::SETTINGS, Hit::Settings),
-        (l.close, glyph::CLOSE, Hit::Close),
-    ] {
-        let r = from_rect(r);
-        states(c, &r, hov(hit), prs(hit), button_r(&r), (p.hover, p.held()));
-        fluent::icon(c, g, r, p.text2);
-    }
-
-    // Drop zone: icon and hint on one line.
-    let drop = from_rect(l.drop);
-    round_rect(c, &drop, Some((p.card, a)), None, big, false);
+    let close = from_rect(l.close);
     states(
         c,
-        &drop,
-        hov(Hit::Drop),
-        prs(Hit::Drop),
-        big,
+        &close,
+        hov(Hit::Close),
+        prs(Hit::Close),
+        button_r(&close),
         (p.hover, p.held()),
     );
-    round_rect(c, &drop, None, Some(p.text2), big, true);
-    let label = drop_label(m);
-    let width = fluent::text_width(c, Font::Caption, &label);
-    let (ic, lr) = drop_content(drop, s, snap.relay, width);
-    fluent::icon_sized(c, Font::IconLarge, glyph::UPLOAD, ic, p.text2);
-    text(c, Font::Caption, &label, lr, p.text2, Align::Left);
-
-    if !snap.relay {
-        round_rect(
-            c,
-            &from_rect(l.divider),
-            Some((p.stroke, 1.0)),
-            None,
-            0.0,
-            false,
-        );
-    }
+    fluent::icon(c, glyph::CLOSE, close, p.text2);
 
     // Tiles.
     for t in tiles(m) {
@@ -595,16 +543,8 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             states(c, &r, hov(hit), prs(hit), tile_r, (p.hover, p.held()));
             p.text
         };
-        let g = match t.kind {
-            TileKind::Camera => Quick::Camera.glyph(),
-            TileKind::Screen => Quick::Screen.glyph(),
-            TileKind::Audio => Quick::PhoneAudio.glyph(),
-            TileKind::Clipboard => glyph::CLIPBOARD,
-            TileKind::SendFile => glyph::SEND,
-            TileKind::Pair if m.peer.is_some() => Quick::Control.glyph(),
-            TileKind::Pair => glyph::ADD,
-        };
-        let (ir, tr) = tile_content(r, s, snap.relay);
+        let g = t.kind.quick().map_or(glyph::CLIPBOARD, Quick::glyph);
+        let (ir, tr) = tile_content(r, s);
         fluent::icon(c, g, ir, fg);
         if t.kind == TileKind::Camera {
             // The camera status window stays reachable even while the
@@ -618,40 +558,48 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
             let cf = if t.enabled { fg } else { p.text2 };
             fluent::icon_sized(c, Font::IconSmall, CHEVRON, ci, cf);
         }
-        if snap.relay {
-            text(c, Font::Caption, &t.label, tr, fg, Align::Center);
-        } else {
-            text_wrapped(c, Font::Caption, &t.label, tr, fg, Align::Left);
-        }
+        text(c, Font::Caption, &t.label, tr, fg, Align::Center);
     }
 
-    // Footer: the phone and the last activity, and "Open Relay".
-    text(
-        c,
-        Font::Caption,
-        &status_line(m, STATUS_CHARS),
-        from_rect(l.status),
-        p.text2,
-        Align::Left,
-    );
-    let o = from_rect(l.open_relay);
-    round_rect(
-        c,
-        &o,
-        Some((p.card, a)),
-        Some(fluent::button_edge(&p)),
-        button_r(&o),
-        false,
-    );
-    states(
-        c,
-        &o,
-        hov(Hit::OpenRelay),
-        prs(Hit::OpenRelay),
-        button_r(&o),
-        (p.hover, p.held()),
-    );
-    text(c, Font::Body, "Open Relay", o, p.text, Align::Center);
+    // The buttons: "Open Relay", then the two sends or the one that replaces them.
+    let buttons = [
+        (l.open_relay, Hit::OpenRelay, "Open Relay"),
+        (l.send_files, Hit::SendFiles, Quick::SendFile.label()),
+        (
+            l.send_clipboard,
+            Hit::SendClipboard,
+            Quick::Clipboard.label(),
+        ),
+        (l.wide, Hit::Wide, wide(m).unwrap_or_default()),
+    ];
+    for (r, hit, label) in buttons {
+        if !present(m, hit) {
+            continue;
+        }
+        let r = from_rect(r);
+        let on = clickable(m, hit);
+        round_rect(
+            c,
+            &r,
+            Some((p.card, a)),
+            Some(if on {
+                fluent::button_edge(&p)
+            } else {
+                p.stroke
+            }),
+            button_r(&r),
+            false,
+        );
+        states(c, &r, hov(hit), prs(hit), button_r(&r), (p.hover, p.held()));
+        let ink = if on { p.text } else { p.off() };
+        text(c, Font::Body, label, r, ink, Align::Center);
+    }
+
+    let status = from_rect(l.status);
+    let line = status_line(m, |t| {
+        fluent::text_width(c, Font::Caption, t) <= status.right - status.left
+    });
+    text(c, Font::Caption, &line, status, p.text2, Align::Center);
     // Last, so no tile or button covers it.
     if let Some(h) = snap.focus {
         fluent::focus_ring(c, from_rect(rect_of(&l, h)));
@@ -661,7 +609,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
 /// The header's two lines when they are not the phone's: Relay stopped, or no phone.
 fn header_words(m: &Model) -> Option<(&'static str, &'static str)> {
     if m.stopped {
-        Some(("Relay stopped", "Nothing works until it restarts"))
+        Some(("Relay stopped", "Restart it below"))
     } else if m.phone.is_none() {
         Some(("No phone paired", "Pair a phone to start"))
     } else {
@@ -669,18 +617,45 @@ fn header_words(m: &Model) -> Option<(&'static str, &'static str)> {
     }
 }
 
-/// The drop zone's hint.
+/// What the drop box says.
 fn drop_label(m: &Model) -> String {
     if m.stopped {
-        return "Restart Relay".to_owned();
+        return "Restart Relay first".to_owned();
     }
     if m.paused {
         return "Relay is paused".to_owned();
     }
     match &m.peer {
-        Some(n) => format!("Drop files here to send to {n}"),
+        Some(n) => format!("Drop to send to {n}"),
         None => "Pair a phone to send files".to_owned(),
     }
+}
+
+/// Files are over the window (`on`) or have left it; true when a drop would send them.
+fn drag(hwnd: HWND, on: bool) -> bool {
+    let mut sends = false;
+    if let Ok(mut g) = CURRENT.lock() {
+        if let Some(st) = g.as_mut() {
+            sends = st.model.peer.is_some() && !st.model.paused && !st.model.stopped;
+            st.dragging = on;
+            st.hover = None;
+            st.pressed = None;
+        }
+    }
+    if on {
+        crate::hint::close(hwnd);
+    }
+    repaint(hwnd);
+    sends
+}
+
+/// The files were dropped: hand them on and close. The close is posted, because this runs inside the
+/// drop target that closing releases.
+fn dropped(hwnd: HWND, files: Vec<std::path::PathBuf>) {
+    drag(hwnd, false);
+    act(Action::Dropped(files));
+    // SAFETY: a posted close to our own window.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)) };
 }
 
 /// Blend two 0xRRGGBB colours: `t` = 0 gives `a`, 1 gives `b`.
@@ -695,74 +670,51 @@ fn mix(a: u32, b: u32, t: f32) -> u32 {
 
 /// What is under client point (`x`, `y`); `None` is drag area.
 /// Runs what a click or Enter on `target` asks for.
-fn activate(hwnd: HWND, target: Option<Hit>, paired: bool) {
+fn activate(hwnd: HWND, target: Option<Hit>) {
+    let Some(target) = target else { return };
     let stopped = CURRENT
         .lock()
         .is_ok_and(|g| g.as_ref().is_some_and(|st| st.model.stopped));
-    match target {
-        Some(Hit::Drop) if stopped => {
-            act(Action::Restart);
-            close();
-        }
-        Some(Hit::Tile(TileKind::Clipboard)) => {
+    let action = match target {
+        Hit::Tile(TileKind::Clipboard) => {
             act(Action::ToggleClipboard);
             animate(hwnd);
+            return;
         }
-        Some(Hit::Tile(TileKind::SendFile) | Hit::Drop) => {
-            act(Action::SendFiles);
-            close();
-        }
-        Some(Hit::Tile(TileKind::Pair)) => {
-            act(if paired {
-                Action::ControlPhone
-            } else {
-                Action::Pair
-            });
-            close();
-        }
-        Some(Hit::Tile(TileKind::Screen)) => {
-            act(Action::ShowScreen);
-            close();
-        }
-        Some(Hit::Tile(TileKind::Audio)) => {
-            act(Action::TogglePhoneAudio);
-            close();
-        }
-        Some(Hit::Tile(TileKind::Camera)) => {
-            act(Action::ToggleCamera);
-            close();
-        }
-        Some(Hit::CameraInfo) => {
-            act(Action::CameraWindow);
-            close();
-        }
-        Some(Hit::Settings) => {
-            act(Action::Settings);
-            close();
-        }
-        Some(Hit::OpenRelay) => {
-            act(Action::OpenRelay);
-            close();
-        }
-        Some(Hit::Close) => close(),
-        None => {}
+        Hit::Tile(TileKind::Screen) => Some(Action::ShowScreen),
+        Hit::Tile(TileKind::Control) => Some(Action::ControlPhone),
+        Hit::Tile(TileKind::Camera) => Some(Action::ToggleCamera),
+        Hit::Tile(TileKind::Audio) => Some(Action::TogglePhoneAudio),
+        Hit::Tile(TileKind::PcAudio) => Some(Action::TogglePcAudio),
+        Hit::CameraInfo => Some(Action::CameraWindow),
+        Hit::SendFiles => Some(Action::SendFiles),
+        Hit::SendClipboard => Some(Action::SendClipboard),
+        Hit::Wide if stopped => Some(Action::Restart),
+        Hit::Wide => Some(Action::Pair),
+        Hit::OpenRelay => Some(Action::OpenRelay),
+        Hit::Close => None,
+    };
+    if let Some(a) = action {
+        act(a);
     }
+    close();
 }
 
-/// The keyboard order: the tiles, the camera chevron, the drop zone, Open
-/// Relay, then settings and close; only what takes clicks right now.
+/// The keyboard order: the tiles with the camera chevron, the buttons under them, then the header's;
+/// only what takes clicks right now.
 fn tab_order(m: &Model) -> Vec<Hit> {
     [
+        Hit::Tile(TileKind::Screen),
+        Hit::Tile(TileKind::Control),
         Hit::Tile(TileKind::Camera),
         Hit::CameraInfo,
-        Hit::Tile(TileKind::Screen),
         Hit::Tile(TileKind::Audio),
+        Hit::Tile(TileKind::PcAudio),
         Hit::Tile(TileKind::Clipboard),
-        Hit::Tile(TileKind::SendFile),
-        Hit::Tile(TileKind::Pair),
-        Hit::Drop,
+        Hit::SendFiles,
+        Hit::SendClipboard,
+        Hit::Wide,
         Hit::OpenRelay,
-        Hit::Settings,
         Hit::Close,
     ]
     .into_iter()
@@ -781,38 +733,41 @@ fn tab_from(order: &[Hit], cur: Option<Hit>, back: bool) -> Option<Hit> {
 
 fn rect_of(l: &Layout, h: Hit) -> RECT {
     match h {
-        Hit::Drop => l.drop,
         Hit::Tile(k) => l.tiles[tile_index(k)],
         Hit::CameraInfo => l.camera_info,
-        Hit::Settings => l.settings,
+        Hit::SendFiles => l.send_files,
+        Hit::SendClipboard => l.send_clipboard,
+        Hit::Wide => l.wide,
         Hit::Close => l.close,
         Hit::OpenRelay => l.open_relay,
     }
 }
 
-fn hit_at(l: &Layout, x: i32, y: i32) -> Option<Hit> {
-    let t = |k: TileKind| (l.tiles[tile_index(k)], Hit::Tile(k));
+fn hit_at(l: &Layout, m: &Model, x: i32, y: i32) -> Option<Hit> {
+    let t = Hit::Tile;
     [
-        (l.settings, Hit::Settings),
-        (l.close, Hit::Close),
-        (l.drop, Hit::Drop),
+        Hit::Close,
+        Hit::OpenRelay,
         // Before the camera tile, which it sits on.
-        (l.camera_info, Hit::CameraInfo),
-        t(TileKind::Camera),
+        Hit::CameraInfo,
         t(TileKind::Screen),
+        t(TileKind::Control),
+        t(TileKind::Camera),
         t(TileKind::Audio),
+        t(TileKind::PcAudio),
         t(TileKind::Clipboard),
-        t(TileKind::SendFile),
-        t(TileKind::Pair),
-        (l.open_relay, Hit::OpenRelay),
+        Hit::SendFiles,
+        Hit::SendClipboard,
+        Hit::Wide,
     ]
     .into_iter()
-    .find(|(r, _)| fluent::inside(r, x, y))
-    .map(|(_, h)| h)
+    .find(|&h| present(m, h) && fluent::inside(&rect_of(l, h), x, y))
 }
 
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
-    hit_at(&layout(fluent::scale(hwnd), relay_now()), x, y)
+    let g = CURRENT.lock().ok()?;
+    let m = &g.as_ref()?.model;
+    hit_at(&layout(fluent::scale(hwnd)), m, x, y)
 }
 
 /// Where each eased value is heading: hovered and pressed targets are 1.
@@ -918,6 +873,7 @@ fn repaint(hwnd: HWND) {
 /// What a screen reader and the hint card say about `h`.
 fn desc(m: &Model, h: Hit) -> Desc {
     let button = |name: &str, hint: &'static str| Desc::new(name, Role::Button).hint(hint);
+    let paused = (!clickable(m, h)).then_some("Resume Relay first");
     match h {
         Hit::Tile(k) => tiles(m)
             .iter()
@@ -926,19 +882,19 @@ fn desc(m: &Model, h: Hit) -> Desc {
         Hit::CameraInfo => {
             button("Camera window", "Shows preview, checks and camera buttons").icon_only()
         }
-        Hit::Settings => button("Settings", "Opens Settings").icon_only(),
+        Hit::SendFiles => {
+            button(Quick::SendFile.label(), "Pick files to send to the phone").off(paused)
+        }
+        Hit::SendClipboard => button(
+            Quick::Clipboard.label(),
+            "Sends what you copied to the phone",
+        )
+        .off(paused),
+        Hit::Wide if m.stopped => button("Restart Relay", "Starts Relay again"),
+        Hit::Wide => button("Pair a phone", "Shows the code to scan with your phone").off(paused),
         Hit::Close => button("Close", "Closes this window; Relay keeps running")
             .keys("Esc")
             .icon_only(),
-        Hit::Drop => button(
-            "Send files",
-            "Drop or pick files; restarts Relay if it stopped",
-        )
-        .off((!clickable(m, h)).then_some(if m.paused {
-            "Resume Relay first"
-        } else {
-            "Pair a phone first"
-        })),
         Hit::OpenRelay => button("Open Relay", "Opens the main window"),
     }
 }
@@ -952,7 +908,7 @@ fn sync_hint(hwnd: HWND) {
         Some((h, crate::hint::card(&desc(&st.model, h), on, None)?))
     });
     let over = target.map(|(h, hint)| {
-        let r = rect_of(&layout(fluent::scale(hwnd), relay_now()), h);
+        let r = rect_of(&layout(fluent::scale(hwnd)), h);
         let mut a = POINT {
             x: r.left,
             y: r.top,
@@ -970,6 +926,35 @@ fn sync_hint(hwnd: HWND) {
     crate::hint::point(hwnd, over);
 }
 
+/// The screen reader's tree: the tiles, then the buttons that are in the window now.
+fn tree(m: &Model) -> Vec<crate::a11y::Node> {
+    let mut nodes = crate::a11y::flyout_tree(&tiles(m));
+    let buttons = [
+        Hit::CameraInfo,
+        Hit::SendFiles,
+        Hit::SendClipboard,
+        Hit::Wide,
+        Hit::OpenRelay,
+        Hit::Close,
+    ];
+    for h in buttons.into_iter().filter(|&h| present(m, h)) {
+        let d = desc(m, h);
+        nodes.push(crate::a11y::Node {
+            id: 100 + h.slot() as u32,
+            name: d.name,
+            role: d.role,
+            rect: rectf(0.0, 0.0, 0.0, 0.0),
+            toggled: None,
+            expanded: None,
+            selected: false,
+            hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
+            keys: d.keys,
+            enabled: d.off.is_none(),
+        });
+    }
+    nodes
+}
+
 /// Publishes the flyout's tiles as its UI Automation tree, when a screen reader is listening. Each tile
 /// is a toggle named by its label, with its on state.
 fn publish_tree(hwnd: HWND) {
@@ -978,7 +963,7 @@ fn publish_tree(hwnd: HWND) {
     }
     let nodes = match CURRENT.lock() {
         Ok(g) => match g.as_ref() {
-            Some(st) => crate::a11y::flyout_tree(&tiles(&st.model)),
+            Some(st) => tree(&st.model),
             None => return,
         },
         Err(_) => return,
@@ -1021,13 +1006,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_DPICHANGED => {
             // SAFETY: lParam is the suggested RECT Windows passes for this message.
             let r = unsafe { *(lparam.0 as *const RECT) };
-            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let (w, h) = moved_size((wparam.0 & 0xffff) as u32);
             // Still fully on the work area at the new size.
             let (x, y) = match work_area(r.left + w / 2, r.top + h / 2) {
                 Some(wa) => clamp_to(wa, r.left, r.top, w, h),
                 None => (r.left, r.top),
             };
-            // SAFETY: moves our own window to the (clamped) suggested rect.
+            // SAFETY: moves our own window to the (clamped) place.
             let _ = unsafe { SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE) };
             repaint(hwnd);
             LRESULT(0)
@@ -1135,12 +1120,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         WM_LBUTTONUP => {
             let (x, y) = xy();
-            let mut paired = false;
             let mut target = None;
             if let Ok(mut g) = CURRENT.lock() {
                 if let Some(st) = g.as_mut() {
                     let pressed = st.pressed.take();
-                    paired = st.model.peer.is_some();
                     // A dimmed tile ignores the click, and so does a release
                     // away from where the press started.
                     target = release_target(pressed, hit(hwnd, x, y))
@@ -1148,7 +1131,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             animate(hwnd);
-            activate(hwnd, target, paired);
+            activate(hwnd, target);
             LRESULT(0)
         }
         // Tab / Shift+Tab and the arrows move the ring, Enter and Space press.
@@ -1165,10 +1148,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let order = tab_order(&st.model);
                     match vk {
                         0x0D | 0x20 if crate::dialog_window::presses(vk, lparam.0) => {
-                            run = st
-                                .focus
-                                .filter(|&h| clickable(&st.model, h))
-                                .map(|h| (h, st.model.peer.is_some()))
+                            run = st.focus.filter(|&h| clickable(&st.model, h))
                         }
                         _ => {
                             // SAFETY: plain keyboard state query.
@@ -1183,7 +1163,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             match run {
-                Some((h, paired)) => activate(hwnd, Some(h), paired),
+                Some(h) => activate(hwnd, Some(h)),
                 None => {
                     animate(hwnd);
                     sync_hint(hwnd);
@@ -1195,30 +1175,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             close();
             LRESULT(0)
         }
-        WM_DROPFILES => {
-            let drop = HDROP(wparam.0 as *mut _);
-            let mut files = Vec::new();
-            // SAFETY: the HDROP comes from the shell for this message; we query
-            // each name into a sized buffer and release it with DragFinish.
-            unsafe {
-                let n = DragQueryFileW(drop, u32::MAX, None);
-                for i in 0..n {
-                    let len = DragQueryFileW(drop, i, None) as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    DragQueryFileW(drop, i, Some(&mut buf));
-                    files.push(std::path::PathBuf::from(String::from_utf16_lossy(
-                        &buf[..len],
-                    )));
-                }
-                DragFinish(drop);
-            }
-            if !files.is_empty() {
-                act(Action::Dropped(files));
-            }
-            close();
-            LRESULT(0)
-        }
         WM_DESTROY => {
+            // Before anything else goes: Windows holds the target until it is revoked.
+            crate::drop_target::revoke(hwnd);
             fluent::unregister_window(hwnd);
             // The surface's composition target refers to this window.
             let surface = SURFACE.with(|cell| {
@@ -1296,6 +1255,7 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
             model,
             hover: None,
             pressed: None,
+            dragging: false,
             keys_hint: false,
             pointer: (-1, -1),
             focus: None,
@@ -1308,6 +1268,7 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
             on_action,
         });
     }
+    let raw = hwnd.0 as isize;
     // SAFETY: positioning and showing our own window on the UI thread.
     unsafe {
         let mut pt = POINT::default();
@@ -1336,12 +1297,27 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
         }
         let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, start, w, h, SWP_NOACTIVATE);
         fluent::frame(hwnd, false);
-        DragAcceptFiles(hwnd, true);
+        let target = crate::drop_target::register(
+            hwnd,
+            Box::new(move |on| drag(HWND(raw as *mut _), on)),
+            Box::new(move |files| dropped(HWND(raw as *mut _), files)),
+        );
+        if let Err(e) = target {
+            act(Action::DropsOff(e.to_string()));
+        }
         fluent::register_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
         crate::frame_clock::request(hwnd);
     }
+}
+
+/// The window's size on a monitor of `dpi`, from its own logical size. The size in the rect Windows
+/// suggests is no good here: it scales the window's current size, which `toggle` had already scaled for
+/// the monitor it moves to.
+fn moved_size(dpi: u32) -> (i32, i32) {
+    let s = dpi.max(96) as f32 / 96.0;
+    (px(s, W), px(s, H))
 }
 
 /// The top-left that keeps a `w` x `h` window fully inside `work` (or at
@@ -1530,30 +1506,51 @@ mod tests {
     }
 
     #[test]
-    fn the_relay_flyout_keeps_one_margin_and_even_gaps() {
+    fn the_tray_window_keeps_one_margin_and_even_gaps() {
         for s in [1.0f32, 1.25, 1.5] {
-            let l = layout(s, true);
+            let l = layout(s);
             let near = |a: i32, b: i32| (a - px(s, b)).abs() <= 1;
             let (left, right) = (px(s, 16), px(s, W - 16));
-            for r in [l.drop, l.tiles[0], l.tiles[3]] {
+            for r in [
+                l.header,
+                l.tiles[0],
+                l.tiles[3],
+                l.send_files,
+                l.wide,
+                l.status,
+                l.drop,
+            ] {
                 assert_eq!(r.left, left, "{s}");
             }
-            for r in [l.drop, l.tiles[2], l.tiles[5], l.open_relay] {
-                assert!((r.right - right).abs() <= 2, "{s}: {} vs {right}", r.right);
+            for r in [
+                l.header,
+                l.tiles[2],
+                l.tiles[5],
+                l.send_clipboard,
+                l.wide,
+                l.status,
+                l.drop,
+            ] {
+                assert!((r.right - right).abs() <= 1, "{s}: {} vs {right}", r.right);
             }
-            assert!(near(l.badge.top - px(s, 16), 8) && near(l.badge.left - left, 8));
-            assert!(near(right - l.close.right, 8));
+            for t in l.tiles {
+                assert!(near(t.right - t.left, TILE_W) && near(t.bottom - t.top, TILE_H));
+            }
             for (above, below) in [
-                (l.badge.bottom + px(s, 8), l.drop.top),
-                (l.drop.bottom, l.tiles[0].top),
-                (l.tiles[3].bottom, l.open_relay.top),
+                (l.header.bottom, l.tiles[0].top),
+                (l.tiles[3].bottom, l.send_files.top),
+                (l.send_files.bottom, l.status.top),
             ] {
                 assert!(near(below - above, 12), "{s}: {}", below - above);
             }
-            // The two rows of tiles stand as far apart as the columns: one even grid, no headings.
             assert!(near(l.tiles[3].top - l.tiles[0].bottom, 8), "{s}");
             assert!(near(l.tiles[1].left - l.tiles[0].right, 8), "{s}");
-            assert!(near(px(s, H) - l.open_relay.bottom, 16));
+            assert!(near(l.send_clipboard.left - l.send_files.right, 8), "{s}");
+            // The header's words and buttons stand the same 12 inside its card.
+            assert!(near(l.words.left - l.header.left, 12), "{s}");
+            assert!(near(l.header.right - l.close.right, 12), "{s}");
+            assert!(near(l.close.top - l.header.top, 12), "{s}");
+            assert!(near(px(s, H) - l.status.bottom, 16), "{s}");
         }
     }
 
@@ -1563,46 +1560,41 @@ mod tests {
 
     #[test]
     fn flyout_has_open_relay_and_header() {
-        for (s, relay) in [1.0, 1.5, 2.0].map(|s| [(s, false), (s, true)]).concat() {
-            let l = layout(s, relay);
-            let (h, o) = (l.header, l.open_relay);
-            assert!(h.right > h.left && h.bottom > h.top, "header at {s}");
-            assert!(o.right > o.left && o.bottom > o.top, "Open Relay at {s}");
-            let (w, ht) = (px(s, W), px(s, H));
-            for r in [h, o] {
-                assert!(r.left >= 0 && r.right <= w, "{r:?} fits the width at {s}");
-                assert!(r.top >= 0 && r.bottom <= ht, "{r:?} fits the height at {s}");
-                for t in l.tiles.iter().chain([&l.drop, &l.settings, &l.close]) {
-                    assert!(!overlaps(&r, t), "{r:?} overlaps {t:?} at {s}");
-                }
+        for s in [1.0, 1.5, 2.0] {
+            let l = layout(s);
+            let (words, o) = (l.words, l.open_relay);
+            assert!(words.right > words.left && o.right > o.left);
+            for r in [words, l.close] {
+                assert!(!overlaps(&o, &r), "{r:?} at {s}");
             }
-            assert!(
-                !overlaps(&o, &l.status),
-                "Open Relay beside the status line"
-            );
-            assert!(!overlaps(&h, &o));
-            assert!(l.tiles.iter().all(|t| t.bottom <= ht));
-            // The button is a hit; the header stays a drag area.
+            for t in l.tiles.iter().chain([&l.send_files, &l.status]) {
+                assert!(!overlaps(&o, t) && !overlaps(&words, t), "{t:?} at {s}");
+            }
+            // The button is a hit; the words stay a drag area.
+            let m = paired("Pixel 8");
             let (x, y) = ((o.left + o.right) / 2, (o.top + o.bottom) / 2);
-            assert!(matches!(hit_at(&l, x, y), Some(Hit::OpenRelay)));
-            let (x, y) = (l.badge.right + px(s, 20), (h.top + h.bottom) / 2);
-            assert!(fluent::inside(&h, x, y));
-            assert!(hit_at(&l, x, y).is_none(), "header text drags the flyout");
+            assert!(matches!(hit_at(&l, &m, x, y), Some(Hit::OpenRelay)));
+            let (x, y) = (words.left + px(s, 4), (words.top + words.bottom) / 2);
+            assert!(
+                hit_at(&l, &m, x, y).is_none(),
+                "header text drags the window"
+            );
         }
     }
 
     #[test]
     fn every_hit_has_its_own_slot() {
         let hits = [
-            Hit::Drop,
-            Hit::Tile(TileKind::Camera),
             Hit::Tile(TileKind::Screen),
+            Hit::Tile(TileKind::Control),
+            Hit::Tile(TileKind::Camera),
             Hit::Tile(TileKind::Audio),
+            Hit::Tile(TileKind::PcAudio),
             Hit::Tile(TileKind::Clipboard),
-            Hit::Tile(TileKind::SendFile),
-            Hit::Tile(TileKind::Pair),
             Hit::CameraInfo,
-            Hit::Settings,
+            Hit::SendFiles,
+            Hit::SendClipboard,
+            Hit::Wide,
             Hit::Close,
             Hit::OpenRelay,
         ];
@@ -1615,18 +1607,78 @@ mod tests {
 
     #[test]
     fn hit_testing_finds_tiles_and_the_camera_chevron() {
-        let l = layout(1.5, false);
+        let l = layout(1.5);
+        let m = paired("Pixel 8");
         let cam = l.tiles[tile_index(TileKind::Camera)];
         assert!(matches!(
-            hit_at(&l, cam.left + 2, cam.bottom - 2),
+            hit_at(&l, &m, cam.left + 2, cam.bottom - 2),
             Some(Hit::Tile(TileKind::Camera))
         ));
         let ci = l.camera_info;
         assert!(matches!(
-            hit_at(&l, ci.left + 2, ci.top + 2),
+            hit_at(&l, &m, ci.left + 2, ci.top + 2),
             Some(Hit::CameraInfo)
         ));
-        assert!(hit_at(&l, 1, 1).is_none());
+        assert!(hit_at(&l, &m, 1, 1).is_none());
+    }
+
+    #[test]
+    fn the_drop_box_shows_only_while_files_are_dragged() {
+        for s in [1.0, 1.5] {
+            let l = layout(s);
+            assert!(drop_box(&l, false).is_none(), "nothing is dragged");
+            let b = drop_box(&l, true).expect("files over the window");
+            // It fills the window between the margins.
+            assert_eq!((b.left, b.top), (px(s, 16), px(s, 16)));
+            assert_eq!((b.right, b.bottom), (px(s, W - 16), px(s, H - 16)));
+        }
+        assert_eq!(drop_label(&paired("Pixel 8")), "Drop to send to Pixel 8");
+    }
+
+    #[test]
+    fn the_size_is_scaled_once_on_another_monitor() {
+        assert_eq!(moved_size(192), (2 * W, 2 * H));
+        assert_eq!(moved_size(96), (W, H));
+    }
+
+    #[test]
+    fn with_no_phone_or_relay_stopped_one_button_takes_the_place_of_the_sends() {
+        let none = Model::default();
+        assert_eq!(wide(&none), Some("Pair a phone"));
+        assert!(clickable(&none, Hit::Wide) && !present(&none, Hit::SendFiles));
+        let stopped = Model {
+            stopped: true,
+            ..paired("Pixel 8")
+        };
+        assert_eq!(wide(&stopped), Some("Restart Relay"));
+        assert!(clickable(&stopped, Hit::Wide), "the one thing left to do");
+        assert!(!clickable(&stopped, Hit::Tile(TileKind::Screen)));
+        let m = paired("Pixel 8");
+        assert!(clickable(&m, Hit::SendFiles) && clickable(&m, Hit::SendClipboard));
+        assert!(!present(&m, Hit::Wide));
+        let paused = Model { paused: true, ..m };
+        assert!(!clickable(&paused, Hit::SendFiles));
+        assert_eq!(
+            desc(&paused, Hit::SendFiles).off,
+            Some("Resume Relay first")
+        );
+    }
+
+    #[test]
+    fn the_screen_reader_hears_every_button() {
+        let names: Vec<String> = tree(&paired("Pixel 8"))
+            .into_iter()
+            .map(|n| n.name)
+            .collect();
+        for n in [
+            "Send files",
+            "Send clipboard",
+            "Open Relay",
+            "Close",
+            "PC audio",
+        ] {
+            assert!(names.iter().any(|x| x == n), "{n}: {names:?}");
+        }
     }
 
     #[cfg(windows)]
@@ -1637,7 +1689,7 @@ mod tests {
         let mut surface = Surface::new(hwnd, Backdrop::Opaque, crate::look::SurfaceKind::Flyout)
             .expect("surface");
         let card = PhoneCard {
-            name: "RMX3561".into(),
+            name: "Galaxy".into(),
             fingerprint: "abcd 1234".into(),
             connected: true,
             last_seen: None,
@@ -1661,6 +1713,7 @@ mod tests {
         for phone in phones {
             let snap = Snapshot {
                 relay: false,
+                dragging: false,
                 model: Model {
                     peer: phone.as_ref().map(|c| c.name.clone()),
                     phone,
@@ -1714,57 +1767,94 @@ mod tests {
             }),
             now: crate::review_samples::NOW,
             clipboard_on: true,
-            last: "IMG_2041.jpg".into(),
+            last: "Received IMG_2041.jpg".into(),
             ..Default::default()
         };
-        crate::d2d::write_review(
-            crate::look::SurfaceKind::Flyout,
-            "flyout",
-            |s| (px(s, W) as u32, px(s, H) as u32),
-            |c, _, shot| {
-                let sys = crate::look::SysState {
-                    dark: shot.dark,
-                    transparency_on: true,
-                    high_contrast: shot.high_contrast,
-                    animations_on: true,
-                    dwm_backdrop_ok: true,
-                };
-                let snap = Snapshot {
-                    relay: shot.look == crate::look::Look::Relay,
-                    model: model.clone(),
-                    focus: None,
-                    hover_t: [0.0; SLOTS],
-                    press_t: [0.0; SLOTS],
-                };
-                draw(c, &snap, card_alpha(shot.look, sys));
-            },
-        );
+        use crate::audio_state::Phase;
+        let long = "holiday-in-the-mountains-second-day-0042.jpeg";
+        let scenes = [
+            ("flyout", model.clone(), false),
+            (
+                "flyout-running",
+                Model {
+                    screen_on: true,
+                    camera_on: true,
+                    camera_fps: 30,
+                    control_on: true,
+                    audio: [Phase::Running; 2],
+                    ..model.clone()
+                },
+                false,
+            ),
+            ("flyout-no-phone", Model::default(), false),
+            (
+                "flyout-paused",
+                Model {
+                    paused: true,
+                    ..model.clone()
+                },
+                false,
+            ),
+            (
+                "flyout-stopped",
+                Model {
+                    stopped: true,
+                    ..model.clone()
+                },
+                false,
+            ),
+            ("flyout-drag", model.clone(), true),
+            (
+                "flyout-long",
+                Model {
+                    last: format!("Sent {long} to Pixel 8"),
+                    last_file: Some(long.into()),
+                    ..model.clone()
+                },
+                false,
+            ),
+        ];
+        for (stem, model, dragging) in scenes {
+            crate::d2d::write_review(
+                crate::look::SurfaceKind::Flyout,
+                stem,
+                |s| (px(s, W) as u32, px(s, H) as u32),
+                |c, _, shot| {
+                    let sys = crate::look::SysState {
+                        dark: shot.dark,
+                        transparency_on: true,
+                        high_contrast: shot.high_contrast,
+                        animations_on: true,
+                        dwm_backdrop_ok: true,
+                    };
+                    let snap = Snapshot {
+                        relay: shot.look == crate::look::Look::Relay,
+                        dragging,
+                        model: model.clone(),
+                        focus: None,
+                        hover_t: [0.0; SLOTS],
+                        press_t: [0.0; SLOTS],
+                    };
+                    // The pictures have no backdrop, so the window's own ground stands in for it.
+                    let area = rectf(0.0, 0.0, W as f32 * c.s, H as f32 * c.s);
+                    round_rect(c, &area, Some((c.p.bg, 1.0)), None, 0.0, false);
+                    draw(c, &snap, card_alpha(shot.look, sys));
+                },
+            );
+        }
     }
 
-    /// Native keeps today's numbers; the Relay look puts a tile's icon and label on the tile's centre line.
     #[test]
-    fn a_tiles_icon_and_label_share_the_tiles_centre_in_relay_only() {
+    fn a_tiles_icon_and_label_share_the_tiles_centre() {
         for s in [1.0, 1.25, 1.5] {
-            let r = rectf(16.0 * s, 158.0 * s, 120.0 * s, 234.0 * s);
-            let (icon, label) = tile_content(r, s, false);
-            assert_eq!(icon.left, r.left + 12.0 * s);
-            assert_eq!(label.left, r.left + 12.0 * s);
-            let (icon, label) = tile_content(r, s, true);
+            let r = from_rect(layout(s).tiles[0]);
+            let (icon, label) = tile_content(r, s);
             let cx = (r.left + r.right) / 2.0;
-            assert!(
-                ((icon.left + icon.right) / 2.0 - cx).abs() <= 0.5,
-                "scale {s}"
-            );
-            assert!(
-                ((label.left + label.right) / 2.0 - cx).abs() <= 0.5,
-                "scale {s}"
-            );
-            assert!(
-                label.top >= icon.bottom - 1.0 && label.bottom <= r.bottom,
-                "scale {s}"
-            );
-            // The group sits level: what is above the icon is about what is below the label's line.
-            assert!(((icon.top - r.top) - (r.bottom - label.bottom - 2.0 * s)).abs() <= 8.0 * s);
+            for part in [icon, label] {
+                assert!(((part.left + part.right) / 2.0 - cx).abs() <= 0.5, "{s}");
+            }
+            assert!(label.top >= icon.bottom && label.bottom <= r.bottom, "{s}");
+            assert!(((icon.top - r.top) - (r.bottom - label.bottom)).abs() <= 0.5);
         }
     }
 
@@ -1779,21 +1869,22 @@ mod tests {
         };
         let labels = [
             "Camera, 99 fps",
+            "Stop phone audio",
+            "Stop PC audio",
+            "Stop control",
             "Camera on",
             "Cancel start",
             "Screen",
             "Phone audio",
             "Reconnecting\u{2026}",
-            "Stop audio",
             "Clipboard",
             "Some phones",
             "No phone",
-            "Send files",
+            "PC audio",
             "Control",
-            "Pair a phone",
         ];
         for s in [1.0, 1.25, 1.5, 1.75, 2.0] {
-            let l = layout(s, true);
+            let l = layout(s);
             let shot = Shot {
                 look: Look::Relay,
                 dark: false,
@@ -1801,7 +1892,7 @@ mod tests {
                 s,
             };
             for t in &l.tiles {
-                let (_, label) = tile_content(from_rect(*t), s, true);
+                let (_, label) = tile_content(from_rect(*t), s);
                 render_surface(SurfaceKind::Flyout, shot, 8, 8, |c, _| {
                     for text in labels {
                         let w = fluent::text_width(c, Font::Caption, text);
@@ -1819,37 +1910,18 @@ mod tests {
     #[test]
     fn the_camera_chevron_does_not_touch_the_centred_icon() {
         let s = 1.0;
-        let l = layout(s, true);
-        let cam = from_rect(l.tiles[0]);
-        let (icon, _) = tile_content(cam, s, true);
+        let l = layout(s);
+        let cam = from_rect(l.tiles[tile_index(TileKind::Camera)]);
+        let (icon, _) = tile_content(cam, s);
         let ci = from_rect(l.camera_info);
         assert!(icon.right < ci.left, "{} vs {}", icon.right, ci.left);
-    }
-
-    /// The drop zone's icon and hint are one group, centred in the zone in Relay and unchanged in Native.
-    #[test]
-    fn the_drop_zones_icon_and_hint_are_centred_together_in_relay() {
-        for s in [1.0, 1.25] {
-            let drop = from_rect(layout(s, false).drop);
-            let (ic, lr) = drop_content(drop, s, false, 120.0 * s);
-            assert_eq!(ic.left, drop.left + 16.0 * s);
-            assert_eq!(lr.right, drop.right - 12.0 * s);
-            let (ic, lr) = drop_content(drop, s, true, 120.0 * s);
-            // The box has 2 px of slack past the text; the visible group ends before it.
-            let (before, after) = (ic.left - drop.left, drop.right - (lr.right - 2.0 * s));
-            assert!(
-                (before - after).abs() <= 1.0,
-                "scale {s}: {before} vs {after}"
-            );
-            assert!(lr.left >= ic.right);
-        }
     }
 
     #[test]
     fn tab_visits_what_takes_clicks_and_wraps() {
         let m = paired("Pixel 8");
         let order = tab_order(&m);
-        assert_eq!(order.first(), Some(&Hit::Tile(TileKind::Camera)));
+        assert_eq!(order.first(), Some(&Hit::Tile(TileKind::Screen)));
         assert_eq!(order.last(), Some(&Hit::Close));
         let after_last = tab_from(&order, order.last().copied(), false);
         assert_eq!(after_last, order.first().copied(), "wraps");
@@ -1857,10 +1929,12 @@ mod tests {
             tab_from(&order, order.first().copied(), true),
             order.last().copied()
         );
-        // Paused: no tile or drop zone takes clicks, so Tab skips them.
+        // Paused: no tile or send takes clicks, so Tab skips them.
         let paused = Model { paused: true, ..m };
         let order = tab_order(&paused);
-        assert!(order.iter().all(|h| !matches!(h, Hit::Tile(_) | Hit::Drop)));
+        assert!(order
+            .iter()
+            .all(|h| !matches!(h, Hit::Tile(_) | Hit::SendFiles | Hit::SendClipboard)));
         assert!(order.contains(&Hit::Close));
     }
 
@@ -1875,13 +1949,14 @@ mod tests {
             };
             let (w, h) = (W as u32, H as u32);
             let mut off = crate::d2d::Offscreen::new(w, h).expect("offscreen");
-            let l = layout(1.0, relay);
+            let l = layout(1.0);
             for dark in [false, true] {
                 let mut picture =
                     |focus: Option<Hit>, hover_t: [f32; SLOTS], press_t: [f32; SLOTS]| {
                         let p = fluent::palette_for(look, dark);
                         let snap = Snapshot {
                             relay,
+                            dragging: false,
                             model: paired("Pixel 8"),
                             focus,
                             hover_t,
@@ -1945,15 +2020,15 @@ mod tests {
     }
 
     #[test]
-    fn unpairing_while_open_dims_the_drop_zone_and_tiles() {
-        let mut m = paired("RMX3561");
-        assert!(clickable(&m, Hit::Drop));
-        assert!(drop_label(&m).contains("RMX3561"));
+    fn unpairing_while_open_dims_the_tiles_and_offers_pairing() {
+        let mut m = paired("Galaxy");
+        assert!(clickable(&m, Hit::SendFiles));
+        assert!(drop_label(&m).contains("Galaxy"));
         assert!(apply(&mut m, Model::default()));
-        assert!(!clickable(&m, Hit::Drop));
-        assert!(!clickable(&m, Hit::Tile(TileKind::SendFile)));
+        assert!(!clickable(&m, Hit::SendFiles));
+        assert!(!clickable(&m, Hit::Tile(TileKind::Screen)));
+        assert!(clickable(&m, Hit::Wide));
         assert_eq!(drop_label(&m), "Pair a phone to send files");
-        assert!(!status_line(&m, STATUS_CHARS).contains("RMX3561"));
         // The same model again changes nothing (no repaint).
         assert!(!apply(&mut m, Model::default()));
     }
@@ -1965,25 +2040,19 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(header_words(&m).map(|w| w.0), Some("Relay stopped"));
-        assert_eq!(drop_label(&m), "Restart Relay");
-        assert!(clickable(&m, Hit::Drop), "the one thing left to do");
-        assert!(!clickable(&m, Hit::Tile(TileKind::Pair)));
+        assert_eq!(wide(&m), Some("Restart Relay"));
+        assert!(clickable(&m, Hit::Wide), "the one thing left to do");
         assert!(header_words(&Model::default()).is_none_or(|w| w.0 == "No phone paired"));
     }
 
     #[test]
-    fn pairing_while_open_enables_the_drop_zone_and_tiles() {
+    fn pairing_while_open_enables_the_tiles_and_sends() {
         let mut m = Model::default();
         assert!(!clickable(&m, Hit::Tile(TileKind::Screen)));
         assert!(apply(&mut m, paired("Pixel 8")));
-        assert!(clickable(&m, Hit::Drop));
+        assert!(clickable(&m, Hit::SendFiles));
         assert!(clickable(&m, Hit::Tile(TileKind::Screen)));
         assert!(drop_label(&m).contains("Pixel 8"));
-        let pair = tiles(&m)
-            .into_iter()
-            .find(|t| t.kind == TileKind::Pair)
-            .unwrap();
-        assert_eq!(pair.label, "Control");
     }
 
     #[test]
@@ -2013,12 +2082,15 @@ mod tests {
         for m in [Model::default(), paired] {
             let kinds = tiles(&m).into_iter().map(|t| Hit::Tile(t.kind));
             let rest = [
-                Hit::Drop,
                 Hit::CameraInfo,
-                Hit::Settings,
+                Hit::SendFiles,
+                Hit::SendClipboard,
+                Hit::Wide,
                 Hit::Close,
                 Hit::OpenRelay,
-            ];
+            ]
+            .into_iter()
+            .filter(|&h| present(&m, h));
             for h in kinds.chain(rest) {
                 let d = desc(&m, h);
                 assert!(

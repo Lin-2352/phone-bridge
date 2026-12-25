@@ -622,13 +622,19 @@ fn send_to_arguments() -> String {
     }
 }
 
-/// Last thing that happened, shown at the bottom of the flyout.
-static LAST_ACTIVITY: Mutex<String> = Mutex::new(String::new());
+/// The last transfer, shown at the bottom of the tray window: verb first, and the file's name in it.
+static LAST_ACTIVITY: Mutex<(String, Option<String>)> = Mutex::new((String::new(), None));
 
-fn note_activity(s: &str) {
+fn note_activity(s: &str, file: Option<&str>) {
     if let Ok(mut l) = LAST_ACTIVITY.lock() {
-        *l = s.to_owned();
+        *l = (s.to_owned(), file.map(str::to_owned));
     }
+}
+
+/// The file in "Sent photo.jpg to Pixel 8"; none in "Sent to Pixel 8", which sends no file.
+fn sent_file(msg: &str) -> Option<&str> {
+    let rest = msg.strip_prefix("Sent ")?;
+    rest.rsplit_once(" to ").map(|(file, _)| file)
 }
 
 /// The session flags Home and the flyout header read: the screen window is
@@ -780,7 +786,12 @@ fn flyout_model(st: &State) -> crate::flyout::Model {
             crate::audio::phase(crate::audio_state::Dir::PcToPhone),
         ],
         audio_stalled: crate::audio::stalled(),
-        last: LAST_ACTIVITY.lock().map(|l| l.clone()).unwrap_or_default(),
+        control_on: crate::control::is_active(),
+        last: LAST_ACTIVITY
+            .lock()
+            .map(|l| l.0.clone())
+            .unwrap_or_default(),
+        last_file: LAST_ACTIVITY.lock().ok().and_then(|l| l.1.clone()),
         paused: st.settings.lock().map(|s| s.paused).unwrap_or(false),
         stopped: core_error().is_some(),
     }
@@ -819,7 +830,8 @@ fn flyout_action(raw: isize, _cmds: &UnboundedSender<Cmd>, a: crate::flyout::Act
         crate::flyout::Action::ToggleClipboard => post_command(raw, ID_TOGGLE_CLIP),
         crate::flyout::Action::SendFiles => post_command(raw, ID_SEND_FILES),
         crate::flyout::Action::Pair => post_command(raw, ID_PAIR),
-        crate::flyout::Action::Settings => post_command(raw, ID_SETTINGS),
+        crate::flyout::Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
+        crate::flyout::Action::TogglePcAudio => post_command(raw, crate::menu_model::ID_AUDIO_PC),
         crate::flyout::Action::ControlPhone => post_command(raw, ID_CONTROL),
         crate::flyout::Action::ShowScreen => post_command(raw, ID_SCREEN),
         crate::flyout::Action::ToggleCamera => post_command(raw, ID_CAMERA),
@@ -830,6 +842,12 @@ fn flyout_action(raw: isize, _cmds: &UnboundedSender<Cmd>, a: crate::flyout::Act
         // Opens the main window on Home.
         crate::flyout::Action::OpenRelay => post_command(raw, ID_OPEN_MAIN),
         crate::flyout::Action::Dropped(files) => drop_files(raw, files),
+        crate::flyout::Action::DropsOff(e) => {
+            if let Some(st) = STATE.get() {
+                st.log
+                    .line(&format!("UI the tray window takes no drops: {e}"));
+            }
+        }
     }
 }
 
@@ -2012,7 +2030,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             }
         }
         UiEvent::Link { from, url } => {
-            note_activity(&format!("Last: link from {from}"));
+            note_activity(&format!("Received a link from {from}"), None);
             let (show, switch_on) = st
                 .settings
                 .lock()
@@ -2055,7 +2073,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_default();
-            note_activity(&format!("Last: {name} received"));
+            note_activity(&format!("Received {name}"), Some(&name));
             // Files from one phone that arrive together are one announcement with their count (ruling R10.3).
             let folder = path
                 .parent()
@@ -2194,7 +2212,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         }
         UiEvent::Info(msg) => {
             if msg.starts_with("Sent ") {
-                note_activity(&format!("Last: {}", msg));
+                note_activity(&msg, sent_file(&msg));
             }
             // Answers to the user's own actions: shown in the pill (Do Not
             // Disturb hides balloons), and as a balloon for the history.
