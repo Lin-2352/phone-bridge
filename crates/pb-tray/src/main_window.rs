@@ -1414,6 +1414,16 @@ fn track_of(f: &Frame, s: f32, page: Page, m: &pages::Model) -> (f32, f32) {
     (area.top, (area.bottom - area.top).max(0.0))
 }
 
+/// The x the scroll bar is placed against. Home's panes reach the page's side in Relay's look, so its bar stands in
+/// the window's margin, clear of the cards.
+fn bar_right(f: &Frame, page: Page, s: f32) -> f32 {
+    if page == Page::Home && f.bar.is_some() {
+        f.pane.right + MARGIN * s
+    } else {
+        f.pane.right
+    }
+}
+
 /// What only the window knows about Home: whether the panel stands beside it, or was opened over it.
 fn home_flags(width: f32, scale: f32, panel: bool, m: &mut pages::Model) {
     m.home.beside = width >= pages::combined::BESIDE_FROM * scale;
@@ -1535,7 +1545,7 @@ fn set_bar_hover(st: &mut State, over: bool, now: Instant) {
 /// then nav and page hits). True when something visible changed.
 fn point_at(hwnd: HWND, st: &mut State, x: f32, y: f32, now: Instant) -> bool {
     let (f, hits) = layout_now(hwnd, st);
-    let on_bar = st.bar_drag() || st.bar(&f).part_at(f.pane.right, x, y).is_some();
+    let on_bar = st.bar_drag() || st.bar(&f).part_at(bar_right(&f, st.page, st.scale), x, y).is_some();
     if st.bar_hover != on_bar {
         set_bar_hover(st, on_bar, now);
     }
@@ -3218,7 +3228,7 @@ fn draw_scrollbar(c: &Canvas, f: &Frame, snap: &Snapshot) {
     let Some((top, len)) = bar.thumb() else {
         return;
     };
-    let (l, r) = bar.painted_x(f.pane.right, snap.bar_t);
+    let (l, r) = bar.painted_x(bar_right(f, snap.page, s), snap.bar_t);
     let round = (r - l) / 2.0;
     let track = rectf(l, bar.top, r, bar.top + bar.len);
     round_rect(
@@ -3803,7 +3813,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let f = st.frame(w, h);
                 let bar = st.bar(&f);
                 let sc = &mut st.scroll[st.page.index()];
-                let part = bar.part_at(f.pane.right, x, y)?;
+                let part = bar.part_at(bar_right(&f, st.page, st.scale), x, y)?;
                 st.drag = Some(match part {
                     Part::Thumb => Drag::Thumb {
                         grab_y: y,
@@ -4912,6 +4922,23 @@ mod tests {
         held.put("picture-0.jpg", None);
         assert!(held.take("picture-0.jpg").is_err());
         assert_eq!(held.len(), 12);
+    }
+
+    #[test]
+    fn homes_scroll_bar_stands_in_the_margin() {
+        for s in [1.0, 1.25, 2.0] {
+            let f = relay(1000.0, 700.0, s, 1);
+            let bar = Bar {
+                content: 900.0,
+                view: 300.0,
+                offset: 0.0,
+                top: 100.0 * s,
+                len: 300.0 * s,
+                s,
+            };
+            let (l, r) = bar.painted_x(bar_right(&f, Page::Home, s), 1.0);
+            assert!(l >= f.content.right && r <= 1000.0 * s, "@{s}: {l}..{r}");
+        }
     }
 
     #[test]

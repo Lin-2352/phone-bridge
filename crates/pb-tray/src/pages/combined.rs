@@ -999,7 +999,12 @@ fn head_line(card: &PhoneCard, m: &HomeModel) -> String {
     if let Some(e) = &m.error {
         return format!("Relay stopped: {e}");
     }
-    let state = status_text(card, m.now, m.paused);
+    // Out of reach with a sentence of its own in the conversation: the head does not say the cause a second time.
+    let state = if !m.paused && !card.connected && reason(card).is_some() {
+        "Not connected".to_owned()
+    } else {
+        status_text(card, m.now, m.paused)
+    };
     match card.battery.filter(|_| card.connected && !m.paused) {
         Some((percent, _)) => format!("{state} \u{b7} {percent} %"),
         None => state,
@@ -1295,7 +1300,14 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
             };
             round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
             let t = rectf(r.left + SPACE[2] * s, r.top + 4.0 * s, end, r.bottom - 4.0 * s);
-            fluent::text_wrapped(c, Font::Body, words, t, pal.text, Align::Left);
+            let fits = fluent::line_layout(Font::Body, s, words)
+                .is_some_and(|l| l.width() <= t.right - t.left);
+            // One line stands in the middle of its row; a long one takes two from the top.
+            if fits {
+                text(c, Font::Body, words, t, pal.text, Align::Left);
+            } else {
+                fluent::text_wrapped(c, Font::Body, words, t, pal.text, Align::Left);
+            }
         }
         Row::Entry(k) => {
             let e = &m.recent[*k];
