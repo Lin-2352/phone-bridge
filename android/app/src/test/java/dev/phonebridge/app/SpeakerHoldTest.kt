@@ -68,6 +68,44 @@ class SpeakerHoldTest {
         assertEquals("the speaker's own", 6, volume)
     }
 
+    /** With "Silence earphones too", earphones plugged in during a share are walked to the PC's level. */
+    @Test fun earphones_plugged_in_during_a_share_get_their_volume_back() {
+        PhoneSpeaker.begin(app, 10)
+        plug(true, itsVolume = 9)
+        // What the share's own walk leaves on them.
+        volume(3)
+        PhoneSpeaker.restore(app)
+        assertEquals("the earphones' own", 9, volume)
+        plug(false, itsVolume = 1)
+        assertEquals("the speaker's own", 6, volume)
+    }
+
+    /** Turning Relay off must not freeze the screen: the effect, the capture and history end behind it. */
+    @Test fun turning_relay_off_returns_at_once_and_still_gives_the_volume_back() {
+        val svc = PbService.instance!!
+        PhoneSpeaker.begin(app, 10)
+        val released = java.util.concurrent.CountDownLatch(1)
+        val slow = object : AudioCapture {
+            override fun start() = AudioStartResult(null)
+            override fun stop() {
+                Thread.sleep(1_000)
+                released.countDown()
+            }
+            override fun takeMaxFrameGapMs() = 0L
+        }
+        AudioShare::class.java.getDeclaredField("streamer").apply { isAccessible = true }.set(AudioShare, slow)
+        AudioShare.sessions.tryBegin(dev.phonebridge.app.audio.AudioDirection.PHONE_TO_PC)
+        // The volume work is busy for longer than the screen may wait.
+        dev.phonebridge.app.audio.VolumeJobs.shared.submit { Thread.sleep(300) }
+        val from = System.nanoTime()
+        svc.onDestroy()
+        val ms = (System.nanoTime() - from) / 1_000_000
+        assertTrue("onDestroy took $ms ms", ms < 100)
+        assertTrue("the capture is still released", released.await(3, java.util.concurrent.TimeUnit.SECONDS))
+        assertTrue(dev.phonebridge.app.audio.VolumeJobs.shared.runAndWait(3_000) {})
+        assertEquals("the volume comes back", 6, volume)
+    }
+
     /** The process died between the share and the unplugging: only the saved volume is left. */
     @Test fun the_next_start_gives_the_speaker_its_volume() {
         for ((now, then) in listOf(1 to 6, 4 to 4)) {

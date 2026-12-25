@@ -189,11 +189,26 @@ object PhoneSpeaker {
         val wanted = silenceWanted(ctx)
         when {
             !sharing -> {}
-            wanted && listening -> route?.let { act(ctx, it.onRouteChanged()) }
+            wanted && listening -> route?.let {
+                holdNewOutput(ctx)
+                act(ctx, it.onRouteChanged())
+            }
             wanted -> apply(ctx)
             else -> stopMuting(ctx)
         }
         walkBackIfOwed(ctx)
+    }
+
+    /**
+     * The output that just took over mid-share has its own volume: saved before anything walks it. It can only be
+     * read unmuted, so the mute comes off for that one read.
+     */
+    private fun holdNewOutput(ctx: Context) {
+        val p = Prefs(ctx)
+        if (p.audioHeldIndex(earphonesOn) >= 0) return
+        adjust(ctx, AudioManager.ADJUST_UNMUTE)
+        p.holdAudioIndex(earphonesOn, audio(ctx).getStreamVolume(AudioManager.STREAM_MUSIC))
+        adjust(ctx, AudioManager.ADJUST_MUTE)
     }
 
     /** A share of this phone's audio started. */
