@@ -81,6 +81,12 @@ const BUTTON_H: f32 = 32.0;
 /// The line under a device's row with its clipboard switch.
 const SHARE_H: f32 = 40.0;
 
+/// Inside the switch row's hit and highlight: where its words start and its switch ends.
+fn share_content(hit: RectF, s: f32) -> RectF {
+    let pad = SPACE[1] * s;
+    rectf(hit.left + pad, hit.top, hit.right - pad, hit.bottom)
+}
+
 /// A row whose warning takes two lines.
 const TALL_ROW_H: f32 = 80.0;
 const EMPTY_BODY: &str = "Pair your phone to send files, share the clipboard and more.";
@@ -187,8 +193,11 @@ fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
             };
             let row = rectf(left, y, right, y + h);
             y = row.bottom;
-            let share = (k < m.phones.len()).then(|| rectf(words, y, end, y + SHARE_H * s));
-            y = share.map_or(y, |r| r.bottom);
+            // The highlight reaches a little past the words and the switch, and clears the card's edge below.
+            let pad = SPACE[1] * s;
+            let share =
+                (k < m.phones.len()).then(|| rectf(words - pad, y, end + pad, y + SHARE_H * s));
+            y = share.map_or(y, |r| r.bottom + pad);
             let cy = (row.top + row.bottom) / 2.0;
             // The words are centred as one block, whichever height they have.
             let mid = cy - (lines - 18.0 * s) / 2.0;
@@ -336,7 +345,8 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
         fluent::button(c, row.rename, "", false);
         fluent::icon(c, fluent::glyph::RENAME, row.rename, pal.text);
         fluent::button(c, row.remove, "Remove", false);
-        if let (Some(r), Some(phone)) = (row.share, m.phones.get(k)) {
+        if let (Some(hit), Some(phone)) = (row.share, m.phones.get(k)) {
+            let r = share_content(hit, s);
             let words = rectf(r.left, r.top, (r.right - 48.0 * s).max(r.left), r.bottom);
             let rgb = if m.share { pal.text } else { pal.text2 };
             let label = "Share clipboard with this phone";
@@ -573,6 +583,49 @@ mod tests {
         assert!(!layout(page(), page(), 1.0, &one)
             .iter()
             .any(|h| h.id >= MAKE_DEFAULT));
+    }
+
+    #[test]
+    fn the_switch_rows_highlight_has_room_around_it_and_inside_the_card() {
+        for s in [1.0, 1.5] {
+            for relay in [false, true] {
+                let phone = |id: &str| settings_rows::PhoneShare {
+                    id: id.into(),
+                    on: false,
+                };
+                let m = DevicesModel {
+                    relay,
+                    share: true,
+                    phones: vec![phone("a"), phone("b")],
+                    ..model()
+                };
+                let p = parts(
+                    rectf(0.0, 0.0, 900.0, 700.0),
+                    rectf(0.0, 0.0, 900.0, 700.0),
+                    s,
+                    &m,
+                );
+                for row in &p.rows {
+                    let hit = row.share.expect("a switch");
+                    let inside = share_content(hit, s);
+                    assert!(
+                        inside.left - hit.left >= 8.0 * s,
+                        "text touches the highlight"
+                    );
+                    assert!(hit.right - inside.right >= 8.0 * s, "the switch touches it");
+                    assert!(
+                        p.card.bottom - hit.bottom >= 8.0 * s
+                            || hit.bottom < p.rows.last().unwrap().row.bottom
+                    );
+                    assert!(p.card.right - hit.right >= 4.0 * s);
+                }
+                let last = p.rows.last().unwrap().share.unwrap();
+                assert!(
+                    p.card.bottom - last.bottom >= 8.0 * s,
+                    "flush with the card's edge"
+                );
+            }
+        }
     }
 
     #[test]
