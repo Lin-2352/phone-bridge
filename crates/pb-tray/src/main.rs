@@ -440,7 +440,9 @@ fn main() {
         if !send_files.is_empty() {
             ok &= send(&ipc::Request::Send(send_files));
         }
-        if let Some(notice) = ipc::unreached_notice(ok) {
+        // A script or installer asking a stuck Relay to quit must not wait for a click.
+        let quitting = matches!(ui_request, Some(ipc::Request::Quit));
+        if let Some(notice) = ipc::unreached_notice(ok || quitting) {
             let (answer, answered) = std::sync::mpsc::channel();
             dialog_window::ask(notice, move |yes| {
                 let _ = answer.send(yes);

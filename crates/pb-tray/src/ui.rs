@@ -247,6 +247,8 @@ const TIMER_AWAY: usize = 14;
 const TIMER_PAUSE: usize = 15;
 /// The tray icon could not be put up.
 const TIMER_ICON: usize = 16;
+/// Tries since the icon last went up.
+static ICON_FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// Another app holds Ctrl+Alt+P, or Ctrl+Alt+V: Settings says so.
 static CONTROL_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static PULL_TAKEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1612,6 +1614,11 @@ fn surface(registered: bool, enabled: bool) -> Surface {
     }
 }
 
+fn own_surface() -> Surface {
+    let registered = notify_ui().toasts_ok;
+    surface(registered, !registered || crate::toast::enabled())
+}
+
 fn balloon_with(
     hwnd: HWND,
     title: &str,
@@ -1620,9 +1627,13 @@ fn balloon_with(
     reuse: Option<String>,
 ) -> String {
     use crate::toast_xml::{args, ToastArgs, ToastSpec};
-    let registered = notify_ui().toasts_ok;
-    if surface(registered, !registered || crate::toast::enabled()) == Surface::Pill {
-        crate::status::show(text, 8);
+    if own_surface() == Surface::Pill {
+        let said = if title == "Relay" {
+            text.to_owned()
+        } else {
+            format!("{title}: {text}")
+        };
+        crate::status::show(&said, 8);
         return String::new();
     }
     let tag = {
@@ -1965,7 +1976,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         }
         UiEvent::ControlReady { name, sender } => {
             // Locked while the phone was answering: the sender drops, which ends the session.
-            if let Some(why) = control_refusal(notify_ui().locked) {
+            // On its own line: the lock must be free again before `balloon` below takes it.
+            let locked = notify_ui().locked;
+            if let Some(why) = control_refusal(locked) {
                 st.log.line("CONTROL not started: this PC is locked");
                 crate::status::show(why, 4);
             } else if crate::control::start(hwnd, sender) {
@@ -2191,7 +2204,10 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 6
             };
             crate::status::show(&msg, secs);
-            balloon(hwnd, "Relay", &msg)
+            // The pill above is this message already, for its own time.
+            if own_surface() != Surface::Pill {
+                balloon(hwnd, "Relay", &msg)
+            }
         }
         UiEvent::Notify {
             peer,
@@ -2852,7 +2868,7 @@ fn check_cleared(hwnd: HWND, st: &State) {
         .lock()
         .map(|s| s.notify_clear_on_phone)
         .unwrap_or(false);
-    if notify_ui().mirror.is_empty() || !clear {
+    if !notify_ui().mirror.watching() || !clear {
         kill_timer(hwnd, TIMER_NOTIFY);
         return;
     }
@@ -2888,7 +2904,10 @@ fn check_cleared(hwnd: HWND, st: &State) {
 fn toggle_control(hwnd: HWND, st: &State, via: &str) {
     if crate::control::is_active() {
         end_control(hwnd, "Back to this PC", via);
-    } else if let Some(why) = control_refusal(notify_ui().locked) {
+        return;
+    }
+    let locked = notify_ui().locked;
+    if let Some(why) = control_refusal(locked) {
         st.log.line("CONTROL refused: this PC is locked");
         crate::status::show(why, 4);
     } else {
@@ -4099,6 +4118,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     let taskbar = TASKBAR_CREATED.load(std::sync::atomic::Ordering::Relaxed);
     if taskbar != 0 && msg == taskbar {
         // Explorer restarted: our icon is gone, add it again (same tooltip).
+        ICON_FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
         add_icon(hwnd, &current_tip(st));
         return LRESULT(0);
     }
@@ -4735,11 +4755,10 @@ fn add_icon(hwnd: HWND, tip: &str) {
         nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
         // The shell may not be ready (sign-in, Explorer restarting): try again, a few times only.
-        static FAILED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
         if added {
-            FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
+            ICON_FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
         } else if let Some(ms) =
-            icon_retry_ms(FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
+            icon_retry_ms(ICON_FAILED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1)
         {
             arm_timer(hwnd, TIMER_ICON, ms);
         }

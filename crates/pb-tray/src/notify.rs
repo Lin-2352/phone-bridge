@@ -404,7 +404,7 @@ impl Mirror {
             } else if s.expires_at.is_some_and(|at| now + EXPIRY_MARGIN >= at) {
                 // Windows removed it when it expired: nobody cleared it.
                 s.lapsed = true;
-            } else if s.seen && at_cap {
+            } else if at_cap {
                 s.lapsed = true;
             } else if s.seen {
                 gone.push(t.clone());
@@ -421,6 +421,11 @@ impl Mirror {
         gone.iter()
             .filter_map(|t| self.by_tag.remove(t).map(|s| s.entry))
             .collect()
+    }
+
+    /// Whether any toast is still in Windows' hands, so that looking at its history can tell something.
+    pub fn watching(&self) -> bool {
+        self.by_tag.values().any(|s| !s.lapsed)
     }
 
     /// Keeps the notification's content beside its entry (in memory only),
@@ -1076,6 +1081,7 @@ mod tests {
         m.set_expiry(&a, std::time::Instant::now());
         assert!(m.vanished(&HashSet::new()).is_empty());
         assert_eq!(m.recent(5).len(), 1, "Home still lists it");
+        assert!(!m.watching(), "nothing left to look for: the timer rests");
         assert!(
             m.vanished(&HashSet::new()).is_empty(),
             "and never reports it"
@@ -1104,6 +1110,20 @@ mod tests {
             m.vanished(&hist(&tags[2..])),
             vec![entry(peer(1), "1", "p")]
         );
+    }
+
+    /// A burst: the oldest is pushed out before Windows' history was ever looked at.
+    #[test]
+    fn one_pushed_out_before_the_first_look_is_kept() {
+        let mut m = Mirror::default();
+        let tags: Vec<String> = (0..21).map(|i| tag(&peer(1), &i.to_string())).collect();
+        for (i, t) in tags.iter().enumerate() {
+            m.insert(t.clone(), entry(peer(1), &i.to_string(), "p"));
+        }
+        for _ in 0..5 {
+            assert!(m.vanished(&hist(&tags[1..])).is_empty());
+        }
+        assert!(m.get(&tags[0]).is_some());
     }
 
     #[test]

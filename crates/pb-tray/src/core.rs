@@ -1808,10 +1808,11 @@ impl Log {
     }
 
     pub fn line(&self, msg: &str) {
-        let msg = &redact_quoted(msg);
+        // The file gets the cut line; the structured log gets the line as it is, and cuts names itself.
+        let shown = redact_quoted(msg);
         if let Ok(mut g) = self.0.lock() {
             if let Some(f) = g.as_mut() {
-                let _ = writeln!(f, "[{:>8.3}] {msg}", self.1.elapsed().as_secs_f64());
+                let _ = writeln!(f, "[{:>8.3}] {shown}", self.1.elapsed().as_secs_f64());
                 let _ = f.flush();
             }
         }
@@ -2323,7 +2324,10 @@ pub async fn run(
                             Ok(res) if res.ok => log.line(&format!("NOTIFY action {kind:?} key={hash} ok=true")),
                             Ok(res) => {
                                 log.line(&format!("NOTIFY action {kind:?} key={hash} ok=false"));
-                                ui(UiEvent::NotifyActionFailed { reason: res.reason, reply });
+                                // A clear that found nothing to clear is no news, above all after a pause.
+                                if kind != pb_protocol::control::NotifyActionKind::Dismiss {
+                                    ui(UiEvent::NotifyActionFailed { reason: res.reason, reply });
+                                }
                             }
                             // A clear made while the phone is away fails quietly.
                             Err(e) if kind == pb_protocol::control::NotifyActionKind::Dismiss => {
