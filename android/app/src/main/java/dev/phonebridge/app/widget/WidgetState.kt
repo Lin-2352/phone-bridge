@@ -10,6 +10,9 @@ import dev.phonebridge.app.relayStatus
 fun widgetLabel(running: Boolean, pcName: String?, link: LinkState?, starting: Boolean = false): String =
     relayStatus(running || starting, running, pcName, link).line
 
+/** The widget's line, as this process knows it now. */
+fun widgetLine(ctx: android.content.Context): String = dev.phonebridge.app.Bridge.status(ctx).line
+
 /** The peer of a screen or camera share for the "Connected" answer: none while it only waits for a resume after a dead link. */
 fun inContact(peer: String?, waitingForResume: Boolean): String? = if (waitingForResume) null else peer
 

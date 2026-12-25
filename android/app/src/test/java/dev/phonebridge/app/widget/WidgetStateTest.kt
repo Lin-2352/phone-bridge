@@ -6,8 +6,32 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.ConscryptMode
+import org.robolectric.annotation.Config
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@ConscryptMode(ConscryptMode.Mode.OFF)
 class WidgetStateTest {
+    /** F10: a PC in control is said on the widget, as on the status notification. */
+    @Test
+    fun the_widget_says_that_a_pc_is_in_control() {
+        val ctx = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = dev.phonebridge.app.Bridge
+        try {
+            bridge.running.value = true
+            bridge.nodeReady.value = true
+            bridge.controlledBy.value = "Desk PC"
+            assertEquals("Desk PC is controlling this phone", widgetLine(ctx))
+        } finally {
+            bridge.running.value = false
+            bridge.nodeReady.value = false
+            bridge.controlledBy.value = null
+        }
+    }
+
     @Test
     fun labels_cover_off_unpaired_connected_unreachable() {
         assertEquals("$APP_NAME is off", widgetLabel(running = false, pcName = "DESK", link = LinkState.Connected))
