@@ -238,6 +238,8 @@ class Prefs(context: Context) {
     /** A PC was removed: what it was allowed goes with it, so pairing it again asks again. */
     fun dropAllowancesExcept(pairedIds: List<String>) {
         rememberPaired(pairedIds)
+        // What was typed to a PC that is gone leaves the screen too, not only the store.
+        Drafts.of.keys.retainAll(pairedIds.toSet())
         // All four Always lists keep only the remaining PCs, and no all-PCs pending flag survives (C1): a flag set for
         // the PCs that are gone must not hand Always to the next PC paired.
         val before = sp.all
@@ -650,6 +652,7 @@ class Prefs(context: Context) {
         sp.all.keys.filter { it.startsWith("$id/") }.forEach { e.remove(it) }
         e.putString("default_pc", defaultAfterRemoval(remaining, id, defaultPc) ?: "")
         e.apply()
+        knownPcs = remaining
     }
 
     /** The file being copied into the chosen folder right now; written at once, for a kill can follow. */

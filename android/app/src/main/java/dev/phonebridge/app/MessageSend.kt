@@ -45,6 +45,8 @@ object Drafts {
 
     /** [text] could not leave: it goes back in front of whatever was typed meanwhile. */
     fun failed(ctx: Context, peerId: String, text: String) {
+        // The PC may have been removed while the send ran: nothing is written for it again.
+        if ((Bridge.node?.peers() ?: Prefs(ctx).knownPcs).none { it.id == peerId }) return
         val typed = of[peerId].orEmpty()
         set(ctx, peerId, if (typed.isEmpty()) text else "$text\n$typed")
     }
