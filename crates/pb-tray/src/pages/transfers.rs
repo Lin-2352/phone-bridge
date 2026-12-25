@@ -574,9 +574,12 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Vec<Hit> {
     let p = parts(r, view, s, m);
     let mut hits = Vec::new();
     for (k, rp) in p.rows.iter().enumerate() {
+        // The box is drawn at 20 px and takes clicks on 32.
+        let out = (BUTTON_H - CHECK) / 2.0 * s;
+        let c = rp.check;
         hits.push(Hit {
             id: CHECK_BASE + k as u32,
-            r: rp.check,
+            r: rectf(c.left - out, c.top - out, c.right + out, c.bottom + out),
         });
         for (slot, b) in rp.btns.iter().enumerate().take(SLOTS as usize) {
             hits.push(Hit {

@@ -126,11 +126,18 @@ pub fn items(m: &Model, page: Page, query: &str) -> Vec<Item> {
         }
         return out;
     }
-    rows(m)
+    let on_page: Vec<Item> = rows(m)
         .into_iter()
         .filter(|r| label_of(r).map(page_of) == Some(page))
         .map(Item::Row)
-        .collect()
+        .collect();
+    // Only the app list can be empty: it fills as the phone's notifications arrive.
+    if on_page.is_empty() {
+        return vec![Item::Message(
+            "Apps show here once your phone sends a notification",
+        )];
+    }
+    on_page
 }
 
 /// `path` as it fits (`fits` measures): whole, or with folders from the
@@ -1616,6 +1623,14 @@ mod tests {
             assert_eq!(links(&a), 8);
             assert!(!a.contains(&back) && a.contains(&set(SAction::ChangeFolder)));
         }
+    }
+
+    #[test]
+    fn a_page_with_nothing_to_list_says_why_and_sizes_read_the_one_way() {
+        for (page, name) in pages() {
+            assert!(!items(&Model::default(), page, "").is_empty(), "{name}");
+        }
+        assert_eq!(settings_rows::log_size_text(12_000_000), "12 MB");
     }
 
     #[test]

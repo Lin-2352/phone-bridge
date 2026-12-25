@@ -1444,6 +1444,41 @@ mod tests {
     }
 
     #[test]
+    fn lists_and_settings_fit_every_width_scroll_to_their_end_and_are_easy_to_hit() {
+        use crate::main_window::{home_page, relay_list, Page};
+        use crate::pages::{content_height, layout, settings};
+        for relay in [false, true] {
+            for w in [640.0, 752.0, 1000.0, 1920.0] {
+                let mut model = crate::review_samples::main_model();
+                model.set_relay(relay);
+                let r = if relay {
+                    relay_list(w, 480.0, 1.0).1
+                } else {
+                    home_page(crate::look::Look::Native, w, 480.0, 1.0)
+                };
+                // As tall as anything, so nothing is clipped away.
+                let tall = rectf(r.left, r.top - 100.0, r.right, 100_000.0);
+                let subs = crate::settings_groups::pages()
+                    .into_iter()
+                    .flat_map(|(p, _)| [(Page::Settings, p, true), (Page::Settings, p, false)]);
+                let lists = [Page::Timeline, Page::Devices, Page::Transfers]
+                    .map(|p| (p, settings::Page::Devices, true));
+                for (page, sub, open) in lists.into_iter().chain(subs) {
+                    (model.settings.sub, model.settings.open) = (sub, open);
+                    let end = r.top + content_height(page, r.right - r.left, 1.0, &model);
+                    let at = format!("{page:?} {sub:?} {w} relay {relay} open {open}");
+                    for h in layout(page, r, tall, 1.0, &model) {
+                        let (width, height) = (h.r.right - h.r.left, h.r.bottom - h.r.top);
+                        assert!(width >= 32.0 && height >= 32.0, "{at}: {h:?}");
+                        assert!(h.r.left >= r.left && h.r.right <= r.right, "{at}: {h:?}");
+                        assert!(h.r.bottom <= end.max(r.top + 480.0) + 0.5, "{at}: {h:?}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn rows_heads_and_buttons_share_their_edges() {
         use crate::pages::{devices, transfers};
         let view = rectf(0.0, 0.0, 800.0, 600.0);
@@ -1481,7 +1516,8 @@ mod tests {
                 .collect();
             let l = hits.iter().map(|h| h.r.left).fold(f32::MAX, f32::min);
             let r = hits.iter().map(|h| h.r.right).fold(0.0, f32::max);
-            near(l, left + g.icon, &what("Transfers box"));
+            // The box's hit reaches 6 px past the 20 px box.
+            near(l + 6.0, left + g.icon, &what("Transfers box"));
             near(r, right - g.end, &what("Transfers button"));
 
             let d = devices::DevicesModel {
