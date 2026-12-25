@@ -41,6 +41,53 @@ const val CONTROL_ASK_ID = 4
 const val SCREEN_SHARE_ID = 7
 const val CAMERA_SHARE_ID = 9
 /**
+ * The phone's battery, told to the PCs. Registered only while a link is held, so an idle phone is never woken for it.
+ */
+object BatteryWatch {
+    /** Sent off the main thread, in order. */
+    internal var run: java.util.concurrent.Executor =
+        java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "pb-battery") }
+    private var receiver: android.content.BroadcastReceiver? = null
+    private var said: Pair<Int, Boolean>? = null
+
+    @Synchronized
+    fun sync(ctx: Context, linked: Boolean) {
+        if (linked == (receiver != null)) return
+        val app = ctx.applicationContext
+        if (!linked) {
+            receiver?.let { runCatching { app.unregisterReceiver(it) } }
+            receiver = null
+            said = null
+            return
+        }
+        val r = object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: Context, i: Intent) = heard(i)
+        }
+        receiver = r
+        // Sticky: the level as it is now arrives at once.
+        androidx.core.content.ContextCompat.registerReceiver(
+            app, r, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
+    }
+
+    /** Android also reports temperature and voltage: only a new level or charger goes out. */
+    @Synchronized
+    private fun heard(i: Intent) {
+        if (receiver == null) return
+        val level = i.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
+        val scale = i.getIntExtra(android.os.BatteryManager.EXTRA_SCALE, -1)
+        if (level < 0 || scale <= 0) return
+        val status = i.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
+        val now = level * 100 / scale to
+            (status == android.os.BatteryManager.BATTERY_STATUS_CHARGING || status == android.os.BatteryManager.BATTERY_STATUS_FULL)
+        if (now == said) return
+        said = now
+        run.execute { runCatching { Bridge.node?.setBattery(now.first.toUByte(), now.second) } }
+    }
+}
+
+/**
  * Keeps the node reachable while the UI is closed. `connectedDevice` FGS type:
  * no 6-hour limit. Android requires an ongoing notification; it is minimal
  * priority, silent and has no buttons (the Quick Settings tile turns us off).

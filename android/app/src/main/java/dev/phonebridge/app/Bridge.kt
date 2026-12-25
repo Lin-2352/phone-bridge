@@ -147,6 +147,7 @@ object Bridge {
             // Saved before the map is published: Home reads both when it redraws.
             saveLastSeen(ctx, before, after, after.keys)
             links.value = after
+            BatteryWatch.sync(ctx, after.values.any { it.state == LinkState.Connected })
             before to after
         }
         // One line per change (no names): the gap from Connecting to Connected is the real dial time.
@@ -167,6 +168,7 @@ object Bridge {
         val before = links.value
         saveLastSeen(ctx, before, emptyMap(), before.keys)
         links.value = emptyMap()
+        BatteryWatch.sync(ctx, false)
         if (begin) nodeGen.begin() else { nodeGen.end(); 0L }
     }
 
