@@ -167,7 +167,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
         }
     }
     dev.phonebridge.app.batteryText(Bridge.links.value[p.id])?.let { level ->
-        RelayCard { RelayRow(title = "PC battery", supporting = level) }
+        RelayCard { Note("PC battery $level") }
     }
     SectionHeader("When this PC asks to")
     RelayCard {
