@@ -88,6 +88,48 @@ class NotificationActionsTest {
         assertTrue("${titles()}", "Screen sharing did not start" in titles())
     }
 
+    /** P15: the Keystore is slow; the window that reads the clipboard must not wait for it. */
+    @Test
+    fun an_automatic_copy_asks_the_keystore_off_the_main_thread() {
+        val asked = java.util.concurrent.CountDownLatch(1)
+        var onMain = false
+        val real = PullClip.unchangedCheck
+        PullClip.unchangedCheck = { _, _ ->
+            onMain = Looper.myLooper() == Looper.getMainLooper()
+            asked.countDown()
+            true
+        }
+        try {
+            Prefs(ctx).setPcFlag("pc1", "clipboard_sync", true)
+            ctx.getSystemService(android.content.ClipboardManager::class.java)
+                .setPrimaryClip(android.content.ClipData.newPlainText("", "invented words"))
+            PullClip.answer(ctx, "pc1", wantImage = false, auto = true)
+            assertTrue(asked.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertFalse("asked on the main thread", onMain)
+        } finally {
+            PullClip.unchangedCheck = real
+        }
+    }
+
+    /** Q5: with "Control requests" turned off, a PC's question must still reach the person. */
+    @Test
+    fun a_question_is_not_lost_when_its_channel_is_off() {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(android.app.NotificationChannel(CH_CONTROL, "Control requests", NotificationManager.IMPORTANCE_HIGH))
+        assertEquals(CH_CONTROL, askChannel(nm))
+        // What the person does in Android's settings.
+        nm.getNotificationChannel(CH_CONTROL).importance = NotificationManager.IMPORTANCE_NONE
+        assertEquals(CH_EVENTS, askChannel(nm))
+    }
+
+    /** Q6: the recovery job retries every 15 minutes. */
+    @Test
+    fun two_failed_starts_leave_one_notice() {
+        notifyStartFailed(ctx)
+        notifyStartFailed(ctx)
+        assertEquals(1, ctx.getSystemService(NotificationManager::class.java).activeNotifications.size)
+    }
+
     /** Only the newest ten texts are kept: an older note must not stay with a Copy that does nothing. */
     @Test
     fun a_clipboard_note_leaves_with_its_text() {

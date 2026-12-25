@@ -160,6 +160,9 @@ object PullClip {
 
     private val textTries = PictureTries()
 
+    /** Asks the Keystore (see [ClipFingerprints.unchanged]); a test watches which thread asks. */
+    internal var unchangedCheck: (Context, String) -> Boolean = { ctx, text -> ClipFingerprints.unchanged(ctx, text) }
+
     /** The undo of a text push given up: run when a PC connects. */
     @Volatile
     private var waiting: (() -> Unit)? = null
@@ -303,14 +306,16 @@ object PullClip {
                 }
             } else {
                 val text = item?.text?.toString()
-                if (text.isNullOrEmpty() || (sensitive && !prefs.sendSensitive) || ClipFingerprints.unchanged(app, text)) return@withFocus
-                if (clipTooLong(text)) {
-                    Log.i(PTAG, "PUSH text not sent: too long")
-                    notifyInfo(app, "Couldn't send the clipboard", CLIP_TOO_LONG)
-                    return@withFocus
-                }
-                Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
+                if (text.isNullOrEmpty() || (sensitive && !prefs.sendSensitive)) return@withFocus
+                // The Keystore is asked off the main thread.
                 Bridge.scope.launch {
+                    if (unchangedCheck(app, text)) return@launch
+                    if (clipTooLong(text)) {
+                        Log.i(PTAG, "PUSH text not sent: too long")
+                        notifyInfo(app, "Couldn't send the clipboard", CLIP_TOO_LONG)
+                        return@launch
+                    }
+                    Log.i(PTAG, "PUSH sending text${if (sensitive) "" else " ${text.length} chars"}")
                     runCatching {
                         val out = sendText(app, text, sensitive, ts)
                         if (autoRefusal.say(out.refused)) notifyInfo(app, "Couldn't send the clipboard", CLIP_REFUSED)
@@ -388,19 +393,19 @@ object PullClip {
             // repeat the refusal, and the notice, every few seconds.
             is PullAction.Refuse -> refuse(peerId, a.reason)
             PullAction.SendText -> {
-                // Text the PC itself sent is stamped here a moment after the PC copied it, so the copy time alone
-                // can read as newer: an automatic pull never hands the PC its own text back.
-                if (auto && ClipFingerprints.unchanged(app, text!!)) {
-                    Log.i(PTAG, "PULL auto: that text came from the PC, nothing new")
-                    Bridge.scope.launch { runCatching { Bridge.awaitNode()?.answerClipboardUnchanged(peerId) } }
-                    return
-                }
-                if (clipTooLong(text!!)) {
-                    refuse(peerId, CLIP_TOO_LONG)
-                    return
-                }
-                Log.i(PTAG, "PULL answering with text${if (sensitive) "" else " ${text.length} chars"}")
                 Bridge.scope.launch {
+                    // Text the PC itself sent is stamped here a moment after the PC copied it, so the copy time alone
+                    // can read as newer: an automatic pull never hands the PC its own text back.
+                    if (auto && unchangedCheck(app, text!!)) {
+                        Log.i(PTAG, "PULL auto: that text came from the PC, nothing new")
+                        runCatching { Bridge.awaitNode()?.answerClipboardUnchanged(peerId) }
+                        return@launch
+                    }
+                    if (clipTooLong(text!!)) {
+                        refuse(peerId, CLIP_TOO_LONG)
+                        return@launch
+                    }
+                    Log.i(PTAG, "PULL answering with text${if (sensitive) "" else " ${text.length} chars"}")
                     runCatching { (Bridge.awaitNode() ?: error("Relay is not running")).answerClipboardPull(peerId, text, sensitive) }
                         .onSuccess {
                             delivered(app, peerId, ts, text)
