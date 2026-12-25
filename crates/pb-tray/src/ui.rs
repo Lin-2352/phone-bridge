@@ -2052,6 +2052,36 @@ fn answer_consent(
     waited
 }
 
+/// Clears a copied one-time code while it is still on the clipboard. One that can't be read or cleared stays
+/// pending and is tried again.
+fn clear_otp(hwnd: HWND) {
+    use crate::notify::Otp;
+    let Some((seq, code)) = notify_ui().otp_pending.take() else {
+        return;
+    };
+    let read = clipboard::get_text_marked(Some(hwnd));
+    let now = match &read {
+        Ok((ClipText::Text(t), _)) => Ok(Some(t.as_str())),
+        Ok(_) => Ok(None),
+        Err(_) => Err(()),
+    };
+    let again = match crate::notify::otp_step(seq, clipboard_seq(), now, &code) {
+        Otp::Drop => false,
+        Otp::Retry => true,
+        Otp::Clear => {
+            let cleared = clipboard::clear(Some(hwnd)).is_ok();
+            if cleared {
+                OWN_SEQ.store(clipboard_seq(), std::sync::atomic::Ordering::Relaxed);
+            }
+            !cleared
+        }
+    };
+    if again {
+        notify_ui().otp_pending = Some((seq, code));
+        arm_timer(hwnd, TIMER_OTP, 5000);
+    }
+}
+
 /// How long since the last key or mouse input in this session (it reports that input happened, never which).
 fn idle_time() -> Option<std::time::Duration> {
     use windows::Win32::System::SystemInformation::GetTickCount64;
@@ -3755,17 +3785,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_OTP => {
             kill_timer(hwnd, TIMER_OTP);
-            if let Some((seq, code)) = notify_ui().otp_pending.take() {
-                let now = match clipboard::get_text_marked(Some(hwnd)) {
-                    Ok((ClipText::Text(t), _)) => Some(t),
-                    _ => None,
-                };
-                if crate::notify::otp_should_clear(seq, clipboard_seq(), now.as_deref(), &code)
-                    && clipboard::clear(Some(hwnd)).is_ok()
-                {
-                    OWN_SEQ.store(clipboard_seq(), std::sync::atomic::Ordering::Relaxed);
-                }
-            }
+            clear_otp(hwnd);
             LRESULT(0)
         }
         WM_CLIPBOARDUPDATE => {
@@ -3983,6 +4003,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // The history first: stopping the camera can take a while
                 // and Windows may end the process at any moment now.
                 crate::timeline::with(|t| t.flush());
+                clear_otp(hwnd);
                 crate::core::save_unsaved_devices();
                 // The PC's speakers come back before Windows ends the process (no clean-up runs after this).
                 crate::audio::stop_all();
@@ -3995,6 +4016,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            clear_otp(hwnd);
             crate::camera::stop();
             crate::timeline::with(|t| t.flush());
             crate::core::save_unsaved_devices();

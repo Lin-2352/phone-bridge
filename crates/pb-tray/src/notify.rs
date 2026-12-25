@@ -452,6 +452,25 @@ pub fn otp_should_clear(set_seq: u32, now_seq: u32, now_text: Option<&str>, code
     set_seq == now_seq && now_text == Some(code)
 }
 
+/// What the 60 s timer of a copied one-time code does now.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Otp {
+    Clear,
+    /// The clipboard could not be read: the code stays pending.
+    Retry,
+    /// Something else is on the clipboard: there is nothing of ours to clear.
+    Drop,
+}
+
+/// `now_text` is `Err` when the clipboard could not be read.
+pub fn otp_step(set_seq: u32, now_seq: u32, now_text: Result<Option<&str>, ()>, code: &str) -> Otp {
+    match now_text {
+        Err(()) if set_seq == now_seq => Otp::Retry,
+        Ok(t) if otp_should_clear(set_seq, now_seq, t, code) => Otp::Clear,
+        _ => Otp::Drop,
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1082,5 +1101,14 @@ mod tests {
         assert!(!otp_should_clear(7, 8, Some("482913"), "482913"));
         assert!(!otp_should_clear(7, 7, Some("other"), "482913"));
         assert!(!otp_should_clear(7, 7, None, "482913"));
+    }
+
+    #[test]
+    fn an_unreadable_clipboard_is_tried_again() {
+        assert_eq!(otp_step(7, 7, Err(()), "123456"), Otp::Retry);
+        // It changed since: whatever is there is not the code, readable or not.
+        assert_eq!(otp_step(7, 8, Err(()), "123456"), Otp::Drop);
+        assert_eq!(otp_step(7, 7, Ok(Some("123456")), "123456"), Otp::Clear);
+        assert_eq!(otp_step(7, 7, Ok(None), "123456"), Otp::Drop);
     }
 }
