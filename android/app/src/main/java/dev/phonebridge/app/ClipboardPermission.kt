@@ -6,7 +6,7 @@ fun needsClipboardOverlay(enabled: Boolean, granted: Boolean): Boolean = enabled
 /** Opens the existing Android permission page; only the owner can grant permission. */
 fun requestClipboardOverlay(ctx: android.content.Context, enabled: Boolean) {
     if (!needsClipboardOverlay(enabled, android.provider.Settings.canDrawOverlays(ctx))) return
-    android.widget.Toast.makeText(ctx, "Allow Display over other apps so your PC can request this phone's clipboard", android.widget.Toast.LENGTH_LONG).show()
+    android.widget.Toast.makeText(ctx, "Allow Display over other apps so $APP_NAME can read what you copy", android.widget.Toast.LENGTH_LONG).show()
     val intent = android.content.Intent(
         android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
         android.net.Uri.parse("package:${ctx.packageName}"),

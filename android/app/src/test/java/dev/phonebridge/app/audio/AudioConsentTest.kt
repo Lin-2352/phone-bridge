@@ -122,7 +122,7 @@ class AudioConsentTest {
     /** Busy also means "the screen is shared": the notice must not claim it is the audio. */
     @Test fun a_busy_refusal_names_no_wrong_reason() {
         for (source in AudioSource.entries) {
-            assertEquals("This phone is already sharing its screen or sound. Stop that first", refusalNotice(AudioReason.BUSY, source))
+            assertEquals("This phone is busy with sound or screen sharing. Stop that first", refusalNotice(AudioReason.BUSY, source))
         }
     }
 
