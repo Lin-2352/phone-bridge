@@ -180,7 +180,7 @@ const fn day_h(relay: bool) -> (u32, u32) {
     }
 }
 const ALL_W: f32 = 112.0;
-const MORE_W: f32 = 36.0;
+const MORE_W: f32 = 32.0;
 
 /// Hit ids: file buttons use 2 key + 1 and 2 key + 2 (below 2^31 + 3);
 /// day headers `DAY_BASE + day`; the collapse / expand all control `ALL_ID`.
@@ -685,31 +685,33 @@ fn glyph(k: Kind) -> char {
     }
 }
 
+/// The day header's chevron, day and count.
+fn day_parts(r: RectF, s: f32, relay: bool) -> [RectF; 3] {
+    // The chevron stands over the rows' icons and the day over their words.
+    let g = widgets::grid(relay);
+    let (at, gap, pad) = (g.icon * s, g.words * s, g.end * s);
+    let chev = rectf(r.left + at, r.top, r.left + at + 20.0 * s, r.bottom);
+    let label = rectf(chev.right + gap, r.top, r.right - 96.0 * s, r.bottom);
+    let cnt = rectf(r.right - 96.0 * s - pad, r.top, r.right - pad, r.bottom);
+    [chev, label, cnt]
+}
+
 /// A day header row: chevron (down when open, right when closed), the day
 /// and how many entries it holds.
 fn day_header(c: &Canvas, r: RectF, d: &DayHead, relay: bool, turn: f32) {
     let (s, pal) = (c.s, c.p);
-    // The chevron stands over the rows' icons and the day over their words.
-    let (at, gap, pad) = if relay {
-        let g = widgets::grid(true);
-        (g.icon * s, g.words * s, g.end * s)
-    } else {
-        (SPACE[1] * s, SPACE[1] * s, SPACE[1] * s)
-    };
-    let chev = rectf(r.left + at, r.top, r.left + at + 20.0 * s, r.bottom);
+    let [chev, label, cnt] = day_parts(r, s, relay);
     let g = if d.open { '\u{E70D}' } else { '\u{E76C}' };
     {
         let _turned = (turn != 0.0).then(|| fluent::turned(c, &chev, turn));
         fluent::icon(c, g, chev, pal.text2);
     }
-    let label = rectf(chev.right + gap, r.top, r.right - 96.0 * s, r.bottom);
     text(c, Font::BodyStrong, &d.label, label, pal.text, Align::Left);
     let n = if d.count == 1 {
         "1 item".to_string()
     } else {
         format!("{} items", d.count)
     };
-    let cnt = rectf(r.right - 96.0 * s - pad, r.top, r.right - pad, r.bottom);
     text(c, Font::Caption, &n, cnt, pal.text2, Align::Right);
 }
 
@@ -1439,6 +1441,61 @@ mod tests {
             .find(|h| matches!(click(h, &m), Some(Action::TimelineMenu(_))))
             .expect("a more button");
         assert!(describe(more, &m).unwrap().name.starts_with("More actions"));
+    }
+
+    #[test]
+    fn rows_heads_and_buttons_share_their_edges() {
+        use crate::pages::{devices, transfers};
+        let view = rectf(0.0, 0.0, 800.0, 600.0);
+        let near = |a: f32, b: f32, what: &str| assert!((a - b).abs() < 0.05, "{what}: {a} {b}");
+        for relay in [false, true] {
+            let g = widgets::grid(relay);
+            let (left, right) = (view.left + g.side, view.right - g.side);
+            let what = |page: &str| format!("{page}, relay {relay}");
+
+            let entries = [text(DAY)];
+            let mut m = build(&entries, true, DAY, 0);
+            m.relay = relay;
+            let m = m.with_expansion(&Expansion::default());
+            let [chev, label, count] = day_parts(item_rect(view, 1.0, &m, 0), 1.0, relay);
+            near(chev.left, left + g.icon, &what("day chevron"));
+            near(label.left, left + g.icon + 20.0 + g.words, &what("day name"));
+            near(count.right, right - g.end, &what("day count"));
+            let row = item_rect(view, 1.0, &m, 1);
+            near(row.left, left, &what("History card"));
+            let more = more_rect(row, 1.0, relay);
+            near(more.right, right - g.end, &what("History more"));
+            near(more.right - more.left, 32.0, &what("History more width"));
+            let line = widgets::title_line(view, view, 1.0, relay);
+            let head_end = if relay { right - g.end } else { right };
+            near(all_rect(line, 1.0).right, head_end, &what("History head"));
+
+            let t = transfers::TransfersModel {
+                rows: vec![transfers::sample_row(1)],
+                relay,
+                ..Default::default()
+            };
+            let hits: Vec<Hit> = transfers::layout(view, view, 1.0, &t)
+                .into_iter()
+                .filter(|h| !transfers::HEAD_IDS.contains(&h.id))
+                .collect();
+            let l = hits.iter().map(|h| h.r.left).fold(f32::MAX, f32::min);
+            let r = hits.iter().map(|h| h.r.right).fold(0.0, f32::max);
+            near(l, left + g.icon, &what("Transfers box"));
+            near(r, right - g.end, &what("Transfers button"));
+
+            let d = devices::DevicesModel {
+                devices: vec![("Pixel 8".into(), "18CF-F6D8".into(), false)],
+                relay,
+                ..Default::default()
+            };
+            let r = devices::layout(view, view, 1.0, &d)
+                .iter()
+                .filter(|h| h.id != devices::PAIR_HEAD)
+                .map(|h| h.r.right)
+                .fold(0.0, f32::max);
+            near(r, right - g.end, &what("Devices button"));
+        }
     }
 
     fn page() -> (RectF, RectF) {

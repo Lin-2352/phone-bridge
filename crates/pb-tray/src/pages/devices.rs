@@ -76,7 +76,7 @@ const REMOVE_W: f32 = 88.0;
 /// An icon button: a third worded one would squeeze the words on a narrow window.
 const RENAME_W: f32 = 32.0;
 const DEFAULT_W: f32 = 120.0;
-const PAIR_W: f32 = 136.0;
+const PAIR_W: f32 = 128.0;
 const BUTTON_H: f32 = 32.0;
 /// The line under a device's row with its clipboard switch.
 const SHARE_H: f32 = 40.0;
@@ -158,7 +158,7 @@ fn parts(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Parts {
     let mut y = first;
     let rows: Vec<DeviceRow> = (0..m.devices.len())
         .map(|k| {
-            let end = (right - SPACE[3] * s).max(left);
+            let end = (right - g.end * s).max(left);
             let remove_l = (end - REMOVE_W * s).max(left);
             let default_r = (remove_l - g.buttons * s).max(left);
             let default_l = (default_r - DEFAULT_W * s).max(left);

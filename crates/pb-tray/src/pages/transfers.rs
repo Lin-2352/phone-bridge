@@ -406,9 +406,28 @@ const EMPTY_H: f32 = 184.0;
 const ROW_H: f32 = 76.0;
 const BUTTON_W: f32 = 88.0;
 const BUTTON_H: f32 = 32.0;
-const HEAD_BTN_W: f32 = 120.0;
+const HEAD_BTN_W: f32 = 112.0;
 const BAR_H: f32 = 4.0;
 const CHECK: f32 = 20.0;
+
+#[cfg(test)]
+pub(crate) fn sample_row(id: u64) -> TransferRow {
+    TransferRow {
+        id,
+        name: format!("file{id}.bin"),
+        peer_id: "phone-1".into(),
+        peer: "Pixel 8".into(),
+        outgoing: true,
+        kind: Kind::Done,
+        done: 1,
+        total: 1,
+        percent: 100,
+        status: "status".into(),
+        can_cancel: false,
+        can_retry: false,
+        path: None,
+    }
+}
 
 struct RowParts {
     row: RectF,
@@ -500,20 +519,20 @@ fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
         };
     }
     let card = rectf(left, y, right, y + count as f32 * ROW_H * s);
-    let pad = SPACE[3] * s;
+    let (icon, end) = (g.icon * s, g.end * s);
     let rows = (0..count)
         .map(|k| {
             let t = card.top + k as f32 * ROW_H * s;
             let row = rectf(left, t, right, t + ROW_H * s);
             let cy = t + ROW_H * s / 2.0;
             let check = rectf(
-                left + pad,
+                left + icon,
                 cy - CHECK * s / 2.0,
-                (left + pad + CHECK * s).min(right),
+                (left + icon + CHECK * s).min(right),
                 cy + CHECK * s / 2.0,
             );
             let n = buttons_at(m, k).len();
-            let mut x = (right - pad).max(left);
+            let mut x = (right - end).max(left);
             let mut btns = Vec::with_capacity(n);
             for _ in 0..n {
                 let l = (x - BUTTON_W * s).max(left);
@@ -523,7 +542,7 @@ fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
                     x,
                     cy + BUTTON_H * s / 2.0,
                 ));
-                x = (l - if m.relay { g.buttons } else { SPACE[1] } * s).max(left);
+                x = (l - gap).max(left);
             }
             btns.reverse();
             RowParts { row, check, btns }
@@ -728,6 +747,15 @@ fn words_span(rp: &RowParts, s: f32, relay: bool) -> (f32, f32) {
     (tx, tr)
 }
 
+/// Where the name starts under the row's top: the words and the bar, or the words alone, stand in the middle.
+fn words_top(bar: bool) -> f32 {
+    if bar {
+        10.0
+    } else {
+        18.0
+    }
+}
+
 /// The file's name, if the row of the box or button with this hit id cuts it off.
 pub fn name_cut(id: u32, r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Option<String> {
     let k = match id {
@@ -783,7 +811,8 @@ fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selecte
         (pal.primary, pal.text2)
     };
     widgets::lead_icon(c, glyph, g, tone, plain);
-    let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
+    let top = row.top + words_top(progress.is_some()) * s;
+    let name_r = rectf(tx, top, tr, top + 22.0 * s);
     text(c, Font::Body, &name, name_r, pal.text, Align::Left);
     let meta = rectf(tx, name_r.bottom, tr, name_r.bottom + 18.0 * s);
     // A live counter in the Relay look: tabular figures, so "44% · 62 MB" does not jitter as it counts.
@@ -999,6 +1028,38 @@ mod tests {
 
     fn page() -> crate::fluent::RectF {
         rectf(0.0, 0.0, 800.0, 2000.0)
+    }
+
+    #[test]
+    fn the_title_and_its_buttons_never_touch() {
+        let m = |relay| TransfersModel {
+            rows: vec![sample_row(1)],
+            relay,
+            ..Default::default()
+        };
+        let (_, relay_r, relay_view) = crate::main_window::relay_list(640.0, 480.0, 1.0);
+        let native = crate::main_window::home_page(crate::look::Look::Native, 640.0, 480.0, 1.0);
+        for (relay, r, view) in [(false, native, native), (true, relay_r, relay_view)] {
+            let line = widgets::title_line(r, view, 1.0, relay);
+            let title = fluent::line_layout(Font::Title, 1.0, "Transfers")
+                .expect("measured")
+                .width();
+            let [all, queue, cancel] = head_buttons(line, 1.0, &m(relay)).map(|r| r.expect("shown"));
+            assert!(
+                line.left + title + 8.0 <= all.left,
+                "relay {relay}: title ends {}, first button starts {}",
+                line.left + title,
+                all.left
+            );
+            for b in [all, queue, cancel] {
+                assert!((b.right - b.left - 112.0).abs() < 0.05, "relay {relay}");
+            }
+            assert!((queue.left - all.right - 8.0).abs() < 0.05);
+        }
+        // The words of a row with no progress bar stand in its middle.
+        let name = words_top(false);
+        assert_eq!(name + 40.0, ROW_H - name);
+        assert_eq!(words_top(true), 10.0);
     }
 
     fn queued(id: u64, status: &str) -> QueuedRow {
