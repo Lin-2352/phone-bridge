@@ -72,6 +72,7 @@ fun NotifyBlockRow() {
     RelayRow(
         title = "Apps on your PC",
         supporting = (if (off == 0) "None blocked yet" else "$off blocked") + ". Banking and authenticator apps start blocked",
+        trailing = { Chevron() },
         onClick = { open = true },
     )
     if (open) {

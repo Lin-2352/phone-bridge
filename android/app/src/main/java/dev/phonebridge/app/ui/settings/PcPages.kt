@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Notifications
@@ -93,7 +92,7 @@ internal fun PcsPage(onPc: (String) -> Unit) {
             title = "Pair a new PC",
             supporting = "Scan the QR code shown on your PC",
             titleColor = MaterialTheme.colorScheme.primary,
-            trailing = { Icon(Icons.Filled.Add, null, tint = MaterialTheme.colorScheme.primary) },
+            trailing = { Chevron() },
             onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) },
         )
     }
@@ -194,7 +193,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             )
             RowDivider()
         }
-        RelayRow(title = "Rename", onClick = { renaming = true })
+        RelayRow(title = "Rename", trailing = { Chevron() }, onClick = { renaming = true })
         RowDivider()
         // Only the running node can remove a PC.
         val up = Bridge.nodeReady.value

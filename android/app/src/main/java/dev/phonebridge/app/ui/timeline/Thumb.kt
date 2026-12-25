@@ -52,6 +52,6 @@ fun EntryMark(e: TlEntry, ink: Color, fill: Color) {
     val picture by produceState(uri?.let(kept::get), uri) { if (uri != null && value == null) value = load(ctx, uri) }
     Box(Modifier.size(40.dp).clip(RoundedCornerShape(Radius.chip)).background(fill), Alignment.Center) {
         val p = picture
-        if (p != null) Image(p, null, Modifier.size(40.dp), contentScale = ContentScale.Crop) else Icon(kindIcon(if (isPicture(e)) TlKind.ClipImage else e.kind), null, tint = ink)
+        if (p != null) Image(p, null, Modifier.size(40.dp), contentScale = ContentScale.Crop) else Icon(entryIcon(e), null, tint = ink)
     }
 }

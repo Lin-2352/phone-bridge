@@ -1,5 +1,9 @@
 package dev.phonebridge.app.ui.timeline
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.platform.testTag
 import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.clipTextEntry
 import dev.phonebridge.app.fileEntry
@@ -105,5 +109,40 @@ class HistoryMinorsTest {
         assertEquals("12:05 AM", clockText(Instant.parse("2026-11-01T18:35:00Z").toEpochMilli(), zone, is24 = false, locale = Locale.US))
         // Home's today rows and History's rows are one format.
         assertEquals(rowTime(Instant.ofEpochMilli(t), Instant.ofEpochMilli(t), zone, false, Locale.US), clockText(t, zone, false, Locale.US))
+    }
+
+    /** Amber is for warnings: no kind of thing in History is one. */
+    @Test fun no_kind_is_marked_in_amber() {
+        val amber = dev.phonebridge.app.TlKind.entries.filter { kindTint(it) in listOf(dev.phonebridge.app.ui.components.RelayTint.Attention, dev.phonebridge.app.ui.components.RelayTint.Warning) }
+        assertEquals(emptyList<dev.phonebridge.app.TlKind>(), amber)
+    }
+
+    /** One icon for each file type, in both looks. */
+    @Test fun a_photo_file_has_the_picture_icon_in_both_looks() {
+        val photo = fileEntry("PC", TlDir.ToPhone, "a.jpg", 10, "content://x/2", at)
+        assertEquals(kindIcon(dev.phonebridge.app.TlKind.ClipImage), entryIcon(photo))
+        assertEquals(kindIcon(dev.phonebridge.app.TlKind.File), entryIcon(received))
+        assertTrue("IconBadge(entryIcon(e)" in src("timeline/HistoryRow.kt"))
+        assertTrue("Icon(entryIcon(e)" in src("timeline/Thumb.kt"))
+    }
+}
+
+/** History's rows are as high as Transfers'. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
+@org.robolectric.annotation.Config(sdk = [34], qualifiers = "w412dp-h900dp-xhdpi")
+class HistoryRowHeightTest {
+    @get:org.junit.Rule
+    val compose = androidx.compose.ui.test.junit4.createComposeRule()
+
+    @Test fun a_history_row_is_72_dp_as_a_transfer_is() {
+        compose.setContent {
+            dev.phonebridge.app.ui.RelayTheme {
+                androidx.compose.foundation.layout.Column {
+                    EntryRow(fileEntry("PC", TlDir.ToPhone, "a.pdf", 10, "content://x/1"), ZoneId.of("UTC"), onTap = {}, onAction = {}, modifier = androidx.compose.ui.Modifier.testTag("row"))
+                }
+            }
+        }
+        compose.onNodeWithTag("row").assertHeightIsEqualTo(72.dp)
     }
 }

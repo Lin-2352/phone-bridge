@@ -215,6 +215,9 @@ fun EntryDetails(handler: EntryHandler, rows: List<Pair<String, TlEntry>>, zone:
     }
 }
 
+/** A photo or video file has the picture's icon, not the sheet of paper. */
+internal fun entryIcon(e: TlEntry) = kindIcon(if (isPicture(e)) TlKind.ClipImage else e.kind)
+
 internal fun kindIcon(k: TlKind) = when (k) {
     TlKind.File -> Icons.AutoMirrored.Filled.InsertDriveFile
     TlKind.ClipText -> Icons.Filled.ContentPaste
@@ -224,12 +227,10 @@ internal fun kindIcon(k: TlKind) = when (k) {
     TlKind.Audio -> Icons.AutoMirrored.Filled.VolumeUp
 }
 
-private fun kindTint(k: TlKind) = when (k) {
-    TlKind.File, TlKind.Link -> RelayTint.Primary
-    TlKind.ClipText -> RelayTint.Attention
+internal fun kindTint(k: TlKind) = when (k) {
+    // The warning colours are kept for warnings, and nothing that passed is one.
+    TlKind.File, TlKind.Link, TlKind.ClipText, TlKind.Notification, TlKind.Audio -> RelayTint.Primary
     TlKind.ClipImage -> RelayTint.Success
-    TlKind.Notification -> RelayTint.Warning
-    TlKind.Audio -> RelayTint.Attention
 }
 
 internal fun actionLabel(a: EntryAction) = when (a) {
@@ -277,14 +278,15 @@ fun EntryRow(
                 onLongClickLabel = "Show actions",
                 onLongClick = { menu = true },
             )
-            .padding(start = Spacing.lg, top = Spacing.xs, bottom = Spacing.xs),
+            // The margins of a Transfers row, so the two lists stand on the same lines.
+            .padding(start = Spacing.lg, top = Spacing.md, bottom = Spacing.md, end = Spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Spacing.lg),
     ) {
         // The Relay look: one square and one ink for every kind, and a picture shows itself, as on Home.
         if (LocalLit.current) MaterialTheme.colorScheme.primary.let { EntryMark(e, it, it.copy(alpha = 0.10f)) }
-        else IconBadge(kindIcon(e.kind), tintColor(kindTint(e.kind)))
-        Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
+        else IconBadge(entryIcon(e), tintColor(kindTint(e.kind)))
+        Column(Modifier.weight(1f)) {
             Text(summary(e), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(

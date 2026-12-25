@@ -84,7 +84,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -213,7 +212,9 @@ fun CombinedHome(
             val keys = IdentityHashMap<TlEntry, String>().apply { shown.forEach { put(it.second, it.first) } }
             for ((day, entries) in groupByDay(shown.map { it.second }, today, zone)) {
                 itemsIndexed(entries, key = { _, e -> keys.getValue(e) }, contentType = { _, _ -> "message" }) { i, e ->
-                    Message(keys.getValue(e), e, endsRun(e, entries.getOrNull(i - 1)), zone, handler, glides())
+                    val ends = endsRun(e, entries.getOrNull(i - 1))
+                    // The list runs upwards: under the last of a group, a newer one starts further off.
+                    Message(keys.getValue(e), e, ends, zone, handler, glides().then(if (ends && i > 0) Modifier.padding(bottom = Spacing.sm) else Modifier))
                 }
                 item(key = "day-$day", contentType = "day") {
                     Box(glides().fillMaxWidth().padding(vertical = Spacing.sm), Alignment.Center) {
@@ -276,13 +277,14 @@ internal fun FollowNewest(list: LazyListState, newest: List<Any?>) {
 private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing?, onTransfers: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Row(
-        Modifier.padding(horizontal = HOME_MARGIN).padding(top = Spacing.sm).fillMaxWidth().pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md),
+        // With the column's 8 dp: 12 under this head, as under every other.
+        Modifier.padding(horizontal = HOME_MARGIN).padding(top = Spacing.sm, bottom = Spacing.xs).fillMaxWidth().pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md),
         Arrangement.spacedBy(Spacing.md),
         Alignment.CenterVertically,
     ) {
         Link(mood, passing)
         Column(Modifier.weight(1f)) {
-            Text(pc ?: if (mood == Mood.Connecting || mood == Mood.Paused) APP_NAME else "No PC yet", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            Text(pc ?: if (mood == Mood.Connecting || mood == Mood.Paused) APP_NAME else "No PC yet", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
             val now = passing()
             val line = when {
                 now == null -> status

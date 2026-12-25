@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.settings
 
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.Row
 import dev.phonebridge.app.ui.components.RelaySegmentedButton
 import dev.phonebridge.app.ui.components.RelayTextButton
 import android.content.Intent
@@ -130,6 +132,7 @@ internal fun ClipboardPage(say: Say) {
         RowDivider()
         RelayRow(
             title = "Allow clipboard requests from PC",
+            trailing = { Chevron() },
             supporting = if (overlay) "Allowed. Your PC can ask while this phone is unlocked" else "Tap to allow Display over other apps, so your PC can ask for what you copied",
             onClick = { dev.phonebridge.app.requestClipboardOverlay(ctx, true) },
         )
@@ -224,7 +227,7 @@ internal fun FilesPage() {
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Reset") }
-            }) else null,
+            }) else ({ Chevron() }),
             onClick = { pickFolder.launch(null) },
         )
     }
@@ -364,6 +367,7 @@ internal fun BackgroundPage() {
         val maker = oemGuide(oemOf(android.os.Build.MANUFACTURER, android.os.Build.BRAND))
         RelayRow(
             title = "Your phone's background settings",
+            trailing = { Chevron() },
             supporting = maker.steps.joinToString(" "),
             onClick = { openMakerSettings(ctx) },
         )
@@ -373,7 +377,12 @@ internal fun BackgroundPage() {
             title = "Keep running in background",
             supporting = if (unrestricted.value) "Android lets $APP_NAME come back by itself if the phone runs low on memory"
             else "Recommended. Without it, Android may stop $APP_NAME when memory is low until you open it again",
-            trailing = { Text(if (unrestricted.value) "On" else "Off", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge) },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (unrestricted.value) "On" else "Off", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge)
+                    Chevron()
+                }
+            },
             onClick = {
                 if (!unrestricted.value) {
                     openSettings(
@@ -429,6 +438,7 @@ private fun UpdateRow() {
     var checking by remember { mutableStateOf(false) }
     RelayRow(
         title = if (result is CheckResult.Found) "Open the release page" else "Check for updates",
+        trailing = if (result is CheckResult.Found) ({ Chevron() }) else null,
         supporting = if (checking) "Checking\u2026" else updateNote(result, installed),
         onClick = {
             val found = result as? CheckResult.Found
@@ -509,6 +519,7 @@ internal fun LogRows(say: Say) {
     RowDivider()
     RelayRow(
         title = "Export logs",
+        trailing = { Chevron() },
         supporting = "Share a zip of the daily logs",
         onClick = {
             // Zipping the logs reads the disk: off the main thread.

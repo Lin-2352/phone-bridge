@@ -57,6 +57,33 @@ class OwnComponentsTest {
         assertTrue(".clip(RoundedCornerShape(Radius.hero))" in panel)
     }
 
+    @Test fun homes_title_has_no_weight_of_its_own() =
+        assertTrue("FontWeight.SemiBold" !in sources.first { it.name == "CombinedHome.kt" }.readText())
+
+    /** A row that opens another page, a window or a screen of Android's says so with the arrow; a row that only counts does not. */
+    @Test fun rows_that_open_something_have_the_arrow() {
+        fun row(title: String): String {
+            val (text, at) = sources.firstNotNullOf { f ->
+                val t = f.readText()
+                Regex("title = [^\\n]*\"" + Regex.escape(title) + "\"").find(t)?.let { t to it.range.first }
+            }
+            val start = text.lastIndexOf("RelayRow(", at) + "RelayRow".length
+            var depth = 0
+            val end = (start until text.length).first { i ->
+                if (text[i] == '(') depth++ else if (text[i] == ')') depth--
+                depth == 0
+            }
+            return text.substring(start, end)
+        }
+        val opens = listOf(
+            "Pair a new PC", "Apps on your PC", "Save files to", "Your phone's background settings", "Keep running in background",
+            "Open the release page", "Open \$APP_NAME control settings", "Start from the PC with nothing to tap", "Rename", "Export logs",
+            "Hide the status notification", "Allow clipboard requests from PC", "Touchpad and keyboard",
+        )
+        assertEquals(emptyList<String>(), opens.filter { "Chevron()" !in row(it) })
+        assertTrue("Chevron()" !in row("Log size"))
+    }
+
     /** C1.3: the phone maker's dialog style never shows; comments count too, so the name cannot creep back in. */
     @Test fun no_platform_alert_dialog() {
         val banned = listOf("android.app." + "AlertDialog", "AlertDialog." + "Builder")

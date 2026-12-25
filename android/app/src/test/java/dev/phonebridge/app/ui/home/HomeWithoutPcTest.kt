@@ -102,4 +102,27 @@ class HomeWithoutPcTest {
             Bridge.controlledBy.value = null
         }
     }
+
+    /** Groups of messages stand 8 dp further apart than the messages of one. */
+    @Test
+    fun groups_of_messages_are_set_apart() {
+        val app = ApplicationProvider.getApplicationContext<android.app.Application>()
+        dev.phonebridge.app.Timeline.init(app)
+        dev.phonebridge.app.Timeline.clear()
+        val now = System.currentTimeMillis()
+        fun add(name: String, dir: dev.phonebridge.app.TlDir, ago: Long) =
+            dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dir, "Desk PC", now - ago, name, 10))
+        add("one.txt", dev.phonebridge.app.TlDir.ToPc, 20 * 60_000L)
+        add("two.txt", dev.phonebridge.app.TlDir.ToPc, 19 * 60_000L)
+        add("three.txt", dev.phonebridge.app.TlDir.ToPhone, 60_000L)
+        try {
+            open(running = true, ready = true)
+            fun bubble(name: String) = compose.onNode(hasText(name) and hasClickAction()).fetchSemanticsNode().boundsInRoot
+            val inside = bubble("two.txt").top - bubble("one.txt").bottom
+            val between = bubble("three.txt").top - bubble("two.txt").bottom
+            assertEquals(8f * app.resources.displayMetrics.density, between - inside, 1f)
+        } finally {
+            dev.phonebridge.app.Timeline.clear()
+        }
+    }
 }

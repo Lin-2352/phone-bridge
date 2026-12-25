@@ -318,6 +318,7 @@ class QuickPanelActivity : FragmentActivity() {
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Touchpad and keyboard",
+                trailing = { dev.phonebridge.app.ui.settings.Chevron() },
                 supporting = blocked ?: away ?: "Control your PC from this phone",
                 onClick = {
                     startActivity(Intent(this@QuickPanelActivity, TouchpadActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

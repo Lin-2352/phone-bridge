@@ -248,6 +248,7 @@ internal fun AudioToPc() {
         RowDivider()
         RelayRow(
             title = "Start from the PC with nothing to tap",
+            trailing = { Chevron() },
             supporting = dev.phonebridge.app.handsFreeAudioText(overDisplay, captureAllowed),
             onClick = {
                 val i = android.content.Intent(
@@ -297,6 +298,7 @@ internal fun AudioToPc() {
             RowDivider()
             RelayRow(
                 title = "Open $APP_NAME control settings",
+                trailing = { Chevron() },
                 supporting = "Android's Accessibility page, at $APP_NAME control",
                 onClick = { ctx.startActivity(controlSettingsIntent(ctx)) },
             )
@@ -434,6 +436,7 @@ private fun HideStatusNote() {
     val ctx = LocalContext.current
 RelayRow(
     title = "Hide the status notification",
+    trailing = { Chevron() },
     supporting = "Android needs it while $APP_NAME runs in the background. You can turn it off for this app; $APP_NAME keeps working",
     onClick = {
         openSettings(
