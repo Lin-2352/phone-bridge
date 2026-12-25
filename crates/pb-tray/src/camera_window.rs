@@ -59,7 +59,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const CLASS: PCWSTR = w!("PhoneBridgeCamera");
 const W: i32 = 520;
-const H: i32 = 688;
+const H: i32 = 662;
 const WM_STATUS: u32 = WM_APP + 1;
 const ROW_H: i32 = 36;
 
@@ -160,10 +160,60 @@ fn layout(s: f32) -> Layout {
                 left: p(l),
                 top: p(rows_bottom + 8 + ph + GROUP_GAP),
                 right: p(l + bw),
-                bottom: p(rows_bottom + 8 + ph + GROUP_GAP + 36),
+                bottom: p(rows_bottom + 8 + ph + GROUP_GAP + 32),
             }
         }),
     }
+}
+
+/// Where each status row's name and reason go.
+fn row_places(s: f32, rows: &[Row]) -> Vec<(RectF, RectF)> {
+    let l = layout(s).rows;
+    let (left, right) = (l.left as f32, l.right as f32);
+    let at = |x: i32| left + px(s, x) as f32;
+    let high = px(s, ROW_H) as f32;
+    let mut top = l.top as f32;
+    rows.iter()
+        .map(|r| {
+            let (tall, line) =
+                fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(204));
+            let (name, detail) = if tall <= line * 1.5 {
+                (
+                    rectf(at(34), top, at(200), top + high),
+                    rectf(at(204), top, right, top + high),
+                )
+            } else {
+                // A reason that does not fit beside its name takes its own lines under it.
+                let under = top + px(s, 22) as f32;
+                let (tall, _) =
+                    fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(34));
+                (
+                    rectf(at(34), top, right, under),
+                    rectf(at(34), under, right, under + tall.ceil()),
+                )
+            };
+            top = detail.bottom.max(top + high);
+            (name, detail)
+        })
+        .collect()
+}
+
+/// The line under the title.
+fn verdict(rows: &[Row], off: bool) -> &'static str {
+    if rows.is_empty() {
+        ""
+    } else if crate::camera_status::all_ok(rows) {
+        "Working: apps can use Relay Camera"
+    } else if off && rows.iter().all(|r| r.mark != Mark::Bad) {
+        "Camera is off"
+    } else {
+        "Not working yet: see the marks below"
+    }
+}
+
+/// Whether pressing `b` does anything now.
+fn enabled(b: Button, streaming: bool) -> bool {
+    b != Button::Lens || streaming
 }
 
 const BUTTONS: [Button; 4] = [
@@ -292,13 +342,7 @@ fn draw(c: &mut Canvas, v: &View) {
         p.text,
         Align::Left,
     );
-    let verdict = if v.rows.is_empty() {
-        ""
-    } else if crate::camera_status::all_ok(&v.rows) {
-        "Working: apps can use Relay Camera"
-    } else {
-        "Not working yet: see the marks below"
-    };
+    let verdict = verdict(&v.rows, !v.streaming && !v.pending);
     fluent::text(
         c,
         Font::Caption,
@@ -307,35 +351,30 @@ fn draw(c: &mut Canvas, v: &View) {
         p.text2,
         Align::Left,
     );
-    let (left, right) = (l.rows.left as f32, l.rows.right as f32);
-    for (i, r) in v.rows.iter().enumerate() {
-        let top = (l.rows.top + i as i32 * px(s, ROW_H)) as f32;
-        let bottom = top + f(ROW_H);
+    let places = row_places(s, &v.rows);
+    for (r, (name, detail)) in v.rows.iter().zip(&places) {
         let (g, color) = mark_glyph(r.mark, &p);
-        fluent::icon(c, g, rectf(left, top, left + f(28), bottom), color);
-        fluent::text(
-            c,
-            Font::Body,
-            r.label,
-            rectf(left + f(34), top, left + f(200), bottom),
-            p.text,
-            Align::Left,
-        );
-        fluent::text(
-            c,
-            Font::Caption,
-            &r.detail,
-            rectf(left + f(204), top, right, bottom),
-            if r.mark == Mark::Bad {
-                p.danger
-            } else {
-                p.text2
-            },
-            Align::Left,
-        );
+        let left = l.rows.left as f32;
+        fluent::icon(c, g, rectf(left, name.top, left + f(28), name.top + f(ROW_H)), color);
+        let name_at = rectf(name.left, name.top, name.right, name.bottom);
+        fluent::text(c, Font::Body, r.label, name_at, p.text, Align::Left);
+        let ink = if r.mark == Mark::Bad {
+            p.danger
+        } else {
+            p.text2
+        };
+        if detail.top >= name.bottom {
+            fluent::text_wrapped(c, Font::Caption, &r.detail, *detail, ink, Align::Left);
+        } else {
+            fluent::text(c, Font::Caption, &r.detail, *detail, ink, Align::Left);
+        }
     }
     // Preview: what an app gets (or a hint why not).
-    let preview = from_rect(l.preview);
+    let mut preview = from_rect(l.preview);
+    // Long reasons take their room from the picture, never from the buttons.
+    if let Some((_, last)) = places.last() {
+        preview.top = preview.top.max(last.bottom + f(8));
+    }
     let radius = fluent::row_radius(c);
     fluent::round_rect(
         c,
@@ -366,7 +405,7 @@ fn draw(c: &mut Canvas, v: &View) {
             if v.streaming {
                 "Opening the camera like an app does\u{2026}"
             } else {
-                "Start the camera to see what apps get"
+                "Start the camera to see what apps get and to switch lenses"
             },
             preview,
             p.text2,
@@ -382,22 +421,28 @@ fn draw(c: &mut Canvas, v: &View) {
             fluent::focus_ring(c, r);
         }
         let (over, down) = (v.hover == Some(b), v.pressed == Some(b));
-        crate::dialog_window::live_button(c, r, None, label, accent, over, down);
+        if enabled(b, v.streaming) {
+            crate::dialog_window::live_button(c, r, None, label, accent, over, down);
+        } else {
+            let off = (Some((p.card, 1.0)), Some(p.stroke), p.text2, 0.0);
+            fluent::paint_button(c, r, None, label, off);
+        }
     }
 }
 
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Button> {
     let l = layout(fluent::scale(hwnd));
-    let repair = CURRENT
+    let (repair, streaming) = CURRENT
         .lock()
         .ok()
-        .and_then(|g| g.as_ref().map(|s| s.repair))
-        .unwrap_or(false);
+        .and_then(|g| g.as_ref().map(|s| (s.repair, s.streaming)))
+        .unwrap_or_default();
     l.buttons
         .iter()
         .zip(BUTTONS)
         .find(|(r, _)| fluent::inside(r, x, y))
         .map(|(_, b)| shown(b, repair))
+        .filter(|&b| enabled(b, streaming))
 }
 
 /// Sets the button held down and returns the one before.
@@ -546,7 +591,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let back = windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(0x10) < 0;
                     if let Ok(mut g) = CURRENT.lock() {
                         if let Some(st) = g.as_mut() {
-                            st.focus = tab_to(&shown_buttons(st.repair), st.focus, back);
+                            let mut order = shown_buttons(st.repair);
+                            order.retain(|&b| enabled(b, st.streaming));
+                            st.focus = tab_to(&order, st.focus, back);
                         }
                     }
                     let _ = InvalidateRect(Some(hwnd), None, false);
@@ -769,6 +816,77 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
+    #[cfg(windows)]
+    #[test]
+    fn every_camera_reason_fits() {
+        use crate::camera_status::{rows, Access, Inputs};
+        let base = Inputs {
+            phone: Some("Pixel 8".into()),
+            phone_connected: false,
+            installed: false,
+            update_ready: false,
+            access: Access::Deny,
+            streaming: false,
+            pending: false,
+            fps: 0,
+            dark: false,
+            lens: None,
+            listed: None,
+            preview_fps: None,
+            start_error: Some(
+                "Windows would not start the camera. Close other camera apps and try again".into(),
+            ),
+        };
+        let black = Inputs {
+            streaming: true,
+            fps: 30,
+            dark: true,
+            listed: Some(false),
+            preview_fps: Some(0),
+            ..base.clone()
+        };
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            for i in [&base, &black] {
+                let rows = rows(i);
+                let places = row_places(s, &rows);
+                for (r, (name, d)) in rows.iter().zip(&places) {
+                    let (tall, line) = fluent::wrapped_height(Font::Caption, s, &r.detail, d.right - d.left);
+                    assert!(tall <= d.bottom - d.top, "{s} {}: cut off", r.detail);
+                    // Beside the name a reason has one line; a longer one goes under it.
+                    assert!(d.top >= name.bottom || tall <= line * 1.5, "{s} {}", r.detail);
+                }
+                for (a, b) in places.iter().zip(places.iter().skip(1)) {
+                    assert!(b.0.top >= a.1.bottom, "rows overlap at {s}");
+                }
+            }
+        }
+        let off = rows(&Inputs {
+            phone_connected: true,
+            installed: true,
+            access: Access::Allow,
+            start_error: None,
+            ..base
+        });
+        assert_eq!(verdict(&off, true), "Camera is off");
+        assert!(!enabled(Button::Lens, false), "nothing to switch");
+        assert!(enabled(Button::Lens, true));
+        assert!(enabled(Button::Toggle, false) && enabled(Button::Repair, false));
+    }
+
+    #[test]
+    fn small_windows_use_the_spacing_scale() {
+        let b = layout(1.0).buttons;
+        for r in b {
+            assert_eq!(r.bottom - r.top, 32);
+        }
+        for w in b.windows(2) {
+            assert_eq!(w[1].left - w[0].right, 8);
+        }
+        assert_eq!(b[0].left, 16);
+        assert_eq!(W - b[3].right, 16);
+        assert_eq!(H - b[0].bottom, 16);
+    }
+
     /// Owner, 2026-12-24: boxy corners. A card is 12 in the Relay look and 8 in Native, never square or 4.
     #[test]
     fn every_card_uses_the_one_corner() {
@@ -798,7 +916,8 @@ mod tests {
                     detail: "Camera access is off in Windows".into(),
                 },
             ],
-            streaming: false,
+            // On, so that every button does something (Switch lens is off with the camera off).
+            streaming: true,
             pending: false,
             repair: false,
             hover,

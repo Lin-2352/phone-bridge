@@ -76,8 +76,8 @@ const WM_REDRAW: u32 = WM_APP + 1;
 const WM_ENDED: u32 = WM_APP + 2;
 const WM_GIVE_UP: u32 = WM_APP + 3;
 const WM_VIDEO_SIZE: u32 = WM_APP + 4;
-const TOP: i32 = 44;
-const BOTTOM: i32 = 52;
+const TOP: i32 = 48;
+const BOTTOM: i32 = 48;
 const FEEDBACK: Duration = Duration::from_millis(100);
 
 /// What the tray gives the window.
@@ -666,7 +666,7 @@ fn decode_thread(
 /// Bars and their buttons, for painting and clicks alike.
 fn targets(c: RECT, s: f32) -> Vec<(RECT, Target)> {
     let (top, bottom) = (px(s, TOP), px(s, BOTTOM));
-    let pad = px(s, 6);
+    let pad = px(s, 8);
     // Up to 72 px each, narrower in a narrow window (the name gives way first).
     let bw = px(s, 72).min(((c.right - px(s, 80)) / 3 - pad).max(px(s, 36)));
     let mut v = vec![
@@ -709,7 +709,8 @@ fn targets(c: RECT, s: f32) -> Vec<(RECT, Target)> {
             RECT {
                 left,
                 top: y0,
-                right: left + third,
+                // The last one takes what the division left over, so both sides have the same room.
+                right: if i == 2 { c.right - pad } else { left + third },
                 bottom: c.bottom - pad,
             },
             t,
@@ -1743,6 +1744,26 @@ mod control_seed_tests {
 
 #[cfg(all(test, windows))]
 mod looks {
+    #[test]
+    fn small_windows_use_the_spacing_scale() {
+        for width in [W, 521] {
+            let client = RECT { right: width, ..CLIENT };
+            let t = targets(client, 1.0);
+            for (r, _) in &t {
+                assert_eq!(r.bottom - r.top, 32);
+            }
+            let (top, bottom) = t.split_at(3);
+            for w in top.windows(2).chain(bottom.windows(2)) {
+                assert_eq!(w[1].0.left - w[0].0.right, 8, "{width}");
+            }
+            assert_eq!(bottom[0].0.left, 8);
+            assert_eq!(width - bottom[2].0.right, 8, "{width}");
+            assert_eq!(width - top[2].0.right, 8);
+            assert_eq!(top[0].0.top, 8);
+            assert_eq!(H - bottom[0].0.bottom, 8);
+        }
+    }
+
     use super::*;
 
     const W: i32 = 420;
