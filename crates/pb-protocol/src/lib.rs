@@ -50,6 +50,9 @@ pub const CAP_AUDIO_RESUME: &str = "audio-resume";
 /// window's touch and keys. A PC that does not see it on the phone keeps the old behaviour (a free-text notice).
 pub const CAP_SCREEN_CONTROL: &str = "screen-control";
 
+/// The peer says how its network and battery are (`DeviceState`), and closes a session it read with 200 or 406.
+pub const CAP_DEVICE_STATE: &str = "device-state";
+
 /// Names kept for features not built yet. A build advertises one only once it implements it.
 /// The other planned features (unlock gate, Disconnect everything, pairing limits, quotas,
 /// several devices, history, drag-and-drop) change nothing on the wire.
@@ -64,6 +67,7 @@ pub fn local_capabilities() -> Vec<String> {
         CAP_RESUME.into(),
         CAP_AUDIO_RESUME.into(),
         CAP_SCREEN_CONTROL.into(),
+        CAP_DEVICE_STATE.into(),
     ]
 }
 
@@ -528,7 +532,8 @@ mod tests {
                 "discovery2".to_string(),
                 "resume".to_string(),
                 "audio-resume".to_string(),
-                "screen-control".to_string()
+                "screen-control".to_string(),
+                "device-state".to_string()
             ]
         );
         for r in RESERVED_CAPS {

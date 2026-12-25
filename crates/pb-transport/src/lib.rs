@@ -104,6 +104,10 @@ const CLOSE_INCOMPATIBLE: u32 = 426;
 pub const CLOSE_IDLE: u32 = 204;
 /// The peer is going away: it quit, was paused, is suspending or was switched off.
 pub const CLOSE_GOING_AWAY: u32 = 503;
+/// A reader of a session read what was sent and took it (see [`Session::close_taken`]).
+const CLOSE_TAKEN: u32 = 200;
+/// A reader refused what was sent: it is not allowed there.
+pub const CLOSE_DECLINED: u32 = 406;
 
 #[derive(Debug)]
 pub enum Error {
@@ -1854,26 +1858,39 @@ impl Session {
         }
     }
 
-    /// Ends the session, and says whether the peer's end has everything sent on it. `Err` when that was never
-    /// acknowledged (a dead link, or the peer cut the session first): what was sent may not have arrived.
+    /// Ends the sending side and waits for the reader's answer. `Ok` only when the reader took what was sent:
+    /// [`Error::Declined`] when it refused it, [`Error::Closed`] or [`Error::Timeout`] when it may not have arrived.
     pub async fn finish(self) -> Result<(), Error> {
         self.heartbeat.abort();
-        let acknowledged = {
-            let mut send = self.send.lock().await;
-            let _ = send.finish();
-            tokio::time::timeout(CONFIRM, send.stopped()).await
-        };
-        let result = match acknowledged {
-            Ok(Ok(None)) => Ok(()),
+        let _ = self.send.lock().await.finish();
+        let closed = tokio::time::timeout(CONFIRM, self.conn.closed()).await;
+        // A Relay without this capability closes with 0 whether it read or not.
+        let older = !self
+            .remote_hello
+            .supports(pb_protocol::CAP_DEVICE_STATE);
+        self.conn.close(0u32.into(), b"bye");
+        match closed {
+            Ok(ConnectionError::ApplicationClosed(c)) => match u64::from(c.error_code) {
+                code if code == u64::from(CLOSE_TAKEN) => Ok(()),
+                code if code == u64::from(CLOSE_DECLINED) => Err(Error::Declined),
+                0 if older => Ok(()),
+                _ => Err(Error::Closed),
+            },
             Ok(_) => Err(Error::Closed),
             Err(_) => Err(Error::Timeout),
-        };
-        if result.is_ok() {
-            // The peer closes once it has read to the end: give it that, so it reads an end and not a reset.
-            let _ = tokio::time::timeout(Duration::from_secs(2), self.conn.closed()).await;
         }
-        self.conn.close(0u32.into(), b"bye");
-        result
+    }
+
+    /// Ends a session this side read to the end and took: the sender's [`Self::finish`] is `Ok`.
+    pub fn close_taken(self) {
+        self.heartbeat.abort();
+        self.conn.close(CLOSE_TAKEN.into(), b"taken");
+    }
+
+    /// Ends a session whose content is not allowed here: the sender's [`Self::finish`] says [`Error::Declined`].
+    pub fn close_declined(self) {
+        self.heartbeat.abort();
+        self.conn.close(CLOSE_DECLINED.into(), b"declined");
     }
 
     /// Ends a link held only while this device's screen is on: the peer reads "still there", not "gone".

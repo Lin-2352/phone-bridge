@@ -910,7 +910,7 @@ fn start_session(
     let mut session = session;
     session.set_watchdog(crate::AUDIO_WATCHDOG);
     tokio::spawn(async move {
-        let mut link_down = false;
+        let (mut link_down, mut taken) = (false, false);
         loop {
             tokio::select! {
                 c = cmd_rx.recv() => match c {
@@ -928,6 +928,7 @@ fn start_session(
                     Ok(Some(ControlMsg::AudioStop(st))) if st.id == id => {
                         ctl_shared.why("the peer sent AudioStop");
                         ctl_shared.end(AudioEvent::Stopped { by_peer: true });
+                        taken = true;
                         break;
                     }
                     Ok(Some(_)) => {}
@@ -954,6 +955,8 @@ fn start_session(
             session
                 .conn
                 .close(CLOSE_AUDIO_LINK_DOWN.into(), b"audio link down");
+        } else if taken {
+            session.close_taken();
         } else {
             session.conn.close(0u32.into(), b"audio done");
         }

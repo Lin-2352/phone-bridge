@@ -1619,6 +1619,9 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                             sensitive: u.sensitive,
                         },
                     );
+                } else {
+                    s.close_declined();
+                    break "clipboard refused".to_owned();
                 }
             }
             Ok(Some(ControlMsg::InputStart(start))) => {
@@ -1930,7 +1933,11 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 break "transfer done".to_owned();
             }
             Ok(Some(_)) => {}
-            Ok(None) => break "closed".to_owned(),
+            Ok(None) => {
+                // Read to the end: the PC's send is confirmed.
+                s.close_taken();
+                break "closed".to_owned();
+            }
             Err(e) => break e.to_string(),
         }
     };
@@ -3866,6 +3873,87 @@ mod attention_tests {
     fn unix_ms_is_wall_clock_milliseconds() {
         // 2020-01-01 in ms: a real clock is past it; seconds would not be.
         assert!(unix_ms() > 1_577_836_800_000);
+    }
+}
+
+#[cfg(test)]
+mod session_end_tests {
+    use super::*;
+    use pb_identity::{Identity, MemoryPeerStore};
+
+    struct Plain;
+    impl KeyWrapper for Plain {
+        fn wrap(&self, plain: Vec<u8>) -> Result<Vec<u8>, PbError> {
+            Ok(plain)
+        }
+        fn unwrap(&self, sealed: Vec<u8>) -> Result<Vec<u8>, PbError> {
+            Ok(sealed)
+        }
+    }
+
+    struct Quiet;
+    impl EventListener for Quiet {
+        fn on_event(&self, _: PbEvent) -> Result<(), PbError> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_copy_is_reported_to_the_sender() {
+        let store: SharedStore = Arc::new(Mutex::new(MemoryPeerStore::default()));
+        let config = NodeConfig {
+            device_name: "Desk PC".into(),
+            port: None,
+            discovery_port: None,
+            tuning: Default::default(),
+        };
+        let (pc, mut pc_ev) = Node::bind(&Identity::from_seed([95; 32]), store.clone(), config)
+            .await
+            .unwrap();
+        let dir = std::env::temp_dir().join(format!("pb-ffi-refused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let phone = start_node(
+            dir.display().to_string(),
+            "Pixel 8".into(),
+            0,
+            Arc::new(Plain),
+            Arc::new(Quiet),
+        )
+        .await
+        .unwrap();
+        let code = pc
+            .open_pairing(vec![format!("127.0.0.1:{}", pc.port())])
+            .unwrap();
+        phone.join_pairing(code.to_string()).await.unwrap();
+        let pending = pc_ev.pairings.recv().await.unwrap();
+        let (h, j) = tokio::join!(pending.decide(true), phone.confirm_pairing(true));
+        assert!(h.is_ok() && j.is_ok());
+        let phone_id = phone.node.peer_id();
+        {
+            let mut store = store.lock().unwrap();
+            let mut p = store.get(&phone_id).unwrap();
+            p.addrs = vec![format!("127.0.0.1:{}", phone.node.port())];
+            store.pin(p);
+        }
+        // Clipboard sharing is off on the phone, as on a new pairing.
+        let s = pc.connect(&phone_id).await.unwrap();
+        s.send(ControlMsg::ClipboardUpdate(
+            pb_protocol::control::ClipboardUpdate {
+                text: "a copy".into(),
+                hash: vec![],
+                sensitive: false,
+            },
+        ))
+        .await
+        .unwrap();
+        let done = s.finish().await;
+        assert!(
+            matches!(done, Err(pb_transport::Error::Declined)),
+            "{done:?}"
+        );
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

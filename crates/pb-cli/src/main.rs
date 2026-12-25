@@ -162,7 +162,10 @@ async fn pump(mut s: Session, inbox: PathBuf) {
                 break;
             }
             Ok(Some(_)) => {}
-            Ok(None) => break,
+            Ok(None) => {
+                s.close_taken();
+                break;
+            }
             Err(e) => {
                 println!("session with {} ended: {e}", s.peer_name);
                 break;
@@ -396,6 +399,42 @@ mod tests {
             ..u
         };
         assert!(clipsync_line("Phone", &u).contains("hunter2"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn listening_confirms_what_it_read() {
+        let node = |seed: u8| async move {
+            let store: SharedStore = Arc::new(Mutex::new(pb_identity::MemoryPeerStore::default()));
+            let config = NodeConfig {
+                device_name: format!("node {seed}"),
+                port: None,
+                discovery_port: None,
+                tuning: Default::default(),
+            };
+            Node::bind(&pb_identity::Identity::from_seed([seed; 32]), store, config)
+                .await
+                .unwrap()
+        };
+        let (pc, mut pc_ev) = node(91).await;
+        let (phone, _phone_ev) = node(92).await;
+        let code = pc
+            .open_pairing(vec![format!("127.0.0.1:{}", pc.port())])
+            .unwrap();
+        let joining = phone.join(&code).await.unwrap();
+        let pending = pc_ev.pairings.recv().await.unwrap();
+        let (h, j) = tokio::join!(pending.decide(true), joining.decide(true));
+        assert!(h.is_ok() && j.is_ok());
+        let s = phone.connect(&pc.peer_id()).await.unwrap();
+        let inc = pc_ev.sessions.recv().await.unwrap();
+        let reading = tokio::spawn(pump(inc, std::env::temp_dir()));
+        s.send(ControlMsg::ClipboardText(ClipboardText {
+            text: "hello".into(),
+            sensitive: false,
+        }))
+        .await
+        .unwrap();
+        s.finish().await.expect("the listener took it");
+        reading.await.unwrap();
     }
 }
 

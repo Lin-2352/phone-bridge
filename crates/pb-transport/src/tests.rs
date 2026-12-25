@@ -182,6 +182,10 @@ enum PhoneCmd {
         tokio::sync::oneshot::Sender<()>,
         std::sync::mpsc::Receiver<()>,
     ),
+    /// Keep the next session and never read it.
+    Hold,
+    /// Wait a moment on the next session, then close it as going away, unread.
+    Leave,
     Stop,
 }
 
@@ -206,14 +210,31 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
             up_tx.send((phone.peer_id(), phone.port())).unwrap();
             let joining = phone.join(&code_rx.await.unwrap()).await.unwrap();
             joining.decide(true).await.unwrap();
+            // What to do with the next session instead of reading it, and the sessions held.
+            let (mut next, mut held) = (None, Vec::new());
             loop {
                 tokio::select! {
                     Some(mut s) = ev.sessions.recv() => {
+                        match next.take() {
+                            Some(PhoneCmd::Hold) => {
+                                held.push(s);
+                                continue;
+                            }
+                            Some(PhoneCmd::Leave) => {
+                                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                                s.closer().close_going_away(b"leaving");
+                                continue;
+                            }
+                            _ => {}
+                        }
                         let list = list.clone();
                         tokio::spawn(async move {
-                            while let Ok(Some(m)) = s.recv().await {
-                                if let ControlMsg::ClipboardText(c) = m {
-                                    lock(&list).push(c.text);
+                            loop {
+                                match s.recv().await {
+                                    Ok(Some(ControlMsg::ClipboardText(c))) => lock(&list).push(c.text),
+                                    Ok(Some(_)) => {}
+                                    Ok(None) => return s.close_taken(),
+                                    Err(_) => return,
                                 }
                             }
                         });
@@ -223,6 +244,7 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
                             let _ = frozen.send(());
                             let _ = thaw.recv();
                         }
+                        Some(c @ (PhoneCmd::Hold | PhoneCmd::Leave)) => next = Some(c),
                         _ => break,
                     },
                 }
@@ -274,11 +296,92 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
         "a text to a stopped phone reads as delivered"
     );
     assert_eq!(*lock(&heard), ["taken"]);
-
     thaw_tx.send(()).unwrap();
+
+    // 3: a phone that holds the session and never reads it: delivered to it, but never taken.
+    // 4: a phone that goes away with it unread.
+    for (what, never_reads) in [("held", PhoneCmd::Hold), ("left", PhoneCmd::Leave)] {
+        assert!(cmd.send(never_reads).is_ok());
+        // The command is taken before the session arrives.
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        let s = pc.connect(&phone_id).await.unwrap();
+        s.send(say(what)).await.unwrap();
+        assert!(
+            s.finish().await.is_err(),
+            "a text the phone {what} unread reads as delivered"
+        );
+    }
+    // The thawed phone may still read case 2's text from its buffer; the unread two never show.
+    assert!(!lock(&heard).iter().any(|t| t == "held" || t == "left"));
+
     assert!(cmd.send(PhoneCmd::Stop).is_ok());
     phone_thread.join().unwrap();
     pc.shutdown().await;
+}
+
+/// An older Relay closes with 0 whether it read or not: that still counts, from it only.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_older_peer_that_closes_with_zero_counts_as_taken() {
+    let (pc, mut pc_ev, _) = node(73, "PC").await;
+    let (phone, _pev, _) = node(74, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    for older in [true, false] {
+        let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+        if older {
+            s.remote_hello.capabilities.clear();
+        }
+        let mut inc = pc_ev.sessions.recv().await.unwrap();
+        // Reads to the end and drops the session, as 0.2.0 does.
+        let reader = tokio::spawn(async move { while let Ok(Some(_)) = inc.recv().await {} });
+        assert_eq!(s.finish().await.is_ok(), older, "older: {older}");
+        reader.await.unwrap();
+    }
+}
+
+/// A pull ends on the session it was asked on: the phone answers and finishes, the PC closes with "taken".
+#[tokio::test(flavor = "multi_thread")]
+async fn both_ends_of_a_pull_are_done_within_two_seconds() {
+    use pb_protocol::control::{ClipboardPull, ClipboardPullResult};
+    let (pc, mut pc_ev, _) = node(75, "PC").await;
+    let (phone, _pev, _) = node(76, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    // The dialling side plays the PC, which asks.
+    let mut asking = phone.connect(&pc.peer_id()).await.unwrap();
+    let mut answering = pc_ev.sessions.recv().await.unwrap();
+    let phone_side = async move {
+        assert!(matches!(
+            answering.recv().await,
+            Ok(Some(ControlMsg::ClipboardPull(_)))
+        ));
+        let no = ClipboardPullResult {
+            ok: false,
+            reason: "Nothing copied".into(),
+        };
+        answering
+            .send(ControlMsg::ClipboardPullResult(no))
+            .await
+            .unwrap();
+        answering.finish().await
+    };
+    let pc_side = async move {
+        asking
+            .send(ControlMsg::ClipboardPull(ClipboardPull::default()))
+            .await
+            .unwrap();
+        assert!(matches!(
+            asking.recv().await,
+            Ok(Some(ControlMsg::ClipboardPullResult(_)))
+        ));
+        asking.close_taken();
+    };
+    let (done, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        tokio::join!(phone_side, pc_side)
+    })
+    .await
+    .expect("both ends are done");
+    done.expect("the answer reads as taken");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -3193,10 +3296,16 @@ mod notify {
     async fn collect(ev: &mut NodeEvents) -> Vec<ControlMsg> {
         let mut s = ev.sessions.recv().await.unwrap();
         let mut got = Vec::new();
-        while let Ok(Some(m)) = s.recv().await {
-            got.push(m);
+        loop {
+            match s.recv().await {
+                Ok(Some(m)) => got.push(m),
+                Ok(None) => {
+                    s.close_taken();
+                    return got;
+                }
+                Err(_) => return got,
+            }
         }
-        got
     }
 
     fn posted(msgs: &[ControlMsg]) -> Vec<&Notification> {
@@ -3245,6 +3354,17 @@ mod notify {
         out.post(note("r", "hello"), None);
         let _ = collect(&mut pc_ev).await;
         assert_eq!(*seen.lock().unwrap(), vec![pc.peer_id()]);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_notification_session_ends_as_taken() {
+        let (pc, mut pc_ev, _, phone, _, _) = paired().await;
+        let out = NotifyOutbox::new(phone.clone()).with_linger(LINGER);
+        out.post(note("a", "x"), None);
+        let got = collect(&mut pc_ev).await;
+        assert_eq!(posted(&got).len(), 1);
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert!(!out.behind(pc.peer_id()), "a read post is taken for lost");
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -4598,6 +4718,31 @@ mod identity_changed {
                 responder(phone, phone_ev, Ok(ok_accept())),
             );
             (a.expect("requester"), b.expect("responder"))
+        }
+
+        /// The side that reads `AudioStop` closes as taken, so the side that stopped knows it arrived.
+        #[tokio::test(flavor = "multi_thread")]
+        async fn a_stop_that_was_read_is_confirmed_to_the_side_that_stopped() {
+            let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+            let asking = async {
+                let mut s = pc.connect(&phone.peer_id()).await.unwrap();
+                s.send(ControlMsg::AudioStart(req(AUDIO_PHONE_TO_PC)))
+                    .await
+                    .unwrap();
+                loop {
+                    if let Some(ControlMsg::AudioAccept(a)) = s.recv().await.unwrap() {
+                        break (s, a.id);
+                    }
+                }
+            };
+            let ((s, id), _share) = tokio::join!(
+                asking,
+                responder(&phone, &mut phone_ev, Ok(ok_accept()))
+            );
+            s.send(ControlMsg::AudioStop(AudioStop { id }))
+                .await
+                .unwrap();
+            s.finish().await.expect("the stop was read");
         }
 
         /// (sender, receiver) of an established pair.

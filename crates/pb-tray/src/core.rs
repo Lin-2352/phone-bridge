@@ -2154,7 +2154,8 @@ pub async fn run(
                             s.send(ControlMsg::ClipboardPull(pb_protocol::control::ClipboardPull { want_image, auto, pc_changed_ago_ms })).await?;
                             // A phone that cannot answer on a connection of its own refuses on this one.
                             let reply = crate::clip_pull::reply_on_request(&mut s, crate::clip_pull::REPLY_WAIT).await;
-                            let _ = s.finish().await;
+                            // The answer is here (or will not come): the phone's end is done with.
+                            s.close_taken();
                             Ok::<_, pb_transport::Error>(reply)
                         }
                         .await;
@@ -2560,7 +2561,7 @@ pub async fn run(
             }
             Some(s) = ev.sessions.recv() => {
                 if settings.lock().map(|x| x.paused).unwrap_or(false) {
-                    s.closer().close(b"paused");
+                    s.closer().close_going_away(b"paused");
                     log.line("SESSION refused: Relay is paused");
                     continue;
                 }
@@ -3219,7 +3220,8 @@ async fn pump_session(
             Ok(Some(ControlMsg::ClipboardText(c))) => {
                 if !clipboard_allowed(&settings, &s.peer.to_string(), true, false) {
                     log.line("CLIP ignored: this phone's clipboard permission is off");
-                    continue;
+                    s.close_declined();
+                    break;
                 }
                 if c.sensitive {
                     log.line(&format!("CLIP from \"{}\" (sensitive)", s.peer_name));
@@ -3272,7 +3274,8 @@ async fn pump_session(
                     log.line(
                         "CLIPSYNC ignored: clipboard is off, paused, or not allowed for this phone",
                     );
-                    continue;
+                    s.close_declined();
+                    break;
                 }
                 clip.lock()
                     .unwrap_or_else(|p| p.into_inner())
@@ -3649,7 +3652,10 @@ async fn pump_session(
                 break;
             }
             Ok(Some(_)) => {}
-            Ok(None) => break,
+            Ok(None) => {
+                s.close_taken();
+                break;
+            }
             Err(e) => {
                 // How the phone ended it (idle, going away...), not only the stream error it caused.
                 match s.end_word() {
@@ -4427,5 +4433,70 @@ mod tests {
         super::save_in_order(|| "newer", |v| *disk.lock().unwrap() = v);
         older.join().unwrap();
         assert_eq!(*disk.lock().unwrap(), "newer");
+    }
+
+    /// A copy from a phone whose clipboard is closed is refused out loud; anything read to the end is confirmed.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_session_is_closed_as_declined_or_taken() {
+        use pb_protocol::control::{ClipboardText, ControlMsg, NotifyRemoved};
+        let node = |seed: u8| async move {
+            let store: pb_transport::SharedStore =
+                Arc::new(Mutex::new(pb_identity::MemoryPeerStore::default()));
+            let config = pb_transport::NodeConfig {
+                device_name: format!("node {seed}"),
+                port: None,
+                discovery_port: None,
+                tuning: Default::default(),
+            };
+            let identity = pb_identity::Identity::from_seed([seed; 32]);
+            pb_transport::Node::bind(&identity, store, config)
+                .await
+                .unwrap()
+        };
+        let (pc, mut pc_ev) = node(93).await;
+        let (phone, _phone_ev) = node(94).await;
+        let code = pc
+            .open_pairing(vec![format!("127.0.0.1:{}", pc.port())])
+            .unwrap();
+        let joining = phone.join(&code).await.unwrap();
+        let pending = pc_ev.pairings.recv().await.unwrap();
+        let (h, j) = tokio::join!(pending.decide(true), joining.decide(true));
+        assert!(h.is_ok() && j.is_ok());
+        let dir = std::env::temp_dir().join(format!("pb-pump-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let copy = ControlMsg::ClipboardText(ClipboardText {
+            text: "not allowed".into(),
+            sensitive: false,
+        });
+        let update = ControlMsg::ClipboardUpdate(pb_protocol::control::ClipboardUpdate {
+            text: "not allowed".into(),
+            hash: vec![],
+            sensitive: false,
+        });
+        let other = ControlMsg::NotifyRemoved(NotifyRemoved { key: "a".into() });
+        for (msg, refused) in [(copy, true), (update, true), (other, false)] {
+            let s = phone.connect(&pc.peer_id()).await.unwrap();
+            let inc = pc_ev.sessions.recv().await.unwrap();
+            let reading = tokio::spawn(pump_session(
+                inc,
+                Log::open(dir.join("tray.log")),
+                Arc::new(|_: UiEvent| {}),
+                SharedSettings::default(),
+                Arc::default(),
+                Arc::new(ToastImages::new(dir.join("toasts"))),
+            ));
+            s.send(msg).await.unwrap();
+            let done = s.finish().await;
+            if refused {
+                assert!(
+                    matches!(done, Err(pb_transport::Error::Declined)),
+                    "{done:?}"
+                );
+            } else {
+                done.expect("read and taken");
+            }
+            reading.await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
