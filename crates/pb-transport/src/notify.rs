@@ -210,6 +210,9 @@ impl RateWindow {
 
 /// A notify session stays open this long after its last message.
 pub const OUTBOX_LINGER: Duration = Duration::from_secs(15);
+/// The same with the screen off: an open session keeps a phone that is about to sleep "connected" on the PC, and then
+/// unreachable for minutes.
+const SCREEN_OFF_LINGER: Duration = Duration::from_secs(1);
 /// Notifications re-sent (quietly) to a PC that missed them, and in the
 /// answer to a sync request.
 pub const MAX_RESEND: usize = 50;
@@ -548,7 +551,7 @@ impl Outbox {
 }
 
 /// One notify session to one PC: say what is on the phone now, send what comes,
-/// finish after `linger` with nothing to send.
+/// finish after `linger` (less with the screen off) with nothing to send.
 async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<Out>) {
     let mut queue: Vec<Out> = Vec::new();
     while let Ok(item) = rx.try_recv() {
@@ -601,6 +604,7 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
         }
         return o.failed(peer, queue, &mut rx);
     }
+    let mut screen = o.node.watch_link_wanted();
     loop {
         while let Ok(item) = rx.try_recv() {
             queue.push(item);
@@ -630,8 +634,15 @@ async fn run_peer(o: Arc<Outbox>, peer: PeerId, mut rx: mpsc::UnboundedReceiver<
             }
         }
         // Also ends with the connection: this task holds the node, and so its port, while it waits.
+        let linger = if *screen.borrow_and_update() {
+            o.linger
+        } else {
+            o.linger.min(SCREEN_OFF_LINGER)
+        };
         let next = tokio::select! {
-            next = tokio::time::timeout(o.linger, rx.recv()) => next,
+            next = tokio::time::timeout(linger, rx.recv()) => next,
+            // The screen went on or off: wait anew, for as long as that now takes.
+            Ok(()) = screen.changed() => continue,
             () = s.closed() => {
                 unconfirmed.append(&mut queue);
                 return o.failed(peer, unconfirmed, &mut rx);

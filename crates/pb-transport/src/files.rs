@@ -231,6 +231,11 @@ async fn settle(conn: &iroh::endpoint::Connection) {
     }
 }
 
+/// What a sender says when the receiver closed with [`CLOSE_TRANSFER_FAILED`].
+fn not_saved() -> Error {
+    Error::Io("the other device could not save the file".into())
+}
+
 /// If the connection was closed by the other side's deliberate cancel.
 fn peer_cancelled(conn: &iroh::endpoint::Connection) -> bool {
     matches!(
@@ -654,10 +659,15 @@ impl Node {
             }
             Err(e @ (Error::Transport(_) | Error::Closed)) => {
                 settle(&s.conn).await;
-                Err(if peer_cancelled(&s.conn) {
-                    Error::PeerCancelled
-                } else {
-                    e
+                Err(match s.conn.close_reason() {
+                    _ if peer_cancelled(&s.conn) => Error::PeerCancelled,
+                    // It gave up while the bytes were still going out.
+                    Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+                        if c.error_code == CLOSE_TRANSFER_FAILED.into() =>
+                    {
+                        not_saved()
+                    }
+                    _ => e,
                 })
             }
             other => other,
@@ -835,7 +845,7 @@ async fn send_on<R: AsyncRead + Unpin>(
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
             if c.error_code == CLOSE_TRANSFER_FAILED.into() =>
         {
-            Err(Error::Io("the other device could not save the file".into()))
+            Err(not_saved())
         }
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
             if c.error_code == CLOSE_CANCELLED.into() =>
@@ -1025,9 +1035,10 @@ pub async fn receive_offer_with(
         OfferKind::File => {}
     }
 
-    tokio::fs::create_dir_all(dir)
-        .await
-        .map_err(|e| Error::Io(e.to_string()))?;
+    // The sender is told. A kept partial stays: nothing is wrong with it.
+    if let Err(e) = tokio::fs::create_dir_all(dir).await {
+        return Err(fail_receive(session, Error::Io(e.to_string())).await);
+    }
     // A local random suffix: the offer id is the peer's choice and may repeat. With a kept partial the store
     // owns the path (named from the peer and the token, never from the name the peer sent).
     let partial = match &resume_plan {
@@ -1056,12 +1067,8 @@ pub async fn receive_offer_with(
         }
         let dir = dir.to_owned();
         let (src, n) = (partial.clone(), name.clone());
-        tokio::task::spawn_blocking(move || -> std::io::Result<PathBuf> {
-            let dest = reserve_unique(&dir, &n)?;
-            move_into_place_with(&src, &dest, |a, b| std::fs::rename(a, b)).inspect_err(|_| {
-                let _ = std::fs::remove_file(&dest);
-            })?;
-            Ok(dest)
+        tokio::task::spawn_blocking(move || {
+            save_into_place(&src, &dir, &n, |a, b| std::fs::rename(a, b))
         })
         .await
         .map_err(|e| Error::Io(e.to_string()))?
@@ -1108,6 +1115,29 @@ pub async fn receive_offer_with(
             Err(e)
         }
     }
+}
+
+/// The bytes come into `dir` under a partial name first, so a cut-off copy (the partial may be on another drive)
+/// never sits under the real name.
+fn save_into_place(
+    src: &Path,
+    dir: &Path,
+    name: &str,
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+) -> std::io::Result<PathBuf> {
+    let staged = dir.join(format!(".{name}.partial-{:016x}", new_id()));
+    move_into_place_with(src, &staged, rename)?;
+    reserve_unique(dir, name)
+        .and_then(|dest| {
+            std::fs::rename(&staged, &dest)
+                .map(|()| dest.clone())
+                .inspect_err(|_| {
+                    let _ = std::fs::remove_file(&dest);
+                })
+        })
+        .inspect_err(|_| {
+            let _ = std::fs::remove_file(&staged);
+        })
 }
 
 /// Puts a finished partial at its destination. The partial lives in the private data folder and the
@@ -1505,6 +1535,32 @@ mod tests {
         move_into_place_with(&src, &dest, cross).unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
         assert!(!src.exists(), "the partial is gone once it is copied");
+    }
+
+    /// The bytes are brought into the save folder under a partial name; the real name appears only when they are
+    /// all there.
+    #[test]
+    fn a_copy_never_shows_the_final_name_early() {
+        let d = std::env::temp_dir().join(format!("pb-move3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("save")).unwrap();
+        let (src, save) = (d.join("kept.part"), d.join("save"));
+        std::fs::write(&src, b"hello").unwrap();
+        let mut seen = None;
+        let dest = save_into_place(&src, &save, "a.bin", |_, to| {
+            seen = Some((to.to_owned(), save.join("a.bin").exists()));
+            Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
+        })
+        .unwrap();
+        let (copied_to, shown_early) = seen.unwrap();
+        let copied_to = copied_to.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(copied_to.starts_with(".a.bin.partial-"), "{copied_to}");
+        assert!(!shown_early, "the real name was there before the bytes");
+        assert_eq!(dest, save.join("a.bin"));
+        assert_eq!(std::fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(std::fs::read_dir(&save).unwrap().count(), 1);
+        assert!(!src.exists());
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]

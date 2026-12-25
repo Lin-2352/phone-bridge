@@ -181,6 +181,11 @@ impl Node {
         }
     }
 
+    /// Follows [`Self::set_link_wanted`].
+    pub(crate) fn watch_link_wanted(&self) -> watch::Receiver<bool> {
+        self.inner.links.wanted.subscribe()
+    }
+
     /// Something changed that may make a peer reachable (the network): waiting links dial now, on a fresh schedule.
     pub fn kick_links(&self) {
         self.inner

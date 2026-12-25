@@ -48,51 +48,6 @@ async fn port_comes_free(port: u16) -> bool {
     false
 }
 
-/// Forwards UDP to `target` until `dark` is set: a link that has just died, seen from both ends.
-async fn dark_relay(target: u16) -> (u16, Arc<std::sync::atomic::AtomicBool>) {
-    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-    use tokio::net::UdpSocket;
-    let front = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    let back = Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    back.connect(("127.0.0.1", target)).await.unwrap();
-    let port = front.local_addr().unwrap().port();
-    let dark = Arc::new(AtomicBool::new(false));
-    let client = Arc::new(Mutex::new(None));
-    {
-        let (front, back, dark, client) =
-            (front.clone(), back.clone(), dark.clone(), client.clone());
-        tokio::spawn(async move {
-            let mut buf = vec![0u8; 65_536];
-            loop {
-                // Windows reports an earlier send to a closed port here: not this relay's end.
-                let Ok((n, from)) = front.recv_from(&mut buf).await else {
-                    continue;
-                };
-                *lock(&client) = Some(from);
-                if !dark.load(SeqCst) {
-                    let _ = back.send(&buf[..n]).await;
-                }
-            }
-        });
-    }
-    {
-        let dark = dark.clone();
-        tokio::spawn(async move {
-            let mut buf = vec![0u8; 65_536];
-            loop {
-                let Ok(n) = back.recv(&mut buf).await else {
-                    continue;
-                };
-                let to = *lock(&client);
-                if let (Some(to), false) = (to, dark.load(SeqCst)) {
-                    let _ = front.send_to(&buf[..n], to).await;
-                }
-            }
-        });
-    }
-    (port, dark)
-}
-
 fn loopback(n: &Node) -> Vec<String> {
     vec![format!("127.0.0.1:{}", n.port())]
 }
@@ -199,6 +154,7 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
     let (cmd, mut cmds) = tokio::sync::mpsc::unbounded_channel::<PhoneCmd>();
     let heard = Arc::new(Mutex::new(Vec::<String>::new()));
     let list = heard.clone();
+    let (taken_tx, mut taken) = tokio::sync::mpsc::unbounded_channel::<()>();
     // The phone has a thread and runtime of its own, so that it can be stopped cold.
     let phone_thread = std::thread::spawn(move || {
         let rt = tokio::runtime::Builder::new_current_thread()
@@ -215,6 +171,7 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
             loop {
                 tokio::select! {
                     Some(mut s) = ev.sessions.recv() => {
+                        let _ = taken_tx.send(());
                         match next.take() {
                             Some(PhoneCmd::Hold) => {
                                 held.push(s);
@@ -286,6 +243,9 @@ async fn finish_is_ok_only_for_a_text_the_reader_took() {
 
     // 2: a phone that stopped after connecting: an error, and nothing arrived.
     let s = pc.connect(&phone_id).await.unwrap();
+    // Both sessions so far are in the phone's hands, so neither can arrive after what comes next.
+    taken.recv().await.unwrap();
+    taken.recv().await.unwrap();
     let (frozen_tx, frozen_rx) = tokio::sync::oneshot::channel();
     let (thaw_tx, thaw_rx) = std::sync::mpsc::channel();
     assert!(cmd.send(PhoneCmd::Freeze(frozen_tx, thaw_rx)).is_ok());
@@ -1485,6 +1445,30 @@ mod transfers {
             }
         }
         assert!(no_partials(&dir));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_save_folder_that_cannot_be_made_is_told_to_the_sender() {
+        // Seeds of its own: offer slots are counted per receiving device, for the whole test run.
+        let (pc, mut pc_ev, _) = node(247, "PC").await;
+        let (phone, _phone_ev, _) = node(248, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        let pcid = pc.peer_id();
+        let taken = tmp("nofolder").join("taken");
+        std::fs::write(&taken, b"a file, where a folder would go").unwrap();
+        let save = taken.join("save");
+        let data = pattern(1024);
+        let send = phone.send_file(&pcid, "a.bin", 1024, "", &data[..], None);
+        let (sent, got) = tokio::join!(
+            send,
+            receive_one(&mut pc_ev, true, &save, DEFAULT_MAX_FILE)
+        );
+        assert!(matches!(got, Err(Error::Io(_))), "{got:?}");
+        assert!(
+            matches!(&sent, Err(Error::Io(m)) if m == "the other device could not save the file"),
+            "{sent:?}"
+        );
     }
 
     async fn within<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
@@ -3367,6 +3351,49 @@ mod notify {
         assert!(!out.behind(pc.peer_id()), "a read post is taken for lost");
     }
 
+    /// The next session that carries a notification, read to its end and closed as taken.
+    async fn took_one(ev: &mut NodeEvents) {
+        let got = collect(ev).await;
+        assert_eq!(posted(&got).len(), 1, "{got:?}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn with_the_screen_off_a_notification_session_ends_at_once() {
+        use crate::presence::Link;
+        let (pc, mut pc_ev, _, phone, _, _) = paired().await;
+        // The app's own linger, 15 s.
+        let out = NotifyOutbox::new(phone.clone());
+        out.post(note("a", "x"), None);
+        tokio::time::timeout(Duration::from_secs(2), took_one(&mut pc_ev))
+            .await
+            .expect("the session ends at once");
+        assert!(!out.busy());
+        wait_link(&pc, &phone.peer_id(), Link::Ready).await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_screen_going_off_ends_a_lingering_notification_session() {
+        let (_pc, mut pc_ev, _, phone, _, _) = paired().await;
+        phone.set_link_wanted(true);
+        let mut link = pc_ev.sessions.recv().await.unwrap();
+        let held = tokio::spawn(async move { while let Ok(Some(_)) = link.recv().await {} });
+        let out = NotifyOutbox::new(phone.clone());
+        out.post(note("a", "x"), None);
+        let ending = took_one(&mut pc_ev);
+        tokio::pin!(ending);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), &mut ending)
+                .await
+                .is_err(),
+            "with the screen on the session stays for what comes next"
+        );
+        phone.set_link_wanted(false);
+        tokio::time::timeout(Duration::from_secs(3), ending)
+            .await
+            .expect("the session ends when the screen goes off");
+        held.await.unwrap();
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn outbox_coalesces_updates_to_one_key() {
         let (_pc, mut pc_ev, _, phone, _, _) = paired().await;
@@ -3430,66 +3457,91 @@ mod notify {
         assert!(port_comes_free(port).await, "the dial still holds the port");
     }
 
-    /// Written into a link that had just died: kept, and sent again, quietly, when the PC is back.
+    /// Written to a PC that had just stopped answering: kept, and sent again, quietly, when the PC is back.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_post_written_into_a_dead_link_is_sent_again() {
-        // A direct path found around the relay makes a run meaningless: then run it again.
-        for _ in 0..3 {
-            if post_through_a_dying_link().await {
-                return;
-            }
-        }
-        panic!("a notification written into a dead link is never sent again");
-    }
-
-    async fn post_through_a_dying_link() -> bool {
-        use std::sync::atomic::Ordering::SeqCst;
-        let (pc, mut pc_ev, _pc_store, phone, phone_ev, phone_store) = paired().await;
-        let (port, dark) = super::dark_relay(pc.port()).await;
-        // The phone dials the PC through the relay, from a fresh endpoint with the same identity.
-        let mut p = lock(&phone_store).get(&pc.peer_id()).unwrap();
-        p.addrs = vec![format!("127.0.0.1:{port}")];
-        lock(&phone_store).pin(p);
-        drop(phone_ev);
-        phone.shutdown().await;
-        let (phone, _phone_ev) = Node::bind(
-            &Identity::from_seed([22; 32]),
-            phone_store.clone(),
-            NodeConfig {
-                device_name: "Phone".into(),
-                port: None,
-                discovery_port: None,
-                tuning: Default::default(),
-            },
-        )
-        .await
-        .unwrap();
+        let (code_tx, code_rx) = tokio::sync::oneshot::channel();
+        let (up_tx, up_rx) = tokio::sync::oneshot::channel();
+        let (seen_tx, mut seen) = tokio::sync::mpsc::unbounded_channel::<Notification>();
+        let (freeze_tx, mut freeze) =
+            tokio::sync::mpsc::unbounded_channel::<std::sync::mpsc::Receiver<()>>();
+        let (frozen_tx, mut frozen) = tokio::sync::mpsc::unbounded_channel();
+        let (phone, _phone_ev, _) = node(22, "Phone").await;
+        // The PC has a thread and runtime of its own, so that it can be stopped cold.
+        let pc_thread = std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            rt.block_on(async move {
+                let (pc, mut ev, _) = node(21, "PC").await;
+                up_tx.send(pc.peer_id()).unwrap();
+                let code = pc.open_pairing(loopback(&pc)).unwrap();
+                assert!(code_tx.send(code).is_ok());
+                ev.pairings.recv().await.unwrap().decide(true).await.unwrap();
+                loop {
+                    tokio::select! {
+                        Some(mut s) = ev.sessions.recv() => {
+                            let seen = seen_tx.clone();
+                            tokio::spawn(async move {
+                                loop {
+                                    match s.recv().await {
+                                        Ok(Some(ControlMsg::Notification(n))) => {
+                                            let _ = seen.send(n);
+                                        }
+                                        Ok(Some(_)) => {}
+                                        Ok(None) => return s.close_taken(),
+                                        Err(_) => return,
+                                    }
+                                }
+                            });
+                        }
+                        thaw = freeze.recv() => match thaw {
+                            Some(thaw) => {
+                                let _ = frozen_tx.send(());
+                                let _ = thaw.recv();
+                            }
+                            None => break,
+                        },
+                    }
+                }
+                pc.shutdown().await;
+            });
+        });
+        let pc = up_rx.await.unwrap();
+        let joining = phone.join(&code_rx.await.unwrap()).await.unwrap();
+        joining.decide(true).await.unwrap();
         let out = NotifyOutbox::new(phone.clone()).with_linger(Duration::from_secs(1));
         out.post(note("first", "here"), None);
-        let mut s = pc_ev.sessions.recv().await.unwrap();
-        loop {
-            match s.recv().await.unwrap() {
-                Some(ControlMsg::Notification(n)) if n.key == "first" => break,
-                Some(_) => continue,
-                None => panic!("the session ended before the first post"),
-            }
-        }
-        dark.store(true, SeqCst);
+        assert_eq!(seen.recv().await.unwrap().key, "first");
+        let (thaw_tx, thaw_rx) = std::sync::mpsc::channel();
+        assert!(freeze_tx.send(thaw_rx).is_ok());
+        frozen.recv().await.unwrap();
         out.post(note("lost", "into the void"), None);
-        // The link stays dead until the outbox has given up on the session.
-        let noticed = tokio::time::timeout(Duration::from_secs(20), async {
-            while !out.behind(pc.peer_id()) {
+        // The PC stays stopped until the outbox has given up on the session.
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !out.behind(pc) {
                 tokio::time::sleep(Duration::from_millis(100)).await;
             }
         })
         .await
-        .is_ok();
-        dark.store(false, SeqCst);
-        out.catch_up(pc.peer_id());
-        let again = tokio::time::timeout(Duration::from_secs(30), collect(&mut pc_ev)).await;
-        pc.shutdown().await;
+        .expect("a notification written into a dead link is never noticed");
+        thaw_tx.send(()).unwrap();
+        out.catch_up(pc);
+        // The thawed PC may still read the first copy from its buffer; the one that counts is sent again, quietly.
+        tokio::time::timeout(Duration::from_secs(30), async {
+            loop {
+                let n = seen.recv().await.unwrap();
+                if n.key == "lost" && n.quiet {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("a notification written into a dead link is never sent again");
+        drop(freeze_tx);
+        pc_thread.join().unwrap();
         phone.shutdown().await;
-        noticed && again.is_ok_and(|got| posted(&got).iter().any(|n| n.key == "lost" && n.quiet))
     }
 
     #[tokio::test(flavor = "multi_thread")]
