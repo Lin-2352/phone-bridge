@@ -1988,6 +1988,7 @@ pub async fn run(
                                     log.line(&format!("PAIRED {} \"{}\"", peer.id, peer.name));
                                     // A phone paired now starts from fresh defaults, never from the old global switches.
                                     update_devices(|d| d.mark_new(&peer.id.to_string()));
+                                    refused().retain(|p| *p != peer.id);
                                     // The all-phones switches show the phones paired now.
                                     sync_mirror(&settings);
                                     on_paired(&node);
@@ -2026,6 +2027,8 @@ pub async fn run(
                             for wait in [0u64, 5, 15] {
                                 tokio::time::sleep(std::time::Duration::from_secs(wait)).await;
                                 node.rediscover().await;
+                                // A network change while paused was dropped: the old names may not hold.
+                                refresh_paths();
                             }
                         });
                     }
@@ -2104,6 +2107,7 @@ pub async fn run(
                         Ok(removed) => {
                             refresh_changed(&node);
                             log.line(&format!("UNPAIRED {id}"));
+                            refused().retain(|p| *p != id);
                             if let Some(r) = RESUME.get() {
                                 r.store.lock().unwrap_or_else(|p| p.into_inner()).forget_peer(id);
                             }
@@ -2747,7 +2751,10 @@ pub async fn run(
                             }
                             Err(e) => Err(e),
                         };
-                        refused().retain(|p| *p != id);
+                        // A key press is always answered, also by a phone already reported.
+                        if matches!(result, Err(pb_transport::Error::Declined)) {
+                            refused().retain(|p| *p != id);
+                        }
                         copy_taken(&mut refused(), id, &name, false, &result, &*ui);
                         match result {
                             Ok(()) => {
