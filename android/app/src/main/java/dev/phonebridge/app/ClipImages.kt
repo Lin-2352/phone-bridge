@@ -92,8 +92,8 @@ object ClipImages {
         } catch (t: Throwable) {
             Log.e(TAG, "CLIPIMG could not read $uri: $t")
             null
-        } ?: return imageSendNotice(null)
-        val bytes = readPicture(stream) ?: return imageSendNotice(null)
+        } ?: return imageSendNotice("not a picture")
+        val bytes = readPicture(stream) ?: return imageSendNotice("not a picture")
         return sendBytes(ctx, bytes)
     }
 

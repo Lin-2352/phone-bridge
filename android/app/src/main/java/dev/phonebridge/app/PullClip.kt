@@ -289,15 +289,17 @@ object PullClip {
             if (isImage) {
                 if (!prefs.clipboardImages) return@withFocus
                 // The grant on the picture ends with this window: open it now, read it off the main thread.
-                val stream = runCatching { app.contentResolver.openInputStream(uri!!) }.getOrNull() ?: return@withFocus
+                val stream = runCatching { app.contentResolver.openInputStream(uri!!) }.getOrNull()
+                    ?: return@withFocus notSent(app, imageSendNotice("not a picture"))
                 Log.i(PTAG, "PUSH sending a picture")
                 Bridge.scope.launch {
-                    val bytes = ClipImages.readPicture(stream) ?: return@launch
+                    val bytes = ClipImages.readPicture(stream) ?: return@launch notSent(app, imageSendNotice("not a picture"))
                     val attempt = pictureTries.next(ts)
                     // A retry goes only to the PCs that missed this copy.
                     val failed = ClipImages.pushPicture(app, bytes, { pictureTries.missing(ts, it) }) { pictureTries.delivered(ts, it) } ?: return@launch
                     // Only a lost link is tried again, a few times; anything else stays handled for this copy.
                     if (retryPicture(failed.kind, attempt)) undo() else Log.i(PTAG, "PUSH picture not sent: ${failed.kind}")
+                    pushNotice(failed, attempt)?.let { notSent(app, it) }
                 }
             } else {
                 val text = item?.text?.toString()
@@ -318,6 +320,8 @@ object PullClip {
             }
         }
     }
+
+    private fun notSent(app: Context, why: String) = notifyInfo(app, "Couldn't send the picture", why)
 
     /** A 1x1 almost invisible window takes focus for about 100 ms and runs [onFocus] with the clipboard manager. */
     private fun withFocus(app: Context, onNoFocus: () -> Unit, onNoWindow: () -> Unit, onFocus: (ClipboardManager) -> Unit) {

@@ -35,6 +35,24 @@ class ImageNoticeTest {
     }
 
     @Test
+    fun an_unreadable_picture_is_not_blamed_on_the_pc() {
+        val text = imageSendNotice("not a picture")
+        assertEquals("The picture couldn't be read, so it wasn't sent", text)
+    }
+
+    /** A copied picture that is given up is said: silence reads as sent. */
+    @Test
+    fun a_copied_picture_that_is_given_up_is_said() {
+        val big = PictureSendFailure(imageSendNotice("too large"), PictureFailure.TooLarge)
+        assertEquals(big.notice, pushNotice(big, 1))
+        val lost = PictureSendFailure(imageSendNotice("timed out"), PictureFailure.NoLink)
+        assertEquals("tried again, nothing to say yet", null, pushNotice(lost, 1))
+        assertEquals(lost.notice, pushNotice(lost, PICTURE_TRIES))
+        // Every PC's switch is off: nobody asked for this picture to go.
+        assertEquals(null, pushNotice(PictureSendFailure("off", PictureFailure.Off), 1))
+    }
+
+    @Test
     fun no_message_still_gives_a_sentence() {
         assertTrue(imageSendNotice(null).isNotBlank())
     }

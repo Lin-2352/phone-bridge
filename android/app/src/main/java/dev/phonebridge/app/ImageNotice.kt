@@ -8,6 +8,7 @@ fun pictureFailure(error: String?): PictureFailure {
     val e = error.orEmpty().lowercase()
     return when {
         "declin" in e -> PictureFailure.Refused
+        "not a picture" in e -> PictureFailure.NotAPicture
         "too large" in e || "10 mb" in e -> PictureFailure.TooLarge
         else -> PictureFailure.NoLink
     }
@@ -17,8 +18,13 @@ fun pictureFailure(error: String?): PictureFailure {
 fun imageSendNotice(error: String?): String = when (pictureFailure(error)) {
     PictureFailure.Refused -> "Your PC didn't take the picture. Turn on Share clipboard and Share images in $APP_NAME on the PC"
     PictureFailure.TooLarge -> "The picture is over 10 MB, so it wasn't sent"
+    PictureFailure.NotAPicture -> "The picture couldn't be read, so it wasn't sent"
     else -> "Couldn't reach your PC to send the picture"
 }
+
+/** What to say about a copied picture's push that failed for the [attempt]th time, or null for nothing. */
+fun pushNotice(failure: PictureSendFailure, attempt: Int): String? =
+    if (failure.kind == PictureFailure.Off || retryPicture(failure.kind, attempt)) null else failure.notice
 
 /** A picture that was not sent: the sentence for the user and why. */
 data class PictureSendFailure(val notice: String, val kind: PictureFailure)
