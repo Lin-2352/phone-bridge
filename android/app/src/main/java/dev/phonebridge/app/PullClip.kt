@@ -39,7 +39,7 @@ enum class AutoVerdict { NOTHING, UNCHANGED, SEND }
  */
 fun autoPullVerdict(copyTs: Long, nowMs: Long, lastSent: Long, pcChangedAgoMs: Long): AutoVerdict = when {
     copyTs <= 0 -> AutoVerdict.NOTHING
-    copyTs <= lastSent -> AutoVerdict.UNCHANGED
+    copyTs <= pastMark(lastSent, nowMs) -> AutoVerdict.UNCHANGED
     pcChangedAgoMs > 0 && nowMs - copyTs >= pcChangedAgoMs -> AutoVerdict.UNCHANGED
     else -> AutoVerdict.SEND
 }
@@ -49,6 +49,12 @@ const val RECEIVED_GUARD_MS = 1_500L
 
 /** The copy time up to which an automatic pull treats the clipboard as already known to the PC. */
 fun receivedClipGuardTs(deliveredAtMs: Long): Long = deliveredAtMs + RECEIVED_GUARD_MS
+
+/**
+ * A stored copy time, or 0 when it lies in the future (the clock was set back): it would hold every new copy back.
+ * The guard of a delivered clip ([receivedClipGuardTs]) is a moment ahead on purpose.
+ */
+fun pastMark(mark: Long, nowMs: Long): Long = if (mark > nowMs + RECEIVED_GUARD_MS) 0L else mark
 
 /** How many times in all a copied picture that failed on a lost link is sent after touch pauses. */
 const val PICTURE_TRIES = 3
@@ -105,10 +111,10 @@ class CopyMarks {
     private val of = HashMap<String, Long>()
 
     @Synchronized
-    fun last(id: String, forAll: Long): Long = maxOf(forAll, of[id] ?: 0L)
+    fun last(id: String, forAll: Long, now: Long = System.currentTimeMillis()): Long = maxOf(pastMark(forAll, now), pastMark(of[id] ?: 0L, now))
 
     @Synchronized
-    fun mark(id: String, ts: Long) { of[id] = maxOf(ts, of[id] ?: 0L) }
+    fun mark(id: String, ts: Long) { of[id] = maxOf(ts, pastMark(of[id] ?: 0L, System.currentTimeMillis())) }
 
     /** The send to PC [id] failed: it may ask for the copy made at [ts] again. */
     @Synchronized
@@ -116,7 +122,7 @@ class CopyMarks {
 
     /** Whether every one of [ids] has the copy made at [ts]. */
     @Synchronized
-    fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { (of[it] ?: 0L) >= ts }
+    fun allHave(ids: List<String>, ts: Long): Boolean = ts > 0 && ids.all { pastMark(of[it] ?: 0L, System.currentTimeMillis()) >= ts }
 }
 
 /** Whether an automatic send should speak up about a refusal: once, then not again until a copy is taken. */
@@ -181,7 +187,7 @@ object PullClip {
         marks.mark(id, ts)
         if (!marks.allHave(sharingPcs(ctx) - id, ts)) return
         val prefs = Prefs(ctx)
-        prefs.lastPullSentTs = maxOf(prefs.lastPullSentTs, ts)
+        prefs.lastPullSentTs = maxOf(pastMark(prefs.lastPullSentTs, System.currentTimeMillis()), ts)
         text?.let { ClipFingerprints.remember(ctx, it) }
     }
 

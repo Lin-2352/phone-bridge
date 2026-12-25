@@ -50,6 +50,15 @@ class AutoPullTest {
         assertEquals(AutoVerdict.UNCHANGED, verdict(copyTs = now - 3_000, pcChangedAgo = 3_000))
     }
 
+    /** The clock was set back: a mark from the "future" must not hold every new copy back. */
+    @Test
+    fun a_mark_in_the_future_is_ignored() {
+        assertEquals(AutoVerdict.SEND, verdict(copyTs = now - 1_000, lastSent = now + 3_600_000))
+        val marks = CopyMarks()
+        marks.mark("desk", now + 3_600_000)
+        assertEquals(0L, marks.last("desk", now + 3_600_000, now))
+    }
+
     /** A picture the PC just put on this clipboard is stamped a moment after the PC copied it: never hand it back. */
     @Test
     fun a_picture_the_pc_just_delivered_is_not_sent_back() {

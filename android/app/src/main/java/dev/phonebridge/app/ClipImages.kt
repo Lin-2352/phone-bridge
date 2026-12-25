@@ -55,7 +55,8 @@ object ClipImages {
             ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
             // The PC's own picture must not be handed back by an automatic pull.
             val prefs = Prefs(ctx)
-            prefs.lastPullSentTs = maxOf(prefs.lastPullSentTs, receivedClipGuardTs(System.currentTimeMillis()))
+            val now = System.currentTimeMillis()
+            prefs.lastPullSentTs = maxOf(pastMark(prefs.lastPullSentTs, now), receivedClipGuardTs(now))
         }
         prune(ctx)
     }
