@@ -56,7 +56,7 @@ fun isEarphones(type: Int): Boolean = when (type) {
  * someone has set it since, and walking back could make the speaker louder than they chose.
  */
 fun staleHoldGoesBack(wasMuted: Boolean, indexAfterUnmute: Int, held: Int, lastSet: Int = -1): Boolean =
-    (wasMuted && indexAfterUnmute == held) || (lastSet >= 0 && indexAfterUnmute == lastSet)
+    (wasMuted && indexAfterUnmute == held) || (!wasMuted && lastSet >= 0 && indexAfterUnmute == lastSet)
 
 /** Whether a stream that is not walked back gets its mute again: it was unmuted only to read its step. */
 fun mutesAgain(wasMuted: Boolean, walkedBack: Boolean): Boolean = wasMuted && !walkedBack

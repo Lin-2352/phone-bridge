@@ -36,6 +36,7 @@ class PhoneMinorsTest {
     /** Relay killed during sound sharing with the phone's own bar at the PC's level: the phone stayed that loud. */
     @Test fun the_step_relay_set_last_is_walked_back() {
         assertTrue(staleHoldGoesBack(wasMuted = false, indexAfterUnmute = 12, held = 1, lastSet = 12))
+        assertFalse("muted since, keeping the step: the mute is theirs", staleHoldGoesBack(wasMuted = true, indexAfterUnmute = 12, held = 1, lastSet = 12))
         assertFalse("set since by someone else", staleHoldGoesBack(wasMuted = false, indexAfterUnmute = 9, held = 1, lastSet = 12))
     }
 
