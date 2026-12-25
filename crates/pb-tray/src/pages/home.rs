@@ -500,14 +500,10 @@ impl Quick {
     }
 
     pub(super) fn glyph(self) -> char {
-        match self {
-            Quick::SendFile => fluent::glyph::SEND,
-            Quick::Clipboard => fluent::glyph::CLIPBOARD,
-            Quick::Screen => fluent::glyph::PHONE,
-            Quick::Camera => '\u{E714}',
-            Quick::Control => fluent::glyph::KEYBOARD,
-            Quick::PhoneAudio => '\u{E767}',
-            Quick::PcAudio => '\u{E7F4}',
+        match crate::starts::of(self) {
+            Some(start) => start.icon,
+            None if self == Quick::Clipboard => fluent::glyph::CLIPBOARD,
+            None => fluent::glyph::SEND,
         }
     }
 

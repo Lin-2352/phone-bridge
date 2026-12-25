@@ -2,6 +2,7 @@
 //! can be tested: one tile per feature and the status line under the grid.
 
 use crate::flyout::Model;
+use crate::pages::home::Quick;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TileKind {
@@ -22,6 +23,11 @@ pub struct Tile {
     pub enabled: bool,
 }
 
+/// A start's word on its tile.
+fn start_word(q: Quick) -> &'static str {
+    crate::starts::of(q).map_or("", |s| s.name)
+}
+
 /// The six tiles, in grid order: Camera, Screen, Audio, Clipboard, SendFile,
 /// Pair. All but Clipboard and Pair need a paired phone, except that a running
 /// camera, screen window or audio share stays clickable so it can be stopped.
@@ -37,7 +43,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     let camera = if camera_wait {
         "Cancel start".to_owned()
     } else if !m.camera_on {
-        "Camera".to_owned()
+        start_word(Quick::Camera).to_owned()
     } else if m.camera_fps > 0 {
         format!("Camera, {} fps", m.camera_fps)
     } else {
@@ -66,7 +72,7 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
         Tile {
             kind: TileKind::Audio,
             label: match audio {
-                crate::audio_state::Phase::Idle => "Phone audio",
+                crate::audio_state::Phase::Idle => start_word(Quick::PhoneAudio),
                 crate::audio_state::Phase::Asking => "Cancel start",
                 crate::audio_state::Phase::Running if m.audio_stalled => "Reconnecting…",
                 crate::audio_state::Phase::Retrying => "Reconnecting…",

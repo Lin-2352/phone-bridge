@@ -141,6 +141,8 @@ mod share;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod shared_text;
 #[cfg(windows)]
+mod starts;
+#[cfg(windows)]
 mod status;
 #[cfg(windows)]
 mod still;

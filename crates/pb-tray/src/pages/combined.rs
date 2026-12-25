@@ -51,13 +51,18 @@ const COPY: u32 = 0x6000_0000;
 const KEY: u32 = 0x0FFF_FFFF;
 
 /// The start actions, in the dock's order.
-const STARTS: [(Quick, &str); 5] = [
-    (Quick::Screen, "Screen"),
-    (Quick::Camera, "Camera"),
-    (Quick::PhoneAudio, "Phone audio"),
-    (Quick::PcAudio, "PC audio"),
-    (Quick::Control, "Control"),
+const DOCKED: [Quick; 5] = [
+    Quick::Screen,
+    Quick::Camera,
+    Quick::PhoneAudio,
+    Quick::PcAudio,
+    Quick::Control,
 ];
+
+/// A start's word on the dock.
+fn start_word(q: Quick) -> &'static str {
+    crate::starts::of(q).map_or("", |s| s.name)
+}
 
 /// The device bar, the start bar and the send box are one height, so what stands side by side lines up (logical px).
 const BAR: f32 = 64.0;
@@ -327,7 +332,7 @@ pub fn layout(r: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
             r: p.more,
         });
     }
-    for (k, ((q, _), r)) in STARTS.iter().zip(&p.cells).enumerate() {
+    for (k, (q, r)) in DOCKED.iter().zip(&p.cells).enumerate() {
         if start_action(*q, m).is_some() {
             hits.push(Hit {
                 id: DOCK + k as u32,
@@ -402,7 +407,8 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         MORE => ("Phone details".to_owned(), Action::Go(Page::Devices)),
         MESSAGE => ("Send message".to_owned(), Action::SendDraft),
         id if (DOCK..DOCK + 5).contains(&id) => {
-            let (q, label) = STARTS[(id - DOCK) as usize];
+            let q = DOCKED[(id - DOCK) as usize];
+            let label = start_word(q);
             (format!("{} {label}", state_word(q, m)), start_action(q, m)?)
         }
         id if id & !KEY == COPY => {
@@ -617,7 +623,7 @@ fn screen_words(m: &HomeModel) -> (String, &'static str, Option<f32>) {
         let percent = (p.progress * 100.0).round() as i32;
         return (format!("{word} {percent}%"), "", Some(p.progress));
     }
-    if STARTS.iter().any(|(q, _)| q.waiting(m)) {
+    if DOCKED.iter().any(|q| q.waiting(m)) {
         return say("Asking", "Answer on your phone");
     }
     if let Some((_, name)) = m.elsewhere.first() {
@@ -699,7 +705,8 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel) {
     stage(c, p.stage, m);
 
     // The start tiles: an icon over a word. A running one is solid and says Stop.
-    for ((q, label), tile) in STARTS.iter().zip(&p.cells) {
+    for (q, tile) in DOCKED.iter().zip(&p.cells) {
+        let label = &start_word(*q);
         let (waiting, on) = (q.waiting(m), q.on(m));
         let (fill, icon, ink, word) = if waiting {
             (Some(0.12), pal.primary, pal.text, "Cancel")
