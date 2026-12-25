@@ -467,24 +467,28 @@ private fun ConfirmRow(action: RowAction, onDone: () -> Unit, run: () -> Unit) {
     }
 }
 
+/** Bytes and days of the log on disk. It reads the folder: never on the main thread. A test counts who asks. */
+internal var logStats: () -> Pair<Long, Int> = { AppLog.sizeBytes() to AppLog.dayCount() }
+
 /** Keep logs, Log size, Export logs and Clear all logs: the day-by-day log on this phone. */
 @Composable
-private fun LogRows(say: Say) {
+internal fun LogRows(say: Say) {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var keep by remember { mutableStateOf(prefs.keepLogs) }
-    var size by remember { mutableStateOf(AppLog.sizeBytes()) }
-    var days by remember { mutableStateOf(AppLog.dayCount()) }
+    // Null until it has been counted.
+    var stats by remember { mutableStateOf<Pair<Long, Int>?>(null) }
+    suspend fun count() { stats = withContext(kotlinx.coroutines.Dispatchers.IO) { logStats() } }
+    androidx.compose.runtime.LaunchedEffect(Unit) { count() }
     var confirming by rememberSaveable { mutableStateOf(false) }
     var note by rememberSaveable { mutableStateOf<String?>(null) }
     fun refresh() {
         note = null // a stale "No logs to export" must not hide the real size
-        size = AppLog.sizeBytes()
-        days = AppLog.dayCount()
+        scope.launch { count() }
     }
     if (confirming) {
-        ConfirmRow(rowAction(RowId.ClearAllLogs, logSize = dev.phonebridge.app.sizeText(size)), onDone = { confirming = false }) {
+        ConfirmRow(rowAction(RowId.ClearAllLogs, logSize = dev.phonebridge.app.sizeText(stats?.first ?: 0L)), onDone = { confirming = false }) {
             val cleared = AppLog.clearAll()
             refresh()
             if (!cleared) note = "Couldn't clear the logs"
@@ -499,7 +503,7 @@ private fun LogRows(say: Say) {
     RowDivider()
     RelayRow(
         title = "Log size",
-        supporting = note ?: "${dev.phonebridge.app.sizeText(size)} in $days ${if (days == 1) "day" else "days"}",
+        supporting = note ?: stats?.let { (size, days) -> "${dev.phonebridge.app.sizeText(size)} in $days ${if (days == 1) "day" else "days"}" } ?: "Counting…",
         onClick = { refresh() },
     )
     RowDivider()

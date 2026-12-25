@@ -39,6 +39,7 @@ class HomeRestTest {
     val compose = createComposeRule()
     private val ctx: Context = ApplicationProvider.getApplicationContext()
     private val asked = AtomicInteger()
+    private val checked = AtomicInteger()
 
     @Before
     fun a_paired_pc() {
@@ -48,7 +49,7 @@ class HomeRestTest {
             private fun count() { if (Looper.myLooper() == Looper.getMainLooper()) asked.incrementAndGet() }
             override fun peers(): List<PbPeer> { count(); return listOf(PbPeer("a1", "Studio PC", "4f2a 91c0")) }
             override fun peerChanged(peerId: String): Boolean { count(); return false }
-            override fun controlRefusedAt(): ULong { count(); return 0uL }
+            override fun controlRefusedAt(): ULong { count(); if (Looper.myLooper() == Looper.getMainLooper()) checked.incrementAndGet(); return 0uL }
         }
         Bridge.pcsChanged(ctx)
         Bridge.running.value = true
@@ -135,5 +136,13 @@ class HomeRestTest {
         keyboard(600)
         org.junit.Assert.assertTrue("the box rides on the keyboard: $top then ${boxTop()}", boxTop() < top - 100)
         assertEquals("Home was composed again while the keyboard moved", before, changes())
+    }
+
+    /** P9: what Home asks the person to fix is read away from the drawing thread, the first time too. */
+    @Test
+    fun the_first_check_of_home_is_not_on_the_drawing_thread() {
+        Bridge.links.value = mapOf("a1" to PcLink(LinkState.Connected))
+        open(look = 1)
+        assertEquals(0, checked.get())
     }
 }

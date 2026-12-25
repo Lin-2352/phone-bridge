@@ -67,15 +67,15 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
     } else null
 
 /**
- * What Home asks the person to fix, read again every few seconds while Home shows: the first time as Home is built,
- * then off the drawing thread. An unchanged answer redraws nothing.
+ * What Home asks the person to fix, read off the drawing thread as Home is built and every few seconds while it shows.
+ * An unchanged answer redraws nothing.
  */
 @Composable
 internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): List<Need> {
     val ctx = LocalContext.current
     val pcPaired = Bridge.pcs.value.peers.isNotEmpty()
     val relayOn = Bridge.shownOn()
-    var list by remember { mutableStateOf(readNeeds(ctx, paired, connected, pcPaired, relayOn)) }
+    var list by remember { mutableStateOf(emptyList<Need>()) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     LaunchedEffect(lifecycle, resumed, paired, connected, pcPaired, relayOn) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {

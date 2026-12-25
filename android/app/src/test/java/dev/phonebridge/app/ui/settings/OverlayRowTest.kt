@@ -119,4 +119,26 @@ class OverlayRowTest {
         shadowOf(Looper.getMainLooper()).idle()
         a.pause().stop().destroy()
     }
+
+    /** P9: the log folder and the app names are read away from the drawing thread. */
+    @Test
+    fun log_size_and_app_names_are_not_read_on_the_main_thread() {
+        val (stats, label) = logStats to appLabel
+        val onMain = java.util.concurrent.atomic.AtomicInteger()
+        fun count() { if (Looper.myLooper() == Looper.getMainLooper()) onMain.incrementAndGet() }
+        logStats = { count(); 2_000L to 3 }
+        appLabel = { _, pkg -> count(); "Chat $pkg" }
+        try {
+            var rows: List<AppRow>? = null
+            compose.setContent {
+                RelayTheme { androidx.compose.foundation.layout.Column { LogRows { _, _, _ -> }; rows = rememberAppRows(listOf("a.b")) } }
+            }
+            compose.waitUntil(5_000) { compose.onAllNodesWithText("in 3 days", substring = true).fetchSemanticsNodes().isNotEmpty() }
+            compose.waitUntil(5_000) { rows?.singleOrNull()?.label == "Chat a.b" }
+            assertEquals(0, onMain.get())
+        } finally {
+            logStats = stats
+            appLabel = label
+        }
+    }
 }

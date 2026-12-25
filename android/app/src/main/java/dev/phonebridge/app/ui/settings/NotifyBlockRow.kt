@@ -12,6 +12,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -26,6 +27,29 @@ import dev.phonebridge.app.blockedByDefault
 import dev.phonebridge.app.mirrorVerdict
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.RelayRow
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** The name Android gives [pkg], or null for one that is not installed. A test counts who asks. */
+internal var appLabel: (android.content.Context, String) -> String? = { ctx, pkg ->
+    runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).loadLabel(ctx.packageManager).toString() }.getOrNull()
+}
+
+/** The dialog's rows for [apps], by name. */
+@Composable
+internal fun rememberAppRows(apps: List<String>): List<AppRow>? {
+    val ctx = LocalContext.current
+    // Each name is a call into Android: off the drawing thread. Null until they are all in.
+    val rows by produceState<List<AppRow>?>(null, apps) {
+        value = withContext(Dispatchers.IO) {
+            orderAppRows(apps.map { pkg ->
+                val label = appLabel(ctx, pkg)
+                AppRow(pkg, label ?: pkg, label != null)
+            })
+        }
+    }
+    return rows
+}
 
 /**
  * Settings, Notifications: which phone apps may show their notifications on the PC, with the running
@@ -52,13 +76,8 @@ fun NotifyBlockRow() {
     )
     if (open) {
         var query by rememberSaveable { mutableStateOf("") }
-        val rows = remember(apps) {
-            orderAppRows(apps.map { pkg ->
-                val label = runCatching { ctx.packageManager.getApplicationInfo(pkg, 0).loadLabel(ctx.packageManager).toString() }.getOrNull()
-                AppRow(pkg, label ?: pkg, label != null)
-            })
-        }
-        val shown = filterAppRows(rows, query)
+        val rows = rememberAppRows(apps)
+        val shown = rows?.let { filterAppRows(it, query) }
         RelayDialog(
             title = "Apps on your PC",
             onDismissRequest = { open = false },
@@ -75,7 +94,9 @@ fun NotifyBlockRow() {
                     label = { Text("Search apps") },
                     modifier = Modifier.fillMaxWidth(),
                 )
-                if (shown.isEmpty()) {
+                if (shown == null) {
+                    Text("Loading…", style = MaterialTheme.typography.bodyMedium)
+                } else if (shown.isEmpty()) {
                     Text("No app matches.", style = MaterialTheme.typography.bodyMedium)
                 } else {
                     LazyColumn(Modifier.heightIn(max = 320.dp)) {
