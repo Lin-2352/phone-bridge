@@ -620,7 +620,7 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
 }
 
 /// The header's short words for a phone that answers with another identity.
-const CHANGED: &str = "Other device answers";
+const CHANGED: &str = "This phone was reset";
 
 /// The whole warning for such a phone, which the header has no room for.
 fn reinstalled(m: &Model) -> Option<String> {
