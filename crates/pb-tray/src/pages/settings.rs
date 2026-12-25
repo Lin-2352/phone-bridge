@@ -2,7 +2,8 @@
 //! box at the top and the option rows of `settings_rows` to the right. The
 //! title, the page links and the search box stay put; only the rows scroll.
 //! While the query is not empty the matches from every page replace the
-//! page. Controls report `settings_rows::Action`s, which the tray applies as
+//! page. Below `NARROW` the list of pages and a page take turns, the page
+//! with a way back to the list. Controls report `settings_rows::Action`s, which the tray applies as
 //! the old settings window's were.
 #![allow(unsafe_code)]
 
@@ -36,6 +37,8 @@ pub struct SettingsModel {
     pub query: String,
     /// What is on its way on this page, for one frame.
     pub motion: Moving,
+    /// Below `NARROW` the list of pages and a page are not side by side: a page is open over the list.
+    pub open: bool,
 }
 
 /// How far each moving thing of the Settings page has come (0 to 1).
@@ -57,13 +60,42 @@ impl Default for SettingsModel {
             sub: Page::Devices,
             query: String::new(),
             motion: Moving::default(),
+            open: true,
         }
+    }
+}
+
+/// Below this content width (logical px) the list of pages and a page take turns.
+const NARROW: f32 = 752.0;
+
+/// Whether the content `width` (pixels) is too narrow for the list and a page side by side.
+pub fn narrow(width: f32, s: f32) -> bool {
+    width / s < NARROW
+}
+
+/// Which of the two panes show.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Panes {
+    Both,
+    List,
+    Page,
+}
+
+fn panes(width: f32, s: f32, m: &SettingsModel) -> Panes {
+    if !narrow(width, s) {
+        Panes::Both
+    } else if m.open || !m.query.trim().is_empty() {
+        Panes::Page
+    } else {
+        Panes::List
     }
 }
 
 /// What the list shows: the page title and the option rows on the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
+    /// The way back to the list of pages, over a page that stands alone.
+    Back,
     /// Small page name above the search results that sit on that page.
     PageName(&'static str),
     /// Nothing to show.
@@ -165,7 +197,7 @@ const BUTTON_H: f32 = 32.0;
 
 fn item_height(i: &Item) -> f32 {
     match i {
-        Item::PageName(..) => 32.0,
+        Item::Back | Item::PageName(..) => 32.0,
         Item::Message(..) => 56.0,
         Item::Row(r) => match r {
             Row::Header(_) => 40.0,
@@ -183,6 +215,9 @@ fn item_height(i: &Item) -> f32 {
 /// Hit ids: the page links by position; every other control by a hash of what it does.
 const LINK: u32 = 1;
 const APP_BIT: u32 = 0x1000_0000;
+// Clear of the side bar's ids, which start at 0x3000_0000.
+const BACK: u32 = 0x4000_0000;
+const BACK_W: f32 = 128.0;
 const KEY_MASK: u32 = 0x0FFF_FFFF;
 
 fn hash28(v: impl std::hash::Hash) -> u32 {
@@ -253,6 +288,12 @@ fn columns(r: RectF, s: f32, relay: bool) -> (f32, f32, f32, f32) {
     (col_l, col_r, list_l, (r.right - side * s).max(list_l))
 }
 
+/// A pane that stands alone: (left, right) between the page's sides.
+fn alone(r: RectF, s: f32, relay: bool) -> (f32, f32) {
+    let side = widgets::grid(relay).side * s;
+    (r.left + side, (r.right - side).max(r.left + side))
+}
+
 /// The search box's frame in client pixels, in the title's line. `r` is the content rect (scrolled or not: only its
 /// sides count).
 pub fn search_rect(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
@@ -270,15 +311,29 @@ pub fn search_rect(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
 /// card's shadow is not cut; to the pane's bottom.
 fn list_area(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
     if relay {
-        let beside = columns(r, s, true).2 - widgets::grid(true).first * s;
+        let beside = if narrow(r.right - r.left, s) {
+            view.left
+        } else {
+            columns(r, s, true).2 - widgets::grid(true).first * s
+        };
         return rectf(beside, view.top, view.right, view.bottom);
     }
     let sb = search_rect(r, view, s, relay);
-    rectf(sb.left, sb.bottom + LIST_GAP * s, sb.right, view.bottom)
+    let (l, rr) = if narrow(r.right - r.left, s) {
+        alone(r, s, relay)
+    } else {
+        (sb.left, sb.right)
+    };
+    rectf(l, sb.bottom + LIST_GAP * s, rr, view.bottom)
 }
 
 fn link_rect(r: RectF, view: RectF, s: f32, k: usize, relay: bool) -> RectF {
-    let (l, rr, _, _) = columns(r, s, relay);
+    let (mut l, mut rr, _, _) = columns(r, s, relay);
+    if narrow(r.right - r.left, s) {
+        let pad = if relay { PANEL_PAD * s } else { 0.0 };
+        let (a, b) = alone(r, s, relay);
+        (l, rr) = (a + pad, b - pad);
+    }
     let first = if relay {
         view.top + (widgets::grid(true).first + PANEL_PAD) * s
     } else {
@@ -288,11 +343,25 @@ fn link_rect(r: RectF, view: RectF, s: f32, k: usize, relay: bool) -> RectF {
     rectf(l, top, rr, top + link_h(relay) * s)
 }
 
+/// The items a pane of this shape shows.
+fn shown_items(shown: Panes, m: &SettingsModel) -> Vec<Item> {
+    if shown == Panes::List {
+        return Vec::new();
+    }
+    let back = shown == Panes::Page && m.query.trim().is_empty();
+    let rows = items(&m.rows, m.sub, &m.query);
+    back.then_some(Item::Back).into_iter().chain(rows).collect()
+}
+
 /// The list's items with their cards, scrolled with `r`.
 fn placed(r: RectF, s: f32, m: &SettingsModel) -> Vec<(Item, RectF)> {
-    let (_, _, l, rr) = columns(r, s, m.rows.relay);
+    let (_, _, mut l, mut rr) = columns(r, s, m.rows.relay);
+    let shown = panes(r.right - r.left, s, m);
+    if shown != Panes::Both {
+        (l, rr) = alone(r, s, m.rows.relay);
+    }
     let mut y = r.top + first_row(m.rows.relay) * s;
-    items(&m.rows, m.sub, &m.query)
+    shown_items(shown, m)
         .into_iter()
         .map(|i| {
             let h = item_height(&i) * s;
@@ -305,8 +374,7 @@ fn placed(r: RectF, s: f32, m: &SettingsModel) -> Vec<(Item, RectF)> {
 
 /// `width` in pixels; the height of the scrolling rows in logical px.
 pub fn content_height(width: f32, s: f32, m: &SettingsModel) -> f32 {
-    let _ = (width, s);
-    let list: f32 = items(&m.rows, m.sub, &m.query)
+    let list: f32 = shown_items(panes(width, s, m), m)
         .iter()
         .map(|i| item_height(i) + ITEM_GAP)
         .sum();
@@ -453,10 +521,29 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
     }
 }
 
+/// The controls of one item in `card`: each hit id and where.
+fn item_controls(item: &Item, card: RectF, s: f32, m: &Model) -> Vec<(u32, RectF)> {
+    match item {
+        Item::Back => {
+            let right = (card.left + BACK_W * s).min(card.right);
+            vec![(BACK, rectf(card.left, card.top, right, card.bottom))]
+        }
+        Item::Row(row) => controls(row, card, s, m)
+            .into_iter()
+            .map(|(a, b)| (id_of(&a, m), b))
+            .collect(),
+        Item::PageName(_) | Item::Message(_) => Vec::new(),
+    }
+}
+
 /// The page links, then the controls of the rows in view (cut to the part
 /// below the search box).
 pub fn layout(r: RectF, view: RectF, s: f32, m: &SettingsModel) -> Vec<Hit> {
-    let mut hits: Vec<Hit> = (0..pages().len())
+    let links = match panes(r.right - r.left, s, m) {
+        Panes::Page => 0,
+        Panes::Both | Panes::List => pages().len(),
+    };
+    let mut hits: Vec<Hit> = (0..links)
         .map(|k| Hit {
             id: LINK + k as u32,
             r: link_rect(r, view, s, k, m.rows.relay),
@@ -464,10 +551,8 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &SettingsModel) -> Vec<Hit> {
         .collect();
     let area = list_area(r, view, s, m.rows.relay);
     for (item, card) in placed(r, s, m) {
-        let Item::Row(row) = item else { continue };
         let off = card.bottom <= area.top || card.top >= area.bottom;
-        for (a, b) in controls(&row, card, s, &m.rows) {
-            let id = id_of(&a, &m.rows);
+        for (id, b) in item_controls(&item, card, s, &m.rows) {
             let cut = rectf(
                 b.left,
                 b.top.max(area.top),
@@ -500,11 +585,10 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &SettingsModel) -> Vec<Hit> {
 /// hit is empty while it is out of view).
 pub fn full_rect(id: u32, r: RectF, s: f32, m: &SettingsModel) -> Option<RectF> {
     placed(r, s, m).into_iter().find_map(|(item, card)| {
-        let Item::Row(row) = item else { return None };
-        controls(&row, card, s, &m.rows)
+        item_controls(&item, card, s, &m.rows)
             .into_iter()
-            .find(|(a, _)| id_of(a, &m.rows) == id)
-            .map(|(_, b)| b)
+            .find(|c| c.0 == id)
+            .map(|c| c.1)
     })
 }
 
@@ -542,6 +626,10 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
         let mut d = Desc::new(label, Role::Radio).hint(page_hint(page));
         d.selected = m.sub == page;
         return Some((d, Action::SettingsPage(page)));
+    }
+    if id == BACK {
+        let d = Desc::new("All settings", Role::Button).hint("Back to the list of pages");
+        return Some((d, Action::Go(crate::main_window::Page::Settings)));
     }
     let rm = &m.rows;
     let card = rectf(0.0, 0.0, 800.0, 120.0);
@@ -980,7 +1068,9 @@ pub fn draw_head(c: &Canvas, line: RectF) {
 pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[Hit]) {
     let (s, p) = (c.s, c.p);
     let link = |k| link_rect(r, view, s, k, m.rows.relay);
-    if m.rows.relay {
+    let shown = panes(r.right - r.left, s, m);
+    let listed = shown != Panes::Page;
+    if m.rows.relay && listed {
         let (first, last) = (link(0), link(pages().len() - 1));
         let pad = PANEL_PAD * s;
         let panel = rectf(
@@ -990,7 +1080,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             last.bottom + pad,
         );
         widgets::card(c, panel);
-    } else {
+    } else if !m.rows.relay {
         let (l, rr, _, _) = columns(r, s, false);
         let top = fixed_top(r, view, s);
         draw_head(c, rectf(l, top, rr, top + 40.0 * s));
@@ -998,7 +1088,8 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     let searching = !m.query.trim().is_empty();
     // The mark: under the page shown, or on its way there from the one just left.
     let moving = m.motion.from.filter(|_| !searching);
-    let mark = place_of(m.sub).filter(|_| !searching).map(|to| {
+    let mark = place_of(m.sub).filter(|_| shown == Panes::Both && !searching);
+    let mark = mark.map(|to| {
         let at = moving.map_or(to as f32, |(from, t)| from + (to as f32 - from) * t);
         let (lo, hi) = (at.floor(), at.ceil());
         between(link(lo as usize), link(hi as usize), at - lo)
@@ -1006,9 +1097,9 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
     if let Some(mark) = mark {
         crate::widgets::draw_selection(c, mark);
     }
-    for (k, (page, name)) in pages().iter().enumerate() {
+    for (k, (page, name)) in pages().iter().enumerate().filter(|_| listed) {
         let lr = link(k);
-        let on = *page == m.sub && !searching;
+        let on = *page == m.sub && !searching && shown == Panes::Both;
         let (_, ink) = crate::widgets::selected_style(&p);
         let t = rectf(lr.left + 16.0 * s, lr.top, lr.right, lr.bottom);
         let rgb = if on { ink } else { p.text2 };
@@ -1057,6 +1148,11 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             continue;
         }
         match item {
+            Item::Back => {
+                if let Some((_, b)) = item_controls(&Item::Back, card, s, &m.rows).first() {
+                    fluent::button(c, *b, "All settings", false);
+                }
+            }
             Item::PageName(t) => {
                 let tr = rectf(card.left, card.top + SPACE[1] * s, card.right, card.bottom);
                 text(c, Font::Caption, t, tr, p.text2, Align::Left);
@@ -1178,6 +1274,7 @@ mod tests {
             sub,
             query: String::new(),
             motion: Moving::default(),
+            open: true,
         }
     }
 
@@ -1467,6 +1564,57 @@ mod tests {
                 )),
                 "{name}"
             );
+        }
+    }
+
+    #[test]
+    fn below_752_the_list_opens_a_page_with_a_way_back() {
+        use crate::main_window::Page as Nav;
+        for relay in [false, true] {
+            let r = rectf(0.0, 0.0, 512.0, 2000.0);
+            let mut m = on(Page::Files, Model { relay, ..model() });
+            let got = |m: &SettingsModel| -> Vec<Action> {
+                layout(r, r, 1.0, m)
+                    .iter()
+                    .filter_map(|h| click(h, m))
+                    .collect()
+            };
+            let links = |a: &[Action]| {
+                a.iter()
+                    .filter(|a| matches!(a, Action::SettingsPage(_)))
+                    .count()
+            };
+            let back = Action::Go(Nav::Settings);
+            // The list alone.
+            m.open = false;
+            let a = got(&m);
+            assert_eq!((links(&a), a.len()), (8, 8), "relay {relay}");
+            assert!(content_height(512.0, 1.0, &m) <= 480.0 - 40.0 - 64.0);
+            // A page alone, with the way back first.
+            m.open = true;
+            let a = got(&m);
+            assert_eq!(links(&a), 0, "relay {relay}");
+            assert_eq!(a[0], back);
+            assert!(a.contains(&set(SAction::ChangeFolder)));
+            let h = content_height(512.0, 1.0, &m);
+            for x in layout(r, r, 1.0, &m) {
+                assert!(x.r.left >= r.left && x.r.right <= r.right && x.r.bottom <= h);
+            }
+            // A search shows its rows whether or not a page was open.
+            m.open = false;
+            m.query = "camera".into();
+            let a = got(&m);
+            assert_eq!(links(&a), 0);
+            assert!(!a.contains(&back) && !a.is_empty());
+            // From 752 they stand side by side.
+            let wide = rectf(0.0, 0.0, 752.0, 2000.0);
+            m.query.clear();
+            let a: Vec<_> = layout(wide, wide, 1.0, &m)
+                .iter()
+                .filter_map(|h| click(h, &m))
+                .collect();
+            assert_eq!(links(&a), 8);
+            assert!(!a.contains(&back) && a.contains(&set(SAction::ChangeFolder)));
         }
     }
 

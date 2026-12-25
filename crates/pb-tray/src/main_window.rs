@@ -968,13 +968,15 @@ impl State {
     fn new(
         hwnd: HWND,
         page: Page,
-        model: Model,
+        mut model: Model,
         tl_base: Arc<timeline::TimelineModel>,
         rect: SavedRect,
         opened: Instant,
         timing: Timing,
     ) -> State {
         let now = Instant::now();
+        // A narrow window starts on the list of Settings pages.
+        model.settings.open = false;
         State {
             enter: None,
             slide: None,
@@ -1291,6 +1293,16 @@ pub fn restore_draft(text: &str) {
 }
 
 /// Starts the Settings rows from the top (a new page or a new search).
+/// Back to the list of Settings pages, where a narrow window shows one or the other.
+fn list_settings(st: &mut State) {
+    if std::mem::take(&mut st.model.settings.open) {
+        rewind_settings(st);
+        if st.focus.is_some_and(|id| id >= HIT_BASE) {
+            st.focus = None;
+        }
+    }
+}
+
 fn rewind_settings(st: &mut State) {
     let sc = &mut st.scroll[Page::Settings.index()];
     *sc = Scroll::new(sc.content, sc.view);
@@ -2226,6 +2238,15 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             st.focus = None;
             return Out::Cleared;
         }
+        if vk == VK_ESC && st.page == Page::Settings && st.query.trim().is_empty() {
+            let (w, h) = client_size(hwnd);
+            let f = st.frame(w, h);
+            let narrow = settings::narrow(f.content.right - f.content.left, st.scale);
+            if narrow && st.model.settings.open {
+                list_settings(st);
+                return Out::Cleared;
+            }
+        }
         let Some(cur) = st.focus else {
             return Out::None;
         };
@@ -2292,6 +2313,10 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
 const PAGE_TRAVEL: f32 = 12.0;
 
 fn switch(st: &mut State, page: Page) {
+    // Coming to Settings, or asking for it again, shows its list first.
+    if page == Page::Settings {
+        list_settings(st);
+    }
     if st.page == page {
         return;
     }
@@ -2510,6 +2535,16 @@ fn activate(hwnd: HWND, t: Target) {
                 st.sub = p;
                 st.model.settings.sub = p;
                 rewind_settings(st);
+            });
+            // Narrow, the page takes the list's place (the one already picked too), so its link's ring goes.
+            let (w, h) = client_size(hwnd);
+            with(hwnd, |st| {
+                let f = st.frame(w, h);
+                if settings::narrow(f.content.right - f.content.left, st.scale) {
+                    st.focus = None;
+                    rewind_settings(st);
+                }
+                st.model.settings.open = true;
             });
             sync_timer(hwnd);
             // Picking a page ends a search (EN_CHANGE clears the query).
@@ -4484,7 +4519,8 @@ pub fn refresh() {
         }
         (model.home.beside, model.home.panel_open) =
             (st.model.home.beside, st.model.home.panel_open);
-        // The Settings sub-page and query are the window's own.
+        // The Settings sub-page, whether it is open and the query are the window's own.
+        model.settings.open = st.model.settings.open;
         model.settings.sub = st.sub;
         model.settings.query = st.query.clone();
         // The Timeline's open days are the window's own too: the host's
@@ -7034,6 +7070,54 @@ mod tests {
                 .expect("draw");
         }
         drop(surface);
+        // SAFETY: our own hidden test window.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    }
+
+    #[test]
+    fn a_narrow_window_lists_settings_and_esc_or_the_side_bar_goes_back() {
+        let rect = (100, 100, 800, 700);
+        let (hwnd, surface, timing) = make_window(rect, false).expect("window");
+        drop(surface);
+        let model = Model::default();
+        let tl = model.timeline.clone();
+        let st = State::new(
+            hwnd,
+            Page::Settings,
+            model,
+            tl,
+            rect,
+            Instant::now(),
+            timing,
+        );
+        STATE.with(|c| *c.borrow_mut() = Some(st));
+        let open = || with(hwnd, |st| st.model.settings.open).unwrap();
+        let hit = |want: &pages::Action| {
+            with(hwnd, |st| {
+                let (_, hits) = layout_now(hwnd, st);
+                hits.iter()
+                    .find(|h| pages::click(st.page, h, &st.model).as_ref() == Some(want))
+                    .map(|h| Target::Hit(h.id))
+            })
+            .unwrap()
+        };
+        let pick = pages::Action::SettingsPage(settings::Page::Devices);
+        let back = pages::Action::Go(Page::Settings);
+        assert!(!open(), "the list first");
+        assert_eq!(hit(&back), None);
+        // The page that was already picked opens too.
+        activate(hwnd, hit(&pick).expect("its link"));
+        assert!(open());
+        assert_eq!(hit(&pick), None, "the page stands alone");
+        activate(hwnd, hit(&back).expect("a way back"));
+        assert!(!open());
+        activate(hwnd, hit(&pick).expect("its link"));
+        wndproc(hwnd, WM_KEYDOWN, WPARAM(0x1B), LPARAM(0));
+        assert!(!open(), "Esc goes back");
+        activate(hwnd, hit(&pick).expect("its link"));
+        activate(hwnd, Target::Nav(Page::Settings));
+        assert!(!open(), "the side bar's Settings goes back");
+        STATE.with(|c| c.borrow_mut().take());
         // SAFETY: our own hidden test window.
         let _ = unsafe { DestroyWindow(hwnd) };
     }
