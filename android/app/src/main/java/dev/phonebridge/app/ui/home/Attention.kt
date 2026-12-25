@@ -42,10 +42,11 @@ fun controlWaiting(refusedAtMs: Long, nowMs: Long, controlOn: Boolean, windowMs:
  * Photos matter only while screenshots are shared; Control only while a PC's request waits (off alone is
  * normal: it switches itself off after every session). [appNotificationsOn] is the app's own notifications.
  */
-fun needs(notifyAccess: Boolean, screenshotsOn: Boolean, photosGranted: Boolean, controlOn: Boolean, controlWaiting: Boolean, pcForgot: Boolean, appNotificationsOn: Boolean, identityLost: Boolean = false, vpnOn: Boolean = false): List<Need> = buildList {
+fun needs(notifyAccess: Boolean, screenshotsOn: Boolean, photosGranted: Boolean, controlOn: Boolean, controlWaiting: Boolean, pcForgot: Boolean, appNotificationsOn: Boolean, identityLost: Boolean = false, vpnOn: Boolean = false, pcPaired: Boolean = true, relayOn: Boolean = true): List<Need> = buildList {
     // Nothing else works until the identity is reset.
     if (identityLost) add(Need.IdentityLost)
-    if (!notifyAccess) add(Need.NotificationAccess)
+    // Asked only while there is a PC to send them to and Relay is on.
+    if (!notifyAccess && pcPaired && relayOn) add(Need.NotificationAccess)
     if (screenshotAccessMissing(screenshotsOn, photosGranted)) add(Need.PhotosPermission)
     if (controlWaiting && !controlOn) add(Need.ControlOff)
     if (pcForgot) add(Need.PcForgotPhone)
@@ -72,12 +73,14 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
 @Composable
 internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): List<Need> {
     val ctx = LocalContext.current
-    var list by remember { mutableStateOf(readNeeds(ctx, paired, connected)) }
+    val pcPaired = Bridge.pcs.value.peers.isNotEmpty()
+    val relayOn = Bridge.shownOn()
+    var list by remember { mutableStateOf(readNeeds(ctx, paired, connected, pcPaired, relayOn)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, resumed, paired, connected) {
+    LaunchedEffect(lifecycle, resumed, paired, connected, pcPaired, relayOn) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                list = withContext(Dispatchers.IO) { readNeeds(ctx, paired, connected) }
+                list = withContext(Dispatchers.IO) { readNeeds(ctx, paired, connected, pcPaired, relayOn) }
                 delay(NOW_TICK_MS)
             }
         }
@@ -85,7 +88,7 @@ internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): L
     return list
 }
 
-private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean): List<Need> {
+private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean, pcPaired: Boolean, relayOn: Boolean): List<Need> {
     val prefs = Prefs(ctx)
     val node = Bridge.node
     // Running, not only turned on: Android can leave it enabled but stopped.
@@ -102,6 +105,8 @@ private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean): List<N
         pcForgot = forgot,
         appNotificationsOn = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled(),
         identityLost = prefs.identityLost,
+        pcPaired = pcPaired,
+        relayOn = relayOn,
         vpnOn = vpnHint(dev.phonebridge.app.LanRoute.fact == dev.phonebridge.app.LanFact.VpnBlocked, paired, connected) != null,
     )
 }

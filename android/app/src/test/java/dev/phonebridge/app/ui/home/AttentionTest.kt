@@ -107,4 +107,13 @@ class AttentionTest {
         assertEquals(Need.IdentityLost, all.first())
         assertTrue(Need.VpnOn !in needs(true, true, true, true, false, false, appNotificationsOn = true))
     }
+
+    /** P1: with no PC paired, or Relay off, nothing is missing its way to a PC. */
+    @Test fun notification_access_is_asked_only_with_a_pc_and_relay_on() {
+        fun asks(pcPaired: Boolean, relayOn: Boolean) =
+            Need.NotificationAccess in needs(false, false, true, true, false, false, appNotificationsOn = true, pcPaired = pcPaired, relayOn = relayOn)
+        assertTrue(asks(pcPaired = true, relayOn = true))
+        assertFalse("no PC paired", asks(pcPaired = false, relayOn = true))
+        assertFalse("Relay off", asks(pcPaired = true, relayOn = false))
+    }
 }
