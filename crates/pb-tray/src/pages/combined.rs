@@ -12,6 +12,7 @@ use crate::{
 };
 
 /// How many history entries the conversation may take.
+#[cfg(test)]
 pub const LINE_ROWS: usize = 12;
 
 /// Whether Home is the combined screen: the Relay look. With no phone paired it shows the same stage with the

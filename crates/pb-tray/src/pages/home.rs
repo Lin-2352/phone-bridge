@@ -22,6 +22,9 @@ use crate::{
 /// At most this many notifications and Timeline items are listed.
 pub const RECENT: usize = 5;
 
+/// How many entries of the shown phone Home's conversation holds.
+pub const CONVERSATION: usize = 50;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PhoneCard {
     pub name: String,
@@ -214,6 +217,16 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
         here: p.here,
         own_vpn: p.own_vpn,
     }
+}
+
+/// The newest entries Home's conversation holds: the phone `only`'s, or everyone's.
+pub fn conversation(entries: &[timeline::Entry], only: Option<&str>) -> Vec<timeline::Entry> {
+    entries
+        .iter()
+        .filter(|e| only.is_none_or(|n| e.peer == n))
+        .take(CONVERSATION)
+        .cloned()
+        .collect()
 }
 
 pub fn build(i: Inputs) -> HomeModel {
@@ -798,7 +811,7 @@ fn parts(r: RectF, s: f32, m: &HomeModel) -> Parts {
         activity_head.right,
         activity_head.bottom - SPACE[1] * s,
     );
-    let activity = line(rows(m.recent.len()));
+    let activity = line(rows(m.recent.len().min(RECENT)));
     let bottom = if two { y.max(ny) } else { ny };
     Parts {
         title,
@@ -1087,7 +1100,7 @@ pub fn draw(c: &mut Canvas, r: RectF, m: &HomeModel, hits: &[Hit]) {
             Align::Left,
         );
     }
-    for (k, e) in m.recent.iter().enumerate() {
+    for (k, e) in m.recent.iter().take(RECENT).enumerate() {
         let top = p.activity.top + k as f32 * ROW_H * s;
         let row = rectf(p.activity.left, top, p.activity.right, top + ROW_H * s);
         let glyph = match e.kind {
@@ -1488,6 +1501,23 @@ mod tests {
             click(&stops[1], &m),
             Some(Action::Stop(SessionKind::Control))
         );
+    }
+
+    #[test]
+    fn the_conversation_holds_the_shown_phones_newest() {
+        use timeline::{clip_text_entry, Dir};
+        let all: Vec<_> = (0..200u32)
+            .map(|k| {
+                let peer = if k < 100 { "Galaxy" } else { "Pixel 8" };
+                let mut e = clip_text_entry(peer, Dir::ToPhone, "x", false);
+                e.at = 1000 - u64::from(k);
+                e
+            })
+            .collect();
+        let pixel = conversation(&all, Some("Pixel 8"));
+        assert_eq!(pixel.len(), CONVERSATION);
+        assert_eq!(pixel, all[100..100 + CONVERSATION]);
+        assert_eq!(conversation(&all, None), all[..CONVERSATION]);
     }
 
     #[test]

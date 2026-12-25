@@ -1074,15 +1074,15 @@ fn paired_ids(st: &State) -> Vec<String> {
 /// What the Timeline model was built from: the store's version, history
 /// on, the local day and the time zone.
 type TimelineKey = (u64, bool, i64, i64, bool);
-/// The last Timeline model and Home's recent entries, with their key.
+/// The last Timeline model and the entries it was built from, with their key.
 type TimelineCache = Option<(
     TimelineKey,
     Arc<crate::pages::timeline::TimelineModel>,
-    Vec<crate::timeline::Entry>,
+    Arc<[crate::timeline::Entry]>,
 )>;
 static TIMELINE_MODEL: Mutex<TimelineCache> = Mutex::new(None);
 
-/// The Timeline model and Home's last few entries. The entries are copied
+/// The Timeline model and its entries, newest first. The entries are copied
 /// and the model rebuilt only when the store, the day or the time zone
 /// changed, so the main window's once-a-second model check stays cheap.
 fn timeline_model(
@@ -1090,7 +1090,7 @@ fn timeline_model(
     now: u64,
 ) -> (
     Arc<crate::pages::timeline::TimelineModel>,
-    Vec<crate::timeline::Entry>,
+    Arc<[crate::timeline::Entry]>,
 ) {
     let tz = local_offset_s();
     let relay = crate::fluent::look() == crate::look::Look::Relay;
@@ -1108,16 +1108,12 @@ fn timeline_model(
         let mut m = crate::pages::timeline::build(&entries, history_on, now, tz);
         m.relay = relay;
         let m = Arc::new(m);
-        let recent = entries
-            .into_iter()
-            .take(crate::pages::home::RECENT)
-            .collect();
-        *cache = Some((key, m, recent));
+        *cache = Some((key, m, entries.into()));
     }
     cache
         .as_ref()
         .map(|(_, m, r)| (m.clone(), r.clone()))
-        .unwrap_or_default()
+        .unwrap_or_else(|| (Default::default(), Vec::new().into()))
 }
 
 /// Everything the main window's pages show. Each lock is taken and
@@ -1181,21 +1177,13 @@ fn page_model(st: &State) -> crate::pages::Model {
     let relay = crate::fluent::look() == crate::look::Look::Relay;
     // High contrast keeps the plain page: the drawn phone and glass have colours of their own.
     let drawn_home = relay && !crate::fluent::high_contrast();
-    // The combined Home draws a conversation, so it takes more than the five the old list shows.
-    if drawn_home {
-        // With two phones the conversation is the shown one's; History holds all of it.
-        let only = home_model
-            .phone
-            .as_ref()
-            .filter(|_| st.peers.lock().is_ok_and(|g| g.len() > 1))
-            .map(|p| p.name.clone());
-        home_model.recent = recent
-            .iter()
-            .filter(|e| only.as_deref().is_none_or(|n| e.peer == n))
-            .take(crate::pages::combined::LINE_ROWS)
-            .cloned()
-            .collect();
-    }
+    // With two phones the conversation is the shown one's; History holds all of it.
+    let only = home_model
+        .phone
+        .as_ref()
+        .filter(|_| st.peers.lock().is_ok_and(|g| g.len() > 1))
+        .map(|p| p.name.clone());
+    home_model.recent = home::conversation(&recent, only.as_deref());
     home_model.tz = local_offset_s();
     home_model.passing = running.map(|r| crate::contact_line::Passing {
         // This PC is on the left: sending goes left to right.
