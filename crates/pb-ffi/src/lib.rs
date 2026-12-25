@@ -2432,11 +2432,14 @@ impl PbNode {
 impl PbNode {
     /// What each paired PC hears about this phone over the link.
     fn share_state(&self) {
-        let (battery, charging) = *self
+        // Held until every PC has the value, so two callers can't publish out of order. Nothing that holds a lock
+        // taken below ever takes this one.
+        let held = self
             .shared
             .battery
             .lock()
             .unwrap_or_else(|p| p.into_inner());
+        let (battery, charging) = *held;
         for p in self.node.paired_peers() {
             let passes = self
                 .shared
@@ -3963,8 +3966,16 @@ mod session_end_tests {
         }
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn a_refused_copy_is_reported_to_the_sender() {
+    /// A PC and a phone as the app starts it, paired, the PC knowing where the phone is.
+    async fn paired(
+        seed: u8,
+        tag: &str,
+    ) -> (
+        Node,
+        pb_transport::NodeEvents,
+        Arc<PbNode>,
+        std::path::PathBuf,
+    ) {
         let store: SharedStore = Arc::new(Mutex::new(MemoryPeerStore::default()));
         let config = NodeConfig {
             device_name: "Desk PC".into(),
@@ -3972,10 +3983,10 @@ mod session_end_tests {
             discovery_port: None,
             tuning: Default::default(),
         };
-        let (pc, mut pc_ev) = Node::bind(&Identity::from_seed([95; 32]), store.clone(), config)
+        let (pc, mut pc_ev) = Node::bind(&Identity::from_seed([seed; 32]), store.clone(), config)
             .await
             .unwrap();
-        let dir = std::env::temp_dir().join(format!("pb-ffi-refused-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("pb-ffi-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let phone = start_node(
             dir.display().to_string(),
@@ -4000,6 +4011,34 @@ mod session_end_tests {
             p.addrs = vec![format!("127.0.0.1:{}", phone.node.port())];
             store.pin(p);
         }
+        (pc, pc_ev, phone, dir)
+    }
+
+    /// Two threads that publish at once must not leave an older battery behind: the value stays locked until every
+    /// PC has it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_battery_stays_locked_while_it_is_published() {
+        let (pc, _pc_ev, phone, dir) = paired(96, "battery").await;
+        // Stops the publishing part way, at its look at who gets notifications.
+        let stop = phone.shared.notify_peers.0.lock().unwrap();
+        let publishing = {
+            let phone = phone.clone();
+            std::thread::spawn(move || phone.set_battery(Some(50), false))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let free = phone.shared.battery.try_lock().is_ok();
+        drop(stop);
+        publishing.join().unwrap();
+        assert!(!free, "another thread could publish a newer value first");
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refused_copy_is_reported_to_the_sender() {
+        let (pc, mut pc_ev, phone, dir) = paired(95, "refused").await;
+        let phone_id = phone.node.peer_id();
         // Clipboard sharing is off on the phone, as on a new pairing.
         let s = pc.connect(&phone_id).await.unwrap();
         s.send(ControlMsg::ClipboardUpdate(
