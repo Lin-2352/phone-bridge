@@ -18,10 +18,11 @@ fun statusPostNeeded(lastText: String?, newText: String, dismissed: Boolean, for
 fun statusSwipedAfter(posted: Boolean, swiped: Boolean): Boolean = swiped && !posted
 
 /**
- * Every notice that claims a share is going on (screen, camera, phone audio, PC audio). None may outlive the service:
- * a process that died or was refused a restart shares nothing. The audio end notice ("Audio stopped") is not one.
+ * Every notice that claims something is going on (screen, camera, phone audio, PC audio, a transfer either way). None
+ * may outlive the service: a process that died or was refused a restart does none of it. The audio end notice
+ * ("Audio stopped") is not one.
  */
-val SHARE_NOTICE_IDS: List<Int> = listOf(SCREEN_SHARE_ID, CAMERA_SHARE_ID, AUDIO_SHARE_ID, AUDIO_PLAY_ID)
+val SHARE_NOTICE_IDS: List<Int> = listOf(SCREEN_SHARE_ID, CAMERA_SHARE_ID, AUDIO_SHARE_ID, AUDIO_PLAY_ID, PROGRESS_IN_ID, PROGRESS_OUT_ID)
 
 /**
  * The link is held while the screen is on (ruling P1: no switch; it costs about 0.09% of one core per side, measured

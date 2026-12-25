@@ -187,9 +187,6 @@ class PbService : Service() {
         HelperStarter.maintain(this) // after a reboot or an update: nothing for the user to do
         // A new process shares nothing yet: drop the old process's ongoing notifications.
         clearStaleSharing(this)
-        // Bars from a process that was killed mid-transfer never end by themselves.
-        nm.cancel(PROGRESS_IN_ID)
-        nm.cancel(PROGRESS_OUT_ID)
         Bridge.running.value = true
         Bridge.startingSince = 0L
         // Running now: an earlier system "Stop" must not read as new and switch it off again.

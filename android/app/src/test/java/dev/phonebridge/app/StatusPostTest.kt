@@ -43,6 +43,8 @@ class StatusPostTest {
         for (id in listOf(SCREEN_SHARE_ID, CAMERA_SHARE_ID, AUDIO_SHARE_ID, AUDIO_PLAY_ID)) {
             assertTrue("share notice $id", id in SHARE_NOTICE_IDS)
         }
+        // A killed Relay must not leave "Sending…" or "Receiving…" behind.
+        for (id in listOf(PROGRESS_IN_ID, PROGRESS_OUT_ID)) assertTrue("progress notice $id", id in SHARE_NOTICE_IDS)
         assertFalse(AUDIO_NOTICE_ID in SHARE_NOTICE_IDS)
         assertFalse(STOPPED_ID in SHARE_NOTICE_IDS)
     }
