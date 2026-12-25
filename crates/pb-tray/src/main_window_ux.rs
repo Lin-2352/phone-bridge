@@ -780,6 +780,50 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
         .map(|r| crate::pages::transfers::SelKey::Transfer(r.id))
         .collect();
     states.push(("Transfers-ticked".into(), Page::Transfers, ticked));
+    let mut list = base(relay);
+    list.settings.open = false;
+    states.push(("Settings-list".into(), Page::Settings, list));
+    // History rows whose file is there: Open and Show in folder.
+    let mut there = base(relay);
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let mut entries = crate::review_samples::history_entries();
+    for e in &mut entries {
+        if e.name.is_some() {
+            e.path = Some(file.into());
+        }
+    }
+    crate::pages::timeline::files::record(file, crate::pages::timeline::FileState::Present);
+    let now = crate::review_samples::NOW;
+    there.timeline = std::sync::Arc::new(crate::pages::timeline::build(&entries, true, now, 0));
+    states.push(("History-files".into(), Page::Timeline, there));
+    {
+        use crate::pages::home::{Failed, Moving, Session, SessionKind, Way};
+        let mut busy = base(relay);
+        busy.home.moving = vec![Moving {
+            id: 1,
+            name: "holiday.mp4".into(),
+            way: Way::Sending,
+            percent: Some(42),
+        }];
+        busy.home.queued = vec![(9, "notes.zip".into(), "Waiting for Pixel 8".into())];
+        busy.home.failed = vec![Failed {
+            id: 3,
+            name: "holiday.mp4".into(),
+            reason: "Pixel 8 isn't reachable".into(),
+            can_retry: true,
+        }];
+        busy.home.sessions = vec![Session {
+            kind: SessionKind::Screen,
+            stop: pages::Action::Stop(SessionKind::Screen),
+            live: true,
+            since: busy.home.now - 240,
+        }];
+        states.push(("Home-busy".into(), Page::Home, busy));
+        let mut reset = base(relay);
+        let phone = reset.home.phone.as_mut().expect("phone");
+        (phone.connected, phone.changed) = (false, true);
+        states.push(("Home-reset".into(), Page::Home, reset));
+    }
     let mut empty = pages::Model::default();
     empty.set_relay(relay);
     for page in [Page::Home, Page::Timeline, Page::Devices, Page::Transfers] {
@@ -790,6 +834,9 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
             let mut snap = super::tests::review_snapshot(*page, look);
             snap.model = model.clone();
             let (pw, ph) = (w * s, h * s);
+            if name == "History-files" {
+                snap.undo = 1;
+            }
             home_flags(pw, s, false, &mut snap.model);
             if *page == Page::Home {
                 let f = frame_with(
@@ -817,6 +864,26 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
             });
         }
     }
+    // The side bar opened over a narrow page.
+    let mut over = super::tests::review_snapshot(Page::Transfers, look);
+    over.model = base(relay);
+    // Nothing of the page under the bar, so that only the bar's own words are measured.
+    over.model.transfers = Default::default();
+    over.side = SideBar {
+        folded: false,
+        over: true,
+        width: None,
+        wide: 0.0,
+    };
+    if relay {
+        all.push(Case {
+            name: format!("Side-over-{look:?}-640x480-x1"),
+            w: 640.0,
+            h: 480.0,
+            s: 1.0,
+            snap: over,
+        });
+    }
     all
 }
 
@@ -835,12 +902,21 @@ fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
     );
     let relay = snap.look == crate::look::Look::Relay;
     let mut out: Vec<(Target, RectF, RectF)> = Vec::new();
+    if let Some(r) = f.fold {
+        out.push((Target::Fold, r, r));
+    }
+    if snap.undo > 0 {
+        let button = undo_rects(&f, s).1;
+        out.push((Target::Undo, button, button));
+    }
     for (r, page) in &f.nav {
         out.push((Target::Nav(*page), *r, *r));
     }
     for h in side_hits(&f, s, &snap.model) {
         out.push((Target::Hit(h.id), h.r, pages::combined::mark_of(h.r, s)));
     }
+    // A side bar opened over the page takes the pointer from whatever is under it.
+    let cover = f.bar.filter(|_| f.over);
     let pr = scrolled(f.content, s, &snap.scroll);
     for h in pages::layout(snap.page, pr, view_of(snap.page, &f), s, &snap.model) {
         let on_head = f.head.is_some() && pages::on_head(snap.page, h.id);
@@ -850,7 +926,11 @@ fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
         } else {
             meet(h.r, f.pane)
         };
-        if shown.bottom > shown.top && shown.right > shown.left {
+        let covered = cover.is_some_and(|bar| {
+            let o = meet(h.r, bar);
+            o.right > o.left && o.bottom > o.top
+        });
+        if !covered && shown.bottom > shown.top && shown.right > shown.left {
             out.push((Target::Hit(h.id), h.r, lit));
         }
     }
@@ -866,16 +946,25 @@ fn meet(a: RectF, b: RectF) -> RectF {
     )
 }
 
-fn picture(k: &Case, off: &mut crate::d2d::Offscreen, dark: bool) -> Vec<u8> {
-    let p = fluent::palette_for(k.snap.look, dark);
-    off.render(|dc| {
-        // SAFETY: a clear inside the render's BeginDraw/EndDraw.
-        unsafe { dc.Clear(Some(&crate::d2d::color(p.bg, 1.0))) };
-        let mut c = Canvas { dc, s: k.s, p };
-        draw(&mut c, rectf(0.0, 0.0, k.w, k.h), &k.snap);
+fn picture(k: &Case, dark: bool) -> Vec<u8> {
+    let shot = crate::d2d::Shot {
+        look: k.snap.look,
+        dark,
+        high_contrast: false,
+        s: k.s,
+    };
+    let kind = crate::look::SurfaceKind::MainWindow;
+    crate::d2d::render_surface(kind, shot, k.w as u32, k.h as u32, |c, area| {
+        draw(c, area, &k.snap)
     })
-    .expect("render")
 }
+
+/// Lines of Settings switches that a narrow window cuts; the row shows each whole in its hint (`settings::cuts`).
+const HINTED: [&str; 3] = [
+    "Only web links, only while you are at an unlocked PC; asks for Windows Hello to turn on",
+    "Skips this PC's question; the phone still asks before sharing its own audio",
+    "Windows Hello asks before a phone may move the pointer and type here",
+];
 
 /// What is wrong with the pictures whose name passes `keep`: a light that crowds its words, leaves its card or
 /// lies on a neighbour, and words that are cut. Rows cut by the window's bottom edge are not judged there.
@@ -899,18 +988,17 @@ fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
                 continue;
             }
             let s = k.s;
-            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
             let ink = record(|| {
-                picture(&k, &mut off, false);
+                picture(&k, false);
             });
-            let (_, hits) = controls(&k);
+            let (f, hits) = controls(&k);
             // A Settings row shows its whole line in a hint; nowhere else may words be cut.
             for i in &ink {
                 if let Ink::Text {
                     s: t, cut: true, ..
                 } = i
                 {
-                    if !k.name.starts_with("Settings") {
+                    if !(k.name.starts_with("Settings") && HINTED.contains(&t.as_str())) {
                         bad.insert(format!("{}: \"{t}\" is cut", k.name));
                     }
                 }
@@ -918,7 +1006,9 @@ fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
             for (at, (t, r, lit)) in hits.iter().enumerate() {
                 let id = format!("{} {t:?}", k.name);
                 let area = |x: &RectF| (x.right - x.left) * (x.bottom - x.top);
-                let whole = lit.bottom < k.h - 0.5;
+                // Under a side bar opened over the page lie the page's words, which are not the bar's.
+                let on_bar = f.over && f.bar.is_some_and(|b| meet(*r, b) == *r);
+                let whole = lit.bottom < k.h - 0.5 && !on_bar;
                 for i in &ink {
                     let (ir, what) = match i {
                         Ink::Text { r, s, .. } => (r, s),
@@ -989,8 +1079,7 @@ fn write_every_control(look: crate::look::Look, s: f32) {
                 continue;
             }
             let mode = if dark { "dark" } else { "light" };
-            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
-            let whole = picture(&k, &mut off, dark);
+            let whole = picture(&k, dark);
             crate::d2d::write_png(
                 &dir.join(format!("ui-{}-{mode}.png", k.name)),
                 k.w as u32,
@@ -1019,7 +1108,7 @@ fn write_every_control(look: crate::look::Look, s: f32) {
                 for focused in [false, true] {
                     k.snap.glow = if focused { Vec::new() } else { vec![(t, 1.0)] };
                     k.snap.focus = focused.then(|| focus_id(t));
-                    tiles.push(cut_out(&picture(&k, &mut off, dark), k.w as usize, crop));
+                    tiles.push(cut_out(&picture(&k, dark), k.w as usize, crop));
                 }
             }
             sheet(&dir.join(format!("hits-{}-{mode}.png", k.name)), &tiles);
@@ -1107,32 +1196,34 @@ fn a_history_rows_light_stays_clear_of_its_cards_edge() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
-/// The keyboard's ring goes round the light, so on a row it stays inside the card as the light does.
+/// The keyboard's ring goes round the light, so inside a card it stays inside as the light does.
 #[test]
-fn a_focused_history_rows_ring_stays_inside_its_card() {
+fn a_focused_controls_ring_stays_inside_its_card() {
     use crate::fluent::seen::{record, Ink};
     let mut bad = Vec::new();
     for look in [crate::look::Look::Native, crate::look::Look::Relay] {
         for mut k in cases(look, &[(1000.0, 700.0, 1.0)]) {
-            if k.snap.page != Page::Timeline {
-                continue;
-            }
-            let mut off = crate::d2d::Offscreen::new(k.w as u32, k.h as u32).expect("offscreen");
-            let (_, hits) = controls(&k);
+            let (f, hits) = controls(&k);
             for (t, r, _) in hits {
-                if r.bottom - r.top < 40.0 || !matches!(t, Target::Hit(_)) {
+                let on_bar = f.over && f.bar.is_some_and(|b| meet(r, b) == r);
+                // The window's bottom edge cuts this one.
+                if !matches!(t, Target::Hit(_)) || on_bar || r.bottom >= k.h - 0.5 {
                     continue;
                 }
                 k.snap.focus = Some(focus_id(t));
                 let ink = record(|| {
-                    picture(&k, &mut off, false);
+                    picture(&k, false);
                 });
                 for i in &ink {
                     let Ink::Ring(ring) = i else { continue };
                     for c in &ink {
                         let Ink::Card(card) = c else { continue };
                         let (cx, cy) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
-                        if cx > card.left
+                        // A control as big as its card is the card: its ring goes round it.
+                        let bigger = (card.right - card.left) * (card.bottom - card.top)
+                            > (r.right - r.left) * (r.bottom - r.top);
+                        if bigger
+                            && cx > card.left
                             && cx < card.right
                             && cy > card.top
                             && cy < card.bottom
