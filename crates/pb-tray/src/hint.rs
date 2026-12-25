@@ -34,7 +34,10 @@ use crate::{
     fluent::{self, rectf, Align, Canvas, Font, RectF},
     pages::Desc,
 };
-use windows::Win32::Graphics::Gdi::ClientToScreen;
+use windows::Win32::{
+    Graphics::Gdi::{ClientToScreen, ScreenToClient},
+    UI::WindowsAndMessaging::{GetCursorPos, WindowFromPoint},
+};
 
 /// What one card says. `text` and `keys` may be empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +269,20 @@ pub fn over(owner: HWND, at: Option<(u64, RECT, Desc)>) {
         Some((id, screen, hint))
     });
     point(owner, over);
+}
+
+/// The pointer in `owner`'s client pixels, only while `owner` is what lies under it: a repaint must not
+/// open a card for a control that another window covers.
+pub fn pointer(owner: HWND) -> Option<POINT> {
+    let mut p = POINT::default();
+    // SAFETY: plain cursor and window queries.
+    unsafe {
+        GetCursorPos(&mut p).ok()?;
+        if WindowFromPoint(p) != owner {
+            return None;
+        }
+        ScreenToClient(owner, &mut p).as_bool().then_some(p)
+    }
 }
 
 /// Takes the card of `owner` away at once.

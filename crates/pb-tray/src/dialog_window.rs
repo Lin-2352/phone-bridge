@@ -252,11 +252,13 @@ pub(crate) fn all_descs() -> Vec<Desc> {
 
 /// The hint of the button under the pointer, else of the one the keyboard is on.
 fn sync_hint(hwnd: HWND) {
-    let under = cursor_client(hwnd);
+    let under = crate::hint::pointer(hwnd);
     let at = STATE.with(|st| {
         let st = st.try_borrow().ok()?;
         let s = st.as_ref()?;
-        let b = under.and_then(|p| hit(&s.layout, p.x, p.y)).or(s.focus)?;
+        let b = under
+            .and_then(|p| hit(&s.layout, p.x, p.y))
+            .or(s.focus.filter(|_| s.keys_hint))?;
         let r = match b {
             Button::Primary => s.layout.primary,
             Button::Secondary => s.layout.secondary?,
@@ -496,6 +498,8 @@ struct State {
     hover: [f32; 3],
     pressed: Option<Button>,
     focus: Option<Button>,
+    /// Tab moved the focus, so the hint follows it: no card opens over a question by itself.
+    keys_hint: bool,
     /// How far the text is scrolled, and whether the pointer drags its bar.
     scroll: i32,
     bar_held: bool,
@@ -997,6 +1001,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_MOUSEMOVE => {
             let y = ((lparam.0 >> 16) & 0xffff) as i16 as i32;
             drag_bar(hwnd, y);
+            STATE.with(|st| {
+                if let Some(st) = st.borrow_mut().as_mut() {
+                    st.keys_hint = false;
+                }
+            });
             let mut track = TRACKMOUSEEVENT {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
                 dwFlags: TME_LEAVE,
@@ -1060,6 +1069,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     && (st.layout.body.top..st.layout.body.bottom).contains(&y);
                 st.pressed = hit(&st.layout, x, y);
                 st.focus = st.pressed.or(st.focus);
+                st.keys_hint = false;
                 st.pressed
             });
             if STATE.with(|st| st.borrow().as_ref().is_some_and(|s| s.bar_held)) {
@@ -1129,6 +1139,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 STATE.with(|st| {
                     if let Some(st) = st.borrow_mut().as_mut() {
                         st.focus = next_focus(st.focus, st.dialog.buttons(), back);
+                        st.keys_hint = true;
                     }
                 });
                 // SAFETY: repaint our own window.
@@ -1349,6 +1360,7 @@ fn run(d: Dialog, done: Box<dyn FnOnce(Answer) + Send>, alive: Option<Alive>, ga
                 hover: [0.0; 3],
                 pressed: None,
                 focus: start_focus(&d),
+                keys_hint: false,
                 scroll: 0,
                 bar_held: false,
                 last_tick: Instant::now(),
@@ -1690,6 +1702,7 @@ mod tests {
                     hover: [0.0; 3],
                     pressed: None,
                     focus: None,
+                    keys_hint: false,
                     scroll: 0,
                     bar_held: false,
                     last_tick: Instant::now(),
@@ -1853,6 +1866,22 @@ mod tests {
     }
 
     /// However long the text, the buttons stay below it and inside the work area.
+    /// The wheel and the keys move by `scrolled`, the bar by `bar_to`: neither leaves the text.
+    #[test]
+    fn a_long_text_scrolls_by_wheel_keys_and_bar() {
+        assert_eq!(scrolled(0, 60, 100), 60);
+        assert_eq!(scrolled(60, 60, 100), 100);
+        assert_eq!(scrolled(60, i32::MIN / 2, 100), 0);
+        MAX_CLIENT.with(|m| m.set(600));
+        let mut l = measure(1.0, &Dialog::notice("A".into(), "word ".repeat(2000)));
+        assert!(l.scroll_max > 0);
+        assert_eq!(bar_to(&l, l.body.top), 0);
+        assert_eq!(bar_to(&l, l.body.bottom), l.scroll_max);
+        assert_eq!(bar_to(&l, l.body.bottom + 500), l.scroll_max);
+        l.scroll_max = 0;
+        assert_eq!(bar_to(&l, l.body.bottom), 0);
+    }
+
     #[test]
     fn long_text_is_capped_not_pushed() {
         MAX_CLIENT.with(|m| m.set(480));

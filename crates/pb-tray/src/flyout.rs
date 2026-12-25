@@ -454,8 +454,8 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     let (title, sub, sub_rgb) = match m.phone.as_ref().filter(|_| !m.stopped) {
         Some(card) => {
             // Only the reinstalled-phone note replaces the status line here; Home shows the other notes under it.
-            match home::warning(card).filter(|_| card.changed) {
-                Some(w) => (card.name.clone(), w, p.warning),
+            match reinstalled(m) {
+                Some(_) => (card.name.clone(), CHANGED.to_owned(), p.warning),
                 None => (
                     card.name.clone(),
                     home::status_text(card, m.now, m.paused),
@@ -596,14 +596,36 @@ fn draw(c: &mut Canvas, snap: &Snapshot, a: f32) {
     }
 
     let status = from_rect(l.status);
-    let line = status_line(m, |t| {
-        fluent::text_width(c, Font::Caption, t) <= status.right - status.left
-    });
-    text(c, Font::Caption, &line, status, p.text2, Align::Center);
+    if let Some(w) = reinstalled(m) {
+        // In place of the last transfer: this has to be read whole, on an opaque ground.
+        round_rect(
+            c,
+            &status,
+            Some((p.card, 1.0)),
+            None,
+            button_r(&status),
+            false,
+        );
+        text(c, Font::Caption, &w, status, p.warning, Align::Center);
+    } else {
+        let line = status_line(m, |t| {
+            fluent::text_width(c, Font::Caption, t) <= status.right - status.left
+        });
+        text(c, Font::Caption, &line, status, p.text2, Align::Center);
+    }
     // Last, so no tile or button covers it.
     if let Some(h) = snap.focus {
         fluent::focus_ring(c, from_rect(rect_of(&l, h)));
     }
+}
+
+/// The header's short words for a phone that answers with another identity.
+const CHANGED: &str = "Other device answers";
+
+/// The whole warning for such a phone, which the header has no room for.
+fn reinstalled(m: &Model) -> Option<String> {
+    let card = m.phone.as_ref().filter(|c| c.changed && !m.stopped)?;
+    home::warning(card)
 }
 
 /// The header's two lines when they are not the phone's: Relay stopped, or no phone.
@@ -903,6 +925,10 @@ fn desc(m: &Model, h: Hit) -> Desc {
 fn sync_hint(hwnd: HWND) {
     let target = CURRENT.lock().ok().and_then(|g| {
         let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
+        // The drop box covers the controls.
+        if st.dragging {
+            return None;
+        }
         let h = if st.keys_hint { st.focus } else { st.hover }?;
         Some((h, desc(&st.model, h)))
     });
@@ -1112,8 +1138,11 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let pressed = st.pressed.take();
                     // A dimmed tile ignores the click, and so does a release
                     // away from where the press started.
-                    target = release_target(pressed, hit(hwnd, x, y))
-                        .filter(|&h| clickable(&st.model, h));
+                    target = release_target(
+                        pressed,
+                        hit_at(&layout(fluent::scale(hwnd)), &st.model, x, y),
+                    )
+                    .filter(|&h| clickable(&st.model, h));
                 }
             }
             animate(hwnd);
@@ -1568,6 +1597,49 @@ mod tests {
         }
     }
 
+    /// A click goes through the window procedure and acts. On its own thread, so a lock taken twice
+    /// fails the test instead of hanging the run.
+    #[cfg(windows)]
+    #[test]
+    fn a_click_on_a_tile_acts() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let hwnd = crate::d2d::test_window();
+            let acted = tx.clone();
+            *CURRENT.lock().expect("state") = Some(State {
+                hwnd: hwnd.0 as isize,
+                model: paired("Pixel 8"),
+                hover: None,
+                pressed: None,
+                dragging: false,
+                focus: None,
+                keys_hint: false,
+                pointer: (-1, -1),
+                tracking: false,
+                hover_t: [0.0; SLOTS],
+                press_t: [0.0; SLOTS],
+                animating: false,
+                last_tick: Instant::now(),
+                slide: None,
+                on_action: Box::new(move |a| {
+                    let _ = acted.send(a);
+                }),
+            });
+            let l = layout(fluent::scale(hwnd));
+            let r = l.tiles[tile_index(TileKind::Clipboard)];
+            let at = LPARAM((((r.top + 4) as isize) << 16) | (r.left + 4) as isize);
+            wndproc(hwnd, WM_LBUTTONDOWN, WPARAM(0), at);
+            wndproc(hwnd, WM_LBUTTONUP, WPARAM(0), at);
+            *CURRENT.lock().expect("state") = None;
+            // SAFETY: our own test window, made above on this thread.
+            let _ = unsafe { DestroyWindow(hwnd) };
+        });
+        assert_eq!(
+            rx.recv_timeout(std::time::Duration::from_secs(5)),
+            Ok(Action::ToggleClipboard)
+        );
+    }
+
     #[test]
     fn every_hit_has_its_own_slot() {
         let hits = [
@@ -1758,8 +1830,14 @@ mod tests {
         };
         use crate::audio_state::Phase;
         let long = "holiday-in-the-mountains-second-day-0042.jpeg";
+        let mut changed = model.clone();
+        if let Some(card) = changed.phone.as_mut() {
+            card.name = "Pixel 8 Pro on the kitchen table".into();
+            card.changed = true;
+        }
         let scenes = [
             ("flyout", model.clone(), false),
+            ("flyout-reinstalled", changed, false),
             (
                 "flyout-running",
                 Model {
@@ -1889,6 +1967,32 @@ mod tests {
                     }
                 });
             }
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_reinstalled_phone_warning_shows_whole() {
+        use crate::{
+            d2d::{render_surface, Shot},
+            look::{Look, SurfaceKind},
+        };
+        let whole = crate::settings_rows::device_note("18CF-F6D8", true);
+        assert!(whole.starts_with(CHANGED), "{whole}");
+        for s in [1.0, 1.25, 1.5, 2.0] {
+            let l = layout(s);
+            let shot = Shot {
+                look: Look::Relay,
+                dark: false,
+                high_contrast: false,
+                s,
+            };
+            render_surface(SurfaceKind::Flyout, shot, 8, 8, |c, _| {
+                for (text, r) in [(CHANGED, l.words), (whole.as_str(), l.status)] {
+                    let w = fluent::text_width(c, Font::Caption, text);
+                    assert!(w <= (r.right - r.left) as f32, "{text:?} is {w} px at {s}");
+                }
+            });
         }
     }
 

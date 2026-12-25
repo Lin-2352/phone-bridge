@@ -54,9 +54,6 @@ use crate::{
     d2d::{Backdrop, Surface},
     fluent::{self, from_rect, glyph, px, rectf, Align, Canvas, Font, RectF, GROUP_GAP},
 };
-use windows::Win32::{
-    Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
-};
 
 /// Not in the `windows` crate's messaging module.
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -115,9 +112,7 @@ pub(crate) fn all_descs() -> Vec<Desc> {
 
 /// The hint of the button under the pointer (a dimmed one says why), else of the focused one.
 fn sync_hint(hwnd: HWND) {
-    let mut p = POINT::default();
-    // SAFETY: the cursor mapped into our own window.
-    let under = unsafe { GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() };
+    let under = crate::hint::pointer(hwnd);
     let l = layout(fluent::scale(hwnd));
     let at = CURRENT.lock().ok().and_then(|g| {
         let st = g.as_ref()?;
@@ -128,7 +123,7 @@ fn sync_hint(hwnd: HWND) {
             .map(|(r, b)| (*r, shown(b, st.repair)));
         let (r, b) = places
             .clone()
-            .find(|(r, _)| under && fluent::inside(r, p.x, p.y))
+            .find(|(r, _)| under.is_some_and(|p| fluent::inside(r, p.x, p.y)))
             .or_else(|| places.find(|(_, b)| st.focus == Some(*b)))?;
         Some((b as u64, r, desc(b, st.streaming, st.pending)))
     });
@@ -590,6 +585,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 }
                 fluent::set_cursor(h.is_some());
+                // A dimmed button changes no hover, so no repaint would bring its reason.
+                sync_hint(hwnd);
                 // Without this the last button stayed lit after the pointer had gone.
                 let mut t = TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -607,6 +604,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     }
                 }
                 let _ = InvalidateRect(Some(hwnd), None, false);
+                sync_hint(hwnd);
                 LRESULT(0)
             }
             WM_LBUTTONDOWN => {
