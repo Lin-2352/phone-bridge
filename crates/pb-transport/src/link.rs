@@ -14,9 +14,10 @@ use std::{
 };
 
 use pb_identity::PeerId;
+use pb_protocol::control::{Control, ControlMsg, DeviceState};
 use tokio::sync::{watch, Notify};
 
-use crate::{lock, presence::End, Error, Node, Session};
+use crate::{lock, presence::End, write_frame, Error, Inner, Node, Session};
 
 /// How long a link dial may take. A link is a nicety: it must never hold the radio or the user's unlock for long,
 /// and it never starts the slower rediscovery of a normal dial.
@@ -51,6 +52,139 @@ pub const STEADY: Duration = Duration::from_millis(1500);
 const AFTER_FAILURE: Duration = Duration::from_secs(60);
 #[cfg(test)]
 const AFTER_FAILURE: Duration = Duration::from_millis(400);
+
+/// The device state is sent at most this often; the newest value wins.
+#[cfg(not(test))]
+pub(crate) const STATE_EVERY: Duration = Duration::from_secs(10);
+#[cfg(test)]
+pub(crate) const STATE_EVERY: Duration = Duration::from_millis(600);
+
+/// The longest network name kept, in characters.
+const MAX_NETWORK: usize = 32;
+
+/// What this device says about itself to each peer, and what each linked peer said.
+#[derive(Default)]
+pub(crate) struct States {
+    local: Mutex<HashMap<PeerId, watch::Sender<DeviceState>>>,
+    /// With the number of the session it came on, so an old session ending late takes nothing newer away.
+    remote: Mutex<HashMap<PeerId, (u64, DeviceState)>>,
+    sessions: std::sync::atomic::AtomicU64,
+    #[cfg(test)]
+    received: std::sync::atomic::AtomicU32,
+}
+
+impl States {
+    pub(crate) fn forget(&self, peer: &PeerId) {
+        lock(&self.local).remove(peer);
+        lock(&self.remote).remove(peer);
+    }
+
+    fn follow(&self, peer: PeerId) -> watch::Receiver<DeviceState> {
+        lock(&self.local).entry(peer).or_default().subscribe()
+    }
+}
+
+/// One session's part in the exchange: the task that sends this device's state on it.
+pub(crate) struct Sharing {
+    number: u64,
+    task: tokio::task::JoinHandle<()>,
+}
+
+/// A peer's words about itself are not trusted: the name is cleaned and short, and a battery is a percentage.
+fn clean(mut s: DeviceState) -> DeviceState {
+    s.network = s
+        .network
+        .map(|n| {
+            let n = pb_identity::clean_peer_name(&n);
+            n.chars()
+                .take(MAX_NETWORK)
+                .collect::<String>()
+                .trim()
+                .to_owned()
+        })
+        .filter(|n| !n.is_empty());
+    s.battery = s.battery.filter(|b| *b <= 100);
+    s
+}
+
+impl Session {
+    fn node_inner(&self) -> Option<std::sync::Arc<Inner>> {
+        self.mark.as_ref().and_then(|m| m.inner.upgrade())
+    }
+
+    /// Tells the peer this device's state, now and on each change, for as long as the session lives. Nothing is sent
+    /// to a peer that doesn't list the capability.
+    pub(crate) fn share_state(&mut self) {
+        if self.sharing.is_some() || !self.remote_hello.supports(pb_protocol::CAP_DEVICE_STATE) {
+            return;
+        }
+        let Some(inner) = self.node_inner() else {
+            return;
+        };
+        let number = inner
+            .states
+            .sessions
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let mut local = inner.states.follow(self.peer);
+        let send = self.send.clone();
+        let task = tokio::spawn(async move {
+            let mut said = None;
+            loop {
+                let now = local.borrow_and_update().clone();
+                if said.as_ref() != Some(&now) {
+                    let msg = Control::from(ControlMsg::DeviceState(now.clone()));
+                    if write_frame(&mut *send.lock().await, &msg).await.is_err() {
+                        break;
+                    }
+                    said = Some(now);
+                    tokio::time::sleep(STATE_EVERY).await;
+                } else if local.changed().await.is_err() {
+                    break;
+                }
+            }
+        });
+        self.sharing = Some(Sharing { number, task });
+    }
+
+    /// Keeps what the peer said, and answers with this device's state if it hasn't yet.
+    pub(crate) fn heard_state(&mut self, said: DeviceState) {
+        self.share_state();
+        let (Some(inner), Some(sharing)) = (self.node_inner(), self.sharing.as_ref()) else {
+            return;
+        };
+        #[cfg(test)]
+        inner
+            .states
+            .received
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let said = clean(said);
+        let old = lock(&inner.states.remote).insert(self.peer, (sharing.number, said.clone()));
+        if old.is_none_or(|(_, old)| old != said) {
+            inner.presence_tx.send_modify(|v| *v += 1);
+        }
+    }
+
+    /// The session is over, or its peer is silent: what it said no longer holds.
+    pub(crate) fn forget_state(&mut self) {
+        let Some(sharing) = self.sharing.take() else {
+            return;
+        };
+        sharing.task.abort();
+        let Some(inner) = self.node_inner() else {
+            return;
+        };
+        let gone = {
+            let mut remote = lock(&inner.states.remote);
+            let mine = remote
+                .get(&self.peer)
+                .is_some_and(|(n, _)| *n == sharing.number);
+            mine && remote.remove(&self.peer).is_some()
+        };
+        if gone {
+            inner.presence_tx.send_modify(|v| *v += 1);
+        }
+    }
+}
 
 /// How the last link attempt ended, as the keeper sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -181,6 +315,33 @@ impl Node {
         }
     }
 
+    /// What this device tells `peer` over the link from now on.
+    pub fn set_device_state(&self, peer: &PeerId, s: DeviceState) {
+        lock(&self.inner.states.local)
+            .entry(*peer)
+            .or_default()
+            .send_if_modified(|old| {
+                let changed = *old != s;
+                *old = s;
+                changed
+            });
+    }
+
+    /// What `peer` last said about itself; only while linked.
+    pub fn device_state(&self, peer: &PeerId) -> Option<DeviceState> {
+        lock(&self.inner.states.remote)
+            .get(peer)
+            .map(|(_, s)| s.clone())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn states_received(&self) -> u32 {
+        self.inner
+            .states
+            .received
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// Follows [`Self::set_link_wanted`].
     pub(crate) fn watch_link_wanted(&self) -> watch::Receiver<bool> {
         self.inner.links.wanted.subscribe()
@@ -300,6 +461,8 @@ async fn wait_for(
 
 /// Holds a link until it ends. `None`: it was closed because it is no longer wanted.
 async fn hold(mut s: Session, wanted: &mut watch::Receiver<bool>) -> Option<Outcome> {
+    // The dialling side speaks first; the other answers on the same session.
+    s.share_state();
     loop {
         tokio::select! {
             biased;

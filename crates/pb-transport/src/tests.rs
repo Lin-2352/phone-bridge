@@ -1460,10 +1460,8 @@ mod transfers {
         let save = taken.join("save");
         let data = pattern(1024);
         let send = phone.send_file(&pcid, "a.bin", 1024, "", &data[..], None);
-        let (sent, got) = tokio::join!(
-            send,
-            receive_one(&mut pc_ev, true, &save, DEFAULT_MAX_FILE)
-        );
+        let (sent, got) =
+            tokio::join!(send, receive_one(&mut pc_ev, true, &save, DEFAULT_MAX_FILE));
         assert!(matches!(got, Err(Error::Io(_))), "{got:?}");
         assert!(
             matches!(&sent, Err(Error::Io(m)) if m == "the other device could not save the file"),
@@ -3478,7 +3476,13 @@ mod notify {
                 up_tx.send(pc.peer_id()).unwrap();
                 let code = pc.open_pairing(loopback(&pc)).unwrap();
                 assert!(code_tx.send(code).is_ok());
-                ev.pairings.recv().await.unwrap().decide(true).await.unwrap();
+                ev.pairings
+                    .recv()
+                    .await
+                    .unwrap()
+                    .decide(true)
+                    .await
+                    .unwrap();
                 loop {
                     tokio::select! {
                         Some(mut s) = ev.sessions.recv() => {
@@ -4787,10 +4791,8 @@ mod identity_changed {
                     }
                 }
             };
-            let ((s, id), _share) = tokio::join!(
-                asking,
-                responder(&phone, &mut phone_ev, Ok(ok_accept()))
-            );
+            let ((s, id), _share) =
+                tokio::join!(asking, responder(&phone, &mut phone_ev, Ok(ok_accept())));
             s.send(ControlMsg::AudioStop(AudioStop { id }))
                 .await
                 .unwrap();
@@ -5852,6 +5854,8 @@ async fn a_0_2_0_peer_still_talks() {
 }
 
 mod link {
+    use pb_protocol::control::DeviceState;
+
     use super::*;
     use crate::presence::Link;
 
@@ -5886,6 +5890,113 @@ mod link {
         .await
         .is_ok();
         assert!(ok, "timed out waiting for {what}");
+    }
+
+    fn battery(percent: u32) -> DeviceState {
+        DeviceState {
+            battery: Some(percent),
+            notifications: Some(true),
+            ..Default::default()
+        }
+    }
+
+    fn network(name: &str) -> DeviceState {
+        DeviceState {
+            network: Some(name.into()),
+            battery: Some(55),
+            charging: true,
+            notifications: None,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn device_state_goes_both_ways_on_the_link() {
+        let (pc, phone, _served) = paired(61, 62).await;
+        let (pc_id, phone_id) = (pc.peer_id(), phone.peer_id());
+        phone.set_device_state(&pc_id, battery(80));
+        pc.set_device_state(&phone_id, network("Campus WiFi"));
+        phone.set_link_wanted(true);
+        until("each has the other's", || {
+            pc.device_state(&phone_id) == Some(battery(80))
+                && phone.device_state(&pc_id) == Some(network("Campus WiFi"))
+        })
+        .await;
+        phone.set_device_state(&pc_id, battery(79));
+        until("the change", || {
+            pc.device_state(&phone_id) == Some(battery(79))
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_peer_is_never_sent_device_state() {
+        let (pc, phone, _served) = paired(63, 64).await;
+        phone.set_device_state(&pc.peer_id(), battery(80));
+        let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+        s.remote_hello.capabilities.clear();
+        s.share_state();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        assert_eq!(pc.states_received(), 0);
+        assert_eq!(pc.device_state(&phone.peer_id()), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_hostile_network_name_is_cleaned() {
+        let (pc, phone, _served) = paired(65, 66).await;
+        let name = format!("Campus\u{202e}\nWiFi {}", "x".repeat(200));
+        let mut said = network(&name);
+        said.battery = Some(101);
+        pc.set_device_state(&phone.peer_id(), said);
+        phone.set_link_wanted(true);
+        until("the PC's state", || {
+            phone.device_state(&pc.peer_id()).is_some()
+        })
+        .await;
+        let got = phone.device_state(&pc.peer_id()).unwrap();
+        assert_eq!(
+            got.network.as_deref(),
+            Some(format!("Campus WiFi {}", "x".repeat(20)).as_str())
+        );
+        assert_eq!(got.battery, None);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn device_state_is_forgotten_when_the_link_ends() {
+        let (pc, phone, _served) = paired(67, 68).await;
+        let (pc_id, phone_id) = (pc.peer_id(), phone.peer_id());
+        pc.set_device_state(&phone_id, network("Campus WiFi"));
+        phone.set_link_wanted(true);
+        until("each has the other's", || {
+            pc.device_state(&phone_id).is_some() && phone.device_state(&pc_id).is_some()
+        })
+        .await;
+        phone.set_link_wanted(false);
+        until("both forgot", || {
+            pc.device_state(&phone_id).is_none() && phone.device_state(&pc_id).is_none()
+        })
+        .await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_burst_of_changes_sends_the_newest_once() {
+        let (pc, phone, _served) = paired(69, 70).await;
+        let (pc_id, phone_id) = (pc.peer_id(), phone.peer_id());
+        phone.set_device_state(&pc_id, battery(1));
+        phone.set_link_wanted(true);
+        until("the first", || {
+            pc.device_state(&phone_id) == Some(battery(1))
+        })
+        .await;
+        let before = pc.states_received();
+        for percent in 10..=20 {
+            phone.set_device_state(&pc_id, battery(percent));
+        }
+        until("the newest", || {
+            pc.device_state(&phone_id) == Some(battery(20))
+        })
+        .await;
+        tokio::time::sleep(crate::link::STATE_EVERY * 2).await;
+        assert_eq!(pc.states_received(), before + 1);
     }
 
     #[tokio::test(flavor = "multi_thread")]

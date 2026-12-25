@@ -413,6 +413,8 @@ struct Inner {
     away: Mutex<Option<&'static [u8]>>,
     /// The quiet sessions held while this device's screen is on (see [`link`]).
     links: link::Links,
+    /// What is said over them about battery and network.
+    states: link::States,
 }
 
 /// The "reinstalled or reset" bookkeeping, under one lock.
@@ -554,6 +556,7 @@ impl Node {
                 removals: removal_tx,
                 away: Mutex::new(None),
                 links: link::Links::new(),
+                states: Default::default(),
             }),
         };
         tokio::spawn(node.clone().accept_loop());
@@ -764,6 +767,7 @@ impl Node {
         });
         self.stop_link(peer);
         self.forget_link_failure(peer);
+        self.inner.states.forget(peer);
         Ok(removed)
     }
 
@@ -893,7 +897,17 @@ impl Node {
         peers.into_iter().map(|id| p.info(id)).collect()
     }
 
-    /// Changes whenever a peer's shown state changes (read [`Self::link_states`] then).
+    /// The address an open connection to `peer` uses, if there is one.
+    pub fn peer_addr(&self, peer: &PeerId) -> Option<SocketAddr> {
+        let live = lock(&self.inner.live);
+        live.iter()
+            .filter(|(p, _)| p == peer)
+            .filter_map(|(_, w)| w.upgrade())
+            .find(|c| c.close_reason().is_none())
+            .and_then(|c| used_addr(&c))
+    }
+
+    /// Changes whenever a peer's shown state or what it says about itself does (read [`Self::link_states`] then).
     pub fn subscribe_links(&self) -> tokio::sync::watch::Receiver<u64> {
         self.inner.presence_tx.subscribe()
     }
@@ -1751,6 +1765,8 @@ pub struct Session {
     quotas: quota::PeerQuotas,
     /// This connection's place in the node's presence, told when the watchdog gives up on the peer.
     mark: Option<Arc<ConnMark>>,
+    /// Set once this session carries device states (see [`link`]).
+    sharing: Option<link::Sharing>,
 }
 
 impl Session {
@@ -1821,6 +1837,7 @@ impl Session {
             last_rx: Instant::now(),
             quotas: quota::PeerQuotas::default(),
             mark: None,
+            sharing: None,
         })
     }
 
@@ -1846,6 +1863,7 @@ impl Session {
                     if let Some(m) = &self.mark {
                         m.lost();
                     }
+                    self.forget_state();
                     return Err(Error::Timeout);
                 }
             };
@@ -1853,6 +1871,7 @@ impl Session {
             match next.map(|c| c.msg) {
                 None => return Ok(None),
                 Some(Some(ControlMsg::Heartbeat(_))) | Some(None) => continue,
+                Some(Some(ControlMsg::DeviceState(s))) => self.heard_state(s),
                 Some(Some(m)) => return Ok(Some(m)),
             }
         }
@@ -1865,9 +1884,7 @@ impl Session {
         let _ = self.send.lock().await.finish();
         let closed = tokio::time::timeout(CONFIRM, self.conn.closed()).await;
         // A Relay without this capability closes with 0 whether it read or not.
-        let older = !self
-            .remote_hello
-            .supports(pb_protocol::CAP_DEVICE_STATE);
+        let older = !self.remote_hello.supports(pb_protocol::CAP_DEVICE_STATE);
         self.conn.close(0u32.into(), b"bye");
         match closed {
             Ok(ConnectionError::ApplicationClosed(c)) => match u64::from(c.error_code) {
@@ -1953,6 +1970,7 @@ impl Session {
 impl Drop for Session {
     fn drop(&mut self) {
         self.heartbeat.abort();
+        self.forget_state();
     }
 }
 

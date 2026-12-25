@@ -18,7 +18,7 @@ pub const MAX_CLIPBOARD_IMAGE: usize = 10 * 1024 * 1024;
 pub struct Control {
     #[prost(
         oneof = "ControlMsg",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
     )]
     pub msg: Option<ControlMsg>,
 }
@@ -116,6 +116,25 @@ pub enum ControlMsg {
     /// Phone -> PC: the answer to a `ClipboardPull` that sent nothing (locked, switch off, nothing copied).
     #[prost(message, tag = "29")]
     ClipboardPullResult(ClipboardPullResult),
+    /// Either side, on the link session, to a peer with `device-state`: how this device is now.
+    #[prost(message, tag = "30")]
+    DeviceState(DeviceState),
+}
+
+/// How a device is now. Nothing is kept after the link ends.
+#[derive(Clone, PartialEq, Message)]
+pub struct DeviceState {
+    /// The Wi-Fi's name, as the PC knows it.
+    #[prost(string, optional, tag = "1")]
+    pub network: Option<String>,
+    /// Percent; over 100 reads as none.
+    #[prost(uint32, optional, tag = "2")]
+    pub battery: Option<u32>,
+    #[prost(bool, tag = "3")]
+    pub charging: bool,
+    /// The phone passes its notifications to this PC.
+    #[prost(bool, optional, tag = "4")]
+    pub notifications: Option<bool>,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -1064,6 +1083,12 @@ mod tests {
                 width: 1920,
                 height: 1080,
                 fps: 30,
+            }),
+            ControlMsg::DeviceState(DeviceState {
+                network: Some("Campus WiFi".into()),
+                battery: Some(80),
+                charging: true,
+                notifications: Some(false),
             }),
             ControlMsg::CameraAccept(CameraAccept {
                 id: 6,

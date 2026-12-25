@@ -1553,7 +1553,11 @@ mod tests {
         })
         .unwrap();
         let (copied_to, shown_early) = seen.unwrap();
-        let copied_to = copied_to.file_name().unwrap().to_string_lossy().into_owned();
+        let copied_to = copied_to
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         assert!(copied_to.starts_with(".a.bin.partial-"), "{copied_to}");
         assert!(!shown_early, "the real name was there before the bytes");
         assert_eq!(dest, save.join("a.bin"));

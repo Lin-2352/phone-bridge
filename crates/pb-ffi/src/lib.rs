@@ -125,13 +125,29 @@ pub struct PbLink {
     pub last_contact_ms: u64,
     /// The last dial reached a device with another identity.
     pub changed: bool,
+    /// The Wi-Fi's name as the PC says it; only while linked.
+    #[uniffi(default = None)]
+    pub network: Option<String>,
+    /// The PC's battery in percent; only while linked.
+    #[uniffi(default = None)]
+    pub battery: Option<u8>,
+    #[uniffi(default = false)]
+    pub charging: bool,
+    /// The PC's address on an open connection.
+    #[uniffi(default = None)]
+    pub addr: Option<String>,
 }
 
 fn links_of(node: &Node) -> Vec<PbLink> {
     use pb_transport::presence::Link;
     node.link_states()
         .into_iter()
-        .map(|i| PbLink {
+        .map(|i| (node.device_state(&i.peer).unwrap_or_default(), i))
+        .map(|(said, i)| PbLink {
+            network: said.network,
+            battery: said.battery.and_then(|b| u8::try_from(b).ok()),
+            charging: said.charging,
+            addr: node.peer_addr(&i.peer).map(|a| a.ip().to_string()),
             peer_id: i.peer.to_string(),
             state: match i.link {
                 Link::Unknown => PbLinkState::Unknown,
@@ -1113,6 +1129,8 @@ struct Shared {
     /// Phone notifications to paired PCs ("Notifications on PC").
     notify: pb_transport::notify::NotifyOutbox,
     notify_enabled: std::sync::atomic::AtomicBool,
+    /// The phone's battery as the app last said it: percent, charging.
+    battery: Mutex<(Option<u8>, bool)>,
     notify_handler: Mutex<Option<Arc<dyn NotifyHandler>>>,
     /// Kotlin calls in from its own threads; the outbox spawns tasks here.
     rt: tokio::runtime::Handle,
@@ -1412,6 +1430,7 @@ pub async fn start_node(
 
         notify: pb_transport::notify::NotifyOutbox::new(node.clone()),
         notify_enabled: std::sync::atomic::AtomicBool::new(false),
+        battery: Mutex::default(),
         notify_handler: Mutex::new(None),
         rt: tokio::runtime::Handle::current(),
         screen_listener: Mutex::new(None),
@@ -2404,11 +2423,37 @@ impl PbNode {
             .await
             .take()
             .ok_or_else(|| fail("no pairing in progress"))?;
-        joining.decide(accept).await.map(|p| p.name).map_err(fail)
+        let name = joining.decide(accept).await.map(|p| p.name).map_err(fail)?;
+        self.share_state();
+        Ok(name)
     }
 }
 
 impl PbNode {
+    /// What each paired PC hears about this phone over the link.
+    fn share_state(&self) {
+        let (battery, charging) = *self
+            .shared
+            .battery
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        for p in self.node.paired_peers() {
+            let passes = self
+                .shared
+                .notify_peers
+                .allows(&self.shared.notify_enabled, &p.id.to_string());
+            self.node.set_device_state(
+                &p.id,
+                pb_protocol::control::DeviceState {
+                    network: None,
+                    battery: battery.map(u32::from),
+                    charging,
+                    notifications: Some(passes),
+                },
+            );
+        }
+    }
+
     fn find(&self, peer_id: &str) -> Result<pb_identity::PeerId, PbError> {
         self.node
             .paired_peers()
@@ -2805,6 +2850,17 @@ impl PbNode {
     pub fn set_notify_peers(&self, ids: Vec<String>) {
         self.shared.notify.set_allowed(Some(ids.clone()));
         self.shared.notify_peers.set(ids);
+        self.share_state();
+    }
+
+    /// The phone's battery, told to each linked PC.
+    pub fn set_battery(&self, percent: Option<u8>, charging: bool) {
+        *self
+            .shared
+            .battery
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = (percent, charging);
+        self.share_state();
     }
 
     pub fn set_auto_accept(&self, on: bool) {
@@ -2846,6 +2902,7 @@ impl PbNode {
         self.shared
             .notify_enabled
             .store(on, std::sync::atomic::Ordering::Relaxed);
+        self.share_state();
     }
 
     /// Answer a `ScreenRequest`: `None` declines. Accepting returns the
@@ -3076,6 +3133,10 @@ impl PbNode {
     /// `true` while the phone's screen is on and Relay is up: hold one quiet
     /// session to each paired PC. `false` closes them as idle. Safe to call often.
     pub fn set_link_wanted(&self, on: bool) {
+        if on {
+            // A PC paired since the last change is told too.
+            self.share_state();
+        }
         self.node.set_link_wanted(on);
     }
 
@@ -3746,6 +3807,10 @@ mod attention_tests {
                 state: PbLinkState::Unknown,
                 last_contact_ms: 0,
                 changed: false,
+                network: None,
+                battery: None,
+                charging: false,
+                addr: None,
             }]
         );
     }
@@ -3951,6 +4016,46 @@ mod session_end_tests {
             matches!(done, Err(pb_transport::Error::Declined)),
             "{done:?}"
         );
+        // Over the link each end hears the other's battery, and the app is told the PC's.
+        phone.set_battery(Some(64), true);
+        phone.set_notify_peers(vec![pc.peer_id().to_string()]);
+        pc.set_device_state(
+            &phone_id,
+            pb_protocol::control::DeviceState {
+                network: Some("Campus WiFi".into()),
+                battery: Some(31),
+                ..Default::default()
+            },
+        );
+        let serving = tokio::spawn(async move {
+            while let Some(mut s) = pc_ev.sessions.recv().await {
+                tokio::spawn(async move { while let Ok(Some(_)) = s.recv().await {} });
+            }
+        });
+        phone.set_link_wanted(true);
+        let pc_id = pc.peer_id();
+        let (said, shown) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            loop {
+                let shown = phone.links().remove(0);
+                match pc.device_state(&phone_id) {
+                    Some(said) if shown.battery.is_some() => break (said, shown),
+                    _ => tokio::time::sleep(std::time::Duration::from_millis(50)).await,
+                }
+            }
+        })
+        .await
+        .expect("the link carries both states");
+        assert_eq!(said.battery, Some(64));
+        assert!(said.charging);
+        assert_eq!(said.notifications, Some(true));
+        assert_eq!(shown.peer_id, pc_id.to_string());
+        assert_eq!(shown.network.as_deref(), Some("Campus WiFi"));
+        assert_eq!(shown.battery, Some(31));
+        // Which of this machine's addresses the path settles on differs from machine to machine.
+        assert!(shown
+            .addr
+            .is_some_and(|a| a.parse::<std::net::IpAddr>().is_ok()));
+        serving.abort();
         phone.shutdown().await;
         pc.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);
