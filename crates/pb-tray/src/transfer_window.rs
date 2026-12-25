@@ -12,7 +12,7 @@
 use std::{
     cell::RefCell,
     sync::atomic::{AtomicBool, AtomicIsize, Ordering},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use windows::{
@@ -23,14 +23,15 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
-                GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
+                GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
                 TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RETURN, VK_RIGHT, VK_SHIFT, VK_SPACE,
                 VK_TAB,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
-                RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
+                RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, SET_WINDOW_POS_FLAGS,
+                SWP_NOZORDER,
                 IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE,
                 WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
                 WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
@@ -74,10 +75,7 @@ pub fn next_hidden(hidden: bool, running: usize) -> bool {
 }
 
 fn running_count() -> usize {
-    transfers::rows()
-        .iter()
-        .filter(|r| matches!(r.state, State::Waiting | State::Active))
-        .count()
+    transfers::pending_count()
 }
 
 /// How many transfers run behind a hidden window (0 when the window is up or nothing runs).
@@ -159,6 +157,79 @@ pub struct RowLayout {
     pub status: RECT,
     pub bar: RECT,
     pub buttons: Vec<(Action, RECT)>,
+}
+
+/// What the buttons were when last seen: a click that lands right after they change was aimed at the old ones.
+#[derive(Default)]
+struct Settle {
+    seen: Vec<Key>,
+    until: Option<Instant>,
+}
+
+impl Settle {
+    fn see(&mut self, rows: &[Row], now: Instant, wait: Duration) {
+        let keys: Vec<Key> = rows
+            .iter()
+            .flat_map(|r| buttons_for(r).into_iter().map(|a| (r.id, a)))
+            .collect();
+        if keys != self.seen {
+            // The card opening is not a change under anyone's finger.
+            if !self.seen.is_empty() {
+                self.until = Some(now + wait);
+            }
+            self.seen = keys;
+        }
+    }
+
+    fn ready(&self, now: Instant) -> bool {
+        self.until.is_none_or(|t| now >= t)
+    }
+}
+
+/// How `SetWindowPos` orders the card: over everything when it opens, left where it is on every later tick.
+fn stacking(opening: bool) -> (Option<HWND>, SET_WINDOW_POS_FLAGS) {
+    if opening {
+        (Some(HWND_TOPMOST), SWP_NOACTIVATE)
+    } else {
+        (None, SWP_NOACTIVATE | SWP_NOZORDER)
+    }
+}
+
+/// The card moved up out of the answer pill's way.
+fn above_pill(card: RECT, pill: Option<RECT>, gap: i32) -> RECT {
+    match pill {
+        Some(p)
+            if p.left < card.right
+                && p.right > card.left
+                && p.top < card.bottom
+                && p.bottom > card.top =>
+        {
+            let up = card.bottom - (p.top - gap);
+            rect(card.left, card.top - up, card.right, card.bottom - up)
+        }
+        _ => card,
+    }
+}
+
+/// Sees the buttons as they are now; whether a press on them counts yet.
+fn settle(rows: &[Row]) -> bool {
+    // SAFETY: a plain system query.
+    let wait = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
+    UI.with(|u| {
+        let mut u = u.borrow_mut();
+        let now = Instant::now();
+        u.settle.see(rows, now, wait);
+        u.settle.ready(now)
+    })
+}
+
+/// Places the card again when it is up (the answer pill came or went). Any thread.
+pub fn replace() {
+    let raw = HWND_RAW.load(Ordering::SeqCst);
+    if raw != 0 {
+        // SAFETY: posting to our own window from any thread.
+        let _ = unsafe { PostMessageW(Some(HWND(raw as *mut _)), WM_POKE, WPARAM(0), LPARAM(0)) };
+    }
 }
 
 /// Row layouts at scale `s` (device px) and the client height. Only the
@@ -256,6 +327,7 @@ struct Ui {
     moving: bool,
     /// The scale changed during the drag: the window is sized again when it ends.
     replace_owed: bool,
+    settle: Settle,
     /// The 250 ms timer is running.
     ticking: bool,
 }
@@ -439,15 +511,19 @@ fn place(hwnd: HWND, opening: bool) {
         let mut now = RECT::default();
         let kept =
             (dragged && GetWindowRect(hwnd, &mut now).is_ok()).then_some((now.left, now.top));
-        let to = window_rect(rect(x, y, x + w, y + h), kept, work);
+        let mut to = window_rect(rect(x, y, x + w, y + h), kept, work);
+        if !dragged {
+            to = above_pill(to, crate::status::rect(), px(s, 16));
+        }
+        let (after, flags) = stacking(opening);
         let _ = SetWindowPos(
             hwnd,
-            Some(HWND_TOPMOST),
+            after,
             to.left,
             to.top,
             to.right - to.left,
             to.bottom - to.top,
-            SWP_NOACTIVATE,
+            flags,
         );
     }
 }
@@ -533,6 +609,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             place(hwnd, false);
+            settle(&shown_rows());
             if let Some(p) = client_pt(hwnd) {
                 let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
                 point_at(hwnd, target(&shown_rows(), &l, p.x, p.y));
@@ -590,7 +667,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             );
             let rows = shown_rows();
             let (l, _) = layout(fluent::scale(hwnd), &rows);
-            let h = target(&rows, &l, x, y);
+            let h = target(&rows, &l, x, y).filter(|_| settle(&rows));
             UI.with(|u| {
                 let mut u = u.borrow_mut();
                 u.pressed = h;
@@ -619,6 +696,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if let Some((id, a)) = down.filter(|d| Some(*d) == up) {
                 if let Some(row) = rows.iter().find(|r| r.id == id) {
                     act(row, a);
+                    // The row's buttons change now, not at the next tick: a double-click's second half is due.
+                    settle(&shown_rows());
                 }
             }
             repaint();
@@ -1221,6 +1300,34 @@ mod tests {
         for pair in l.windows(2) {
             assert!(pair[0].buttons[0].1.bottom <= pair[1].name.top);
         }
+    }
+
+    /// A double-click on Cancel: the second click would land on the Retry that took its place.
+    #[test]
+    fn a_second_click_on_cancel_does_not_retry() {
+        let wait = Duration::from_millis(500);
+        let t0 = Instant::now();
+        let mut s = Settle::default();
+        s.see(&[row_in("active")], t0, wait);
+        assert!(s.ready(t0), "the first click counts");
+        let mut cancelled = row_in("failed");
+        cancelled.state = State::Cancelled(CancelBy::User);
+        s.see(&[cancelled.clone()], t0 + Duration::from_millis(5), wait);
+        assert!(!s.ready(t0 + Duration::from_millis(100)), "double-click");
+        s.see(&[cancelled], t0 + Duration::from_millis(400), wait);
+        assert!(s.ready(t0 + Duration::from_millis(600)), "a later click counts");
+    }
+
+    #[test]
+    fn a_tick_does_not_raise_the_card() {
+        assert_eq!(stacking(true).0, Some(HWND_TOPMOST));
+        assert!(!stacking(true).1.contains(SWP_NOZORDER));
+        assert!(stacking(false).1.contains(SWP_NOZORDER));
+        let card = rect(1000, 600, 1440, 800);
+        let pill = rect(1100, 730, 1440, 800);
+        assert_eq!(above_pill(card, Some(pill), 16), rect(1000, 514, 1440, 714));
+        assert_eq!(above_pill(card, Some(rect(0, 0, 10, 10)), 16), card);
+        assert_eq!(above_pill(card, None, 16), card);
     }
 }
 

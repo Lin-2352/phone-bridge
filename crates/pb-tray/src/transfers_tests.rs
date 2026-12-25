@@ -704,6 +704,33 @@ fn a_failed_reach_names_this_pcs_own_vpn_when_it_routes_the_phone_away() {
     assert!(vpn.contains("VPN on this PC"), "{vpn}");
 }
 
+/// Between two files of a batch nothing is live: a card the person closed came back for each file.
+#[test]
+fn the_card_counts_waiting_files() {
+    let t0 = Instant::now();
+    let mut r = Registry::new();
+    let (id, _) = r.add(
+        NewTransfer {
+            dir: Dir::Send,
+            peer_id: "phone-1".into(),
+            peer: "Pixel 8".into(),
+            name: "a.zip".into(),
+            size: 100,
+            path: None,
+            batch: Some(Batch {
+                id: 1,
+                index: 1,
+                total: 2,
+            }),
+        },
+        t0,
+    );
+    assert_eq!(r.pending_count(t0), 1);
+    r.finish(id, None, t0);
+    assert_eq!(r.pending_count(t0), 1, "the next file is still to come");
+    assert_eq!(r.pending_count(t0 + s(3)), 0, "nothing came: not for ever");
+}
+
 /// Only the transfer window ticked the meters: with it hidden, every other reader saw a moving file as stalled.
 #[test]
 fn reading_rows_keeps_the_speed_alive() {

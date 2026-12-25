@@ -678,6 +678,19 @@ impl Registry {
         self.rows.iter().filter(|e| e.life.is_live()).count()
     }
 
+    /// The live transfers, and one more while a batch is between two of its files.
+    pub fn pending_count(&self, now: Instant) -> usize {
+        // The next file starts at once; the limit is for one that never does (the queue stopped).
+        let between = self.rows.iter().any(|e| {
+            e.ended
+                .is_some_and(|t| now.saturating_duration_since(t) < Duration::from_secs(2))
+                && e.t
+                    .batch
+                    .is_some_and(|b| b.index < b.total && !self.batch_stopped(b.id))
+        });
+        self.active_count().max(usize::from(between))
+    }
+
     pub fn is_empty(&self) -> bool {
         self.rows.is_empty()
     }
@@ -819,6 +832,10 @@ pub fn batch_stopped(batch: u64) -> bool {
 
 pub fn unstop_batch(batch: u64) {
     with(|r| r.unstop_batch(batch));
+}
+
+pub fn pending_count() -> usize {
+    with(|r| r.pending_count(Instant::now()))
 }
 
 pub fn active_count() -> usize {

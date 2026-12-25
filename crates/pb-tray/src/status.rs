@@ -198,6 +198,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     *g = None;
                 }
             }
+            crate::transfer_window::replace();
             LRESULT(0)
         }
         // SAFETY: default handling.
@@ -230,6 +231,16 @@ unsafe fn place(hwnd: HWND, lines: usize) {
     let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE);
 }
 
+/// Where the message is on screen, while there is one.
+pub fn rect() -> Option<windows::Win32::Foundation::RECT> {
+    let h = CURRENT.lock().ok().and_then(|g| g.as_ref().map(|p| p.hwnd))?;
+    let mut r = Default::default();
+    // SAFETY: a query of our own window into a local.
+    unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(h as *mut _), &mut r) }
+        .ok()
+        .map(|()| r)
+}
+
 /// Show `text` for `secs` seconds (replacing any current message). UI thread.
 pub fn show(text: &str, secs: u32) {
     // Reuse the open pill: new text, timer restarted.
@@ -248,6 +259,7 @@ pub fn show(text: &str, secs: u32) {
             place(hwnd, lines_needed(text));
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
+        crate::transfer_window::replace();
         return;
     }
     // SAFETY: window creation and positioning on the UI thread.
@@ -292,6 +304,7 @@ pub fn show(text: &str, secs: u32) {
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), TIMER_HIDE, secs * 1000, None);
     }
+    crate::transfer_window::replace();
 }
 
 /// Closes the pill only while it still shows an "Asking ..." / "Connecting ..." message, so a
