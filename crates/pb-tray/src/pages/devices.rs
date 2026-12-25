@@ -304,6 +304,20 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &DevicesModel) {
     }
 }
 
+/// The phone's name, if the row of the button with this hit id cuts it off.
+pub fn name_cut(id: u32, r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Option<String> {
+    let k = match id {
+        REMOVE..RENAME => id - REMOVE,
+        RENAME..MAKE_DEFAULT => id - RENAME,
+        MAKE_DEFAULT.. => id - MAKE_DEFAULT,
+        _ => return None,
+    } as usize;
+    let name = &m.devices.get(k)?.0;
+    let at = parts(r, view, s, m).rows.get(k)?.name;
+    let width = fluent::line_layout(Font::Body, s, name)?.width();
+    (width > at.right - at.left + 0.5).then(|| name.clone())
+}
+
 fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
     let at = |base: u32| (id - base) as usize;
     let name = |i: usize| Some(&m.devices.get(i)?.0);
@@ -316,16 +330,14 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
         REMOVE..RENAME => (
             d(format!("Remove {}", name(at(REMOVE))?))
                 .title("Remove")
-                .hint("Asks first, then unpairs this phone")
-                .holds_name(),
+                .hint("Asks first, then unpairs this phone"),
             Action::Unpair(at(REMOVE)),
         ),
         RENAME..MAKE_DEFAULT => (
             d(format!("Rename {}", name(at(RENAME))?))
                 .title("Rename")
                 .hint("Edit this phone's name")
-                .icon_only()
-                .holds_name(),
+                .icon_only(),
             Action::StartRename(at(RENAME)),
         ),
         MAKE_DEFAULT.. => (
@@ -334,8 +346,7 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
                 name(at(MAKE_DEFAULT))?
             ))
             .title("Make default")
-            .hint("Sends go to this phone unless you pick another")
-            .holds_name(),
+            .hint("Sends go to this phone unless you pick another"),
             Action::MakeDefault(at(MAKE_DEFAULT)),
         ),
         _ => return None,

@@ -720,6 +720,27 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel, was: Opti
 }
 
 /// Row `k` of `m`: its box, icon, words, progress and buttons.
+/// Where a row's words start and end: after the box and the arrow, before its buttons.
+fn words_span(rp: &RowParts, s: f32, relay: bool) -> (f32, f32) {
+    let gap = widgets::grid(relay).words * s;
+    let tx = rp.check.right + gap + 20.0 * s + gap;
+    let tr = (rp.btns.first().map_or(rp.row.right, |b| b.left) - SPACE[2] * s).max(tx);
+    (tx, tr)
+}
+
+/// The file's name, if the row of the box or button with this hit id cuts it off.
+pub fn name_cut(id: u32, r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Option<String> {
+    let k = match id {
+        CHECK_BASE..ROW_BASE => id - CHECK_BASE,
+        _ => id.checked_sub(ROW_BASE)? / SLOTS,
+    } as usize;
+    let rows = parts(r, view, s, m).rows;
+    let (tx, tr) = words_span(rows.get(k)?, s, m.relay);
+    let name = name_at(m, k);
+    let width = fluent::line_layout(Font::Body, s, &name)?.width();
+    (width > tr - tx + 0.5).then_some(name)
+}
+
 fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selected: bool) {
     let (s, pal) = (c.s, c.p);
     checkbox(c, rp.check, selected);
@@ -741,6 +762,7 @@ fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selecte
         },
     };
     let row = rp.row;
+    let (tx, tr) = words_span(rp, s, m.relay);
     let gap = widgets::grid(m.relay).words * s;
     let cy = (row.top + row.bottom) / 2.0;
     let g = rectf(
@@ -761,8 +783,6 @@ fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selecte
         (pal.primary, pal.text2)
     };
     widgets::lead_icon(c, glyph, g, tone, plain);
-    let tx = g.right + gap;
-    let tr = (rp.btns.first().map_or(row.right, |b| b.left) - SPACE[2] * s).max(tx);
     let name_r = rectf(tx, row.top + 10.0 * s, tr, row.top + 32.0 * s);
     text(c, Font::Body, &name, name_r, pal.text, Align::Left);
     let meta = rectf(tx, name_r.bottom, tr, name_r.bottom + 18.0 * s);
@@ -880,8 +900,7 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
                 Desc::new(format!("Select {}", name_at(m, p)), Role::Toggle)
                     .title("Select")
                     .hint("Ticks this file for the buttons above")
-                    .icon_only()
-                    .holds_name(),
+                    .icon_only(),
                 on,
                 Action::ToggleSelect(key),
             )
@@ -902,10 +921,7 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
             };
             let name = format!("{} {}", b.label(), name_at(m, p));
             Some((
-                Desc::new(name, Role::Button)
-                    .title(title)
-                    .hint(hint)
-                    .holds_name(),
+                Desc::new(name, Role::Button).title(title).hint(hint),
                 row_action(m, p, b)?,
             ))
         }

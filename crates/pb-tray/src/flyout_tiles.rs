@@ -28,9 +28,21 @@ pub struct Tile {
 /// What a screen reader and the hint card say about a tile.
 pub fn desc(t: &Tile) -> Desc {
     let (title, hint, keys) = match t.kind {
-        TileKind::Camera => ("Camera", "Starts or stops the phone webcam", ""),
-        TileKind::Screen => ("Phone screen", "Shows or closes the phone screen", ""),
-        TileKind::Audio => ("Phone audio", "Starts or stops phone sound on this PC", ""),
+        TileKind::Camera => (
+            Quick::Camera.label(),
+            "Starts or stops the phone webcam",
+            "",
+        ),
+        TileKind::Screen => (
+            Quick::Screen.label(),
+            "Shows or closes the phone screen",
+            "",
+        ),
+        TileKind::Audio => (
+            Quick::PhoneAudio.label(),
+            "Starts or stops phone sound on this PC",
+            "",
+        ),
         TileKind::Clipboard => (
             "Share clipboard",
             "Turns automatic clipboard sharing on or off",
@@ -40,7 +52,7 @@ pub fn desc(t: &Tile) -> Desc {
         TileKind::Pair => {
             let hint = "Drive the phone from this PC, or pair one";
             if t.label == Quick::Control.label() {
-                ("Control phone", hint, "Ctrl+Alt+P")
+                (Quick::Control.label(), hint, "Ctrl+Alt+P")
             } else {
                 ("Pair a phone", hint, "")
             }

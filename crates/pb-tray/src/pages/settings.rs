@@ -508,21 +508,41 @@ pub fn full_rect(id: u32, r: RectF, s: f32, m: &SettingsModel) -> Option<RectF> 
     })
 }
 
-/// Whether the switch with this hit id has its title or its line cut off (measured as `draw_row` lays them).
-pub fn line_cut(id: u32, r: RectF, s: f32, m: &SettingsModel) -> bool {
-    placed(r, s, m).into_iter().any(|(item, card)| {
-        let Item::Row(Row::Toggle(k, title, line)) = item else {
-            return false;
-        };
-        if id_of(&SAction::Toggle(k), &m.rows) != id {
-            return false;
-        }
+/// What a row cuts off where it is drawn (measured as `draw_row` lays it): the name of the switch, app or
+/// phone with this hit id, and whether a switch's line is cut.
+pub fn cuts(id: u32, r: RectF, s: f32, m: &SettingsModel) -> (Option<String>, bool) {
+    let wider = |font, t: &str, room: f32| {
+        fluent::line_layout(font, s, t).is_some_and(|l| l.width() > room + 0.5)
+    };
+    for (item, card) in placed(r, s, m) {
+        let Item::Row(row) = item else { continue };
         let (il, ir) = inner(card, s);
         let room = left_of(il, ir - 40.0 * s, s) - il;
-        let wider =
-            |font, t: &str| fluent::line_layout(font, s, t).is_some_and(|l| l.width() > room + 0.5);
-        wider(Font::Body, title) || wider(Font::Caption, line)
-    })
+        let named = |name: &str, room: f32| wider(Font::Body, name, room).then(|| name.to_owned());
+        match row {
+            Row::Toggle(k, title, line) if id_of(&SAction::Toggle(k), &m.rows) == id => {
+                return (named(title, room), wider(Font::Caption, line, room));
+            }
+            Row::App(i) if id_of(&SAction::Mute(i), &m.rows) == id => {
+                return (m.rows.apps.get(i).and_then(|a| named(&a.0, room)), false);
+            }
+            Row::Device(i) if id_of(&SAction::Remove(i), &m.rows) == id => {
+                let grid = widgets::grid(m.rows.relay);
+                let gl = if m.rows.relay {
+                    card.left + grid.icon * s
+                } else {
+                    il
+                };
+                let edge = gl + 20.0 * s;
+                let l = edge + grid.words * s;
+                let b = right_button(card, s, 88.0, 16.0);
+                let room = left_of(edge, b.left, s) - l;
+                return (m.rows.devices.get(i).and_then(|d| named(&d.0, room)), false);
+            }
+            _ => {}
+        }
+    }
+    (None, false)
 }
 
 fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
@@ -611,8 +631,7 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             &format!("Remove {}", rm.devices[*i].0),
             "Asks first, then unpairs this phone",
         )
-        .title("Remove")
-        .holds_name(),
+        .title("Remove"),
         (_, SAction::OpenFolder) => button(
             "Open received files folder",
             "Opens the folder where files are saved",
@@ -631,7 +650,9 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             "Camera: start or stop",
             "Uses the phone as a webcam, or stops",
         )
-        .title("Start / Stop camera"),
+        .title(camera_label(
+            rm.camera.as_ref().map_or(CameraButton::Start, |x| x.button),
+        )),
         (_, SAction::Camera(CameraAct::Repair)) => {
             button("Repair camera", "Stops the camera and installs it again")
         }
@@ -649,7 +670,7 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             "Check for updates",
             "Looks for a new version, or opens its download page",
         )
-        .title("Check now / Open page"),
+        .title(update_label(rm.update_open)),
     };
     Some((d, Action::Settings(a)))
 }
@@ -710,6 +731,22 @@ fn two_lines(c: &Canvas, card: RectF, l: f32, r: f32, title: &str, sub: &str, rg
 }
 
 /// The text column left of a right-hand control at `x`.
+const fn camera_label(b: CameraButton) -> &'static str {
+    match b {
+        CameraButton::Start => "Start camera",
+        CameraButton::Cancel => "Cancel",
+        CameraButton::Stop => "Stop camera",
+    }
+}
+
+const fn update_label(open: bool) -> &'static str {
+    if open {
+        "Open page"
+    } else {
+        "Check now"
+    }
+}
+
 fn left_of(il: f32, x: f32, s: f32) -> f32 {
     (x - SPACE[2] * s).max(il)
 }
@@ -906,12 +943,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
             text(c, Font::Body, title, t, p.text, Align::Left);
             let d = rectf(l, card.top + 40.0 * s, right, card.bottom - 10.0 * s);
             text_wrapped(c, Font::Caption, detail, d, p.text2, Align::Left);
-            let label = match button {
-                CameraButton::Start => "Start camera",
-                CameraButton::Cancel => "Cancel",
-                CameraButton::Stop => "Stop camera",
-            };
-            fluent::button(c, b, label, true);
+            fluent::button(c, b, camera_label(button), true);
             if let Some(rb) = rb {
                 fluent::button(c, rb, "Repair camera", false);
             }
@@ -962,16 +994,7 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
                 &m.update_note,
                 p.text,
             );
-            fluent::button(
-                c,
-                b,
-                if m.update_open {
-                    "Open page"
-                } else {
-                    "Check now"
-                },
-                false,
-            );
+            fluent::button(c, b, update_label(m.update_open), false);
         }
     }
 }

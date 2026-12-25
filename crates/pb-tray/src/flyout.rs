@@ -1986,4 +1986,32 @@ mod tests {
         // Bigger than the work area: pinned to its top-left.
         assert_eq!(clamp_to(wa, 2500, 500, 4000, 2000), (1920, 0));
     }
+
+    #[test]
+    fn every_control_in_the_tray_window_has_a_hint() {
+        let paired = Model {
+            peer: Some("Pixel 8".into()),
+            ..Default::default()
+        };
+        for m in [Model::default(), paired] {
+            let kinds = tiles(&m).into_iter().map(|t| Hit::Tile(t.kind));
+            let rest = [
+                Hit::Drop,
+                Hit::CameraInfo,
+                Hit::Settings,
+                Hit::Close,
+                Hit::OpenRelay,
+            ];
+            for h in kinds.chain(rest) {
+                let d = desc(&m, h);
+                assert!(
+                    !d.hint.is_empty()
+                        && d.hint != d.name
+                        && !d.hint.ends_with('.')
+                        && d.hint.chars().count() <= 90,
+                    "{d:?}"
+                );
+            }
+        }
+    }
 }

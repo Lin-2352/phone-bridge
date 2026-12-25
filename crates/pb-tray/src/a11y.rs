@@ -63,6 +63,7 @@ pub fn tree(
         .collect();
     v.extend(hits.iter().filter_map(|h| {
         let d = pages::describe(page, h, m)?;
+        let hint = help(&d);
         Some(Node {
             id: hit_base + h.id,
             name: d.name,
@@ -71,12 +72,21 @@ pub fn tree(
             toggled: d.toggled,
             expanded: d.expanded,
             selected: d.selected,
-            hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
+            hint,
             keys: d.keys,
             enabled: d.off.is_none(),
         })
     }));
     v
+}
+
+/// What it does, or why it is off; an off row keeps the line it shows after the reason.
+fn help(d: &pages::Desc) -> String {
+    match d.off {
+        Some(why) if d.on_screen && why != d.hint => format!("{why}. {}", d.hint),
+        Some(why) => why.to_owned(),
+        None => d.hint.to_string(),
+    }
 }
 
 /// The flyout's tiles as a tree: one toggle per tile, named by its label, with its on state. Built from the
@@ -87,7 +97,7 @@ pub fn flyout_tree(tiles: &[crate::flyout_tiles::Tile]) -> Vec<Node> {
         .enumerate()
         .map(|(i, t)| (i, t, crate::flyout_tiles::desc(t)))
         .map(|(i, t, d)| Node {
-            hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
+            hint: help(&d),
             keys: d.keys,
             enabled: d.off.is_none(),
             id: i as u32 + 1,

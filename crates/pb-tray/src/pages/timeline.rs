@@ -1010,8 +1010,7 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
                 .any(|i| matches!(i, Item::Day(d) if d.day == g.day && d.open));
             let mut d = Desc::new(format!("{}, {} items", g.label, g.rows.len()), Role::Header)
                 .hint("Opens or closes this day")
-                .keys("Left/Right")
-                .holds_name();
+                .keys("Left/Right");
             d.expanded = Some(open);
             d
         }
@@ -1020,18 +1019,15 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
             .keys("Enter"),
         Control::Open(x) => button(format!("Open {}", x.title))
             .title("Open")
-            .hint("Opens the file")
-            .holds_name(),
+            .hint("Opens the file"),
         Control::ShowInFolder(x) => button(format!("Show {} in folder", x.title))
             .title("Show in folder")
-            .hint("Opens the folder with this file selected")
-            .holds_name(),
+            .hint("Opens the folder with this file selected"),
         Control::More(x) => button(format!("More actions for {}", x.title))
             .title("More actions")
             .hint("Copy path, details or delete")
             .keys("Menu key, Shift+F10")
-            .icon_only()
-            .holds_name(),
+            .icon_only(),
     })
 }
 

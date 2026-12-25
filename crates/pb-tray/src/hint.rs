@@ -46,11 +46,9 @@ pub struct Hint {
 /// The card for a control, or none. `on`: the "Show hints" switch. `cut`: the words to give in full when the
 /// screen cuts them.
 pub fn card(d: &Desc, on: bool, cut: Option<&str>) -> Option<Hint> {
-    // shortcut: a row's button counts its name as cut by length, not by measuring the row; measure if a short
-    // name is ever cut or a long one shown twice.
-    let long = (d.holds_name && d.name.chars().count() > 14).then_some(d.name.as_str());
-    let cut = cut.or(long);
-    if d.on_screen && (cut.is_none() || !on) {
+    // A row shows its name and line: it needs a card when one is cut, or to say why it is off.
+    let why = d.off.is_some_and(|w| w != d.hint);
+    if d.on_screen && cut.is_none() && !(on && why) {
         return None;
     }
     let title = cut.unwrap_or(d.title.unwrap_or(&d.name)).to_owned();
@@ -624,8 +622,7 @@ mod tests {
         );
         // A name a row cuts is given in full.
         let long = "Open report-final-v2.pdf, 1.2 MB, From Pixel 8";
-        let row = d(long).title("Open").holds_name();
-        assert_eq!(card(&row, false, None).unwrap().title, long);
+        assert_eq!(card(&d(long), false, Some(long)).unwrap().title, long);
         assert_eq!(
             card(&d("a.pdf"), false, Some("a.pdf\n1 MB")).unwrap().text,
             ""
@@ -637,6 +634,15 @@ mod tests {
         let line = d("Share clipboard").on_screen();
         assert_eq!(card(&line, true, None), None);
         assert!(card(&line, true, Some("Share clipboard")).is_some());
+        // A switch that is off says why, though its row shows its line.
+        let row = d("Share images")
+            .on_screen()
+            .off("Turn on Share clipboard first");
+        assert_eq!(
+            card(&row, true, None).map(|h| h.text),
+            Some("Turn on Share clipboard first".to_owned())
+        );
+        assert_eq!(card(&row, false, None), None);
         // A control that is off says why, and offers no shortcut.
         let off = d("Camera").keys("Ctrl+1").off("Connect your phone first");
         let off = card(&off, true, None).unwrap();

@@ -195,8 +195,6 @@ pub struct Desc {
     pub off: Option<&'static str>,
     /// The hint is a line the row already shows: a card opens only when that line is cut.
     pub on_screen: bool,
-    /// The name carries a file's or a phone's name, which its row may cut.
-    pub holds_name: bool,
 }
 
 impl Desc {
@@ -213,7 +211,6 @@ impl Desc {
             icon_only: false,
             off: None,
             on_screen: false,
-            holds_name: false,
         }
     }
 
@@ -244,11 +241,6 @@ impl Desc {
 
     pub fn on_screen(mut self) -> Desc {
         self.on_screen = true;
-        self
-    }
-
-    pub fn holds_name(mut self) -> Desc {
-        self.holds_name = true;
         self
     }
 }
@@ -624,6 +616,62 @@ mod tests {
             let rows = offs(&quiet, Page::Settings);
             assert!(rows.len() >= 10, "relay={relay}: {}", rows.len());
             assert!(rows.iter().all(|(_, a)| a.is_none()));
+        }
+    }
+
+    /// With nothing cut, the card is titled as the table says, and each start by its one name.
+    #[test]
+    fn a_hints_title_is_the_tables_and_a_starts_is_its_name() {
+        use home::Quick;
+        for relay in [false, true] {
+            for (scene, mut m) in scenes(relay) {
+                let long = "A phone with a very long name";
+                for d in &mut m.devices.devices {
+                    d.0 = long.into();
+                }
+                for page in Page::ALL {
+                    let r = rectf(0.0, 0.0, 900.0, 3000.0);
+                    for h in layout(page, r, r, 1.0, &m) {
+                        let Some(d) = describe(page, &h, &m) else {
+                            continue;
+                        };
+                        let Some(card) = crate::hint::card(&d, true, None) else {
+                            continue;
+                        };
+                        let want = d.title.unwrap_or(&d.name);
+                        assert_eq!(card.title, want, "{scene} {d:?}");
+                        assert!(!card.title.contains(" / "), "{scene} {d:?}");
+                    }
+                }
+            }
+        }
+        let m = crate::review_samples::main_model().home;
+        let tiles = crate::flyout_tiles::tiles(&crate::flyout::Model {
+            peer: Some("Pixel 8".into()),
+            ..Default::default()
+        });
+        let titles: Vec<_> = tiles
+            .iter()
+            .map(|t| crate::flyout_tiles::desc(t).title)
+            .collect();
+        for q in [
+            Quick::Camera,
+            Quick::Screen,
+            Quick::PhoneAudio,
+            Quick::Control,
+        ] {
+            assert!(titles.contains(&Some(q.label())), "{q:?}: {titles:?}");
+        }
+        let mut relay = m;
+        relay.relay = true;
+        let r = rectf(0.0, 0.0, 900.0, 900.0);
+        let dock: Vec<_> = combined::layout(r, 1.0, &relay)
+            .iter()
+            .filter_map(|h| combined::describe(h, &relay)?.title)
+            .collect();
+        for q in Quick::ALL {
+            let sends = matches!(q, Quick::SendFile | Quick::Clipboard);
+            assert!(sends || dock.contains(&q.label()), "{q:?}: {dock:?}");
         }
     }
 

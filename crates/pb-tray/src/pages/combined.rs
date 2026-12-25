@@ -432,23 +432,27 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             let q = DOCKED[(id - DOCK) as usize];
             let (title, hint, keys) = match q {
                 Quick::Screen => (
-                    "Phone screen",
+                    Quick::Screen.label(),
                     "Shows or closes the phone screen; cancels a pending request",
                     "",
                 ),
-                Quick::Camera => ("Camera", "Starts or stops using the phone as a webcam", ""),
+                Quick::Camera => (
+                    Quick::Camera.label(),
+                    "Starts or stops using the phone as a webcam",
+                    "",
+                ),
                 Quick::PhoneAudio => (
-                    "Phone audio",
+                    Quick::PhoneAudio.label(),
                     "Plays the phone's sound on this PC, or stops it",
                     "",
                 ),
                 Quick::PcAudio => (
-                    "PC audio",
+                    Quick::PcAudio.label(),
                     "Plays this PC's sound on the phone, or stops it",
                     "",
                 ),
                 _ => (
-                    "Control",
+                    Quick::Control.label(),
                     "Drive the phone with this mouse and keyboard, or stop",
                     "Ctrl+Alt+P",
                 ),
@@ -479,15 +483,13 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
                 OPEN => (
                     d(&format!("Open {file}"))
                         .title("Open")
-                        .hint("Opens the file")
-                        .holds_name(),
+                        .hint("Opens the file"),
                     Action::OpenFile(path),
                 ),
                 FOLDER => (
                     d(&format!("Show {file} in folder"))
                         .title("Show in folder")
-                        .hint("Opens the folder with this file selected")
-                        .holds_name(),
+                        .hint("Opens the folder with this file selected"),
                     Action::ShowInFolder(path),
                 ),
                 _ => return None,
@@ -993,6 +995,32 @@ fn wire(c: &Canvas, r: RectF, whole: bool) {
     }
 }
 
+/// A kept text is its own title, on one line; else what passed, in words.
+fn bubble_title(e: &timeline::Entry) -> String {
+    e.said.as_deref().map_or_else(
+        || timeline::summary(e),
+        |t| {
+            let words: Vec<&str> = t.split_whitespace().take(40).collect();
+            words.join(" ")
+        },
+    )
+}
+
+/// The title of the bubble a button stands in, if the bubble cuts it off.
+pub fn bubble_cut(hit: &Hit, r: RectF, s: f32, m: &HomeModel) -> Option<String> {
+    parts(r, s, m).rows.iter().find_map(|(bubble, row, acts)| {
+        let (Row::Entry(k), Some(acts)) = (row, acts) else {
+            return None;
+        };
+        if !acts.contains(&hit.r) {
+            return None;
+        }
+        let name = bubble_title(&m.recent[*k]);
+        let width = fluent::line_layout(Font::BodyStrong, s, &name)?.width();
+        (width > bubble.right - bubble.left - 2.0 * SPACE[2] * s + 0.5).then_some(name)
+    })
+}
+
 /// One row of the conversation: a day, or a message (theirs left, yours right).
 fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &HomeModel) {
     let (s, pal) = (c.s, c.p);
@@ -1010,14 +1038,7 @@ fn bubble(c: &mut Canvas, r: RectF, row: &Row, acts: Option<[RectF; 2]>, m: &Hom
     round_rect(c, &r, fill, stroke, fluent::row_radius(c), false);
     let (left, right) = (r.left + SPACE[2] * s, r.right - SPACE[2] * s);
     let title = rectf(left, r.top + 12.0 * s, right, r.top + 32.0 * s);
-    // A kept text is its own title, on one line; else what passed, in words.
-    let name = e.said.as_deref().map_or_else(
-        || timeline::summary(e),
-        |t| {
-            let words: Vec<&str> = t.split_whitespace().take(40).collect();
-            words.join(" ")
-        },
-    );
+    let name = bubble_title(e);
     text(c, Font::BodyStrong, &name, title, pal.text, Align::Left);
     let word = if mine { "Sent" } else { "Received" };
     let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));

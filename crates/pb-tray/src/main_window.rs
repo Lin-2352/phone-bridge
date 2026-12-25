@@ -1583,9 +1583,10 @@ pub fn hints_on() -> bool {
 }
 
 /// Hint ids past the focus ids: the caption buttons, Undo and the text field.
-const HINT_CAP: u64 = 1 << 20;
-const HINT_UNDO: u64 = 2 << 20;
-const HINT_FIELD: u64 = 3 << 20;
+// Above every control's own id (a page and a focus id).
+const HINT_CAP: u64 = 1 << 40;
+const HINT_UNDO: u64 = 2 << 40;
+const HINT_FIELD: u64 = 3 << 40;
 
 /// What the field on `page` is for.
 fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
@@ -1618,61 +1619,92 @@ fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
     }
 }
 
+/// The hint's id for `t`. A control that stays from page to page keeps its id.
+fn hint_id(page: Page, t: Target, side: bool) -> u64 {
+    let id = u64::from(focus_id(t));
+    match t {
+        Target::Hit(_) if !side => page_bits(page) | id,
+        _ => id,
+    }
+}
+
+/// What tells one page's controls from another's in a hint's id.
+fn page_bits(page: Page) -> u64 {
+    (page.index() as u64) << 32
+}
+
+/// The caption buttons' hints. Maximise has none: Windows' snap menu stands there.
+fn caption_desc(ht: u32) -> Option<pages::Desc> {
+    use pages::{Desc, Role};
+    let d = match ht {
+        HTMINBUTTON => Desc::new("Minimise", Role::Button)
+            .hint("Puts the window in the taskbar; Relay keeps working"),
+        HTCLOSE => Desc::new("Close", Role::Button)
+            .hint("Closes this window; Relay keeps running in the tray")
+            .keys("Alt+F4"),
+        _ => return None,
+    };
+    Some(d.icon_only())
+}
+
+fn undo_desc() -> pages::Desc {
+    pages::Desc::new("Undo", pages::Role::Button)
+        .hint("Brings the removed entries back")
+        .keys("Ctrl+Z")
+}
+
 /// What the pointer or the focus ring is on: its id, its rect in the window and its card.
 fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::hint::Hint)> {
-    use pages::{Desc, Role};
+    use pages::Desc;
     // Nothing is on anything: no layout for it in every frame.
     if st.pointer.is_none() && st.cap_hover.is_none() && !st.keys_hint {
         return None;
     }
     let (f, hits) = layout_now(hwnd, st);
     let s = st.scale;
-    let at = (st.page.index() as u64) << 32;
     let done = |id: u64, r: RectF, d: &Desc, cut: Option<String>| {
-        crate::hint::card(d, on, cut.as_deref()).map(|h| (at | id, r, h))
+        crate::hint::card(d, on, cut.as_deref()).map(|h| (id, r, h))
     };
     let pointer = st.pointer.filter(|_| !st.keys_hint);
     if let Some(ht) = st.cap_hover.filter(|_| !st.keys_hint) {
-        // Maximise has Windows' snap menu in this place.
-        let (r, d) = match ht {
-            HTMINBUTTON => (
-                f.cap.min,
-                Desc::new("Minimise", Role::Button)
-                    .hint("Puts the window in the taskbar; Relay keeps working"),
-            ),
-            HTCLOSE => (
-                f.cap.close,
-                Desc::new("Close", Role::Button)
-                    .hint("Closes this window; Relay keeps running in the tray")
-                    .keys("Alt+F4"),
-            ),
-            _ => return None,
+        let r = if ht == HTCLOSE {
+            f.cap.close
+        } else {
+            f.cap.min
         };
-        return done(HINT_CAP + u64::from(ht), r, &d.icon_only(), None);
+        return done(HINT_CAP + u64::from(ht), r, &caption_desc(ht)?, None);
     }
     if let Some((x, y)) = pointer {
         let undo = undo_rects(&f, s).1;
         if st.undo.is_some() && within(&undo, x, y) {
-            let d = Desc::new("Undo", Role::Button)
-                .hint("Brings the removed entries back")
-                .keys("Ctrl+Z");
-            return done(HINT_UNDO, undo, &d, None);
+            return done(HINT_UNDO, undo, &undo_desc(), None);
         }
         if let Some(r) = search_now(st, &f).filter(|r| within(r, x, y) && f.on_page(x, y)) {
-            return done(HINT_FIELD, r, &field_desc(st.page, &st.model), None);
+            return done(
+                page_bits(st.page) | HINT_FIELD,
+                r,
+                &field_desc(st.page, &st.model),
+                None,
+            );
         }
     }
     let t = if st.keys_hint {
         // Tab into the field shows its hint too.
         if let Some(r) = search_now(st, &f).filter(|_| st.search_focused) {
-            return done(HINT_FIELD, r, &field_desc(st.page, &st.model), None);
+            return done(
+                page_bits(st.page) | HINT_FIELD,
+                r,
+                &field_desc(st.page, &st.model),
+                None,
+            );
         }
         st.focus.and_then(target_of)?
     } else {
         let (x, y) = pointer?;
         target_at(&f, &hits, search_now(st, &f), x, y)?
     };
-    let id = u64::from(focus_id(t));
+    let side = matches!(t, Target::Hit(h) if hits.iter().any(|x| x.id == h && pages::combined::is_side(x)));
+    let id = hint_id(st.page, t, side);
     match t {
         Target::Fold => done(id, f.fold?, &pages::fold_desc(folded(&f)), None),
         Target::Nav(p) => {
@@ -1697,11 +1729,22 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
                 if let Some(row) = timeline::row_at(h, &st.model.timeline) {
                     cut = history_row_tip(row, h, &hits, s, f.bar.is_some());
                 }
-            } else if d.on_screen {
+            } else {
+                // The same rect the page was laid out in.
                 let r = scrolled(f.content, s, &st.scroll[st.page.index()]);
-                if settings::line_cut(hit, r, s, &st.model.settings) {
-                    cut = Some(d.name.clone());
-                }
+                let m = &st.model;
+                cut = match st.page {
+                    Page::Settings => {
+                        let (name, line) = settings::cuts(hit, r, s, &m.settings);
+                        name.or_else(|| (on && d.on_screen && line).then(|| d.name.clone()))
+                    }
+                    Page::Devices => pages::devices::name_cut(hit, r, f.content, s, &m.devices),
+                    Page::Transfers => {
+                        pages::transfers::name_cut(hit, r, f.content, s, &m.transfers)
+                    }
+                    Page::Home => pages::combined::bubble_cut(h, r, s, &m.home),
+                    _ => None,
+                };
             }
             done(id, h.r, &d, cut)
         }
@@ -6366,6 +6409,63 @@ mod tests {
             assert!(scroll_key(k.0));
         }
         assert!(!scroll_key(VK_TAB.0) && !scroll_key(VK_RETURN.0));
+    }
+
+    #[test]
+    fn a_hints_id_stays_with_a_control_that_stays() {
+        let ids = |side, t| Page::ALL.map(|p| hint_id(p, t, side));
+        for (side, t) in [
+            (false, Target::Nav(Page::Settings)),
+            (false, Target::Fold),
+            (true, Target::Hit(7)),
+        ] {
+            let got = ids(side, t);
+            assert!(got.iter().all(|&i| i == got[0]), "{t:?}: {got:?}");
+        }
+        // A page's own control is another control on another page.
+        let got = ids(false, Target::Hit(7));
+        assert!(got.windows(2).all(|w| w[0] != w[1]));
+        // No page's hit reaches the ids of the caption, Undo and the field.
+        let top = hint_id(Page::Settings, Target::Hit(u32::MAX - HIT_BASE), false);
+        assert!(top < HINT_CAP, "{top:#x}");
+    }
+
+    #[test]
+    fn a_control_that_is_off_takes_no_tab_and_no_wash() {
+        let mut m = crate::review_samples::main_model();
+        m.home.paused = true;
+        let r = rectf(0.0, 0.0, 900.0, 1400.0);
+        let hits = pages::layout(Page::Home, r, r, 1.0, &m);
+        let off: Vec<Hit> = hits
+            .iter()
+            .filter(|h| is_off(Page::Home, &hits, &m, Target::Hit(h.id)))
+            .copied()
+            .collect();
+        assert!(!off.is_empty());
+        let reach = usable(Page::Home, hits.clone(), &m);
+        assert_eq!(reach.len() + off.len(), hits.len());
+        assert!(off.iter().all(|h| !reach.contains(h)));
+    }
+
+    #[test]
+    fn the_caption_undo_and_field_hints_are_said_like_the_rest() {
+        let m = crate::review_samples::main_model();
+        let mut all: Vec<pages::Desc> = [HTMINBUTTON, HTCLOSE]
+            .into_iter()
+            .filter_map(caption_desc)
+            .collect();
+        assert_eq!(all.len(), 2);
+        all.push(undo_desc());
+        all.extend(Page::ALL.map(|p| field_desc(p, &m)));
+        for d in all {
+            assert!(
+                !d.hint.is_empty()
+                    && d.hint != d.name
+                    && !d.hint.ends_with('.')
+                    && d.hint.chars().count() <= 90,
+                "{d:?}"
+            );
+        }
     }
 }
 
