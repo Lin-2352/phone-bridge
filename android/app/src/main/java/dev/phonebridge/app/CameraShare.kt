@@ -480,7 +480,14 @@ object CameraShare : CameraListener {
     @Volatile private var sender: PbScreen? = null
     @Volatile private var ask: CameraAsk? = null
     private val main = Handler(Looper.getMainLooper())
-    private val graceEnd = Runnable { stop(userStopped = false) }
+    private val graceEnd = Runnable {
+        val peer = usedBy.value
+        stop(userStopped = false)
+        if (peer != null) ended("The connection to $peer was lost")
+    }
+
+    /** Why a share ended that nobody here stopped. */
+    private fun ended(why: String) { (PbService.instance ?: appContext)?.let { notifyInfo(it, "Camera sharing stopped", why) } }
 
     /** Consent and the camera permission are done: open the camera. */
     fun start(ctx: Context, a: CameraAsk): Boolean {
@@ -550,7 +557,11 @@ object CameraShare : CameraListener {
         // The session is closed towards the PC as well (it would otherwise
         // keep repeating the last frame for ever), and that PC is declined
         // quietly for a moment instead of being asked again at once.
-        main.post { stop(userStopped = true) }
+        main.post {
+            if (usedBy.value == null) return@post
+            stop(userStopped = true)
+            ended("The camera couldn't be opened, or another app took it")
+        }
     }
 
     /** The encoder died: the share would show a frozen frame. End it and say so on the phone. */
@@ -559,7 +570,7 @@ object CameraShare : CameraListener {
         Log.e(TAG, "CAMERA share ended: encoder failed")
         AppLog.event("events", "camera_encoder_failed")
         stop(userStopped = true)
-        (PbService.instance ?: appContext)?.let { notifyInfo(it, "Camera sharing stopped", "The video encoder failed. Start the webcam again from your PC in half a minute") }
+        ended("The video encoder failed. Start the webcam again from your PC in half a minute")
     }
 
     /** End the session: the camera, the encoder and the service type go. */

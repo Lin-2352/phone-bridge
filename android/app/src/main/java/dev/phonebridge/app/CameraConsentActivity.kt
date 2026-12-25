@@ -184,6 +184,7 @@ class CameraConsentActivity : FragmentActivity() {
         }
         if (PbService.instance?.enterCamera() != true) {
             Log.e(TAG, "CAMERA could not enter the camera service type")
+            notStarted()
             decline()
             return
         }
@@ -191,6 +192,7 @@ class CameraConsentActivity : FragmentActivity() {
         settled = true
         if (!CameraShare.start(this, a)) {
             PbService.instance?.leaveCamera()
+            notStarted()
             finish()
             return
         }
@@ -205,6 +207,9 @@ class CameraConsentActivity : FragmentActivity() {
         // must not stay paused for it (audit e4: up to 2 minutes), nor again when the screen goes off and on.
         prompt.answered()
     }
+
+    /** The person said yes, so silence would read as a running camera. */
+    private fun notStarted() = notifyInfo(this, "The camera did not start", "Android didn't let it start. Ask again from the PC.")
 
     private fun decline() {
         answered = true

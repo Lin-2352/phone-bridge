@@ -167,7 +167,10 @@ class ScreenConsentActivity : FragmentActivity() {
                 settled = true
                 val started = ScreenShare.startArmed(a)
                 storeAlways(androidPromptOk = started)
-                if (!started) Bridge.node?.answerScreen(a.id, null)
+                if (!started) {
+                    Bridge.node?.answerScreen(a.id, null)
+                    notStarted()
+                }
                 finish()
                 return
             }
@@ -218,6 +221,7 @@ class ScreenConsentActivity : FragmentActivity() {
         // projection is created (allowed now that the user agreed).
         if (PbService.instance?.enterProjection() != true) {
             Log.e(TAG, "SCREEN could not enter the mediaProjection service type")
+            notStarted()
             decline()
             return
         }
@@ -229,9 +233,13 @@ class ScreenConsentActivity : FragmentActivity() {
             // Not taken over by a capture: release the grant instead of leaving it to the GC.
             runCatching { projection?.stop() }
             if (projection == null) Bridge.node?.answerScreen(a.id, null)
+            notStarted()
         }
         finish()
     }
+
+    /** The person said yes, so silence would read as sharing. */
+    private fun notStarted() = notifyInfo(this, "Screen sharing did not start", "Android didn't let it start. Ask again from the PC.")
 
     private fun decline() {
         answered = true

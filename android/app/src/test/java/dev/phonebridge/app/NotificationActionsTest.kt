@@ -45,6 +45,49 @@ class NotificationActionsTest {
         assertEquals(0L, posted[0].timeoutAfter)
     }
 
+    private fun titles() = ctx.getSystemService(NotificationManager::class.java).activeNotifications
+        .map { it.notification.extras.getString(android.app.Notification.EXTRA_TITLE) }
+
+    /** F9: screen sharing says why it ended; the camera must too. */
+    @Test
+    fun a_camera_share_that_ends_by_itself_says_so() {
+        CameraShare.javaClass.getDeclaredField("appContext").apply { isAccessible = true }.set(CameraShare, ctx)
+        CameraShare.usedBy.value = "Desk PC"
+        CameraShare.cameraFailed()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("${titles()}", "Camera sharing stopped" in titles())
+    }
+
+    @Test
+    fun a_camera_share_lost_with_the_link_says_so() {
+        CameraShare.javaClass.getDeclaredField("appContext").apply { isAccessible = true }.set(CameraShare, ctx)
+        CameraShare.usedBy.value = "Desk PC"
+        val end = CameraShare.javaClass.getDeclaredField("graceEnd").apply { isAccessible = true }.get(CameraShare) as Runnable
+        end.run()
+        assertTrue("${titles()}", "Camera sharing stopped" in titles())
+    }
+
+    /** Q4: a yes that cannot be carried out must not end in silence. */
+    @Test
+    fun a_camera_that_cannot_start_after_your_yes_says_so() {
+        shadowOf(ctx).grantPermissions(android.Manifest.permission.CAMERA, "android.permission.HIDE_OVERLAY_WINDOWS")
+        Prefs(ctx).setPcAllow("pc1", dev.phonebridge.app.devices.ConsentKind.Camera, dev.phonebridge.app.devices.Allow.Always)
+        Robolectric.buildActivity(CameraConsentActivity::class.java, Intent(ctx, CameraConsentActivity::class.java).putExtra("peerId", "pc1")).setup()
+        shadowOf(Looper.getMainLooper()).idle()
+        assertTrue("${titles()}", "The camera did not start" in titles())
+    }
+
+    @Test
+    fun a_screen_share_that_cannot_start_after_your_yes_says_so() {
+        shadowOf(ctx).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
+        Prefs(ctx).setPcAllow("pc1", dev.phonebridge.app.devices.ConsentKind.Screen, dev.phonebridge.app.devices.Allow.Always)
+        val activity = Robolectric.buildActivity(ScreenConsentActivity::class.java, Intent(ctx, ScreenConsentActivity::class.java).putExtra("peerId", "pc1")).setup().get()
+        shadowOf(Looper.getMainLooper()).idle()
+        val asked = shadowOf(activity).nextStartedActivityForResult
+        shadowOf(activity).receiveResult(asked.intent, android.app.Activity.RESULT_OK, Intent())
+        assertTrue("${titles()}", "Screen sharing did not start" in titles())
+    }
+
     /** Only the newest ten texts are kept: an older note must not stay with a Copy that does nothing. */
     @Test
     fun a_clipboard_note_leaves_with_its_text() {
