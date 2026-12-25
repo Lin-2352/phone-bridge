@@ -577,7 +577,7 @@ fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::Ph
         last_seen: c
             .last_seen
             .max(link.and_then(|l| l.last_contact_ms).map(|ms| ms / 1000)),
-        path: c.path,
+        path: c.path.clone(),
         link: link.map(|l| l.link),
         here: c.here,
         own_vpn: c.own_vpn,

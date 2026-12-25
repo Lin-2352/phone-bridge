@@ -8,14 +8,34 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 /// The kind of link the phone was reached over.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Path {
-    Wifi,
+    /// The network's name, empty while it is not known.
+    Wifi(String),
+    #[allow(dead_code)] // told apart once the network is read, not only the adapter
+    PhoneHotspot,
+    #[allow(dead_code)] // as above
+    PcHotspot,
     Usb,
     /// Wired Ethernet (or another adapter that is neither).
     Network,
     #[default]
     Unknown,
+}
+
+impl Path {
+    /// What the status line calls it; `None` when it cannot be told.
+    pub fn words(&self) -> Option<&str> {
+        Some(match self {
+            Path::Wifi(name) if name.is_empty() => "Wi-Fi",
+            Path::Wifi(name) => name,
+            Path::PhoneHotspot => "Phone's hotspot",
+            Path::PcHotspot => "This PC's hotspot",
+            Path::Usb => "USB",
+            Path::Network => "Local network",
+            Path::Unknown => return None,
+        })
+    }
 }
 
 /// `IF_TYPE_ETHERNET_CSMACD` and `IF_TYPE_IEEE80211` (ipifcons.h).
@@ -30,7 +50,7 @@ pub fn classify(if_type: u32, names: &str) -> Path {
     if n.contains("remote ndis") || n.contains("ncm") || n.contains("usb") {
         Path::Usb
     } else if if_type == IF_TYPE_WIFI {
-        Path::Wifi
+        Path::Wifi(String::new())
     } else if if_type == IF_TYPE_ETHERNET {
         Path::Network
     } else {
@@ -145,6 +165,21 @@ fn route_adapter(addr: std::net::SocketAddr) -> Option<(u32, String)> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn each_path_has_its_words() {
+        for (path, words) in [
+            (Path::Wifi("Campus WiFi".into()), Some("Campus WiFi")),
+            (Path::Wifi(String::new()), Some("Wi-Fi")),
+            (Path::PhoneHotspot, Some("Phone's hotspot")),
+            (Path::PcHotspot, Some("This PC's hotspot")),
+            (Path::Usb, Some("USB")),
+            (Path::Network, Some("Local network")),
+            (Path::Unknown, None),
+        ] {
+            assert_eq!(path.words(), words, "{path:?}");
+        }
+    }
+
     /// Part 9 (ruling P18): the PC blames its own VPN only when its route to the phone leaves through a tunnel.
     #[test]
     fn tunnel_adapters_are_tunnels_and_real_ones_are_not() {
@@ -172,7 +207,7 @@ mod tests {
     fn wireless_is_wifi_and_other_ethernet_is_network() {
         assert_eq!(
             classify(71, "Intel(R) Wi-Fi 6 AX201 160MHz Wi-Fi"),
-            Path::Wifi
+            Path::Wifi(String::new())
         );
         assert_eq!(
             classify(6, "Realtek PCIe GbE Family Controller Ethernet"),

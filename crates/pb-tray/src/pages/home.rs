@@ -206,7 +206,7 @@ pub fn phone_card(p: PhoneIn, live: bool) -> PhoneCard {
         connected,
         // Shown only while not connected (it moves on every contact).
         last_seen: p.last_seen.filter(|_| !connected),
-        path: p.path,
+        path: p.path.clone(),
         changed: p.changed,
         name: p.name,
         fingerprint: p.fingerprint,
@@ -389,11 +389,9 @@ pub fn status_line(c: &PhoneCard, now: u64) -> String {
             },
         };
     }
-    match c.path {
-        Path::Wifi => "Connected \u{b7} Wi-Fi".to_owned(),
-        Path::Usb => "Connected \u{b7} USB".to_owned(),
-        Path::Network => "Connected \u{b7} Network".to_owned(),
-        Path::Unknown => "Connected".to_owned(),
+    match c.path.words() {
+        Some(words) => format!("Connected \u{b7} {words}"),
+        None => "Connected".to_owned(),
     }
 }
 
@@ -1169,7 +1167,7 @@ mod tests {
             changed,
             open,
             last_seen: Some(NOW - 300),
-            path: Path::Wifi,
+            path: Path::Wifi(String::new()),
             link: None,
             here: false,
             own_vpn: false,
@@ -1375,8 +1373,8 @@ mod tests {
         let s = Settings::default();
         for (path, want) in [
             (Path::Usb, "Connected \u{b7} USB"),
-            (Path::Wifi, "Connected \u{b7} Wi-Fi"),
-            (Path::Network, "Connected \u{b7} Network"),
+            (Path::Wifi(String::new()), "Connected \u{b7} Wi-Fi"),
+            (Path::Network, "Connected \u{b7} Local network"),
             (Path::Unknown, "Connected"),
         ] {
             let mut i = inputs(&s, &[]);

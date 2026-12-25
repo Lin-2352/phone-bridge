@@ -137,7 +137,7 @@ pub(crate) fn main_model() -> Model {
             changed: false,
             open: true,
             last_seen: Some(NOW - 5),
-            path: Path::Wifi,
+            path: Path::Wifi(String::new()),
             link: None,
             here: false,
             own_vpn: false,

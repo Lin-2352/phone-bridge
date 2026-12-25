@@ -565,7 +565,7 @@ fn flyout_run() {
         fingerprint: "18CF-F6D8".into(),
         connected: true,
         last_seen: None,
-        path: crate::netpath::Path::Wifi,
+        path: crate::netpath::Path::Wifi(String::new()),
         changed: false,
         link: None,
         here: false,

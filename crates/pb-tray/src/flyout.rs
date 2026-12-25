@@ -1610,7 +1610,7 @@ mod tests {
                 fingerprint: "18CF-F6D8".into(),
                 connected: true,
                 last_seen: Some(crate::review_samples::NOW - 5),
-                path: Path::Wifi,
+                path: Path::Wifi(String::new()),
                 changed: false,
                 link: None,
                 here: false,
