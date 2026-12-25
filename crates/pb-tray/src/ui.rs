@@ -679,11 +679,13 @@ fn minute_now() -> u64 {
 /// clipboard setting and last activity.
 fn flyout_model(st: &State) -> crate::flyout::Model {
     let (peer, phone) = flyout_phone(st);
+    let reach = clipboard_reach(st);
     crate::flyout::Model {
         peer,
         phone,
         now: minute_now(),
-        clipboard_on: crate::flyout_tiles::clipboard_lit(&clipboard_reach(st)),
+        clipboard_on: crate::flyout_tiles::clipboard_lit(&reach),
+        clipboard_some: crate::flyout_tiles::clipboard_some(&reach),
         screen_on: crate::screen_window::is_open(),
         camera_on: crate::camera::is_running(),
         camera_fps: crate::camera::fps(),

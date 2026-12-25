@@ -798,7 +798,12 @@ mod tests {
         ];
         for (reach, line, lit, entry) in cases {
             assert_eq!(share_words(&reach).as_deref(), line, "{reach:?}");
+            let words = match &reach {
+                Reach::OnExcept(_) => "Some phones",
+                _ => "Clipboard",
+            };
             let tiles = crate::flyout_tiles::tiles(&crate::flyout::Model {
+                clipboard_some: crate::flyout_tiles::clipboard_some(&reach),
                 clipboard_on: crate::flyout_tiles::clipboard_lit(&reach),
                 paused: reach == Reach::Paused,
                 ..Default::default()
@@ -808,6 +813,7 @@ mod tests {
                 .find(|t| t.kind == crate::flyout_tiles::TileKind::Clipboard)
                 .unwrap();
             assert_eq!(tile.on, lit, "{reach:?}");
+            assert_eq!(tile.label, words, "{reach:?}");
             assert_eq!(crate::menu_model::clipboard_entry(&reach), entry);
         }
     }

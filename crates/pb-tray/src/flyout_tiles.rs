@@ -71,6 +71,11 @@ pub fn clipboard_lit(r: &crate::clip_access::Reach) -> bool {
     matches!(r, Reach::On | Reach::OnExcept(_))
 }
 
+/// Whether the tile says a phone is left out.
+pub fn clipboard_some(r: &crate::clip_access::Reach) -> bool {
+    matches!(r, crate::clip_access::Reach::OnExcept(_))
+}
+
 /// The six tiles, in grid order: Camera, Screen, Audio, Clipboard, SendFile,
 /// Pair. All but Clipboard and Pair need a paired phone, except that a running
 /// camera, screen window or audio share stays clickable so it can be stopped.
@@ -137,7 +142,12 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
         },
         Tile {
             kind: TileKind::Clipboard,
-            label: "Clipboard".to_owned(),
+            label: if m.clipboard_some {
+                "Some phones"
+            } else {
+                "Clipboard"
+            }
+            .to_owned(),
             on: m.clipboard_on,
             enabled: free,
             off: None,

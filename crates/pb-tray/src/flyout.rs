@@ -74,6 +74,8 @@ pub struct Model {
     /// Unix seconds (whole minutes) for "Last seen 5 min ago".
     pub now: u64,
     pub clipboard_on: bool,
+    /// Sharing runs, but a paired phone is left out.
+    pub clipboard_some: bool,
     /// The phone-screen window is open.
     pub screen_on: bool,
     /// The phone camera is streaming, and its frames per second.
@@ -704,11 +706,6 @@ fn activate(hwnd: HWND, target: Option<Hit>, paired: bool) {
         }
         Some(Hit::Tile(TileKind::Clipboard)) => {
             act(Action::ToggleClipboard);
-            if let Ok(mut g) = CURRENT.lock() {
-                if let Some(st) = g.as_mut() {
-                    st.model.clipboard_on = !st.model.clipboard_on;
-                }
-            }
             animate(hwnd);
         }
         Some(Hit::Tile(TileKind::SendFile) | Hit::Drop) => {
@@ -1771,6 +1768,7 @@ mod tests {
             "Reconnecting\u{2026}",
             "Stop audio",
             "Clipboard",
+            "Some phones",
             "Send files",
             "Control",
             "Pair a phone",
