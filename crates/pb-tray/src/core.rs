@@ -572,6 +572,11 @@ fn retry_after(e: &pb_transport::Error) -> bool {
 }
 /// The "Get phone clipboard" request in flight (one at a time).
 static PULL: Mutex<crate::clip_pull::PullState> = Mutex::new(crate::clip_pull::PullState::new());
+
+/// When the automatic request in flight went out; `None` for a key press, whose answer is always wanted.
+fn auto_since(pull: &crate::clip_pull::PullState) -> Option<Instant> {
+    pull.is_auto().then(|| pull.started_at()).flatten()
+}
 /// Entries that each remove only themselves.
 struct Running<T> {
     next: u64,
@@ -3494,9 +3499,10 @@ async fn pump_session(
                 }
                 let offer_size = offer.size;
                 let pulled_image = if is_image && accept {
-                    PULL.lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .image_started(std::time::Instant::now(), &s.peer.to_string())
+                    let mut g = PULL.lock().unwrap_or_else(|p| p.into_inner());
+                    let since = auto_since(&g);
+                    g.image_started(std::time::Instant::now(), &s.peer.to_string())
+                        .map(|generation| (generation, since))
                 } else {
                     None
                 };
@@ -3558,35 +3564,46 @@ async fn pump_session(
                         ui(UiEvent::Link { from, url: l });
                     }
                     Ok(Received::Image(png)) => {
-                        log.line(&format!(
-                            "CLIPSYNC received an image ({} bytes) from \"{from}\"",
-                            png.len()
-                        ));
-                        record(
-                            &settings,
-                            crate::timeline::clip_image_entry(
-                                &from,
-                                crate::timeline::Dir::ToPc,
-                                &png,
-                            ),
-                        );
-                        clip.lock()
-                            .unwrap_or_else(|p| p.into_inner())
-                            .image
-                            .received(&png);
-                        if let Some(generation) = pulled_image {
+                        // As for text: a copy made on this PC after the automatic request went out is newer.
+                        let older = pulled_image.is_some_and(|(_, since)| {
+                            crate::clip_auto::superseded(
+                                since,
+                                crate::clip_auto::last_local_change(),
+                            )
+                        });
+                        if let Some((generation, _)) = pulled_image {
                             PULL.lock()
                                 .unwrap_or_else(|p| p.into_inner())
                                 .image_finished(generation);
                         }
-                        ui(UiEvent::RemoteImage {
-                            peer_id: s.peer.to_string(),
-                            from,
-                            png,
-                        });
+                        if older {
+                            log.line("CLIPSYNC dropped: this PC's clipboard changed after the request, so the phone's picture is older");
+                        } else {
+                            log.line(&format!(
+                                "CLIPSYNC received an image ({} bytes) from \"{from}\"",
+                                png.len()
+                            ));
+                            record(
+                                &settings,
+                                crate::timeline::clip_image_entry(
+                                    &from,
+                                    crate::timeline::Dir::ToPc,
+                                    &png,
+                                ),
+                            );
+                            clip.lock()
+                                .unwrap_or_else(|p| p.into_inner())
+                                .image
+                                .received(&png);
+                            ui(UiEvent::RemoteImage {
+                                peer_id: s.peer.to_string(),
+                                from,
+                                png,
+                            });
+                        }
                     }
                     Err(e) => {
-                        if let Some(generation) = pulled_image {
+                        if let Some((generation, _)) = pulled_image {
                             if PULL
                                 .lock()
                                 .unwrap_or_else(|p| p.into_inner())
@@ -4498,5 +4515,24 @@ mod tests {
             reading.await.unwrap();
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_local_copy_beats_an_automatic_picture() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let copied = Some(t0 + Duration::from_secs(1));
+        for (auto, older) in [(true, true), (false, false)] {
+            let mut pull = crate::clip_pull::PullState::new();
+            if auto {
+                assert!(pull.start_auto(t0, "Pixel 8"));
+            } else {
+                assert!(pull.start(t0, "Pixel 8"));
+            }
+            assert!(pull.image_started(t0, "Pixel 8").is_some());
+            // The copy lands while the picture is still arriving.
+            let since = super::auto_since(&pull);
+            assert_eq!(crate::clip_auto::superseded(since, copied), older, "auto={auto}");
+        }
     }
 }
