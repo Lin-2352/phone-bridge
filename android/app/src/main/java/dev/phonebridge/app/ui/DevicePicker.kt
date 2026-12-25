@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -102,7 +104,7 @@ fun DevicePickerSheet(
 ) {
     ModalBottomSheet(onDismissRequest = onDismiss) {
         IgnoreObscuredTouches()
-        Column(Modifier.fillMaxWidth().padding(bottom = Spacing.xl)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = Spacing.xl)) {
             Text(
                 title,
                 style = MaterialTheme.typography.titleLarge,

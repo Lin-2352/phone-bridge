@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsDisplayed
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,5 +71,28 @@ class DevicePickerTest {
             defaultId = null,
         )
         assertEquals("Not connected", rows.single().status)
+    }
+}
+
+/** P12: more PCs than the screen holds, at large text. */
+@org.junit.runner.RunWith(org.robolectric.RobolectricTestRunner::class)
+@org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
+@org.robolectric.annotation.Config(sdk = [34], qualifiers = "w412dp-h700dp-xhdpi")
+class DevicePickerScrollTest {
+    @get:org.junit.Rule
+    val compose = androidx.compose.ui.test.junit4.createComposeRule()
+
+    @Test
+    fun the_last_pc_can_be_scrolled_to() {
+        val rows = (1..14).map { PickerRow("$it", "PC $it", live = false, status = "Not connected", isDefault = false) }
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
+        compose.setContent {
+            val density = androidx.compose.ui.platform.LocalDensity.current.density
+            androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(density, 2f)) {
+                RelayTheme { DevicePickerSheet(rows, onPick = {}, onDismiss = {}) }
+            }
+        }
+        compose.onNodeWithText("PC 14").performScrollTo().assertIsDisplayed()
     }
 }
