@@ -824,6 +824,8 @@ fn page_action(a: crate::pages::Action) {
                 if let Ok(mut s) = st.settings.lock() {
                     s.default_device = id;
                 }
+                // Both windows show the new choice now.
+                post_settings_action(raw);
                 save_settings(st);
             }
         }
@@ -4108,6 +4110,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             for a in drained {
                 apply_settings_action(hwnd, st, a);
             }
+            refresh_flyout(st);
             if crate::main_window::is_open() {
                 crate::main_window::refresh();
             }
@@ -4692,6 +4695,21 @@ mod tests {
         assert_eq!(link(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
+    /// Choosing a phone repaints both windows from the change itself, not from the next tick.
+    #[test]
+    fn a_new_default_phone_is_shown_at_once() {
+        let src = include_str!("ui.rs").replace('\r', "");
+        let part = |from: &str, to: &str| {
+            let s = &src[src.find(from).expect(from)..];
+            s[..s.find(to).expect(to)].to_owned()
+        };
+        let chosen = part("Action::MakeDefault(i) => {", "// The registry's own cancel");
+        assert!(chosen.contains("post_settings_action(raw)"));
+        let woken = part("        WM_SETTINGS_ACTION => {", "        WM_SETTINGCHANGE => {");
+        assert!(woken.contains("main_window::refresh()"));
+        assert!(woken.contains("refresh_flyout(st)"));
+    }
+
     #[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
     struct NoDrop;
 
