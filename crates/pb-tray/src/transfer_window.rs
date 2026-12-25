@@ -41,6 +41,7 @@ use windows::{
     },
 };
 
+use crate::pages::{Desc, Role};
 use crate::{
     d2d::{Backdrop, Surface},
     ease,
@@ -114,6 +115,52 @@ impl Action {
             Action::Dismiss => "Dismiss",
         }
     }
+}
+
+/// What a screen reader and the hint card say about a row's button.
+fn desc(a: Action) -> Desc {
+    let hint = match a {
+        Action::Cancel => "Stops this transfer",
+        Action::Retry => "Sends this file again",
+        Action::Open => "Opens the file",
+        Action::Show => "Opens the folder with this file selected",
+        Action::Dismiss => "Takes this line off the list; the file stays",
+    };
+    Desc::new(a.label(), Role::Button).hint(hint)
+}
+
+#[cfg(test)]
+pub(crate) fn all_descs() -> Vec<Desc> {
+    [
+        Action::Cancel,
+        Action::Retry,
+        Action::Open,
+        Action::Show,
+        Action::Dismiss,
+    ]
+    .map(desc)
+    .into()
+}
+
+/// The hint of the button under the pointer, else of the one the keyboard is on.
+fn sync_hint(hwnd: HWND) {
+    let Some(key) = UI.with(|u| {
+        let u = u.borrow();
+        u.hover.or(u.focus)
+    }) else {
+        crate::hint::over(hwnd, None);
+        return;
+    };
+    let rows = shown_rows();
+    let (layouts, _) = layout(fluent::scale(hwnd), &rows);
+    let at = rows.iter().zip(&layouts).find_map(|(row, l)| {
+        l.buttons
+            .iter()
+            .enumerate()
+            .find(|(_, (a, _))| (row.id, *a) == key)
+            .map(|(i, (a, r))| (row.id * 8 + i as u64, *r, desc(*a)))
+    });
+    crate::hint::over(hwnd, at);
 }
 
 /// The buttons a row offers, left to right.
@@ -569,6 +616,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // SAFETY: repaint our own window.
         let _ = unsafe { InvalidateRect(Some(hwnd), None, false) };
     };
+    // Esc takes an open hint away first.
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     match msg {
         // Another monitor's scale: size to the rows again at the new scale, in its corner.
         WM_DPICHANGED => {
@@ -584,6 +635,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             draw(hwnd);
+            sync_hint(hwnd);
             LRESULT(0)
         }
         WM_POKE | WM_TIMER => {
@@ -770,6 +822,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::hint::close(hwnd);
             HWND_RAW.store(0, Ordering::SeqCst);
             fluent::unregister_window(hwnd);
             // SAFETY: our own timer and thread.

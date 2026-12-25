@@ -57,6 +57,7 @@ use windows::{
     },
 };
 
+use crate::pages::{Desc, Role};
 use crate::{
     d2d::{Backdrop, Surface},
     fluent::{self, from_rect, px, rectf, Align, Canvas, Font},
@@ -1008,6 +1009,58 @@ fn nav_allowed(view_only: bool) -> bool {
     !view_only
 }
 
+/// What a screen reader and the hint card say about a bar button.
+fn desc(t: Target, touch: bool, control: u32) -> Desc {
+    let (name, hint) = match t {
+        Target::Back => ("Back", "Goes one step back on the phone"),
+        Target::Home => ("Home", "Goes to the phone's home screen"),
+        Target::Recents => ("Recents", "Shows the phone's recent apps"),
+        Target::Touch => (
+            touch_label(control, touch),
+            "Turns using the phone with this mouse and keyboard on or off",
+        ),
+        Target::Pin => ("Pin", "Keeps this window above the others"),
+        Target::Dim => ("Dim", "Dims the phone's screen while you watch"),
+    };
+    let off = (!usable(t, touch, control))
+        .then(|| control_reason(control).unwrap_or("Turn Touch on first"));
+    Desc::new(name, Role::Button).hint(hint).off(off)
+}
+
+#[cfg(test)]
+pub(crate) fn all_descs() -> Vec<Desc> {
+    let targets = [
+        Target::Back,
+        Target::Home,
+        Target::Recents,
+        Target::Touch,
+        Target::Pin,
+        Target::Dim,
+    ];
+    [true, false]
+        .into_iter()
+        .flat_map(|touch| targets.map(|t| desc(t, touch, 0)))
+        .collect()
+}
+
+/// The hint of the bar button under the pointer.
+fn sync_hint() {
+    let Some((owner, over, touch, control)) = with(|s| (s.hwnd, s.over, s.touch, s.control)) else {
+        return;
+    };
+    let owner = HWND(owner as *mut _);
+    let mut c = RECT::default();
+    // SAFETY: a plain query on our own window.
+    let _ = unsafe { GetClientRect(owner, &mut c) };
+    let at = over.and_then(|t| {
+        targets(c, fluent::scale(owner))
+            .into_iter()
+            .find(|(_, x)| *x == t)
+            .map(|(r, _)| (t as u64, r, desc(t, touch, control)))
+    });
+    crate::hint::over(owner, at);
+}
+
 /// What the bars show.
 #[derive(Default)]
 struct BarView {
@@ -1158,6 +1211,7 @@ extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             paint_bar(hwnd);
+            sync_hint();
             LRESULT(0)
         }
         WM_DESTROY => {
@@ -1236,6 +1290,10 @@ fn click_button(b: u8) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Esc takes an open hint away first; only the next one reaches the phone.
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     // SAFETY: standard window procedure for our own window.
     unsafe {
         match msg {
@@ -1473,6 +1531,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_DESTROY => {
+                crate::hint::close(hwnd);
                 fluent::unregister_window(hwnd);
                 PostQuitMessage(0);
                 LRESULT(0)

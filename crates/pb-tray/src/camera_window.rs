@@ -47,11 +47,15 @@ use windows::{
     },
 };
 
+use crate::pages::{Desc, Role};
 use crate::{
     camera_preview::{Preview, Snapshot},
     camera_status::{button, offer_repair, rows, CameraButton, Inputs, Mark, Row},
     d2d::{Backdrop, Surface},
     fluent::{self, from_rect, glyph, px, rectf, Align, Canvas, Font, RectF, GROUP_GAP},
+};
+use windows::Win32::{
+    Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
 };
 
 /// Not in the `windows` crate's messaging module.
@@ -78,6 +82,57 @@ enum Button {
     Privacy,
     Remove,
     Repair,
+}
+
+/// What a screen reader and the hint card say about a button.
+fn desc(b: Button, streaming: bool, pending: bool) -> Desc {
+    let hint = match b {
+        Button::Toggle => "Starts or stops the phone webcam",
+        Button::Lens => "Switches between the front and back camera",
+        Button::Privacy => "Opens Windows' camera privacy settings",
+        Button::Remove => "Removes Relay's camera from Windows",
+        Button::Repair => "Sets up Relay's camera again",
+    };
+    Desc::new(button_label(b, streaming, pending), Role::Button)
+        .hint(hint)
+        .off((!enabled(b, streaming)).then_some("Start the camera first"))
+}
+
+#[cfg(test)]
+pub(crate) fn all_descs() -> Vec<Desc> {
+    let buttons = [
+        Button::Toggle,
+        Button::Lens,
+        Button::Privacy,
+        Button::Remove,
+        Button::Repair,
+    ];
+    [false, true]
+        .into_iter()
+        .flat_map(|on| buttons.map(|b| desc(b, on, false)))
+        .collect()
+}
+
+/// The hint of the button under the pointer (a dimmed one says why), else of the focused one.
+fn sync_hint(hwnd: HWND) {
+    let mut p = POINT::default();
+    // SAFETY: the cursor mapped into our own window.
+    let under = unsafe { GetCursorPos(&mut p).is_ok() && ScreenToClient(hwnd, &mut p).as_bool() };
+    let l = layout(fluent::scale(hwnd));
+    let at = CURRENT.lock().ok().and_then(|g| {
+        let st = g.as_ref()?;
+        let mut places = l
+            .buttons
+            .iter()
+            .zip(BUTTONS)
+            .map(|(r, b)| (*r, shown(b, st.repair)));
+        let (r, b) = places
+            .clone()
+            .find(|(r, _)| under && fluent::inside(r, p.x, p.y))
+            .or_else(|| places.find(|(_, b)| st.focus == Some(*b)))?;
+        Some((b as u64, r, desc(b, st.streaming, st.pending)))
+    });
+    crate::hint::over(hwnd, at);
 }
 
 /// While the camera is off and needs repair, "Repair camera" takes the place
@@ -502,6 +557,10 @@ fn open_privacy_settings() {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Esc takes an open hint away first; only the next one closes the window.
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     // SAFETY: standard window procedure for our own window.
     unsafe {
         match msg {
@@ -509,6 +568,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 paint(hwnd);
+                sync_hint(hwnd);
                 LRESULT(0)
             }
             WM_STATUS => {
@@ -619,6 +679,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 LRESULT(0)
             }
             WM_DESTROY => {
+                crate::hint::close(hwnd);
                 fluent::unregister_window(hwnd);
                 // Taken out first, dropped outside the borrow (dropping the last
                 // surface runs the device idle hook).

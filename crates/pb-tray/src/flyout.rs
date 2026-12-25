@@ -901,29 +901,15 @@ fn desc(m: &Model, h: Hit) -> Desc {
 
 /// Tells the hint what the pointer or the keyboard is on now.
 fn sync_hint(hwnd: HWND) {
-    let on = crate::main_window::hints_on();
     let target = CURRENT.lock().ok().and_then(|g| {
         let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
         let h = if st.keys_hint { st.focus } else { st.hover }?;
-        Some((h, crate::hint::card(&desc(&st.model, h), on, None)?))
+        Some((h, desc(&st.model, h)))
     });
-    let over = target.map(|(h, hint)| {
-        let r = rect_of(&layout(fluent::scale(hwnd)), h);
-        let mut a = POINT {
-            x: r.left,
-            y: r.top,
-        };
-        // SAFETY: client to screen for our own window.
-        let _ = unsafe { windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut a) };
-        let screen = RECT {
-            left: a.x,
-            top: a.y,
-            right: a.x + r.right - r.left,
-            bottom: a.y + r.bottom - r.top,
-        };
-        (h.slot() as u64, screen, hint)
-    });
-    crate::hint::point(hwnd, over);
+    crate::hint::over(
+        hwnd,
+        target.map(|(h, d)| (h.slot() as u64, rect_of(&layout(fluent::scale(hwnd)), h), d)),
+    );
 }
 
 /// The screen reader's tree: the tiles, then the buttons that are in the window now.

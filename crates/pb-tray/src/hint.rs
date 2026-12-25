@@ -34,6 +34,7 @@ use crate::{
     fluent::{self, rectf, Align, Canvas, Font, RectF},
     pages::Desc,
 };
+use windows::Win32::Graphics::Gdi::ClientToScreen;
 
 /// What one card says. `text` and `keys` may be empty.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -244,6 +245,27 @@ pub fn point(owner: HWND, over: Option<(u64 /*control*/, RECT /*screen px*/, Hin
         s.over = over;
     });
     apply();
+}
+
+/// `point` for a control of `owner` at `at` (client pixels), described by `d`; `None` is no control.
+pub fn over(owner: HWND, at: Option<(u64, RECT, Desc)>) {
+    let over = at.and_then(|(id, r, d)| {
+        let hint = card(&d, crate::main_window::hints_on(), None)?;
+        let mut a = POINT {
+            x: r.left,
+            y: r.top,
+        };
+        // SAFETY: client to screen for the caller's own window.
+        let _ = unsafe { ClientToScreen(owner, &mut a) };
+        let screen = RECT {
+            left: a.x,
+            top: a.y,
+            right: a.x + r.right - r.left,
+            bottom: a.y + r.bottom - r.top,
+        };
+        Some((id, screen, hint))
+    });
+    point(owner, over);
 }
 
 /// Takes the card of `owner` away at once.
@@ -609,6 +631,47 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_small_window_control_has_a_hint() {
+        let windows = [
+            (
+                "transfer card",
+                crate::transfer_window::all_descs(),
+                include_str!("transfer_window.rs"),
+            ),
+            (
+                "dialog",
+                crate::dialog_window::all_descs(),
+                include_str!("dialog_window.rs"),
+            ),
+            (
+                "camera",
+                crate::camera_window::all_descs(),
+                include_str!("camera_window.rs"),
+            ),
+            (
+                "screen",
+                crate::screen_window::all_descs(),
+                include_str!("screen_window.rs"),
+            ),
+        ];
+        for (name, descs, source) in windows {
+            assert!(!descs.is_empty(), "{name}");
+            for d in descs {
+                let card = card(&d, true, None).unwrap_or_else(|| panic!("{name}: {d:?}"));
+                assert!(
+                    !card.text.is_empty() && card.text != d.name && !card.text.ends_with('.'),
+                    "{name}: {d:?}"
+                );
+                assert!(card.text.chars().count() <= 90, "{name}: {d:?}");
+            }
+            // The window points the hint at its controls, lets Esc take it away and takes it along.
+            for call in ["hint::over(", "hint::handles(", "hint::close("] {
+                assert!(source.contains(call), "{name} has no {call}");
+            }
+        }
+    }
     use crate::pages::Role;
 
     fn ms(t: Instant, n: u64) -> Instant {

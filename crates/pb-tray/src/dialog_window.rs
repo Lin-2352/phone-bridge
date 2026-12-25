@@ -47,6 +47,7 @@ use windows::{
     },
 };
 
+use crate::pages::{Desc, Role};
 use crate::{
     d2d::{Backdrop, Surface},
     ease,
@@ -200,6 +201,70 @@ enum Button {
     Primary,
     Secondary,
     Tertiary,
+}
+
+/// What a screen reader and the hint card say about one of the question's buttons.
+fn desc(d: &Dialog, b: Button) -> Desc {
+    let label = match b {
+        Button::Primary => d.primary.as_str(),
+        Button::Secondary => d.secondary.as_deref().unwrap_or_default(),
+        Button::Tertiary => d.tertiary.as_deref().unwrap_or_default(),
+    };
+    let consent = d.tertiary.is_some();
+    let hint = match (label, b) {
+        ("OK", _) => "Closes this message",
+        ("Cancel" | "Keep history" | "Keep logs", _) => "Changes nothing",
+        ("Keep running", _) => "Closes this question only",
+        ("Quit and stop", _) => "Ends what's running and closes Relay",
+        ("Remove", _) => "This phone must be paired again to connect",
+        ("Clear", _) => "Deletes it for good; received files stay",
+        ("Yes, it matches", _) => "Pairs with this phone",
+        ("No", _) => "Stops pairing",
+        (_, Button::Tertiary) => "Allows it now and every time after",
+        (_, Button::Secondary) => "Refuses; nothing changes",
+        (_, Button::Primary) if consent => "Allows it this time only",
+        (_, Button::Primary) => "Goes ahead with this",
+    };
+    Desc::new(label, Role::Button).hint(hint)
+}
+
+#[cfg(test)]
+pub(crate) fn all_descs() -> Vec<Desc> {
+    let consent = Dialog::consent(
+        "A?".into(),
+        "B".into(),
+        "Allow once",
+        "Always allow",
+        "Decline",
+    );
+    let mut all: Vec<Desc> = [Button::Primary, Button::Secondary, Button::Tertiary]
+        .map(|b| desc(&consent, b))
+        .into();
+    all.push(desc(
+        &Dialog::notice("A".into(), "B".into()),
+        Button::Primary,
+    ));
+    let pairing = Dialog::pairing("Pixel 8", "628183");
+    all.push(desc(&pairing, Button::Primary));
+    all.push(desc(&pairing, Button::Secondary));
+    all
+}
+
+/// The hint of the button under the pointer, else of the one the keyboard is on.
+fn sync_hint(hwnd: HWND) {
+    let under = cursor_client(hwnd);
+    let at = STATE.with(|st| {
+        let st = st.try_borrow().ok()?;
+        let s = st.as_ref()?;
+        let b = under.and_then(|p| hit(&s.layout, p.x, p.y)).or(s.focus)?;
+        let r = match b {
+            Button::Primary => s.layout.primary,
+            Button::Secondary => s.layout.secondary?,
+            Button::Tertiary => s.layout.tertiary?,
+        };
+        Some((b as u64, r, desc(&s.dialog, b)))
+    });
+    crate::hint::over(hwnd, at);
 }
 
 /// Calls the answer callback at most once, whatever closes the dialog.
@@ -900,10 +965,15 @@ fn tick(hwnd: HWND) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    // Esc takes an open hint away first; only the next one answers "no".
+    if crate::hint::handles(hwnd, msg, wparam) {
+        return LRESULT(0);
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             draw(hwnd);
+            sync_hint(hwnd);
             LRESULT(0)
         }
         WM_TIMER => {
@@ -1077,6 +1147,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::hint::close(hwnd);
             // Safety net: a destroy by any other route still answers "no" once.
             let mut outcome = STATE.with(|st| {
                 st.borrow_mut()
