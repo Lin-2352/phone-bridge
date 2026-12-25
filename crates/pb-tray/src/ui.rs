@@ -716,7 +716,13 @@ fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::Ph
 
 /// The flyout's peer name and header card, from one look at the peers so
 /// the tiles and the header never disagree; built like Home's hero card.
-fn flyout_phone(st: &State) -> (Option<String>, Option<crate::pages::home::PhoneCard>) {
+fn flyout_phone(
+    st: &State,
+) -> (
+    Option<String>,
+    Option<crate::pages::home::PhoneCard>,
+    Vec<crate::pages::home::SessionKind>,
+) {
     use crate::pages::home;
     let saved = st
         .settings
@@ -756,7 +762,8 @@ fn flyout_phone(st: &State) -> (Option<String>, Option<crate::pages::home::Phone
         ],
     );
     let name = first.as_ref().map(|(_, n)| n.clone());
-    (name, first.map(|p| home::phone_card(phone_in(p), live)))
+    let card = first.map(|p| home::phone_card(phone_in(p), live));
+    (name, card, other.into_iter().map(|(k, _)| k).collect())
 }
 
 /// Unix seconds in whole minutes: "5 min ago" changes no faster, and an
@@ -768,7 +775,7 @@ fn minute_now() -> u64 {
 /// Everything the flyout shows, from one look at the peers, sessions,
 /// clipboard setting and last activity.
 fn flyout_model(st: &State) -> crate::flyout::Model {
-    let (peer, phone) = flyout_phone(st);
+    let (peer, phone, elsewhere) = flyout_phone(st);
     let reach = clipboard_reach(st);
     crate::flyout::Model {
         peer,
@@ -787,6 +794,7 @@ fn flyout_model(st: &State) -> crate::flyout::Model {
         ],
         audio_stalled: crate::audio::stalled(),
         control_on: crate::control::is_active(),
+        elsewhere,
         last: LAST_ACTIVITY
             .lock()
             .map(|l| l.0.clone())

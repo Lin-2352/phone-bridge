@@ -543,6 +543,8 @@ impl Quick {
             Some("Restart Relay first")
         } else if self.waiting(m) {
             None
+        } else if self.taken(m) {
+            Some("Another phone is using this")
         } else if m.paused {
             Some("Resume Relay first")
         } else if self.on(m) {
@@ -550,6 +552,13 @@ impl Quick {
         } else {
             None
         }
+    }
+
+    /// Busy with a phone other than the shown one: the commands are global, so the tile must not run.
+    fn taken(self, m: &HomeModel) -> bool {
+        m.elsewhere
+            .iter()
+            .any(|(k, _)| crate::pages::combined::quick_of(*k) == self)
     }
 
     /// A request for this tile still waits for the phone: the tile cancels it.
@@ -588,7 +597,7 @@ impl Quick {
 
     /// Drawn in the accent fill: its session runs.
     pub(super) fn on(self, m: &HomeModel) -> bool {
-        let running = |k| m.sessions.iter().any(|x| x.kind == k);
+        let running = |k| !self.taken(m) && m.sessions.iter().any(|x| x.kind == k);
         match self {
             _ if self.waiting(m) => true,
             Quick::Screen => running(SessionKind::Screen),

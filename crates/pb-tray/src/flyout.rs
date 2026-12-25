@@ -91,6 +91,8 @@ pub struct Model {
     pub audio_stalled: bool,
     /// This PC is driving the phone.
     pub control_on: bool,
+    /// Starts that are busy with a phone other than the one shown.
+    pub elsewhere: Vec<crate::pages::home::SessionKind>,
     /// The last transfer, verb first, and the file's name inside it.
     pub last: String,
     pub last_file: Option<String>,

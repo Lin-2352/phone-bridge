@@ -168,6 +168,17 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     ];
     for t in &mut all {
         t.off = (!t.enabled).then_some(why);
+        // Busy with another phone: the flags above are its, and a click would end its share.
+        let taken = t.kind.quick().filter(|q| {
+            m.elsewhere
+                .iter()
+                .any(|k| crate::pages::combined::quick_of(*k) == *q)
+        });
+        if let Some(q) = taken {
+            t.label = q.label().to_owned();
+            (t.on, t.enabled) = (false, false);
+            t.off = Some("Another phone is using this");
+        }
     }
     all
 }
@@ -385,6 +396,29 @@ mod tests {
         }
         assert_eq!(tile(&paired(), TileKind::Camera).label, "Camera");
         assert_eq!(tile(&paired(), TileKind::Screen).label, "Screen");
+    }
+
+    /// The flags are global, so another phone's share must not read as this phone's Stop.
+    #[test]
+    fn another_phones_share_leaves_the_tile_off() {
+        use crate::{audio_state::Phase, pages::home::SessionKind};
+        let m = Model {
+            screen_on: true,
+            control_on: true,
+            audio: [Phase::Running, Phase::Idle],
+            elsewhere: vec![
+                SessionKind::Screen,
+                SessionKind::Control,
+                SessionKind::PhoneAudio,
+            ],
+            ..paired()
+        };
+        for k in [TileKind::Screen, TileKind::Control, TileKind::Audio] {
+            let t = tile(&m, k);
+            assert_eq!(t.label, k.quick().unwrap().label());
+            assert!(!t.on && !t.enabled);
+            assert_eq!(t.off, Some("Another phone is using this"));
+        }
     }
 
     #[test]

@@ -337,7 +337,7 @@ fn reason(card: &PhoneCard) -> Option<String> {
     })
 }
 
-fn quick_of(kind: SessionKind) -> Quick {
+pub(crate) fn quick_of(kind: SessionKind) -> Quick {
     match kind {
         SessionKind::Screen => Quick::Screen,
         SessionKind::Camera => Quick::Camera,
@@ -1819,6 +1819,20 @@ mod tests {
             let act = hits.iter().find(|h| h.id == RESUME).expect("the way back");
             assert_eq!(click(act, &m), Some(back));
         }
+    }
+
+    /// A share with another phone: this phone's tile neither says Stop nor runs the command that would end it.
+    #[test]
+    fn another_phones_share_leaves_this_phones_tile_off() {
+        let (_, mut m) = states().swap_remove(5);
+        m.paused = false;
+        m.elsewhere = vec![(SessionKind::Screen, "Galaxy".into())];
+        assert_eq!(state_word(Quick::Screen, &m), "Start");
+        assert_eq!(start_action(Quick::Screen, &m), None);
+        assert_eq!(
+            Quick::Screen.why_off(&m),
+            Some("Another phone is using this")
+        );
     }
 
     #[test]
