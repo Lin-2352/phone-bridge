@@ -475,9 +475,9 @@ fn after_pairing(id: PeerId, name: &str, sharing: bool, included: bool) -> UiEve
 }
 
 /// Whether the phone took an automatic or typed send of a copy, and only then does it go in History. A refusal is
-/// said once per phone until it takes one again; `said` holds those already told.
+/// said once per phone and kind until it takes one of that kind again; `said` holds those already told.
 fn copy_taken(
-    said: &mut Vec<PeerId>,
+    said: &mut Vec<(PeerId, bool)>,
     id: PeerId,
     name: &str,
     picture: bool,
@@ -485,9 +485,9 @@ fn copy_taken(
     ui: &(impl Fn(UiEvent) + ?Sized),
 ) -> bool {
     match r {
-        Ok(()) => said.retain(|p| *p != id),
-        Err(pb_transport::Error::Declined) if !said.contains(&id) => {
-            said.push(id);
+        Ok(()) => said.retain(|m| *m != (id, picture)),
+        Err(pb_transport::Error::Declined) if !said.contains(&(id, picture)) => {
+            said.push((id, picture));
             // A phone refuses a picture for either switch.
             let why = if picture {
                 "the picture. Share clipboard or Share images is off on the phone"
@@ -502,9 +502,9 @@ fn copy_taken(
 }
 
 /// The phones already told about a refusal.
-static REFUSED: Mutex<Vec<PeerId>> = Mutex::new(Vec::new());
+static REFUSED: Mutex<Vec<(PeerId, bool)>> = Mutex::new(Vec::new());
 
-fn refused() -> std::sync::MutexGuard<'static, Vec<PeerId>> {
+fn refused() -> std::sync::MutexGuard<'static, Vec<(PeerId, bool)>> {
     REFUSED.lock().unwrap_or_else(|p| p.into_inner())
 }
 
@@ -576,9 +576,9 @@ static NODE: std::sync::OnceLock<Node> = std::sync::OnceLock::new();
 /// This PC's battery in percent and whether it is charging.
 static POWER: Mutex<(Option<u32>, bool)> = Mutex::new((None, false));
 
+/// Only stores: the window thread calls this, and [`tell_phones`] waits on the peer store (send `Cmd::TellPhones`).
 pub fn set_power(battery: Option<u32>, charging: bool) {
     *POWER.lock().unwrap_or_else(|p| p.into_inner()) = (battery, charging);
-    tell_phones();
 }
 
 /// Tells each paired phone how this PC is; the link sends it on when it differs.
@@ -613,8 +613,10 @@ fn look_again(id: PeerId, addr: std::net::SocketAddr) {
         let path = crate::netpath::look(addr, &phone);
         let mut changed = false;
         with_contact(&id, |c| changed = apply_path(c, addr, path));
+        // Also when nothing changed here: a new address was already marked unknown, and the phones still hold the
+        // old name. A repeat is not sent again.
+        tell_phones();
         if changed {
-            tell_phones();
             changed_cache();
         }
     });
@@ -982,6 +984,8 @@ pub enum Cmd {
         accept: bool,
     },
     Unpair(PeerId),
+    /// What this PC says about itself changed: tell the phones, away from the window thread.
+    TellPhones,
     /// Include one phone in Share clipboard.
     IncludeClipboard {
         id: PeerId,
@@ -1992,7 +1996,7 @@ pub async fn run(
                                     log.line(&format!("PAIRED {} \"{}\"", peer.id, peer.name));
                                     // A phone paired now starts from fresh defaults, never from the old global switches.
                                     update_devices(|d| d.mark_new(&peer.id.to_string()));
-                                    refused().retain(|p| *p != peer.id);
+                                    refused().retain(|m| m.0 != peer.id);
                                     // The all-phones switches show the phones paired now.
                                     sync_mirror(&settings);
                                     on_paired(&node);
@@ -2096,6 +2100,7 @@ pub async fn run(
                     }
                     ui(UiEvent::PeersChecked);
                 }
+                Some(Cmd::TellPhones) => tell_phones(),
                 Some(Cmd::IncludeClipboard { id }) => include_clipboard(&id),
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link. Only what is with that phone.
@@ -2112,7 +2117,7 @@ pub async fn run(
                         Ok(removed) => {
                             refresh_changed(&node);
                             log.line(&format!("UNPAIRED {id}"));
-                            refused().retain(|p| *p != id);
+                            refused().retain(|m| m.0 != id);
                             if let Some(r) = RESUME.get() {
                                 r.store.lock().unwrap_or_else(|p| p.into_inner()).forget_peer(id);
                             }
@@ -2758,7 +2763,7 @@ pub async fn run(
                         };
                         // A key press is always answered, also by a phone already reported.
                         if matches!(result, Err(pb_transport::Error::Declined)) {
-                            refused().retain(|p| *p != id);
+                            refused().retain(|m| *m != (id, false));
                         }
                         copy_taken(&mut refused(), id, &name, false, &result, &*ui);
                         match result {
@@ -4885,5 +4890,30 @@ mod tests {
             2,
             "said again after it changed"
         );
+    }
+
+    #[test]
+    fn a_refused_picture_is_said_once_whatever_text_does() {
+        use super::UiEvent;
+        let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
+        let pills = std::sync::Mutex::new(0);
+        let ui = |e: UiEvent| {
+            if matches!(e, UiEvent::Pill(..)) {
+                *pills.lock().unwrap() += 1;
+            }
+        };
+        let mut said = Vec::new();
+        let mut send = |picture, r| super::copy_taken(&mut said, id, "Pixel 8", picture, &r, &ui);
+        let refused = || Err(pb_transport::Error::Declined);
+        send(true, refused());
+        send(false, Ok(()));
+        send(true, refused());
+        assert_eq!(
+            *pills.lock().unwrap(),
+            1,
+            "text going through says nothing about pictures"
+        );
+        send(false, refused());
+        assert_eq!(*pills.lock().unwrap(), 2, "text has its own notice");
     }
 }

@@ -471,6 +471,22 @@ pub fn otp_step(set_seq: u32, now_seq: u32, now_text: Result<Option<&str>, ()>, 
     }
 }
 
+/// What brings a one-time code that could not be cleared back to be tried.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OtpWait {
+    Timer,
+    Unlock,
+}
+
+/// A locked PC's clipboard can't be opened.
+pub fn otp_wait(locked: bool) -> OtpWait {
+    if locked {
+        OtpWait::Unlock
+    } else {
+        OtpWait::Timer
+    }
+}
+
 #[cfg(test)]
 mod tests {
 
@@ -1110,5 +1126,12 @@ mod tests {
         assert_eq!(otp_step(7, 8, Err(()), "123456"), Otp::Drop);
         assert_eq!(otp_step(7, 7, Ok(Some("123456")), "123456"), Otp::Clear);
         assert_eq!(otp_step(7, 7, Ok(None), "123456"), Otp::Drop);
+    }
+
+    /// A locked PC's clipboard can't be opened: retrying every 5 s would only wake it.
+    #[test]
+    fn a_locked_pc_waits_for_the_unlock() {
+        assert_eq!(otp_wait(true), OtpWait::Unlock);
+        assert_eq!(otp_wait(false), OtpWait::Timer);
     }
 }

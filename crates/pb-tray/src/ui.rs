@@ -2120,7 +2120,13 @@ fn answer_consent(
 fn tell_power() {
     let (battery, charging) = crate::netpath::battery();
     crate::core::set_power(battery, charging);
+    if let Some(st) = STATE.get() {
+        let _ = st.cmds.send(Cmd::TellPhones);
+    }
 }
+
+/// A one-time code's time ran out while the PC was locked: clear it at the unlock.
+static OTP_AFTER_UNLOCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// Clears a copied one-time code while it is still on the clipboard. One that can't be read or cleared stays
 /// pending and is tried again.
@@ -2147,8 +2153,17 @@ fn clear_otp(hwnd: HWND) {
         }
     };
     if again {
-        notify_ui().otp_pending = Some((seq, code));
-        arm_timer(hwnd, TIMER_OTP, 5000);
+        let locked = {
+            let mut ns = notify_ui();
+            ns.otp_pending = Some((seq, code));
+            ns.locked
+        };
+        match crate::notify::otp_wait(locked) {
+            crate::notify::OtpWait::Timer => arm_timer(hwnd, TIMER_OTP, 5000),
+            crate::notify::OtpWait::Unlock => {
+                OTP_AFTER_UNLOCK.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
+        }
     }
 }
 
@@ -2302,6 +2317,8 @@ fn copy_otp(hwnd: HWND, code: &str) {
     }
     if set_clipboard_own(hwnd, code, true).is_ok() {
         notify_ui().otp_pending = Some((clipboard_seq(), code.to_owned()));
+        // A new code has its own 60 s: an unlock must not clear it early.
+        OTP_AFTER_UNLOCK.store(false, std::sync::atomic::Ordering::Relaxed);
         arm_timer(hwnd, TIMER_OTP, 60_000);
     }
 }
@@ -3792,6 +3809,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 WTS_SESSION_UNLOCK => {
                     notify_ui().locked = false;
                     clipboard_delivery::retry(hwnd, st, false);
+                    if OTP_AFTER_UNLOCK.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                        clear_otp(hwnd);
+                    }
                     refresh_hidden(hwnd, st);
                 }
                 _ => {}

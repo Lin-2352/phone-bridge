@@ -101,7 +101,8 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::Unpair(_)
         | Cmd::Rename { .. }
         | Cmd::FollowRemoval(_)
-        | Cmd::IncludeClipboard { .. } => false,
+        | Cmd::IncludeClipboard { .. }
+        | Cmd::TellPhones => false,
     }
 }
 
@@ -367,5 +368,11 @@ mod tests {
     fn including_a_phone_is_kept_while_paused() {
         let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
         assert!(!needs_network(&Cmd::IncludeClipboard { id }));
+    }
+
+    /// A battery reading only goes to phones already linked: a pause must not drop it.
+    #[test]
+    fn a_power_change_is_heard_while_paused() {
+        assert!(!needs_network(&Cmd::TellPhones));
     }
 }

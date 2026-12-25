@@ -80,8 +80,8 @@ pub fn start(on_change: impl Fn() -> bool + Send + Sync + 'static) -> bool {
     static CALLBACK: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();
     static SEEN: Mutex<Addresses> = Mutex::new(Addresses(Vec::new()));
     fn look() {
-        let now = connected();
         let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+        let now = connected();
         if seen.differs(&now) && CALLBACK.get().is_some_and(|f| f()) {
             seen.note(now);
         }
@@ -104,9 +104,11 @@ pub fn start(on_change: impl Fn() -> bool + Send + Sync + 'static) -> bool {
     if CALLBACK.set(Box::new(on_change)).is_err() {
         return false;
     }
-    SEEN.lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .note(connected());
+    // Off this thread (the window's). Asked under the lock, so it never replaces what a notification saw later.
+    std::thread::spawn(|| {
+        let mut seen = SEEN.lock().unwrap_or_else(|p| p.into_inner());
+        seen.note(connected());
+    });
     let (mut handle, mut address_handle) = (HANDLE::default(), HANDLE::default());
     // SAFETY: `changed` has the callback's signature and uses no context; the registration lives for the whole
     // process (the handle is never closed), and the callback only reads the `OnceLock`.
