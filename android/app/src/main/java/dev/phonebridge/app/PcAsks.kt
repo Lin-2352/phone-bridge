@@ -143,9 +143,9 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         // One capture grant at a time (audit e1): never end a running screen share to start this one. Instant screen's
         // idle kept capture is no share: the consent window lets it go when phone audio takes the grant (M15).
         if (!mic && !HelperAudio.alive(svc)) {
-            captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false)?.let { why ->
+            captureClash(Capture.PhoneAudio, screenLive = ScreenShare.sharingWith.value != null || ScreenShare.waiting.value, audioCapturing = false)?.let {
                 Log.i(TAG, "AUDIO request from ${e.peerName} refused: the screen is shared")
-                notifyInfo(svc, "Phone audio did not start", why)
+                // The one notice is abort's.
                 AudioShare.abort(asked, dev.phonebridge.app.audio.AudioReason.BUSY, teardown = false)
                 return
             }

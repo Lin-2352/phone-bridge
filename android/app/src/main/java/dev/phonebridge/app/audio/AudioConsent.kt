@@ -98,7 +98,7 @@ fun refusalNotice(reason: AudioReason, source: AudioSource): String = when (reas
         } else {
             "Relay couldn't open the microphone. Close other apps that use it, then ask again."
         }
-    AudioReason.BUSY -> "Audio is already being shared in this direction. Stop it from the notification first, then ask again."
+    AudioReason.BUSY -> "This phone is already sharing its screen or sound. Stop that first"
     AudioReason.BAD_PARAMS -> "The PC asked for an audio format Relay does not support. Update Relay on the PC and try again."
     AudioReason.NO_PERMISSION ->
         if (source == AudioSource.MICROPHONE) {

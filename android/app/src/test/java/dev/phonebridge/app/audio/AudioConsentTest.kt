@@ -119,6 +119,13 @@ class AudioConsentTest {
         assertTrue(refusalNotice(AudioReason.UNAVAILABLE, AudioSource.PLAYBACK).contains("Android 10"))
     }
 
+    /** Busy also means "the screen is shared": the notice must not claim it is the audio. */
+    @Test fun a_busy_refusal_names_no_wrong_reason() {
+        for (source in AudioSource.entries) {
+            assertEquals("This phone is already sharing its screen or sound. Stop that first", refusalNotice(AudioReason.BUSY, source))
+        }
+    }
+
     @Test fun microphoneNotificationSaysTheMicrophoneIsShared() {
         assertEquals("Microphone is being shared", sessionNoticeText(AudioDirection.PHONE_TO_PC, AudioSource.MICROPHONE))
         assertFalse(sessionNoticeText(AudioDirection.PHONE_TO_PC, AudioSource.PLAYBACK).contains("Microphone"))
