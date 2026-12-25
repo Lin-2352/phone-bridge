@@ -168,7 +168,7 @@ PC: Settings pages	screen reader	open 3.2
 PC: Settings pages	touch size	open 2.4
 PC: Settings pages	time and number format	open 2.4
 PC: side bar	pointer over, pressed and focus	open 3.5
-PC: side bar	name or hint	open 1.2
+PC: side bar	name or hint	done every_control_on_every_page_has_a_hint
 PC: side bar	keyboard and shortcut	open 3.1
 PC: side bar	right click or long press	open 3.1
 PC: side bar	main click does the obvious	done clicks_map_to_nav_items_and_page_hits
@@ -196,7 +196,7 @@ PC: side bar	screen reader	open 3.2
 PC: side bar	touch size	open 2.1
 PC: side bar	time and number format	open 2.1
 PC: window and title bar	pointer over, pressed and focus	open 3.5
-PC: window and title bar	name or hint	open 1.2
+PC: window and title bar	name or hint	done the_caption_undo_and_field_hints_are_said_like_the_rest
 PC: window and title bar	keyboard and shortcut	open 3.1
 PC: window and title bar	right click or long press	open 3.1
 PC: window and title bar	main click does the obvious	open 2.1
