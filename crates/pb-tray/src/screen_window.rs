@@ -767,8 +767,8 @@ fn decode_thread(
 fn targets(c: RECT, s: f32) -> Vec<(RECT, Target)> {
     let (top, bottom) = (px(s, TOP), px(s, BOTTOM));
     let pad = px(s, 8);
-    // Up to 72 px each, narrower in a narrow window (the name gives way first).
-    let bw = px(s, 72).min(((c.right - px(s, 80)) / 3 - pad).max(px(s, 36)));
+    // Up to 80 px each ("View only" keeps 8 px at each side), narrower in a narrow window (the name gives way first).
+    let bw = px(s, 80).min(((c.right - px(s, 80)) / 3 - pad).max(px(s, 36)));
     let mut v = vec![
         (
             RECT {
@@ -2031,6 +2031,52 @@ mod looks {
     }
 
     /// Every button of the phone screen window under the pointer: `screen-every-*.png`.
+    /// The bar buttons' words stand clear of their edges.
+    #[test]
+    fn every_bar_buttons_words_have_room() {
+        use crate::fluent::seen;
+        let mut bad = Vec::new();
+        for touch in [true, false] {
+            for look in [crate::look::Look::Relay, crate::look::Look::Native] {
+                let shot = crate::d2d::Shot {
+                    look,
+                    dark: false,
+                    high_contrast: false,
+                    s: 1.0,
+                };
+                let client = RECT {
+                    right: W,
+                    bottom: H,
+                    ..CLIENT
+                };
+                let ink = seen::record(|| {
+                    crate::d2d::render_surface(
+                        crate::look::SurfaceKind::ScreenBars,
+                        shot,
+                        W as u32,
+                        H as u32,
+                        |c, _| draw_bars(c, client, &view(touch, None, None)),
+                    );
+                });
+                for (button, target) in targets(client, 1.0) {
+                    let r = from_rect(button);
+                    for i in &ink {
+                        let seen::Ink::Text { r: t, s, .. } = i else {
+                            continue;
+                        };
+                        let (cx, cy) = ((t.left + t.right) / 2.0, (t.top + t.bottom) / 2.0);
+                        let inside = cx > r.left && cx < r.right && cy > r.top && cy < r.bottom;
+                        let room = (t.left - r.left).min(r.right - t.right);
+                        if inside && room < 7.5 {
+                            bad.push(format!("{look:?} {target:?} \"{s}\": {room:.1} px"));
+                        }
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
+    }
+
     #[test]
     #[ignore]
     fn write_every_screen_button() {
