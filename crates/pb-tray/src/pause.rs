@@ -100,7 +100,8 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::Decide { .. }
         | Cmd::Unpair(_)
         | Cmd::Rename { .. }
-        | Cmd::FollowRemoval(_) => false,
+        | Cmd::FollowRemoval(_)
+        | Cmd::IncludeClipboard { .. } => false,
     }
 }
 
@@ -359,5 +360,12 @@ mod tests {
         }
         assert_eq!(clipboard_drop_log(&Cmd::Pair), None);
         assert_eq!(clipboard_drop_log(&Cmd::CheckPeers), None);
+    }
+
+    /// An answer to "Share clipboard with this phone?" talks to no one, so a pause must not drop it.
+    #[test]
+    fn including_a_phone_is_kept_while_paused() {
+        let id = pb_identity::Identity::from_seed([8; 32]).peer_id();
+        assert!(!needs_network(&Cmd::IncludeClipboard { id }));
     }
 }

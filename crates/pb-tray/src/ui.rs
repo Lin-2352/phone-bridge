@@ -1609,7 +1609,7 @@ pub fn post_event(hwnd_raw: isize, e: UiEvent) {
 fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
     match e {
         UiEvent::AskShareClipboard { id, name } => {
-            let (peers, log) = (st.peers.clone(), st.log.clone());
+            let (peers, log, cmds) = (st.peers.clone(), st.log.clone(), st.cmds.clone());
             crate::dialog_window::ask_guarded(
                 Dialog::question(
                     format!("Share clipboard with {name}?"),
@@ -1628,7 +1628,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 move |a| {
                     log.line(&format!("PAIRING clipboard question answered {a:?}"));
                     if a.is_yes() {
-                        crate::core::include_clipboard(&id);
+                        let _ = cmds.send(Cmd::IncludeClipboard { id });
                     }
                 },
             );

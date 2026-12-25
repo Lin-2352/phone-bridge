@@ -509,7 +509,7 @@ fn refused() -> std::sync::MutexGuard<'static, Vec<PeerId>> {
 }
 
 /// Includes one phone in Share clipboard; the others keep what they had.
-pub fn include_clipboard(id: &PeerId) {
+fn include_clipboard(id: &PeerId) {
     let key = id.to_string();
     update_devices(|d| {
         let mut p = d.perms(&key);
@@ -982,6 +982,10 @@ pub enum Cmd {
         accept: bool,
     },
     Unpair(PeerId),
+    /// Include one phone in Share clipboard.
+    IncludeClipboard {
+        id: PeerId,
+    },
     /// The name this PC shows for a phone; blank goes back to the phone's own.
     Rename {
         id: PeerId,
@@ -2092,6 +2096,7 @@ pub async fn run(
                     }
                     ui(UiEvent::PeersChecked);
                 }
+                Some(Cmd::IncludeClipboard { id }) => include_clipboard(&id),
                 Some(Cmd::Unpair(id)) => {
                     // A local stop first: removing the device must not read as a lost link. Only what is with that phone.
                     crate::audio::stop_peer(&id);
