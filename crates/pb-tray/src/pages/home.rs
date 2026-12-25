@@ -66,6 +66,8 @@ pub struct Session {
     /// The picture is live; false while it waits for the phone again
     /// ("Reconnecting…").
     pub live: bool,
+    /// Unix seconds when it started; a reconnect keeps it.
+    pub since: u64,
 }
 
 /// A phone notification as the toast would show it right now.
@@ -333,6 +335,7 @@ pub fn build(i: Inputs) -> HomeModel {
         kind,
         stop: Action::Stop(kind),
         live,
+        since: 0,
     })
     .collect();
     let ctx = notify::Ctx {
@@ -1866,6 +1869,7 @@ mod tests {
             kind: SessionKind::Screen,
             stop: Action::Stop(SessionKind::Screen),
             live: true,
+            since: 0,
         });
         assert!(!Quick::Screen.enabled(&m), "the tile is not a second Stop");
         let hits = layout(rectf(0.0, 0.0, 900.0, 1200.0), 1.0, &m);
@@ -1887,6 +1891,7 @@ mod tests {
                     kind,
                     stop: Action::Stop(kind),
                     live: true,
+                    since: 0,
                 });
             }
             variants.push(m.clone());
@@ -1992,6 +1997,7 @@ mod tests {
                 kind: SessionKind::Camera,
                 stop: Action::Stop(SessionKind::Camera),
                 live: true,
+                since: 0,
             });
             for h in layout(rectf(0.0, 0.0, 900.0, 1400.0), 1.0, &m) {
                 assert!(

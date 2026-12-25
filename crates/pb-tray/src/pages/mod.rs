@@ -468,6 +468,7 @@ mod tests {
                 kind,
                 stop: Action::Stop(kind),
                 live: true,
+                since: 0,
             })
             .into()
         });

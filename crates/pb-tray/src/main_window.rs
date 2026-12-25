@@ -5944,6 +5944,7 @@ mod tests {
             kind: SessionKind::PhoneAudio,
             stop: pages::Action::Stop(SessionKind::PhoneAudio),
             live: true,
+            since: 0,
         }];
         let mut paused = base();
         paused.home.paused = true;

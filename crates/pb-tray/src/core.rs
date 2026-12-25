@@ -2,6 +2,7 @@
 //! talks to the UI thread through [`Cmd`] (UI -> core) and [`UiEvent`]
 //! (core -> UI). No `unsafe` here.
 
+use crate::pages::home::SessionKind;
 use std::{
     collections::HashMap,
     io::Write,
@@ -230,6 +231,23 @@ static LINKS: Mutex<Vec<pb_transport::presence::LinkInfo>> = Mutex::new(Vec::new
 pub fn link_reachable(link: Option<pb_transport::presence::Link>) -> bool {
     use pb_transport::presence::Link;
     matches!(link, Some(Link::Connected | Link::Ready))
+}
+
+#[cfg(test)]
+mod declined_tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_is_said_for_its_phone_until_it_runs_out() {
+        let peer = |n| pb_identity::Identity::from_seed([n; 32]).peer_id();
+        let last = Some((peer(1), SessionKind::Camera, 105));
+        assert_eq!(
+            declined_of(last, peer(1), 104),
+            Some((SessionKind::Camera, 105))
+        );
+        assert_eq!(declined_of(last, peer(1), 105), None);
+        assert_eq!(declined_of(last, peer(2), 100), None);
+    }
 }
 
 #[cfg(test)]
@@ -1439,7 +1457,51 @@ pub fn session_phone(which: usize) -> Option<PeerId> {
     SESSION_PHONE.lock().unwrap_or_else(|p| p.into_inner())[which]
 }
 
+/// How long Home says that the phone refused a start.
+const DECLINED_FOR_S: u64 = 5;
+/// The start a phone refused last, and until when (Unix seconds) to say so.
+static DECLINED: Mutex<Option<(PeerId, SessionKind, u64)>> = Mutex::new(None);
+/// When the screen share began (Unix seconds); its window opens with no event of its own to time it by.
+static SCREEN_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn screen_since() -> u64 {
+    SCREEN_SINCE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn note_declined(id: PeerId, kind: SessionKind) {
+    let until = crate::timeline::now_unix() + DECLINED_FOR_S;
+    *DECLINED.lock().unwrap_or_else(|p| p.into_inner()) = Some((id, kind, until));
+}
+
+/// The refusal to say for the phone `shown` at `now`.
+fn declined_of(
+    last: Option<(PeerId, SessionKind, u64)>,
+    shown: PeerId,
+    now: u64,
+) -> Option<(SessionKind, u64)> {
+    last.filter(|(id, _, until)| *id == shown && *until > now)
+        .map(|(_, kind, until)| (kind, until))
+}
+
+pub fn declined(shown: PeerId, now: u64) -> Option<(SessionKind, u64)> {
+    declined_of(
+        *DECLINED.lock().unwrap_or_else(|p| p.into_inner()),
+        shown,
+        now,
+    )
+}
+
 fn set_session_phone(which: usize, id: PeerId) {
+    // A new start of the same kind takes the old refusal back.
+    let kind = [
+        SessionKind::Screen,
+        SessionKind::Camera,
+        SessionKind::Control,
+    ][which];
+    DECLINED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .take_if(|d| d.1 == kind);
     SESSION_PHONE.lock().unwrap_or_else(|p| p.into_inner())[which] = Some(id);
 }
 
@@ -2680,6 +2742,9 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("CONTROL phone \"{name}\" refused: {e}"));
+                                if matches!(e, pb_transport::Error::Declined) {
+                                    note_declined(id, SessionKind::Control);
+                                }
                                 let why = match e {
                                     pb_transport::Error::Declined => format!(
                                         "{name} didn't allow control. If it didn't ask you, turn on Relay control on the phone"
@@ -4020,6 +4085,12 @@ fn show_screen(
                         view.close();
                         return;
                     }
+                    if !again {
+                        SCREEN_SINCE.store(
+                            crate::timeline::now_unix(),
+                            std::sync::atomic::Ordering::Relaxed,
+                        );
+                    }
                     ui(UiEvent::ScreenShown);
                     let ended = {
                         let (node, log, ui, settings, name) = (
@@ -4097,6 +4168,9 @@ fn show_screen(
                     log.line(&format!("SCREEN \"{name}\" not shown: {e}"));
                     if again {
                         crate::screen_window::close();
+                    }
+                    if !again && matches!(e, pb_transport::Error::Declined) {
+                        note_declined(id, SessionKind::Screen);
                     }
                     ui(UiEvent::Info(match e {
                         _ if again => format!("{name} stopped sharing its screen"),
@@ -4342,6 +4416,9 @@ fn show_camera(
                     log.line(&format!("CAMERA \"{name}\" not started: {e}"));
                     // Nothing keeps the camera alive without a session.
                     tokio::task::spawn_blocking(crate::camera::stop);
+                    if !again && matches!(e, pb_transport::Error::Declined) {
+                        note_declined(id, SessionKind::Camera);
+                    }
                     ui(UiEvent::Info(match e {
                         _ if again => format!("{name} stopped sharing its camera"),
                         pb_transport::Error::Declined => format!("{name} didn't share its camera"),

@@ -1186,7 +1186,15 @@ fn page_model(st: &State) -> crate::pages::Model {
         .map(|p| p.name.clone());
     home_model.recent = home::conversation(&recent, only.as_deref());
     home_model.tz = local_offset_s();
+    let started = *SINCE.lock().unwrap_or_else(|p| p.into_inner());
+    for s in &mut home_model.sessions {
+        s.since = match s.kind {
+            home::SessionKind::Screen => crate::core::screen_since(),
+            kind => started[kind as usize].unwrap_or(now),
+        };
+    }
     if let Some(id) = shown {
+        home_model.declined = crate::core::declined(id, now);
         (home_model.moving, home_model.failed) =
             home::transfers_of(&transfers.rows, &id.to_string());
         home_model.notes_off =
@@ -1234,10 +1242,40 @@ fn page_model(st: &State) -> crate::pages::Model {
     m
 }
 
+/// When each running session began, by `SessionKind`.
+static SINCE: Mutex<[Option<u64>; 5]> = Mutex::new([None; 5]);
+
+/// A session's start time: kept while it stays on (also while it reconnects), forgotten when it ends.
+fn since(prev: Option<u64>, on: bool, now: u64) -> Option<u64> {
+    on.then(|| prev.unwrap_or(now))
+}
+
+/// Run after every batch of events, so a start is timed when it happens, not when a window first looks.
+fn time_sessions() {
+    use crate::audio_state::{Dir, Phase};
+    let (_, _, camera, _, control) = session_flags();
+    let audio =
+        |d| matches!(crate::audio::phase(d), Phase::Running | Phase::Retrying);
+    // In `SessionKind` order; the screen's time comes from the core.
+    let on = [
+        false,
+        camera,
+        control,
+        audio(Dir::PhoneToPc),
+        audio(Dir::PcToPhone),
+    ];
+    let now = crate::timeline::now_unix();
+    let mut held = SINCE.lock().unwrap_or_else(|p| p.into_inner());
+    for (t, on) in held.iter_mut().zip(on) {
+        *t = since(*t, on, now);
+    }
+}
+
 /// The colour of every window's light follows the connection; a change repaints them all. Cheap enough to run
 /// after every batch of events, so it is right whether or not the main window is open.
 fn refresh_light(st: &State) {
     use crate::pages::{home, transfers};
+    time_sessions();
     let (paused, default) = st
         .settings
         .lock()
@@ -4703,6 +4741,13 @@ mod tests {
         let woken = part("        WM_SETTINGS_ACTION => {", "        WM_SETTINGCHANGE => {");
         assert!(woken.contains("main_window::refresh()"));
         assert!(woken.contains("refresh_flyout(st)"));
+    }
+
+    #[test]
+    fn a_session_keeps_its_start_time_until_it_ends() {
+        assert_eq!(super::since(None, true, 10), Some(10));
+        assert_eq!(super::since(Some(10), true, 99), Some(10));
+        assert_eq!(super::since(Some(10), false, 99), None);
     }
 
     #[windows::core::implement(windows::Win32::System::Ole::IDropTarget)]
