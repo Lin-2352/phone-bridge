@@ -1469,6 +1469,36 @@ mod transfers {
         );
     }
 
+    /// A receiver that gives up mid-stream for another reason (a stall) is a lost link to the sender, which may try
+    /// again, and not a file it could not save.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failure_that_is_not_the_disk_still_reads_as_a_lost_link() {
+        let (pc, mut pc_ev, _) = node(249, "PC").await;
+        let (phone, _phone_ev, _) = node(250, "Phone").await;
+        let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+        assert!(h.is_ok() && j.is_ok());
+        let pcid = pc.peer_id();
+        let data = pattern(32 << 20);
+        let send = phone.send_file(&pcid, "a.bin", data.len() as u64, "", &data[..], None);
+        let receive = async {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            let Some(ControlMsg::Offer(offer)) = s.recv().await.unwrap() else {
+                panic!("no offer")
+            };
+            s.send(ControlMsg::OfferReply(OfferReply {
+                id: offer.id,
+                accept: true,
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+            let _stream = s.conn.accept_uni().await.unwrap();
+            s.conn.close(400u32.into(), b"transfer failed");
+        };
+        let (sent, ()) = tokio::join!(send, receive);
+        assert!(matches!(sent, Err(Error::Transport(_))), "{sent:?}");
+    }
+
     async fn within<T>(what: &str, f: impl std::future::Future<Output = T>) -> T {
         tokio::time::timeout(Duration::from_secs(20), f)
             .await

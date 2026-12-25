@@ -39,6 +39,8 @@ const BATCH: usize = 1024 * 1024;
 const MAX_NAME_BYTES: usize = 200;
 /// Receiver close code: the file did not arrive intact or could not be saved.
 pub(crate) const CLOSE_TRANSFER_FAILED: u32 = 400;
+/// The reason sent with [`CLOSE_TRANSFER_FAILED`] when the receiver could not write the file.
+const REASON_NOT_SAVED: &[u8] = b"not saved";
 /// Receiver close code: the file is saved under its final name. Not 0: the
 /// QUIC stack also closes with 0 when a connection is dropped or the
 /// endpoint shuts down, which must not read as success.
@@ -663,7 +665,8 @@ impl Node {
                     _ if peer_cancelled(&s.conn) => Error::PeerCancelled,
                     // It gave up while the bytes were still going out.
                     Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
-                        if c.error_code == CLOSE_TRANSFER_FAILED.into() =>
+                        if c.error_code == CLOSE_TRANSFER_FAILED.into()
+                            && c.reason.as_ref() == REASON_NOT_SAVED =>
                     {
                         not_saved()
                     }
@@ -1301,9 +1304,13 @@ async fn fail_receive(session: &Session, e: Error) -> Error {
     } else if theirs {
         Error::PeerCancelled
     } else {
-        session
-            .conn
-            .close(CLOSE_TRANSFER_FAILED.into(), b"transfer failed");
+        // Only its own disk or folder is "not saved"; anything else may be tried again.
+        let reason: &[u8] = if matches!(e, Error::Io(_)) {
+            REASON_NOT_SAVED
+        } else {
+            b"transfer failed"
+        };
+        session.conn.close(CLOSE_TRANSFER_FAILED.into(), reason);
         e
     }
 }

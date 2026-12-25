@@ -4016,6 +4016,19 @@ mod session_end_tests {
             matches!(done, Err(pb_transport::Error::Declined)),
             "{done:?}"
         );
+        // Allowed, the same copy is read to the end and confirmed.
+        phone.set_clipboard_peers(vec![pc.peer_id().to_string()]);
+        let s = pc.connect(&phone_id).await.unwrap();
+        s.send(ControlMsg::ClipboardUpdate(
+            pb_protocol::control::ClipboardUpdate {
+                text: "a copy".into(),
+                hash: vec![],
+                sensitive: false,
+            },
+        ))
+        .await
+        .unwrap();
+        s.finish().await.expect("the phone took it");
         // Over the link each end hears the other's battery, and the app is told the PC's.
         phone.set_battery(Some(64), true);
         phone.set_notify_peers(vec![pc.peer_id().to_string()]);
