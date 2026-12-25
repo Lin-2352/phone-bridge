@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.timeline
 
+import dev.phonebridge.app.ui.components.RelayButton
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -27,7 +28,6 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -219,7 +219,7 @@ fun TimelineTab() {
                         val (title, hint) = titleAndHint(emptyText(historyOn))
                         EmptyState(
                             title, hint, Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically), Icons.Filled.History, margin = 0.dp,
-                            action = if (historyOn) null else ({ Button(onClick = { Timeline.setEnabled(true) }) { Text("Turn on") } }),
+                            action = if (historyOn) null else ({ RelayButton(onClick = { Timeline.setEnabled(true) }) { Text("Turn on") } }),
                         )
                     } else {
                         EmptyState(emptyText(historyOn))

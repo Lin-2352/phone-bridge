@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.home
 
+import dev.phonebridge.app.ui.components.RelayTextButton
+import dev.phonebridge.app.ui.components.RelayButton
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -30,7 +32,6 @@ import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material.icons.filled.UploadFile
-import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -40,7 +41,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -313,8 +313,8 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             item(key = "recent-head") {
                 Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                     Text("Recent", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = Spacing.lg))
-                    TextButton(onClick = onTransfers) { Text("Transfers") }
-                    if (recent.isNotEmpty()) TextButton(onClick = onTimeline) { Text("See all") }
+                    RelayTextButton(onClick = onTransfers) { Text("Transfers") }
+                    if (recent.isNotEmpty()) RelayTextButton(onClick = onTimeline) { Text("See all") }
                 }
             }
             if (recent.isEmpty()) {
@@ -351,12 +351,12 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
             !running && keysLost -> HeroText("$APP_NAME can't open its keys", "Choose Reset and pair again on this screen.")
             !running -> {
                 HeroText("$APP_NAME is off", "Your PC cannot reach this phone.")
-                Button(onClick = { setBridgeEnabled(ctx, true) }, modifier = Modifier.semantics { contentDescription = "Turn on $APP_NAME" }) { Text("Turn on") }
+                RelayButton(onClick = { setBridgeEnabled(ctx, true) }, modifier = Modifier.semantics { contentDescription = "Turn on $APP_NAME" }) { Text("Turn on") }
             }
             !ready -> HeroText("Starting…", null)
             pc == null -> {
                 HeroText("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Pair a PC.")
-                Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair a PC") }
+                RelayButton(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair a PC") }
             }
             else -> HeroText(pc, status, accent = live)
         }
@@ -448,7 +448,7 @@ private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit)
                 Text(title, style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading))
                 Text(body, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.8f))
             }
-            TextButton(onClick = onFix, modifier = Modifier.semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+            RelayTextButton(onClick = onFix, modifier = Modifier.semantics { contentDescription = "$fix. $title" }) { Text(fix) }
         }
         return
     }
@@ -457,7 +457,7 @@ private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit)
         Text(title, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading))
         Text(body, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
         // Filled: a tonal button is the card's own colour and could not be seen.
-        Button(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+        RelayButton(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }
     }
 }
 
@@ -527,7 +527,7 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
             Text(title, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleSmall)
             Text(body, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
         }
-        Button(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop. $title" }) { Text("Stop") }
+        RelayButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop. $title" }) { Text("Stop") }
     }
 }
 

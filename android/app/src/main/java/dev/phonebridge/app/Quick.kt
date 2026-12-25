@@ -1,5 +1,7 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.ui.components.RelayTonalButton
+import dev.phonebridge.app.ui.components.RelayTextButton
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.input.pointer.pointerInput
@@ -30,10 +32,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -268,9 +268,9 @@ class QuickPanelActivity : FragmentActivity() {
         val away = "Your PC is not connected".takeUnless { linked }
         Column(
             Modifier
-                .padding(horizontal = 14.dp)
+                .padding(horizontal = Spacing.lg)
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(32.dp))
+                .clip(RoundedCornerShape(Radius.hero))
                 .background(MaterialTheme.colorScheme.surfaceContainer)
                 // A tap on the panel stays on it, without being a button.
                 .pointerInput(Unit) { detectTapGestures {} }
@@ -326,11 +326,11 @@ class QuickPanelActivity : FragmentActivity() {
                 enabled = on && linked,
             )
             Row(Modifier.fillMaxWidth().padding(start = Spacing.xs, end = Spacing.lg, top = Spacing.sm), Arrangement.SpaceBetween, Alignment.CenterVertically) {
-                TextButton(onClick = {
+                RelayTextButton(onClick = {
                     startActivity(Intent(this@QuickPanelActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 }) { Text("Open $APP_NAME") }
-                FilledTonalButton(onClick = { finish() }) { Text("Done") }
+                RelayTonalButton(onClick = { finish() }) { Text("Done") }
             }
         }
     }

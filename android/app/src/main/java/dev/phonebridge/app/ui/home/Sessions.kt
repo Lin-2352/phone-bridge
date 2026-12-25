@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.home
 
+import dev.phonebridge.app.ui.components.RelayTextButton
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,6 @@ import androidx.compose.material.icons.filled.Mouse
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -89,6 +89,6 @@ internal fun SessionLine(s: LiveSession) {
             Text(s.title, style = MaterialTheme.typography.titleSmall)
             Text(s.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        TextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") }
+        RelayTextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") }
     }
 }

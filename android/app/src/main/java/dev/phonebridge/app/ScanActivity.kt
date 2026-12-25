@@ -1,5 +1,9 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.ui.components.RelayTonalButton
+import dev.phonebridge.app.ui.components.RelayTextField
+import dev.phonebridge.app.ui.components.RelayTextButton
+import dev.phonebridge.app.ui.components.RelayButton
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -40,17 +44,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.FlashOn
 import androidx.compose.material.icons.filled.QrCodeScanner
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -270,7 +270,7 @@ class ScanActivity : ComponentActivity() {
                         style = MaterialTheme.typography.bodyLarge,
                         textAlign = TextAlign.Center,
                     )
-                    TextButton(onClick = { pasteInstead() }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Paste the code instead") }
+                    RelayTextButton(onClick = { pasteInstead() }, colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) { Text("Paste the code instead") }
                 }
             }
         }
@@ -290,25 +290,24 @@ class ScanActivity : ComponentActivity() {
             ) { pad ->
                 Column(Modifier.padding(pad).consumeWindowInsets(pad).imePadding().verticalScroll(rememberScrollState())) {
                     EmptyState(title, body, icon = Icons.Filled.QrCodeScanner) {
-                        if (mode == ScanMode.Paste) FilledTonalButton(onClick = onPrimary) { Text(primary) } else Button(onClick = onPrimary) { Text(primary) }
+                        if (mode == ScanMode.Paste) RelayTonalButton(onClick = onPrimary) { Text(primary) } else RelayButton(onClick = onPrimary) { Text(primary) }
                     }
                     SectionHeader("Pairing code")
                     RelayCard {
                         Column(Modifier.padding(Spacing.lg), Arrangement.spacedBy(Spacing.md)) {
-                            OutlinedTextField(
+                            RelayTextField(
                                 value = code,
                                 onValueChange = { code = it },
                                 placeholder = { Text("Starts with pb1:") },
                                 supportingText = if (wrong) ({ Text("That does not look like a $APP_NAME pairing code.") }) else null,
                                 isError = wrong,
-                                maxLines = 3,
-                                shape = RoundedCornerShape(Radius.chip),
+                                maxLines = 3,
                                 modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Pairing code" },
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                                 val half = Modifier.weight(1f).heightIn(min = 48.dp)
-                                FilledTonalButton(onClick = { clipboard.getText()?.text?.let { code = it } }, modifier = half) { Text("Paste") }
-                                Button(onClick = { handOff(code.trim()) }, enabled = looksLikePairingCode(code), modifier = half) { Text("Pair") }
+                                RelayTonalButton(onClick = { clipboard.getText()?.text?.let { code = it } }, modifier = half) { Text("Paste") }
+                                RelayButton(onClick = { handOff(code.trim()) }, enabled = looksLikePairingCode(code), modifier = half) { Text("Pair") }
                             }
                         }
                     }

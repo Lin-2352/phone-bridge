@@ -22,7 +22,6 @@ class SizeScaleTest {
         
         "HomeTab.kt" to listOf(2, 14, 20),
         "LinkIndicator.kt" to listOf(6, 14),
-        "Quick.kt" to listOf(14, 32),
         "RelayWidget.kt" to listOf(6),
         "TouchpadPad.kt" to listOf(6),
     )

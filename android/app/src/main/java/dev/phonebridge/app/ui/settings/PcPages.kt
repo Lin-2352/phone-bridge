@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.ui.components.RelayTextField
+import dev.phonebridge.app.ui.components.RelayTextButton
+import dev.phonebridge.app.ui.components.RelayButton
 import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,14 +19,12 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.UnfoldMore
-import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -132,7 +133,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             },
             dismissText = "Cancel",
         ) {
-            androidx.compose.material3.OutlinedTextField(
+            RelayTextField(
                 value = text,
                 onValueChange = { text = it.take(dev.phonebridge.app.devices.MAX_NICKNAME) },
                 singleLine = true,
@@ -278,7 +279,7 @@ fun PcShares(id: String) {
             supporting = if (needsAccess && on) "Needs notification access. Tap to turn it on" else line,
             checked = on && !needsAccess,
             trailing = if (needsAccess && on) ({
-                TextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
+                RelayTextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") }
             }) else null,
             onChecked = choose,
         )
@@ -303,7 +304,7 @@ fun NewPcSheet(id: String, name: String, onDone: () -> Unit) {
                 modifier = Modifier.padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.xs, bottom = Spacing.sm),
             )
             PcShares(id)
-            Button(
+            RelayButton(
                 onClick = { scope.launch { sheet.hide() }.invokeOnCompletion { onDone() } },
                 modifier = Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.lg),
             ) { Text("Done") }

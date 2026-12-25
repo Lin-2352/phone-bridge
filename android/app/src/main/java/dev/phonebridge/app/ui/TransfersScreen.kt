@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.ui.components.RelayTextButton
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
@@ -24,7 +25,6 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -134,13 +134,13 @@ private fun TransferRow(t: TransferItem) {
                 running || t.state == TransferState.Waiting -> IconButton(onClick = {
                     if (t.outgoing) OutgoingShare.cancel(t.transfer) else Bridge.node?.cancelTransfer(t.transfer.toULong(), incoming = true)
                 }) { Icon(Icons.Filled.Close, contentDescription = "Cancel ${t.name}", tint = colors.onSurfaceVariant) }
-                saved != null -> TextButton(onClick = { scope.launch { toast(shareSavedFile(context, saved)) } }) { Text("Share") }
-                t.unsaved -> TextButton(onClick = {
-                    val path = android.net.Uri.parse(t.uri).path ?: return@TextButton
+                saved != null -> RelayTextButton(onClick = { scope.launch { toast(shareSavedFile(context, saved)) } }) { Text("Share") }
+                t.unsaved -> RelayTextButton(onClick = {
+                    val path = android.net.Uri.parse(t.uri).path ?: return@RelayTextButton
                     val e = PbEvent.FileReceived(t.peerName, t.peerId, path, t.name, t.size.toULong())
                     Bridge.scope.launch { ReceivedFiles(app, EventNotes(app)).saveAgain(e) }
                 }) { Text("Save again") }
-                t.retry -> TextButton(onClick = { OutgoingShare.retry(app, longArrayOf(t.transfer)) }) { Text("Retry") }
+                t.retry -> RelayTextButton(onClick = { OutgoingShare.retry(app, longArrayOf(t.transfer)) }) { Text("Retry") }
             }
         }
         // The bar closes away when the file is done; the row does not snap shorter.

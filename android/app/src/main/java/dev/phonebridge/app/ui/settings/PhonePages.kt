@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.ui.components.RelaySegmentedButton
+import dev.phonebridge.app.ui.components.RelayTextButton
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
@@ -11,11 +13,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -216,7 +216,7 @@ internal fun FilesPage() {
             title = "Save files to",
             supporting = treeLabel(tree),
             trailing = if (tree != null) ({
-                TextButton(
+                RelayTextButton(
                     onClick = {
                         prefs.saveTree = null
                         tree = null
@@ -251,7 +251,7 @@ internal fun AppearancePage() {
     RelayCard {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().sought("Theme").padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
             listOf("System", "Light", "Dark").forEachIndexed { i, label ->
-                SegmentedButton(
+                RelaySegmentedButton(
                     selected = ThemeChoice.mode.intValue == i,
                     onClick = { ThemeChoice.mode.intValue = i; prefs.theme = i },
                     shape = SegmentedButtonDefaults.itemShape(i, 3),
@@ -264,7 +264,7 @@ internal fun AppearancePage() {
     RelayCard {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().sought("Look").padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
             listOf("Wallpaper colours", "Relay colours").forEachIndexed { i, label ->
-                SegmentedButton(
+                RelaySegmentedButton(
                     selected = ThemeChoice.look.intValue == i,
                     onClick = { ThemeChoice.look.intValue = i; prefs.themeLook = i; dev.phonebridge.app.widget.RelayWidget.update(ctx) },
                     shape = SegmentedButtonDefaults.itemShape(i, 2),

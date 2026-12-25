@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.ui.components.RelaySegmentedButton
+import dev.phonebridge.app.ui.components.RelayTextField
+import dev.phonebridge.app.ui.components.RelayTextButton
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -13,11 +16,9 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.ScreenShare
-import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,7 +78,7 @@ private fun Running(vararg kinds: SessionKind) {
                     title = s.title,
                     supporting = s.body,
                     leading = { Mark(s.kind.icon) },
-                    trailing = { TextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") } },
+                    trailing = { RelayTextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") } },
                 )
             }
         }
@@ -423,7 +424,7 @@ private fun NotificationsOnPc() {
             choose(v)
             if (v && !access) openAccess() else if (v) NotifyListener.instance?.seedAll()
         },
-        trailing = if (wanted && !access) ({ TextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") } }) else null,
+        trailing = if (wanted && !access) ({ RelayTextButton(onClick = { choose(false) }, modifier = Modifier.heightIn(min = 48.dp)) { Text("Not now") } }) else null,
     )
 }
 
@@ -465,7 +466,7 @@ internal fun NoteTimeout() {
     Reveal(on) {
         RowDivider()
         Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            androidx.compose.material3.OutlinedTextField(
+            RelayTextField(
                 value = typed,
                 onValueChange = { v ->
                     typed = v.filter(Char::isDigit).take(4)
@@ -479,7 +480,7 @@ internal fun NoteTimeout() {
             )
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
                 NoteUnit.entries.forEachIndexed { i, u ->
-                    SegmentedButton(
+                    RelaySegmentedButton(
                         selected = unit == u,
                         onClick = { unit = u; prefs.noteTimeoutUnit = u },
                         shape = SegmentedButtonDefaults.itemShape(i, NoteUnit.entries.size),

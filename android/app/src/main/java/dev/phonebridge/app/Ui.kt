@@ -1,5 +1,8 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.ui.components.RelayTextButton
+import dev.phonebridge.app.ui.components.RelayButton
+import dev.phonebridge.app.ui.components.RelayOutlinedButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,12 +12,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -91,29 +91,29 @@ fun RelayDialog(
         onDismissRequest = onDismissRequest,
         properties = androidx.compose.ui.window.DialogProperties(dismissOnClickOutside = dismissOnClickOutside),
         shape = RoundedCornerShape(Radius.hero),
-        title = title?.let { { Text(it, style = MaterialTheme.typography.headlineSmall) } },
+        title = title?.let { { Text(it, style = MaterialTheme.typography.titleLarge) } },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(Spacing.lg)) { content() }
         },
         confirmButton = {
             when {
-                main != null && destructive -> Button(
+                main != null && destructive -> RelayButton(
                     onClick = onConfirm,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.error,
                         contentColor = MaterialTheme.colorScheme.onError,
                     ),
                 ) { Text(main) }
-                main != null -> Button(onClick = onConfirm) { Text(main) }
-                buttons.text != null -> TextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(buttons.text) }
+                main != null -> RelayButton(onClick = onConfirm) { Text(main) }
+                buttons.text != null -> RelayTextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(buttons.text) }
             }
         },
         // The flow row lays these out left to right before the confirm button: extra, dismiss, then the main action.
         // The dismiss says no (Cancel, No): the only one a covered tap may press below Android 12 ([honoursCoveredTap]).
         dismissButton = if (extra == null && leftDismiss == null) null else {
             {
-                if (extra != null) TextButton(onClick = onExtra) { Text(extra) }
-                if (leftDismiss != null) TextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(leftDismiss) }
+                if (extra != null) RelayTextButton(onClick = onExtra) { Text(extra) }
+                if (leftDismiss != null) RelayTextButton(onClick = onDismiss, modifier = safeTapArea()) { Text(leftDismiss) }
             }
         },
     )
@@ -153,10 +153,10 @@ fun ConsentDialog(
         },
         confirmButton = {
             Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.sm)) {
-                Button(onClick = onAllow, modifier = wide) { Text(answers[1]) }
-                if (onAlways != null) OutlinedButton(onClick = onAlways, modifier = wide, border = edge) { Text(answers[2]) }
+                RelayButton(onClick = onAllow, modifier = wide) { Text(answers[1]) }
+                if (onAlways != null) RelayOutlinedButton(onClick = onAlways, modifier = wide, border = edge) { Text(answers[2]) }
                 // Deny is the one answer a covered tap may still give below Android 12 ([honoursCoveredTap]).
-                OutlinedButton(onClick = onDeny, modifier = safeTapArea().then(wide), border = edge) { Text(answers[0]) }
+                RelayOutlinedButton(onClick = onDeny, modifier = safeTapArea().then(wide), border = edge) { Text(answers[0]) }
             }
         },
     )

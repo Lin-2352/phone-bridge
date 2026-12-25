@@ -1,5 +1,19 @@
 package dev.phonebridge.app.ui.components
 
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.SingleChoiceSegmentedButtonRowScope
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ButtonColors
+import androidx.compose.material3.Button
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.BorderStroke
 import android.content.Context
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
@@ -402,3 +416,89 @@ fun PillSearch(value: String, onValueChange: (String) -> Unit, modifier: Modifie
         modifier = modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.sm).then(if (LocalLit.current) Modifier.pane(HOME_CORNER) else Modifier).heightIn(min = 48.dp),
     )
 }
+
+// One shape for each thing: every button and field of the app is one of these (OwnComponentsTest).
+
+private val TouchHigh get() = Modifier.heightIn(min = 48.dp)
+
+@Composable
+fun RelayButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: ButtonColors = ButtonDefaults.buttonColors(),
+    interactionSource: MutableInteractionSource? = null,
+    content: @Composable RowScope.() -> Unit,
+) = Button(onClick, modifier.then(TouchHigh), enabled, colors = colors, interactionSource = interactionSource, content = content)
+
+@Composable
+fun RelayTonalButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    shape: Shape = ButtonDefaults.filledTonalShape,
+    colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
+    interactionSource: MutableInteractionSource? = null,
+    content: @Composable RowScope.() -> Unit,
+) = FilledTonalButton(onClick, modifier.then(TouchHigh), enabled, shape, colors, interactionSource = interactionSource, content = content)
+
+@Composable
+fun RelayOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, border: BorderStroke, content: @Composable RowScope.() -> Unit) =
+    OutlinedButton(onClick, modifier.then(TouchHigh), border = border, content = content)
+
+@Composable
+fun RelayTextButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    colors: ButtonColors = ButtonDefaults.textButtonColors(),
+    content: @Composable RowScope.() -> Unit,
+) = TextButton(onClick, modifier.then(TouchHigh), enabled, colors = colors, content = content)
+
+/** The one chosen of a row is the accent at 0.12, as the open tab is (THEME-FINAL rule 6). */
+@Composable
+fun SingleChoiceSegmentedButtonRowScope.RelaySegmentedButton(
+    selected: Boolean,
+    onClick: () -> Unit,
+    shape: Shape,
+    modifier: Modifier = Modifier,
+    label: @Composable () -> Unit,
+) = SegmentedButton(
+    selected,
+    onClick,
+    shape,
+    modifier.then(TouchHigh),
+    colors = SegmentedButtonDefaults.colors(
+        activeContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+        activeContentColor = MaterialTheme.colorScheme.onSurface,
+    ),
+    label = label,
+)
+
+/** Every text field with a frame: the sheet's round corners. */
+@Composable
+fun RelayTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: (@Composable () -> Unit)? = null,
+    placeholder: (@Composable () -> Unit)? = null,
+    supportingText: (@Composable () -> Unit)? = null,
+    isError: Boolean = false,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+) = OutlinedTextField(
+    value = value,
+    onValueChange = onValueChange,
+    modifier = modifier,
+    label = label,
+    placeholder = placeholder,
+    supportingText = supportingText,
+    isError = isError,
+    singleLine = singleLine,
+    maxLines = maxLines,
+    keyboardOptions = keyboardOptions,
+    shape = RoundedCornerShape(Radius.hero),
+)
+

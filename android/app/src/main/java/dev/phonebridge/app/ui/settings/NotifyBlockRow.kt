@@ -1,14 +1,14 @@
 package dev.phonebridge.app.ui.settings
 
+import dev.phonebridge.app.ui.components.RelayTextField
+import dev.phonebridge.app.ui.components.RelayTextButton
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -87,7 +87,7 @@ fun NotifyBlockRow() {
             if (apps.isEmpty()) {
                 Text("Apps appear here once they post a notification. Blocked apps never leave this phone.")
             } else {
-                OutlinedTextField(
+                RelayTextField(
                     value = query,
                     onValueChange = { query = it },
                     singleLine = true,
@@ -126,7 +126,7 @@ fun NotifyBlockRow() {
                     }
                 }
                 Text(counts.summary(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                TextButton(
+                RelayTextButton(
                     onClick = { prefs.mirrorCounts = dev.phonebridge.app.MirrorCounts(); counts = prefs.mirrorCounts },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) { Text("Reset counts") }

@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.components
 
+import dev.phonebridge.app.ui.components.RelayTextButton
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -7,7 +8,6 @@ import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
@@ -29,7 +29,7 @@ fun RelaySnackbarHost(state: SnackbarHostState, modifier: Modifier = Modifier) {
             containerColor = colors.surfaceContainerHigh,
             contentColor = colors.onSurface,
             action = data.visuals.actionLabel?.let { label ->
-                { TextButton(onClick = data::performAction) { Text(label, color = colors.primary) } }
+                { RelayTextButton(onClick = data::performAction) { Text(label, color = colors.primary) } }
             },
         ) {
             Text(data.visuals.message, maxLines = 2, overflow = TextOverflow.Ellipsis)

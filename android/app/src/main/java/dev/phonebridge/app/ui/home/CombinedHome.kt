@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.home
 
+import dev.phonebridge.app.ui.components.RelayTextButton
+import dev.phonebridge.app.ui.components.RelayButton
 import android.content.Intent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -40,7 +42,6 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.TextField
@@ -53,7 +54,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
@@ -298,7 +298,7 @@ private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing
                 label = "state",
             ) { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 3) }
         }
-        if (onTransfers != null) TextButton(onClick = onTransfers) { Text("Transfers") }
+        if (onTransfers != null) RelayTextButton(onClick = onTransfers) { Text("Transfers") }
     }
 }
 
@@ -432,7 +432,7 @@ private fun Composer(
 @Composable
 private fun DockButton(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), enabled = enabled, interactionSource = press) {
+    RelayButton(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), enabled = enabled, interactionSource = press) {
         Icon(icon, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(start = Spacing.sm), style = MaterialTheme.typography.titleSmall)
     }

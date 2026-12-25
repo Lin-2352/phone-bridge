@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.ui.components.RelayButton
 import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -11,7 +12,6 @@ import androidx.compose.material.icons.filled.TouchApp
 import androidx.compose.material3.Scaffold
 import dev.phonebridge.app.ui.components.EmptyState
 import dev.phonebridge.app.ui.components.RelayTopBar
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,11 +50,11 @@ fun RemoteTab() {
                 RemoteState.Off -> if (dev.phonebridge.app.Prefs(ctx).identityLost) {
                     EmptyState("$APP_NAME can't open its keys", "Reset and pair again from $APP_NAME's Home screen.", icon = Icons.Filled.TouchApp)
                 } else EmptyState("$APP_NAME is off", "Your PC cannot reach this phone.", icon = Icons.Filled.TouchApp) {
-                    Button(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
+                    RelayButton(onClick = { setBridgeEnabled(ctx, true) }) { Text("Turn on") }
                 }
                 RemoteState.Starting -> EmptyState("Starting\u2026", icon = Icons.Filled.TouchApp)
                 else -> EmptyState("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Scan code.", icon = Icons.Filled.TouchApp) {
-                    Button(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
+                    RelayButton(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Scan code") }
                 }
             }
         }

@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.ui.components.RelayTonalButton
+import dev.phonebridge.app.ui.components.RelayButton
 import android.os.SystemClock
 import android.util.Log
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -38,10 +40,8 @@ import androidx.compose.material.icons.filled.Keyboard
 import androidx.compose.material.icons.filled.KeyboardHide
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.TouchApp
-import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -284,7 +284,7 @@ fun TouchpadPad(title: String, onBack: (() -> Unit)? = null) {
         if (stopped) {
             val (what, hint) = titleAndHint(session.status)
             Box(Modifier.padding(pad).fillMaxSize().verticalScroll(rememberScrollState()), Alignment.Center) {
-                EmptyState(what, hint, icon = Icons.Filled.TouchApp) { Button(onClick = { session.start() }) { Text("Retry") } }
+                EmptyState(what, hint, icon = Icons.Filled.TouchApp) { RelayButton(onClick = { session.start() }) { Text("Retry") } }
             }
             return@Scaffold
         }
@@ -331,7 +331,7 @@ private fun MouseButton(session: TouchpadSession, label: String, button: Int, mo
     val a11y = "$label mouse button"
     val lit = LocalLit.current
     val corner = paneCorner()
-    FilledTonalButton(
+    RelayTonalButton(
         onClick = {},
         interactionSource = source,
         shape = RoundedCornerShape(corner),
@@ -494,7 +494,7 @@ private fun KeyboardRow(session: TouchpadSession) {
     )
     LazyRow(Modifier.fillMaxWidth().padding(top = Spacing.sm), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         items(keys) { (label, spoken, code) ->
-            FilledTonalButton(onClick = { session.key(code); fresh() }, modifier = Modifier.semantics { contentDescription = spoken }) { Text(label) }
+            RelayTonalButton(onClick = { session.key(code); fresh() }, modifier = Modifier.semantics { contentDescription = spoken }) { Text(label) }
         }
     }
 }

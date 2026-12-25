@@ -38,6 +38,25 @@ class OwnComponentsTest {
 
     @Test fun no_stock_dropdown_menu_outside_the_relay_one() = onlyInside("DropdownMenu", "RelayMenu.kt")
 
+    /** One shape for each thing: the field, the buttons and the chosen one of a row each come from one place. */
+    @Test fun one_text_field() = onlyInside("OutlinedTextField", "Blocks.kt")
+    @Test fun one_filled_button() = onlyInside("Button", "Blocks.kt")
+    @Test fun one_tonal_button() = onlyInside("FilledTonalButton", "Blocks.kt")
+    @Test fun one_outlined_button() = onlyInside("OutlinedButton", "Blocks.kt")
+    @Test fun one_text_button() = onlyInside("TextButton", "Blocks.kt")
+    @Test fun one_segmented_button() = onlyInside("SegmentedButton", "Blocks.kt")
+
+    @Test fun dialog_titles_are_the_title_size() {
+        val small = sources.flatMap { f -> f.readLines().mapIndexedNotNull { i, l -> if ("typography.headlineSmall" in l) "${f.name}:${i + 1}" else null } }
+        assertEquals(emptyList<String>(), small)
+    }
+
+    @Test fun the_quick_panel_has_the_sheets_corners_and_margin() {
+        val panel = sources.first { it.name == "Quick.kt" }.readText().substringAfter("private fun Panel()")
+        assertTrue(".padding(horizontal = Spacing.lg)" in panel)
+        assertTrue(".clip(RoundedCornerShape(Radius.hero))" in panel)
+    }
+
     /** C1.3: the phone maker's dialog style never shows; comments count too, so the name cannot creep back in. */
     @Test fun no_platform_alert_dialog() {
         val banned = listOf("android.app." + "AlertDialog", "AlertDialog." + "Builder")
