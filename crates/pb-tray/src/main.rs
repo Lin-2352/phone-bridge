@@ -75,6 +75,7 @@ mod frame_clock;
 mod frost;
 #[cfg(windows)]
 mod hint;
+#[cfg(windows)]
 mod ipc;
 #[cfg(windows)]
 mod lens;
@@ -160,7 +161,6 @@ mod toast;
 mod toast_images;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod toast_xml;
-#[cfg(windows)]
 #[cfg(windows)]
 mod transfer_window;
 mod transfers;
