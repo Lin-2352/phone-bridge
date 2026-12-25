@@ -399,7 +399,7 @@ class PbService : Service() {
                 AppLog.event("events", "node_failed", "failure" to failure.name, "why" to reason, "try" to attempt)
                 val wait = nodeRetryDelayMs(attempt)
                 if (wait == null) {
-                    notifyInfo(this, "$APP_NAME couldn't start", "Open $APP_NAME to try again. If this keeps happening, restart your phone")
+                    notifyStartFailed(this)
                     android.os.Handler(mainLooper).post { stopSelf() }
                     return
                 }
@@ -491,6 +491,7 @@ class PbService : Service() {
         Bridge.pcsChanged(this)
         publishShareTargets(this)
         Bridge.nodeReady.value = true
+        getSystemService(NotificationManager::class.java).cancel(START_FAILED_ID)
         // No snapshot of the links here (M16): it ran on this thread and could overwrite a newer Links event handled on
         // the events thread. The node's link watcher sends the current links as its first event (pb-ffi start_node).
         syncLink(this)
@@ -738,3 +739,9 @@ class PbService : Service() {
         }
     }
 }
+
+private const val START_FAILED_ID = 17
+
+/** The start gave up; the recovery job tries again every 15 minutes. */
+fun notifyStartFailed(ctx: android.content.Context) =
+    notifyInfo(ctx, "$APP_NAME couldn't start", "Open $APP_NAME to try again. If this keeps happening, restart your phone", id = START_FAILED_ID)
