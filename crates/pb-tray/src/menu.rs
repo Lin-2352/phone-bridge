@@ -272,12 +272,17 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>, down: bool) {
             p.text
         };
         let ic = rectf(r.left + 8.0 * s, r.top, r.left + 36.0 * s, r.bottom);
-        match item.checked {
-            Some(true) => fluent::icon(c, fluent::glyph::CHECK, ic, p.primary),
-            Some(false) => {}
-            None => fluent::icon(c, item.glyph, ic, ink),
+        fluent::icon(c, item.glyph, ic, ink);
+        // A switch that is on is ticked at the far side, so every row keeps its own icon.
+        let mut end = r.right - 8.0 * s;
+        if item.checked.is_some() {
+            let tick = rectf(r.right - 36.0 * s, r.top, r.right - 8.0 * s, r.bottom);
+            if item.checked == Some(true) {
+                fluent::icon(c, fluent::glyph::CHECK, tick, p.primary);
+            }
+            end = tick.left - 4.0 * s;
         }
-        let tr = rectf(r.left + 44.0 * s, r.top, r.right - 8.0 * s, r.bottom);
+        let tr = rectf(r.left + 44.0 * s, r.top, end, r.bottom);
         match &item.disabled {
             Some(why) => {
                 let mid = r.top + 28.0 * s;

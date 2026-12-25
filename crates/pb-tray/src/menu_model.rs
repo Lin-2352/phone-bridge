@@ -20,6 +20,13 @@ pub const ID_SHOW_TRANSFERS: usize = 33;
 /// The line that says where copies go; opens Settings.
 pub const ID_CLIPBOARD_STATE: usize = 35;
 
+/// Menu-only icons: no two rows of the menu share one.
+const OPEN: char = '\u{E8A7}';
+const INFO: char = '\u{E946}';
+const PAUSE: char = '\u{E769}';
+const MOUSE: char = '\u{E962}';
+const DISCONNECT: char = '\u{E8CD}';
+
 /// The ids the actions already had in the tray's command table.
 pub struct Ids {
     pub open: usize,
@@ -31,6 +38,7 @@ pub struct Ids {
     pub open_folder: usize,
     pub screen: usize,
     pub camera: usize,
+    pub control_stop: usize,
     pub settings: usize,
     pub quit: usize,
 }
@@ -47,6 +55,8 @@ pub struct Inputs<'a> {
     pub settings: &'a Settings,
     pub has_peer: bool,
     pub screen_open: bool,
+    /// This PC is driving the phone.
+    pub control_on: bool,
     pub camera: Camera,
     /// What each audio direction is doing (phone audio on this PC, PC audio
     /// on the phone).
@@ -92,7 +102,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     } else {
         None
     };
-    let toggle = |label: &str, id, on: bool| Item::new(' ', label, id).checked(on);
+    let toggle = |g, label: &str, id, on: bool| Item::new(g, label, id).checked(on);
     let send = |g, label: &str, id| {
         let it = Item::new(g, label, id);
         match start_block {
@@ -111,6 +121,9 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     }
     if i.screen_open {
         items.push(stop(Quick::Screen, ids.screen));
+    }
+    if i.control_on {
+        items.push(stop(Quick::Control, ids.control_stop));
     }
     match i.camera {
         Camera::Pending => items.push(Item::new(
@@ -145,26 +158,27 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         items.push(Item::separator());
     }
     items.extend([
-        Item::new(glyph::PHONE, "Open Relay", ids.open),
+        Item::new(OPEN, "Open Relay", ids.open),
         send(glyph::SEND, "Send files\u{2026}", ids.send_files),
         send(glyph::CLIPBOARD, "Send clipboard now", ids.send_clipboard),
-        Item::new(' ', &clipboard_entry(i.clipboard), ID_CLIPBOARD_STATE),
+        Item::new(INFO, &clipboard_entry(i.clipboard), ID_CLIPBOARD_STATE),
         Item::new(glyph::FOLDER, "Open received files", ids.open_folder),
         Item::separator(),
-        toggle("Pause Relay", ID_PAUSE, s.paused),
+        toggle(PAUSE, "Pause Relay", ID_PAUSE, s.paused),
     ]);
     if !s.paused {
         items.push(Item::new(glyph::CLOCK, "Pause for an hour", ID_PAUSE_HOUR));
     }
     items.extend([
         toggle(
+            MOUSE,
             crate::strings::PHONE_CONTROL,
             ID_TOGGLE_ALLOW_CONTROL,
             s.allow_control,
         ),
-        Item::new(glyph::CLOSE, "Disconnect everything", ID_DISCONNECT),
+        Item::new(DISCONNECT, "Disconnect everything", ID_DISCONNECT),
         Item::separator(),
-        Item::new(glyph::PHONE, "Pair a phone", ids.pair),
+        Item::new(glyph::ADD, "Pair a phone", ids.pair),
         Item::new(glyph::SETTINGS, "Settings", ids.settings),
         Item::new(glyph::POWER, "Quit Relay", ids.quit),
     ]);
@@ -183,6 +197,7 @@ pub fn toggle_labels() -> Vec<String> {
         open_folder: 0,
         screen: 0,
         camera: 0,
+        control_stop: 0,
         settings: 0,
         quit: 0,
     };
@@ -191,6 +206,7 @@ pub fn toggle_labels() -> Vec<String> {
         settings: &settings,
         has_peer: true,
         screen_open: false,
+        control_on: false,
         camera: Camera::Idle,
         audio: Default::default(),
         hidden_transfers: 0,
@@ -216,6 +232,7 @@ mod tests {
         open_folder: 7,
         screen: 14,
         camera: 17,
+        control_stop: 25,
         settings: 11,
         quit: 3,
     };
@@ -225,6 +242,7 @@ mod tests {
             settings: s,
             has_peer: true,
             screen_open: false,
+            control_on: false,
             camera: Camera::Idle,
             audio: Default::default(),
             hidden_transfers: 0,
@@ -384,6 +402,35 @@ mod tests {
                 assert_eq!(find(&items, t).checked, Some(on), "{t}");
             }
             assert_eq!(find(&items, "Open Relay").checked, None);
+        }
+    }
+
+    #[test]
+    fn every_menu_entry_has_its_own_icon_and_says_what_it_does() {
+        for paused in [false, true] {
+            let s = Settings {
+                paused,
+                allow_control: true,
+                ..Settings::default()
+            };
+            let mut i = inputs(&s);
+            i.screen_open = true;
+            i.control_on = true;
+            i.camera = Camera::Running;
+            i.audio = [Phase::Running, Phase::Running];
+            i.hidden_transfers = 1;
+            let items = build(&i, &IDS);
+            let mut seen = std::collections::HashMap::new();
+            for it in items.iter().filter(|i| i.id != 0) {
+                assert_ne!(it.glyph, ' ', "{} has no icon", it.label);
+                if let Some(other) = seen.insert(it.glyph, it.label.clone()) {
+                    panic!("{other} and {} wear one icon", it.label);
+                }
+            }
+            for start in &crate::starts::STARTS {
+                assert_eq!(find(&items, start.stop).glyph, start.icon);
+            }
+            assert_eq!(find(&items, "Stop control").id, IDS.control_stop);
         }
     }
 

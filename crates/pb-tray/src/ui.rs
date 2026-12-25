@@ -2981,6 +2981,7 @@ fn show_menu(hwnd: HWND) {
             settings: &settings,
             has_peer,
             screen_open: crate::screen_window::is_open(),
+            control_on: crate::control::is_active(),
             camera,
             audio: [
                 crate::audio::phase(crate::audio_state::Dir::PhoneToPc),
@@ -2997,6 +2998,7 @@ fn show_menu(hwnd: HWND) {
             open_folder: ID_OPEN_FOLDER,
             screen: ID_SCREEN,
             camera: ID_CAMERA,
+            control_stop: ID_CONTROL_STOP,
             settings: ID_SETTINGS,
             quit: ID_QUIT,
         },
