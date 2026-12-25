@@ -1461,11 +1461,20 @@ pub fn session_phone(which: usize) -> Option<PeerId> {
 const DECLINED_FOR_S: u64 = 5;
 /// The start a phone refused last, and until when (Unix seconds) to say so.
 static DECLINED: Mutex<Option<(PeerId, SessionKind, u64)>> = Mutex::new(None);
-/// When the screen share began (Unix seconds); its window opens with no event of its own to time it by.
-static SCREEN_SINCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// When the screen and camera shares began (Unix seconds), by `SCREEN_PHONE` and `CAMERA_PHONE`: the screen's
+/// window opens with no event of its own to time it by, and a stopped camera posts none.
+static STARTED: [std::sync::atomic::AtomicU64; 2] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 2];
 
-pub fn screen_since() -> u64 {
-    SCREEN_SINCE.load(std::sync::atomic::Ordering::Relaxed)
+pub fn started_at(which: usize) -> u64 {
+    STARTED[which].load(std::sync::atomic::Ordering::Relaxed)
+}
+
+fn note_started(which: usize) {
+    STARTED[which].store(
+        crate::timeline::now_unix(),
+        std::sync::atomic::Ordering::Relaxed,
+    );
 }
 
 fn note_declined(id: PeerId, kind: SessionKind) {
@@ -4086,10 +4095,7 @@ fn show_screen(
                         return;
                     }
                     if !again {
-                        SCREEN_SINCE.store(
-                            crate::timeline::now_unix(),
-                            std::sync::atomic::Ordering::Relaxed,
-                        );
+                        note_started(SCREEN_PHONE);
                     }
                     ui(UiEvent::ScreenShown);
                     let ended = {
@@ -4395,6 +4401,9 @@ fn show_camera(
                     ) {
                         Ok(true) => {
                             drop(pending);
+                            if !again {
+                                note_started(CAMERA_PHONE);
+                            }
                             ui(UiEvent::Info("Phone camera on".into()));
                         }
                         Ok(false) => log.line("CAMERA stopped while it was starting"),

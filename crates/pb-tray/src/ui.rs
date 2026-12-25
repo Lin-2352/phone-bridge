@@ -1132,6 +1132,14 @@ fn timeline_model(
         let mut m = crate::pages::timeline::build(&entries, history_on, now, tz);
         m.relay = relay;
         let m = Arc::new(m);
+        // Kept for Home's conversation: no more than it can show of each phone, not the whole history again.
+        let mut held = std::collections::HashMap::<String, usize>::new();
+        let mut entries = entries;
+        entries.retain(|e| {
+            let n = held.entry(e.peer.clone()).or_default();
+            *n += 1;
+            *n <= crate::pages::home::CONVERSATION
+        });
         *cache = Some((key, m, entries.into()));
     }
     cache
@@ -1213,7 +1221,8 @@ fn page_model(st: &State) -> crate::pages::Model {
     let started = *SINCE.lock().unwrap_or_else(|p| p.into_inner());
     for s in &mut home_model.sessions {
         s.since = match s.kind {
-            home::SessionKind::Screen => crate::core::screen_since(),
+            home::SessionKind::Screen => crate::core::started_at(crate::core::SCREEN_PHONE),
+            home::SessionKind::Camera => crate::core::started_at(crate::core::CAMERA_PHONE),
             kind => started[kind as usize].unwrap_or(now),
         };
     }
@@ -1279,12 +1288,12 @@ fn since(prev: Option<u64>, on: bool, now: u64) -> Option<u64> {
 /// Run after every batch of events, so a start is timed when it happens, not when a window first looks.
 fn time_sessions() {
     use crate::audio_state::{Dir, Phase};
-    let (_, _, camera, _, control) = session_flags();
+    let control = crate::control::is_active();
     let audio = |d| matches!(crate::audio::phase(d), Phase::Running | Phase::Retrying);
-    // In `SessionKind` order; the screen's time comes from the core.
+    // In `SessionKind` order; the screen's and camera's times come from the core.
     let on = [
         false,
-        camera,
+        false,
         control,
         audio(Dir::PhoneToPc),
         audio(Dir::PcToPhone),

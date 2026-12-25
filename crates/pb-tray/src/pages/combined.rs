@@ -11,7 +11,7 @@ use crate::{
     widgets,
 };
 
-/// How many history entries the conversation may take.
+/// A full conversation, for the layout tests.
 #[cfg(test)]
 pub const LINE_ROWS: usize = 12;
 
