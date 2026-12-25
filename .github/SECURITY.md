@@ -16,4 +16,4 @@ Only the latest release gets fixes.
 
 ## Status
 
-Relay is in beta and has had no external security audit. The [threat model](docs/THREAT_MODEL.md) describes what it tries to protect and its known limits.
+Relay is in beta and has had no external security audit. The [threat model](docs/THREAT_MODEL.md) describes what it tries to protect and its known limits. [PRIVACY.md](../PRIVACY.md) says what Relay stores and logs.

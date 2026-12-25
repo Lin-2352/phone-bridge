@@ -1,0 +1,43 @@
+name: Fault
+description: Something in Relay does not work as it should
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This page is public. For a security problem, do not open an issue: see the security policy.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what you saw instead.
+    validations:
+      required: true
+  - type: input
+    id: pc-version
+    attributes:
+      label: Relay version on the PC
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: phone-version
+    attributes:
+      label: Relay version on the phone
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: systems
+    attributes:
+      label: Windows version, Android version and phone model
+      placeholder: Windows 11 23H2, Android 14, Pixel 8
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Log lines (optional)
+      description: >-
+        Do not attach log files or paste lines that show private names. The PC log can hold device names, file names,
+        folder paths, network addresses and a pairing code. Replace them first.

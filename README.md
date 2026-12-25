@@ -5,7 +5,7 @@
 
 Relay is a free, open-source app that connects an Android phone and a Windows PC directly over your local network: a shared clipboard, file and link sending, phone notifications on the PC, phone screen mirroring with mouse and keyboard control, the phone as a webcam, and audio both ways. It does the things you'd otherwise reach for a cable, a chat app or several separate tools for, with no account and no cloud service in the middle.
 
-**Status: beta.** It is used daily on one Windows 11 PC and one Android 13 phone (realme RMX3561). Other phones and PCs are untested, and it has had no external security audit. See [Known issues](#known-issues).
+**Status: beta.** It is used daily on one Windows 11 PC and one Android 13 phone. Other phones and PCs are untested, and it has had no external security audit. See [Known issues](#known-issues).
 
 ## What it does
 
@@ -21,7 +21,13 @@ Relay is a free, open-source app that connects an Android phone and a Windows PC
 
 ## Install
 
-You need Android 10 or later and Windows 10 2004 or later. The webcam needs Windows 11, and icons look best there too.
+You need Android 10 or later and Windows 11.
+
+| Windows | |
+|---|---|
+| Windows 11 | Tested, on one PC |
+| Other Windows 11 PCs, 22H2 and later | Should work, not tested |
+| Windows 11 before 22H2, and Windows 10 | Not tested and not promised |
 
 This page describes version 0.3.0, which is not released yet. The latest release is the 0.2.0 pre-release. It has no installer and lacks much of what the [changelog](docs/CHANGELOG.md) lists under 0.3.0.
 
@@ -54,15 +60,26 @@ Each release is also on the [Packages page](https://github.com/Lin-2352/phone-br
 
 - **No account, no server.** Devices talk directly, so they must be able to reach each other, such as on the same Wi-Fi or over USB tethering. Traffic is encrypted over QUIC and TLS 1.3, with each device's key pinned at pairing.
 - **Pairing needs both screens.** A QR code carries the key, and you compare a six-digit code to catch anyone in the middle.
-- **Sensitive features ask first.** Screen, control, camera and phone audio each ask on the phone: *Allow once*, *Always allow* (for that PC only) or *Deny*. The microphone always asks. Every *Always allow* can be set back to asking in Settings, per PC.
+- **Sensitive features ask first.** Screen, control, camera and phone audio each ask on the phone: *Allow once*, *Always allow* (for that PC only) or *Deny*. Nothing in Relay for Windows can ask for the phone's microphone. Every *Always allow* can be set back to asking in Settings, per PC.
 - **Lowering protection needs the unlock.** With the unlock gate on, the phone asks for your fingerprint or screen lock before a switch that lowers protection goes on (sharing the clipboard, accepting files automatically, any "without asking" or *Always allow*). The PC asks for Windows Hello (Windows 11) before you turn on automatic file accept, phone control, open links right away or PC audio without asking. It does not ask for its clipboard switches. Turning a feature off never asks. Turning off the gate, or one of its *Hello for ...* switches, does.
 - **You can see what's running.** Every live share shows on the phone's notification and Home screen, with a Stop button.
 
-Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
+What stays on your devices, what the logs hold and how to delete it all is in [PRIVACY.md](PRIVACY.md). Details are in the [threat model](docs/THREAT_MODEL.md). To report a vulnerability, see [SECURITY.md](.github/SECURITY.md).
 
 ### Banking apps
 
 Some banking apps refuse to open while Android's accessibility service or USB debugging is on. Relay doesn't ask for developer settings, though this hasn't yet been tried with them switched off and a banking app open. Its *Control* feature does use an accessibility service. You turn it on in Android's Accessibility settings, and Relay switches it off after the session unless *Keep Control on between sessions* is on. *Volume keys in every app*, if you turn it on, uses the same service. Relay does not try to hide any of this from those apps. On the phone, *Settings, General, Make way for banking apps* switches off what Relay itself has on (Relay control, *Keep Control on between sessions*, *Volume keys in every app*, *Send copies right away*) and names what only you can switch off, such as USB debugging. It cannot promise that a particular bank will then open.
+
+## Speed
+
+File transfers between the two apps, in MB per second, measured on one phone and one PC on **2026-10-19**. Later versions have not been measured again, and your Wi-Fi decides most of it.
+
+| Path | Size | PC to phone | Phone to PC |
+|---|---|---|---|
+| 5 GHz, both on a third phone's hotspot | 300 MB to the phone, 2 x 100 MB to the PC | 34 to 38 | 33 to 37 |
+| 2.4 GHz hotspot | 3 x 100 MB to the PC | not measured | 7 to 10 |
+
+Back-to-back transfers to the phone varied from 27 to 46. More in the [design notes](docs/DECISIONS.md).
 
 ## Questions
 
@@ -73,10 +90,10 @@ No. The phone and the PC talk to each other directly, so they need to reach each
 Both devices can reach each other through Relay right now. While the phone's screen is on, Relay keeps one quiet connection to each paired PC, so both sides show *Connected* and notice within about 15 seconds when the other goes away. With the screen off that connection closes, and both sides show when they last heard from each other.
 
 ### Is it safe to use?
-Traffic is encrypted (QUIC with TLS 1.3), each device's key is pinned at pairing, and you confirm a six-digit code on both screens when pairing. Screen, control, camera and phone audio ask on the phone, unless you chose *Always allow* for that PC. The microphone always asks. Playing the PC's audio on the phone does not ask on the phone. Relay is beta and has had no external security audit; the [threat model](docs/THREAT_MODEL.md) lists what it protects against and what it does not.
+Traffic is encrypted (QUIC with TLS 1.3), each device's key is pinned at pairing, and you confirm a six-digit code on both screens when pairing. Screen, control, camera and phone audio ask on the phone, unless you chose *Always allow* for that PC. Nothing on the PC can ask for the phone's microphone. Playing the PC's audio on the phone does not ask on the phone. Relay is beta and has had no external security audit; the [threat model](docs/THREAT_MODEL.md) lists what it protects against and what it does not.
 
 ### Which phones and PCs does it work with?
-Android 10 or later and Windows 10 2004 or later; the webcam needs Windows 11. It is tested on one Windows 11 PC and one Android 13 phone, so other models may have problems no one has seen yet.
+Android 10 or later and Windows 11 (22H2 or later should work). It is tested on one Windows 11 PC and one Android 13 phone, so other models may have problems no one has seen yet.
 
 ### Why can't the phone and the PC find each other?
 Usually the Windows firewall (the network is set to *Public*), a VPN without local network access, or a Wi-Fi network that keeps devices apart. See [If it doesn't connect](#if-it-doesnt-connect).
@@ -135,6 +152,9 @@ See [CONTRIBUTING.md](.github/CONTRIBUTING.md) before opening a pull request.
 
 ## Known issues
 
+- **Very large files don't resume.** A file of 2 to 4 GiB that is cut off starts again from the beginning.
+- **English only.** Both apps are in English.
+- **One tested phone.** Only one Android 13 phone has been used with Relay.
 - **Several PCs.** You can pair several. When you share to Relay with more than one PC paired, the confirm step lets you change which PC gets it; the tile, the widget and notification actions use the default PC. Choose it on the phone under Settings, *Connection*, with *Make default* in the PC's menu, or from the widget's PC list.
 - **Control needs turning on each time.** *Relay control* switches its accessibility service off after each session, because many banking apps refuse to open while one is on. The switch is in Android's Accessibility settings. *Keep Control on between sessions* leaves it on.
 - **Locking the phone ends a screen share.** Android stops the capture, and starting again needs a new yes on the phone.
