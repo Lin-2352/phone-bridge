@@ -94,8 +94,12 @@ internal class EventNotes(private val ctx: Context) {
         synchronized(Bridge.pendingClips) {
             Bridge.pendingClips.remove(id)
             Bridge.pendingClips[id] = text to sensitive
-            // Swiped-away clips are never claimed: keep only the newest few.
-            while (Bridge.pendingClips.size > 10) Bridge.pendingClips.remove(Bridge.pendingClips.keys.first())
+            // Swiped-away clips are never claimed: keep only the newest few. A dropped text takes its note with it.
+            while (Bridge.pendingClips.size > 10) {
+                val old = Bridge.pendingClips.keys.first()
+                Bridge.pendingClips.remove(old)
+                ctx.getSystemService(NotificationManager::class.java).cancel(old)
+            }
         }
         val copy = PendingIntent.getBroadcast(
             ctx, id, Intent(ctx, CopyReceiver::class.java).putExtra("id", id),

@@ -45,6 +45,16 @@ class NotificationActionsTest {
         assertEquals(0L, posted[0].timeoutAfter)
     }
 
+    /** Only the newest ten texts are kept: an older note must not stay with a Copy that does nothing. */
+    @Test
+    fun a_clipboard_note_leaves_with_its_text() {
+        synchronized(Bridge.pendingClips) { Bridge.pendingClips.clear() }
+        val notes = EventNotes(ctx)
+        repeat(11) { notes.clip("Desk PC", "text $it", sensitive = false) }
+        val shown = ctx.getSystemService(NotificationManager::class.java).activeNotifications.map { it.id }
+        assertEquals(synchronized(Bridge.pendingClips) { Bridge.pendingClips.keys.toSet() }, shown.toSet())
+    }
+
     /** A clipboard note that is swiped away or times out takes its text with it. */
     @Test
     fun a_dismissed_clipboard_note_forgets_its_text() {
