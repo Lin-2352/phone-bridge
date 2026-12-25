@@ -205,30 +205,46 @@ pub struct RowLayout {
     pub buttons: Vec<(Action, RECT)>,
 }
 
-/// What the buttons were when last seen: a click that lands right after they change was aimed at the old ones.
+/// What each row's buttons were when last seen: a click that lands right after they change was aimed at the old ones.
 #[derive(Default)]
 struct Settle {
-    seen: Vec<Key>,
-    until: Option<Instant>,
+    seen: Vec<(u64, Vec<Action>)>,
+    /// Rows whose buttons just changed, and until when they ignore the pointer.
+    until: Vec<(u64, Instant)>,
+    /// The row a click just acted on.
+    acted: Option<u64>,
+    /// That row left the card, so another moved under the pointer: the whole card waits.
+    card: Option<Instant>,
 }
 
 impl Settle {
     fn see(&mut self, rows: &[Row], now: Instant, wait: Duration) {
-        let keys: Vec<Key> = rows
-            .iter()
-            .flat_map(|r| buttons_for(r).into_iter().map(|a| (r.id, a)))
-            .collect();
-        if keys != self.seen {
-            // The card opening is not a change under anyone's finger.
-            if !self.seen.is_empty() {
-                self.until = Some(now + wait);
-            }
-            self.seen = keys;
+        let seen: Vec<_> = rows.iter().map(|r| (r.id, buttons_for(r))).collect();
+        let acted = self.acted.take();
+        if seen == self.seen {
+            return;
         }
+        self.until
+            .retain(|(id, t)| *t > now && seen.iter().any(|(i, _)| i == id));
+        // The card opening is not a change under anyone's finger.
+        if !self.seen.is_empty() {
+            for row in seen.iter().filter(|row| !self.seen.contains(row)) {
+                self.until.retain(|(id, _)| *id != row.0);
+                self.until.push((row.0, now + wait));
+            }
+            if acted.is_some_and(|a| !seen.iter().any(|(id, _)| *id == a)) {
+                self.card = Some(now + wait);
+            }
+        }
+        self.seen = seen;
     }
 
-    fn ready(&self, now: Instant) -> bool {
-        self.until.is_none_or(|t| now >= t)
+    fn acted(&mut self, id: u64) {
+        self.acted = Some(id);
+    }
+
+    fn ready(&self, id: u64, now: Instant) -> bool {
+        self.card.is_none_or(|t| now >= t) && self.until.iter().all(|&(i, t)| i != id || now >= t)
     }
 }
 
@@ -258,14 +274,14 @@ fn above_pill(card: RECT, pill: Option<RECT>, gap: i32) -> RECT {
 }
 
 /// Sees the buttons as they are now; whether a press on them counts yet.
-fn settle(rows: &[Row]) -> bool {
+fn settle(rows: &[Row], id: u64) -> bool {
     // SAFETY: a plain system query.
     let wait = Duration::from_millis(u64::from(unsafe { GetDoubleClickTime() }));
     UI.with(|u| {
         let mut u = u.borrow_mut();
         let now = Instant::now();
         u.settle.see(rows, now, wait);
-        u.settle.ready(now)
+        u.settle.ready(id, now)
     })
 }
 
@@ -660,7 +676,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
             }
             place(hwnd, false);
-            settle(&shown_rows());
+            settle(&shown_rows(), 0);
             if let Some(p) = client_pt(hwnd) {
                 let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
                 point_at(hwnd, target(&shown_rows(), &l, p.x, p.y));
@@ -718,7 +734,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             );
             let rows = shown_rows();
             let (l, _) = layout(fluent::scale(hwnd), &rows);
-            let h = target(&rows, &l, x, y).filter(|_| settle(&rows));
+            let h = target(&rows, &l, x, y).filter(|(id, _)| settle(&rows, *id));
             UI.with(|u| {
                 let mut u = u.borrow_mut();
                 u.pressed = h;
@@ -748,7 +764,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Some(row) = rows.iter().find(|r| r.id == id) {
                     act(row, a);
                     // The row's buttons change now, not at the next tick: a double-click's second half is due.
-                    settle(&shown_rows());
+                    UI.with(|u| u.borrow_mut().settle.acted(id));
+                    settle(&shown_rows(), id);
                 }
             }
             repaint();
@@ -1361,16 +1378,58 @@ mod tests {
         let t0 = Instant::now();
         let mut s = Settle::default();
         s.see(&[row_in("active")], t0, wait);
-        assert!(s.ready(t0), "the first click counts");
+        let id = row_in("active").id;
+        assert!(s.ready(id, t0), "the first click counts");
         let mut cancelled = row_in("failed");
         cancelled.state = State::Cancelled(CancelBy::User);
         s.see(&[cancelled.clone()], t0 + Duration::from_millis(5), wait);
-        assert!(!s.ready(t0 + Duration::from_millis(100)), "double-click");
+        assert!(
+            !s.ready(id, t0 + Duration::from_millis(100)),
+            "double-click"
+        );
         s.see(&[cancelled], t0 + Duration::from_millis(400), wait);
         assert!(
-            s.ready(t0 + Duration::from_millis(600)),
+            s.ready(id, t0 + Duration::from_millis(600)),
             "a later click counts"
         );
+    }
+
+    /// Many small files: rows come, finish and go all the time, and the others' buttons must keep working.
+    #[test]
+    fn another_rows_change_leaves_this_rows_cancel_ready() {
+        let wait = Duration::from_millis(500);
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let row = |id, state| Row {
+            id,
+            ..row_in(state)
+        };
+        let mut s = Settle::default();
+        s.see(&[row(1, "active"), row(2, "active")], t0, wait);
+        s.see(&[row(1, "active"), row(2, "done")], at(5), wait);
+        assert!(s.ready(1, at(10)), "file 1 did not change");
+        assert!(!s.ready(2, at(10)), "file 2 did");
+        s.see(&[row(1, "active"), row(3, "active")], at(600), wait);
+        assert!(s.ready(1, at(610)));
+        assert!(!s.ready(3, at(610)), "its buttons just appeared");
+    }
+
+    /// Dismiss takes its row away and the neighbour moves under the pointer.
+    #[test]
+    fn a_double_click_on_dismiss_does_not_hit_the_neighbour() {
+        let wait = Duration::from_millis(500);
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let row = |id| Row {
+            id,
+            ..row_in("done")
+        };
+        let mut s = Settle::default();
+        s.see(&[row(1), row(2)], t0, wait);
+        s.acted(1);
+        s.see(&[row(2)], at(5), wait);
+        assert!(!s.ready(2, at(100)));
+        assert!(s.ready(2, at(600)));
     }
 
     #[test]
