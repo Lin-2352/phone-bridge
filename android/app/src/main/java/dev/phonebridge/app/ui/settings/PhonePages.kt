@@ -66,7 +66,7 @@ import kotlinx.coroutines.withContext
 
 /** Said under a switch that needs a PC, before there is one. */
 internal const val PAIR_FIRST = "Pair a PC first"
-private const val CLIPBOARD_FIRST = "Turn on Share clipboard first"
+internal const val CLIPBOARD_FIRST = "Turn on Share clipboard first"
 
 @Composable
 internal fun ClipboardPage(say: Say) {
@@ -304,6 +304,7 @@ internal fun SecurityPage() {
             supporting = if (secure) "Allowing, always-allow and pairing ask for your fingerprint or screen lock"
             else "Set a screen lock first",
             checked = gateOn,
+            switchEnabled = secure,
             onChecked = { on ->
                 val apply = { gateOn = on; prefs.unlockGate = on }
                 val a = (ctx as? androidx.fragment.app.FragmentActivity)

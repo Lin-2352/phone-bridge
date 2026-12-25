@@ -281,7 +281,8 @@ fun RelayRow(
         leading?.invoke()
         Column(Modifier.weight(1f)) {
             val ink = when {
-                !enabled -> quiet
+                // A row that is only its switch is as dead as the switch.
+                !enabled || (checked != null && !switchEnabled && onClick == null) -> quiet
                 danger -> colors.error
                 titleColor != Color.Unspecified -> titleColor
                 else -> colors.onSurface

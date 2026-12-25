@@ -10,6 +10,8 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import dev.phonebridge.app.Bridge
@@ -117,5 +119,41 @@ class SettingsTruthTest {
         val p = dev.phonebridge.app.Prefs(app).apply { reduceTransparency = true }
         dev.phonebridge.app.ui.ThemeChoice.loadFrom(p)
         org.junit.Assert.assertFalse(dev.phonebridge.app.ui.ThemeChoice.reduceTransparency.value)
+    }
+
+    private fun ink(text: String): androidx.compose.ui.graphics.Color {
+        val out = mutableListOf<androidx.compose.ui.text.TextLayoutResult>()
+        compose.onNodeWithText(text, useUnmergedTree = true).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.GetTextLayoutResult) { it(out) }
+        return out.first().layoutInput.style.color
+    }
+
+    /** P4: without a screen lock the unlock switch is visibly off limits, and its title is muted like its reason. */
+    @Test
+    fun the_unlock_switch_without_a_screen_lock_is_disabled_and_looks_it() {
+        node(studio)
+        val a = settings()
+        compose.onNode(hasContentDescription("${groupTitle(Group.Security)}. ", substring = true)).performScrollTo().performClick()
+        compose.waitForIdle()
+        val title = "Ask for unlock before sensitive actions"
+        val row = compose.onNode(hasText(title) and hasText("Set a screen lock first")).fetchSemanticsNode()
+        org.junit.Assert.assertTrue("disabled", SemanticsProperties.Disabled in row.config)
+        assertEquals("muted title", ink("Set a screen lock first"), ink(title))
+        a.pause().stop().destroy()
+    }
+
+    /** P4: every row of the quick panel that cannot be used says why. */
+    @Test
+    fun the_quick_panel_says_why_a_row_cannot_be_used() {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions(android.Manifest.permission.HIDE_OVERLAY_WINDOWS)
+        Prefs(app).enabled = false
+        node(studio)
+        Bridge.running.value = false
+        Bridge.startingSince = 0L
+        val a = Robolectric.buildActivity(dev.phonebridge.app.QuickPanelActivity::class.java).setup()
+        compose.waitForIdle()
+        for (title in listOf("Share clipboard", "Send clipboard now", "Passwords and codes", "Accept files automatically", "Touchpad and keyboard")) {
+            compose.onNode(hasText(title) and hasText("Turn on Relay first")).assertExists()
+        }
+        a.pause().stop().destroy()
     }
 }

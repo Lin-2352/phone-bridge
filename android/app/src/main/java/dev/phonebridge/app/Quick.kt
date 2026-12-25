@@ -251,6 +251,15 @@ class QuickPanelActivity : FragmentActivity() {
         var sens by remember { mutableStateOf(prefs.sendSensitive) }
         var auto by remember(paired) { mutableStateOf(paired && prefs.autoAcceptAll) }
         val clipboard = clipboardPanel(on, prefs.clipboardSync, clip)
+        val linked = Bridge.linked.value != null
+        // Why a row cannot be used, said in place of what it does; null while it can.
+        val blocked = when {
+            !on -> "Turn on $APP_NAME first"
+            !paired -> dev.phonebridge.app.ui.settings.PAIR_FIRST
+            else -> null
+        }
+        val noClip = blocked ?: if (!prefs.clipboardSync) dev.phonebridge.app.ui.settings.CLIPBOARD_FIRST else null
+        val away = "Your PC is not connected".takeUnless { linked }
         Column(
             Modifier
                 .padding(horizontal = 14.dp)
@@ -272,7 +281,7 @@ class QuickPanelActivity : FragmentActivity() {
             dev.phonebridge.app.ui.components.RowDivider()
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Share clipboard",
-                supporting = if (paired) "Copy on one device, paste on the other" else dev.phonebridge.app.ui.settings.PAIR_FIRST,
+                supporting = blocked ?: "Copy on one device, paste on the other",
                 checked = clipboard.checked,
                 onChecked = { v ->
                     // The same unlock as Settings before it turns on; a cancelled one leaves the switch and the setting as they were.
@@ -282,32 +291,32 @@ class QuickPanelActivity : FragmentActivity() {
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Send clipboard now",
-                supporting = "Text only. For a picture, use the Send clipboard tile",
+                supporting = noClip ?: "Text only. For a picture, use the Send clipboard tile",
                 onClick = { shareClipboardIfChanged(this@QuickPanelActivity, prefs, manual = true) },
                 enabled = clipboard.canSend,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Passwords and codes",
-                supporting = "Share them too. Kept out of clipboard history",
+                supporting = noClip ?: "Share them too. Kept out of clipboard history",
                 checked = sens,
                 onChecked = { v -> flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } },
                 switchEnabled = clipboard.canSend,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Accept files automatically",
-                supporting = if (paired) "From your paired PC only" else dev.phonebridge.app.ui.settings.PAIR_FIRST,
+                supporting = blocked ?: "From your paired PC only",
                 checked = auto,
                 onChecked = { v -> flipSwitch(SwitchKey.AcceptAutomatically, v) { auto = v; prefs.autoAccept = v; Bridge.node?.setAutoAccept(v) } },
                 switchEnabled = on && paired,
             )
             dev.phonebridge.app.ui.components.RelayRow(
                 title = "Touchpad and keyboard",
-                supporting = "Control your PC from this phone",
+                supporting = blocked ?: away ?: "Control your PC from this phone",
                 onClick = {
                     startActivity(Intent(this@QuickPanelActivity, TouchpadActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                     finish()
                 },
-                enabled = on && Bridge.linked.value != null,
+                enabled = on && linked,
             )
             Row(Modifier.fillMaxWidth().padding(start = Spacing.xs, end = Spacing.lg, top = Spacing.sm), Arrangement.SpaceBetween, Alignment.CenterVertically) {
                 TextButton(onClick = {
