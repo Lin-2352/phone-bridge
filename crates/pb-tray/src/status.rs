@@ -233,7 +233,10 @@ unsafe fn place(hwnd: HWND, lines: usize) {
 
 /// Where the message is on screen, while there is one.
 pub fn rect() -> Option<windows::Win32::Foundation::RECT> {
-    let h = CURRENT.lock().ok().and_then(|g| g.as_ref().map(|p| p.hwnd))?;
+    let h = CURRENT
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().map(|p| p.hwnd))?;
     let mut r = Default::default();
     // SAFETY: a query of our own window into a local.
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetWindowRect(HWND(h as *mut _), &mut r) }

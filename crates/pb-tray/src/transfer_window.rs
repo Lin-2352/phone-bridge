@@ -23,20 +23,19 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
-                GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE,
-                TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_SHIFT,
-                VK_TAB,
+                GetDoubleClickTime, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent,
+                TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_TAB,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
                 GetMessageW, GetWindowRect, KillTimer, LoadCursorW, PostMessageW, PostQuitMessage,
-                RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST, SET_WINDOW_POS_FLAGS,
-                SWP_NOZORDER,
-                IDC_ARROW, MSG, SWP_NOACTIVATE, SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE,
-                WM_APP, WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE,
-                WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+                RegisterClassW, SetTimer, SetWindowPos, ShowWindow, TranslateMessage, HWND_TOPMOST,
+                IDC_ARROW, MSG, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER,
+                SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
+                WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
+                WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED,
+                WS_SYSMENU,
             },
         },
     },
@@ -1315,7 +1314,10 @@ mod tests {
         s.see(&[cancelled.clone()], t0 + Duration::from_millis(5), wait);
         assert!(!s.ready(t0 + Duration::from_millis(100)), "double-click");
         s.see(&[cancelled], t0 + Duration::from_millis(400), wait);
-        assert!(s.ready(t0 + Duration::from_millis(600)), "a later click counts");
+        assert!(
+            s.ready(t0 + Duration::from_millis(600)),
+            "a later click counts"
+        );
     }
 
     #[test]

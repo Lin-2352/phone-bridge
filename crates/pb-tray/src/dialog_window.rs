@@ -40,8 +40,8 @@ use windows::{
                 ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY,
                 WM_DPICHANGED, WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_TIMER, WNDCLASSW,
-                WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_TIMER,
+                WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -551,14 +551,7 @@ fn paint_dialog(c: &mut Canvas, v: &View) {
         ..l.body
     };
     fluent::clipped(c, view, || {
-        text_wrapped(
-            c,
-            Font::Body,
-            &d.body,
-            from_rect(all),
-            p.text2,
-            Align::Left,
-        );
+        text_wrapped(c, Font::Body, &d.body, from_rect(all), p.text2, Align::Left);
     });
     if l.scroll_max > 0 {
         // The bar stands in the margin: how much shows, and where.
@@ -1332,18 +1325,31 @@ mod tests {
             let l = measure(s, &d);
             let w = px(s, WIDTH - 2 * MARGIN);
             assert!(l.heading.bottom - l.heading.top >= wraps_to(Font::Subtitle, s, &d.heading, w));
-            assert!(l.body.bottom - l.body.top >= wraps_to(Font::Body, s, &d.body, w), "{s}");
+            assert!(
+                l.body.bottom - l.body.top >= wraps_to(Font::Body, s, &d.body, w),
+                "{s}"
+            );
             let buttons = [l.primary, l.tertiary.unwrap(), l.secondary.unwrap()];
-            let labels = [&d.primary, d.tertiary.as_ref().unwrap(), d.secondary.as_ref().unwrap()];
+            let labels = [
+                &d.primary,
+                d.tertiary.as_ref().unwrap(),
+                d.secondary.as_ref().unwrap(),
+            ];
             for (r, label) in buttons.iter().zip(labels) {
                 let room = r.right - r.left - px(s, 16);
                 let line = fluent::wrapped_height(Font::Body, s, "", 1.0).1;
-                assert!(wraps_to(Font::Body, s, label, room) as f32 <= line * 1.5, "{label} at {s}");
+                assert!(
+                    wraps_to(Font::Body, s, label, room) as f32 <= line * 1.5,
+                    "{label} at {s}"
+                );
             }
             assert!(buttons[0].bottom < buttons[1].top && buttons[1].bottom < buttons[2].top);
         }
         // Buttons whose words fit stay in one row.
-        let short = measure(1.0, &Dialog::consent("A?".into(), "B".into(), "Accept", "Always", "No"));
+        let short = measure(
+            1.0,
+            &Dialog::consent("A?".into(), "B".into(), "Accept", "Always", "No"),
+        );
         assert_eq!(short.primary.top, short.secondary.unwrap().top);
     }
 
@@ -1355,9 +1361,16 @@ mod tests {
         let full = wraps_to(Font::Body, 1.0, &d.body, WIDTH - 2 * MARGIN);
         let view = l.body.bottom - l.body.top;
         assert!(l.height <= 600 && view > 108, "{} {view}", l.height);
-        assert!(view + l.scroll_max >= full, "{view} + {} of {full}", l.scroll_max);
+        assert!(
+            view + l.scroll_max >= full,
+            "{view} + {} of {full}",
+            l.scroll_max
+        );
         assert!(l.primary.bottom < l.height);
-        assert_eq!(measure(1.0, &Dialog::notice("A".into(), "B".into())).scroll_max, 0);
+        assert_eq!(
+            measure(1.0, &Dialog::notice("A".into(), "B".into())).scroll_max,
+            0
+        );
     }
 
     #[test]
@@ -1768,7 +1781,11 @@ mod tests {
         let l = measure(1.0, &Dialog::pairing(&"Pixel ".repeat(20), "628183"));
         assert!(l.primary.top >= l.code.unwrap().bottom);
         let l = measure(1.0, &Dialog::notice("A".into(), "word ".repeat(2000)));
-        assert!(l.height <= 480 && l.primary.top >= l.body.bottom, "{}", l.height);
+        assert!(
+            l.height <= 480 && l.primary.top >= l.body.bottom,
+            "{}",
+            l.height
+        );
     }
 
     /// Every dialog button answers the pointer, the press and the keyboard, on itself only.

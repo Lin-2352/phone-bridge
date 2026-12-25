@@ -175,8 +175,7 @@ fn row_places(s: f32, rows: &[Row]) -> Vec<(RectF, RectF)> {
     let mut top = l.top as f32;
     rows.iter()
         .map(|r| {
-            let (tall, line) =
-                fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(204));
+            let (tall, line) = fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(204));
             let (name, detail) = if tall <= line * 1.5 {
                 (
                     rectf(at(34), top, at(200), top + high),
@@ -185,8 +184,7 @@ fn row_places(s: f32, rows: &[Row]) -> Vec<(RectF, RectF)> {
             } else {
                 // A reason that does not fit beside its name takes its own lines under it.
                 let under = top + px(s, 22) as f32;
-                let (tall, _) =
-                    fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(34));
+                let (tall, _) = fluent::wrapped_height(Font::Caption, s, &r.detail, right - at(34));
                 (
                     rectf(at(34), top, right, under),
                     rectf(at(34), under, right, under + tall.ceil()),
@@ -355,7 +353,12 @@ fn draw(c: &mut Canvas, v: &View) {
     for (r, (name, detail)) in v.rows.iter().zip(&places) {
         let (g, color) = mark_glyph(r.mark, &p);
         let left = l.rows.left as f32;
-        fluent::icon(c, g, rectf(left, name.top, left + f(28), name.top + f(ROW_H)), color);
+        fluent::icon(
+            c,
+            g,
+            rectf(left, name.top, left + f(28), name.top + f(ROW_H)),
+            color,
+        );
         let name_at = rectf(name.left, name.top, name.right, name.bottom);
         fluent::text(c, Font::Body, r.label, name_at, p.text, Align::Left);
         let ink = if r.mark == Mark::Bad {
@@ -850,10 +853,15 @@ mod tests {
                 let rows = rows(i);
                 let places = row_places(s, &rows);
                 for (r, (name, d)) in rows.iter().zip(&places) {
-                    let (tall, line) = fluent::wrapped_height(Font::Caption, s, &r.detail, d.right - d.left);
+                    let (tall, line) =
+                        fluent::wrapped_height(Font::Caption, s, &r.detail, d.right - d.left);
                     assert!(tall <= d.bottom - d.top, "{s} {}: cut off", r.detail);
                     // Beside the name a reason has one line; a longer one goes under it.
-                    assert!(d.top >= name.bottom || tall <= line * 1.5, "{s} {}", r.detail);
+                    assert!(
+                        d.top >= name.bottom || tall <= line * 1.5,
+                        "{s} {}",
+                        r.detail
+                    );
                 }
                 for (a, b) in places.iter().zip(places.iter().skip(1)) {
                     assert!(b.0.top >= a.1.bottom, "rows overlap at {s}");
@@ -897,7 +905,10 @@ mod tests {
         assert!(code_card.contains("fluent::row_radius(c)"), "pairing code");
         assert!(!code_card.contains("FillRectangle(\n                &rectf(px(off_x)"));
         let tray = code(include_str!("flyout.rs"));
-        assert!(tray.contains("let tile_r = fluent::row_radius(c);"), "tray tiles");
+        assert!(
+            tray.contains("let tile_r = fluent::row_radius(c);"),
+            "tray tiles"
+        );
     }
 
     use super::*;

@@ -43,15 +43,15 @@ use windows::{
             WindowsAndMessaging::{
                 AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowRect,
-                LoadCursorW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
-                SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_NOTOPMOST, IsIconic, IsZoomed, SWP_NOACTIVATE,
-                HWND_TOPMOST, IDC_ARROW, MSG, SIZE_MINIMIZED, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE,
-                SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP,
-                WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
-                WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-                WM_MBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP,
-                WM_SIZE, WM_SIZING, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW,
-                WS_VISIBLE,
+                IsIconic, IsZoomed, LoadCursorW, MoveWindow, PostMessageW, PostQuitMessage,
+                RegisterClassW, SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW,
+                HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SIZE_MINIMIZED, SM_CYSCREEN,
+                SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WA_INACTIVE,
+                WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
+                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
+                WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+                WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SIZING, WNDCLASSW,
+                WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
             },
         },
     },
@@ -294,8 +294,11 @@ static LAST_PLACE: Mutex<Option<RECT>> = Mutex::new(None);
 fn remember_place(hwnd: HWND) {
     let mut r = RECT::default();
     // SAFETY: plain queries on our own window.
-    let normal =
-        unsafe { !IsZoomed(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && GetWindowRect(hwnd, &mut r).is_ok() };
+    let normal = unsafe {
+        !IsZoomed(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool()
+            && GetWindowRect(hwnd, &mut r).is_ok()
+    };
     if let (true, Ok(mut last)) = (normal, LAST_PLACE.lock()) {
         *last = Some(r);
     }
@@ -1855,7 +1858,11 @@ mod looks {
         };
         let wide = window_place(Some(near_the_edge), (2400, 1080), EXTRA, WORK);
         assert!(inside(wide), "{wide:?}");
-        assert!((shape(wide) - 2400.0 / 1080.0).abs() < 0.02, "{}", shape(wide));
+        assert!(
+            (shape(wide) - 2400.0 / 1080.0).abs() < 0.02,
+            "{}",
+            shape(wide)
+        );
         // A very wide picture opens inside the work area too.
         let first = window_place(None, (2400, 1080), EXTRA, WORK);
         assert!(inside(first), "{first:?}");
@@ -1875,7 +1882,10 @@ mod looks {
     #[test]
     fn small_windows_use_the_spacing_scale() {
         for width in [W, 521] {
-            let client = RECT { right: width, ..CLIENT };
+            let client = RECT {
+                right: width,
+                ..CLIENT
+            };
             let t = targets(client, 1.0);
             for (r, _) in &t {
                 assert_eq!(r.bottom - r.top, 32);
