@@ -307,6 +307,7 @@ object PhoneSpeaker {
         val r = route ?: return
         val before = r.mode
         act(ctx, r.onReport(prev, index))
+        noteSet(ctx)
         if (r.mode != before) Log.i(TAG, "AUDIO a volume key moved the real volume, index $prev to $index, sound route $before to ${r.mode}, pc level step=${r.level}")
     }
 
@@ -323,7 +324,8 @@ object PhoneSpeaker {
         }
         a.castBar?.let { PcVolumeKeys.setActive(it) }
         if (a.reclaimKeys) PcVolumeKeys.reclaim()
-        noteSet(ctx)
+        // Most looks ask for nothing: they must not cost system calls every time.
+        if (a != RouteActions()) noteSet(ctx)
     }
 
     /** Where Relay leaves the stream, so that a process that dies here can still be put right (see [giveBack]). */
@@ -333,7 +335,8 @@ object PhoneSpeaker {
         if (p.audioHeldIndex(earphonesOn) < 0) return
         val am = audio(ctx)
         // A muted stream reads 0; the muted case is known by the held step.
-        p.setAudioLastSet(earphonesOn, if (am.isStreamMute(AudioManager.STREAM_MUSIC)) -1 else am.getStreamVolume(AudioManager.STREAM_MUSIC))
+        val now = if (am.isStreamMute(AudioManager.STREAM_MUSIC)) -1 else am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (now != p.audioLastSet(earphonesOn)) p.setAudioLastSet(earphonesOn, now)
     }
 
     @Synchronized
@@ -429,7 +432,8 @@ object PhoneSpeaker {
         val p = Prefs(ctx)
         val am = audio(ctx)
         if (p.audioHeldIndex(earphonesOn) < 0 || am.isStreamMute(AudioManager.STREAM_MUSIC)) return
-        if (am.getStreamVolume(AudioManager.STREAM_MUSIC) != HELD_INDEX) p.holdAudioIndex(earphonesOn, -1)
+        val index = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+        if (index != HELD_INDEX && index != p.audioLastSet(earphonesOn)) p.holdAudioIndex(earphonesOn, -1)
         walkBackIfOwed(ctx)
     }
 
@@ -443,6 +447,7 @@ object PhoneSpeaker {
         val index = if (p.audioHeldIndex(earphonesOn) >= 0) am.getStreamVolume(AudioManager.STREAM_MUSIC) else HELD_INDEX
         if (!heldHere && !staleHoldGoesBack(wasMuted, index, HELD_INDEX, p.audioLastSet(earphonesOn))) {
             p.holdAudioIndex(earphonesOn, -1)
+            p.setAudioLastSet(earphonesOn, -1)
             // The mute may be the person's own.
             if (mutesAgain(wasMuted, walkedBack = false)) adjust(ctx, AudioManager.ADJUST_MUTE)
             Log.i(TAG, "AUDIO volume set since the share ended unexpectedly: left as it is")
