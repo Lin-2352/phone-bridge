@@ -305,7 +305,8 @@ fun RelayRow(
             if (supporting != null) Text(supporting, color = quiet, style = MaterialTheme.typography.bodyMedium)
         }
         trailing?.invoke()
-        if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, enabled = switchEnabled)
+        // A switch beside a row that taps elsewhere is its own control: it is named by the row's title.
+        if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, if (rowToggles) Modifier else Modifier.semantics { contentDescription = title }, enabled = switchEnabled)
     }
 }
 
