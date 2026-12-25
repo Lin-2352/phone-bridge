@@ -29,7 +29,10 @@ use windows::{
     core::{w, PCWSTR},
     Win32::{
         Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{InvalidateRect, ScreenToClient, ValidateRect},
+        Graphics::Gdi::{
+            GetMonitorInfoW, InvalidateRect, MonitorFromRect, ScreenToClient, ValidateRect,
+            MONITORINFO, MONITOR_DEFAULTTONEAREST,
+        },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
             Input::KeyboardAndMouse::{
@@ -41,7 +44,7 @@ use windows::{
                 AdjustWindowRectEx, CreateWindowExW, DefWindowProcW, DestroyWindow,
                 DispatchMessageW, GetClientRect, GetMessageW, GetSystemMetrics, GetWindowRect,
                 LoadCursorW, MoveWindow, PostMessageW, PostQuitMessage, RegisterClassW,
-                SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_NOTOPMOST,
+                SetWindowPos, ShowWindow, TranslateMessage, CS_HREDRAW, CS_VREDRAW, HWND_NOTOPMOST, IsIconic, IsZoomed, SWP_NOACTIVATE,
                 HWND_TOPMOST, IDC_ARROW, MSG, SIZE_MINIMIZED, SM_CYSCREEN, SWP_NOMOVE, SWP_NOSIZE,
                 SWP_NOZORDER, SW_SHOW, WA_INACTIVE, WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP,
                 WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES,
@@ -180,6 +183,8 @@ pub fn is_focused() -> bool {
 /// Close the window if one is open (the tray's toggle).
 pub fn close() {
     if let Some(h) = with(|s| s.hwnd) {
+        // Now, not when the old window closes: a reconnect makes the next one first.
+        remember_place(HWND(h as *mut _));
         // SAFETY: posting to our own window.
         let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
@@ -243,6 +248,94 @@ fn set_control(control: u32) {
         // SAFETY: posting to our own window.
         let _ = unsafe { PostMessageW(Some(HWND(h as *mut _)), WM_REDRAW, WPARAM(0), LPARAM(0)) };
     }
+}
+
+/// Where the window goes and how big it is: the place and long side it had (`last`), else 70% of the work area's
+/// height; always the phone's shape, and always inside `work`. `extra` is what the frame and bars add.
+fn window_place(last: Option<RECT>, video: (u32, u32), extra: (i32, i32), work: RECT) -> RECT {
+    let shape = video.0.max(1) as f32 / video.1.max(1) as f32;
+    let (mut w, mut h) = match last {
+        // Turned or not, the long side stays.
+        Some(r) => {
+            let long = (r.right - r.left - extra.0).max(r.bottom - r.top - extra.1) as f32;
+            if shape >= 1.0 {
+                (long, long / shape)
+            } else {
+                (long * shape, long)
+            }
+        }
+        None => {
+            let h = (work.bottom - work.top) as f32 * 0.7;
+            (h * shape, h)
+        }
+    };
+    let room = (
+        (work.right - work.left - extra.0) as f32,
+        (work.bottom - work.top - extra.1) as f32,
+    );
+    let k = (room.0 / w).min(room.1 / h).min(1.0);
+    (w, h) = (w * k, h * k);
+    let (x, y) = last.map_or((work.left + 120, work.top + 60), |r| (r.left, r.top));
+    fluent::fit_in(
+        RECT {
+            left: x,
+            top: y,
+            right: x + w.round() as i32 + extra.0,
+            bottom: y + h.round() as i32 + extra.1,
+        },
+        work,
+    )
+}
+
+/// Where the person last had the window, for the next one (a reconnect opens a new one).
+static LAST_PLACE: Mutex<Option<RECT>> = Mutex::new(None);
+
+/// Notes the window's place, unless it is maximised or minimised.
+fn remember_place(hwnd: HWND) {
+    let mut r = RECT::default();
+    // SAFETY: plain queries on our own window.
+    let normal =
+        unsafe { !IsZoomed(hwnd).as_bool() && !IsIconic(hwnd).as_bool() && GetWindowRect(hwnd, &mut r).is_ok() };
+    if let (true, Ok(mut last)) = (normal, LAST_PLACE.lock()) {
+        *last = Some(r);
+    }
+}
+
+/// The work area of the monitor nearest `r` (a monitor that is gone gives way to the next one).
+fn work_area_at(r: RECT) -> RECT {
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries into a local of the right size.
+    let found = unsafe {
+        GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool()
+    };
+    if found {
+        mi.rcWork
+    } else {
+        crate::dialog_window::pointer_work_area()
+    }
+}
+
+/// Moves and sizes the window: inside its monitor, with the phone's shape. `last` none: a first opening.
+fn fit_on_screen(hwnd: HWND, last: Option<RECT>, video: (u32, u32), frame: (i32, i32)) {
+    let s = fluent::scale(hwnd);
+    let extra = (frame.0, frame.1 + px(s, TOP) + px(s, BOTTOM));
+    let work = last.map_or_else(crate::dialog_window::pointer_work_area, work_area_at);
+    let to = window_place(last, video, extra, work);
+    // SAFETY: moving our own window.
+    let _ = unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            to.left,
+            to.top,
+            to.right - to.left,
+            to.bottom - to.top,
+            SWP_NOZORDER | SWP_NOACTIVATE,
+        )
+    };
 }
 
 /// Open the window for a running session (replaces an open one).
@@ -428,6 +521,9 @@ fn ui_thread(
             ),
         });
         drop(slot);
+        let last = LAST_PLACE.lock().ok().and_then(|l| *l);
+        let frame = with(|s| s.frame).unwrap_or_default();
+        fit_on_screen(hwnd, last, video, frame);
         fluent::frame(hwnd, false);
         for h in [hwnd, top_bar, bottom_bar] {
             fluent::register_window(h);
@@ -1200,25 +1296,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_VIDEO_SIZE => {
                 // Rotated: the window turns with the phone, keeping its long side.
                 if let Some(((vw, vh), frame)) = with(|s| (s.video, s.frame)) {
-                    let s = fluent::scale(hwnd);
-                    let mut c = RECT::default();
-                    let _ = GetClientRect(hwnd, &mut c);
-                    let bars = px(s, TOP) + px(s, BOTTOM);
-                    let long = c.right.max(c.bottom - bars);
-                    let (w, h) = if vw >= vh {
-                        (long, (long as f32 * vh as f32 / vw as f32) as i32)
-                    } else {
-                        ((long as f32 * vw as f32 / vh as f32) as i32, long)
-                    };
-                    let _ = SetWindowPos(
-                        hwnd,
-                        None,
-                        0,
-                        0,
-                        w + frame.0,
-                        h + bars + frame.1,
-                        SWP_NOMOVE | SWP_NOZORDER,
-                    );
+                    // A maximised window keeps its size; `layout` fits the picture into it.
+                    if !IsZoomed(hwnd).as_bool() {
+                        let mut now = RECT::default();
+                        let last = GetWindowRect(hwnd, &mut now).is_ok().then_some(now);
+                        fit_on_screen(hwnd, last, (vw, vh), frame);
+                    }
                 }
                 LRESULT(0)
             }
@@ -1371,6 +1454,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 // Only the window that owns the shared state acts on it: a window a reconnect replaced must not
                 // stop the new window's session or end its streaming flag.
                 if owns(with(|s| s.hwnd), hwnd.0 as isize) {
+                    remember_place(hwnd);
                     release_input();
                     if STREAMING.swap(false, Ordering::Relaxed) {
                         if let Some(opts) = with(|s| s.opts.clone()) {
@@ -1744,6 +1828,50 @@ mod control_seed_tests {
 
 #[cfg(all(test, windows))]
 mod looks {
+    const WORK: RECT = RECT {
+        left: 0,
+        top: 0,
+        right: 1920,
+        bottom: 1040,
+    };
+    const EXTRA: (i32, i32) = (16, 135);
+
+    fn inside(r: RECT) -> bool {
+        r.left >= WORK.left && r.top >= WORK.top && r.right <= WORK.right && r.bottom <= WORK.bottom
+    }
+
+    fn shape(r: RECT) -> f32 {
+        (r.right - r.left - EXTRA.0) as f32 / (r.bottom - r.top - EXTRA.1) as f32
+    }
+
+    #[test]
+    fn the_window_stays_on_screen_when_the_phone_turns() {
+        let tall = window_place(None, (1080, 2400), EXTRA, WORK);
+        assert!(inside(tall), "{tall:?}");
+        let near_the_edge = RECT {
+            left: 1500,
+            right: 1500 + tall.right - tall.left,
+            ..tall
+        };
+        let wide = window_place(Some(near_the_edge), (2400, 1080), EXTRA, WORK);
+        assert!(inside(wide), "{wide:?}");
+        assert!((shape(wide) - 2400.0 / 1080.0).abs() < 0.02, "{}", shape(wide));
+        // A very wide picture opens inside the work area too.
+        let first = window_place(None, (2400, 1080), EXTRA, WORK);
+        assert!(inside(first), "{first:?}");
+    }
+
+    #[test]
+    fn a_reconnect_keeps_place_and_size() {
+        let last = RECT {
+            left: 700,
+            top: 100,
+            right: 700 + 16 + 270,
+            bottom: 100 + 135 + 600,
+        };
+        assert_eq!(window_place(Some(last), (1080, 2400), EXTRA, WORK), last);
+    }
+
     #[test]
     fn small_windows_use_the_spacing_scale() {
         for width in [W, 521] {
