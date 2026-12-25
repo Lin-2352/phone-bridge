@@ -64,8 +64,6 @@ impl Default for SettingsModel {
 /// What the list shows: the page title and the option rows on the page.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Item {
-    /// Page title.
-    Caption(&'static str),
     /// Small page name above the search results that sit on that page.
     PageName(&'static str),
     /// Nothing to show.
@@ -73,8 +71,8 @@ pub enum Item {
     Row(Row),
 }
 
-/// The rows of one page, under its title. A section header is dropped: the
-/// page link already names the section. While `query` is not empty the
+/// The rows of one page. It has no title and no section header: the marked
+/// page link already names it. While `query` is not empty the
 /// matches from every page replace the page, each under its page name.
 pub fn items(m: &Model, page: Page, query: &str) -> Vec<Item> {
     if !query.trim().is_empty() {
@@ -96,18 +94,11 @@ pub fn items(m: &Model, page: Page, query: &str) -> Vec<Item> {
         }
         return out;
     }
-    let title = pages()
-        .iter()
-        .find(|(p, _)| *p == page)
-        .map_or("", |(_, t)| *t);
-    let mut out = vec![Item::Caption(title)];
-    out.extend(
-        rows(m)
-            .into_iter()
-            .filter(|r| label_of(r).map(page_of) == Some(page))
-            .map(Item::Row),
-    );
-    out
+    rows(m)
+        .into_iter()
+        .filter(|r| label_of(r).map(page_of) == Some(page))
+        .map(Item::Row)
+        .collect()
 }
 
 /// `path` as it fits (`fits` measures): whole, or with folders from the
@@ -174,7 +165,6 @@ const BUTTON_H: f32 = 32.0;
 
 fn item_height(i: &Item) -> f32 {
     match i {
-        Item::Caption(..) => 44.0,
         Item::PageName(..) => 32.0,
         Item::Message(..) => 56.0,
         Item::Row(r) => match r {
@@ -1181,7 +1171,6 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &SettingsModel, _hits: &[H
             continue;
         }
         match item {
-            Item::Caption(t) => text(c, Font::Subtitle, t, card, p.text, Align::Left),
             Item::PageName(t) => {
                 let tr = rectf(card.left, card.top + SPACE[1] * s, card.right, card.bottom);
                 text(c, Font::Caption, t, tr, p.text2, Align::Left);
@@ -1213,11 +1202,11 @@ mod tests {
     };
 
     #[test]
-    fn rows_share_one_card_until_a_header_or_caption_splits_them() {
+    fn rows_share_one_card_until_a_header_or_message_splits_them() {
         let r = rectf(0.0, 0.0, 10.0, 10.0);
         let row = || Item::Row(Row::Theme);
         let items = vec![
-            (Item::Caption("Settings"), r),
+            (Item::PageName("Settings"), r),
             (row(), r),
             (row(), r),
             (Item::Row(Row::Header("More")), r),
@@ -1545,6 +1534,26 @@ mod tests {
     }
 
     #[test]
+    fn a_page_opens_on_its_first_row_level_with_the_links() {
+        let r = rectf(0.0, 0.0, 1100.0, 800.0);
+        let mut m = model();
+        m.relay = true;
+        for (page, name) in pages() {
+            let m = on(page, m.clone());
+            let (first, card) = placed(r, 1.0, &m).remove(0);
+            assert!(
+                matches!(first, Item::Row(_)),
+                "{name} starts with {first:?}"
+            );
+            assert_eq!(
+                card.top,
+                link_rect(r, r, 1.0, 0, true).top - PANEL_PAD,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
     fn search_lists_matches_from_every_page() {
         let it = items(&model(), Page::Devices, "camera");
         assert!(it.iter().any(|i| matches!(i, Item::PageName("Camera"))));
@@ -1552,9 +1561,9 @@ mod tests {
         assert!(labels(&it).contains(&"Camera window"));
         let none = items(&model(), Page::Devices, "zzzz");
         assert!(matches!(none[..], [Item::Message(_)]));
-        // A blank query shows the page itself, under its title.
+        // A blank query shows the page itself.
         let page = items(&model(), Page::Files, "   ");
-        assert!(matches!(page[0], Item::Caption("Files")));
+        assert!(matches!(page[0], Item::Row(_)));
         // The search result rows take clicks.
         let mut m = on(Page::Devices, model());
         m.query = "camera".into();
