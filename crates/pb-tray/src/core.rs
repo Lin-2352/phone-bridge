@@ -3462,6 +3462,36 @@ async fn send_one_file(
 
 /// Runs a session with the "reinstalled or reset" note following the
 /// transport on open and close (`with_session_notes`).
+/// One session in the log: a numbered start line, and on drop its end line. A guard, so that a time limit or an
+/// abort that drops [`pump_session`] half way still ends the pair.
+struct SessionLog {
+    log: Log,
+    head: String,
+    why: String,
+}
+
+impl SessionLog {
+    fn new(log: &Log, name: &str) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let head = format!("SESSION \"{name}\" #{n}");
+        log.line(&head);
+        Self {
+            log: log.clone(),
+            head,
+            why: "closed by this PC".into(),
+        }
+    }
+}
+
+impl Drop for SessionLog {
+    fn drop(&mut self) {
+        // No quote of its own: the name's cut runs from the line's first quote to its last.
+        let why = self.why.replace('"', "'");
+        self.log.line(&format!("{} ended: {why}", self.head));
+    }
+}
+
 async fn pump(
     s: Session,
     node: Node,
@@ -3536,7 +3566,7 @@ async fn pump_session(
     clip: Arc<Mutex<ClipSync>>,
     images: Arc<ToastImages>,
 ) {
-    log.line(&format!("SESSION \"{}\"", s.peer_name));
+    let mut lines = SessionLog::new(&log, &s.peer_name);
     let _open = OpenSession::new(s.peer, s.remote_addr());
     let mut notify_rate =
         pb_transport::notify::RateWindow::new(pb_transport::notify::MAX_NOTIFY_PER_SEC);
@@ -4034,18 +4064,16 @@ async fn pump_session(
             }
             Ok(Some(_)) => {}
             Ok(None) => {
+                lines.why = "the phone closed it".into();
                 s.close_taken();
                 break;
             }
             Err(e) => {
                 // How the phone ended it (idle, going away...), not only the stream error it caused.
-                match s.end_word() {
-                    Some(how) => log.line(&format!(
-                        "SESSION \"{}\" ended: the phone {how}",
-                        s.peer_name
-                    )),
-                    None => log.line(&format!("SESSION \"{}\" ended: {e}", s.peer_name)),
-                }
+                lines.why = match s.end_word() {
+                    Some(how) => format!("the phone {how}"),
+                    None => e.to_string(),
+                };
                 break;
             }
         }
@@ -4564,6 +4592,32 @@ mod tests {
     }
 
     /// The six digits and the names of devices and files never reach tray.log, which *Keep logs* does not stop.
+    #[test]
+    fn every_session_start_has_an_end_line() {
+        let path = std::env::temp_dir().join(format!("pb-log-session-{}", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let log = super::Log::open(path.clone());
+        let first = super::SessionLog::new(&log, "Pixel 8");
+        let mut second = super::SessionLog::new(&log, "Galaxy");
+        second.why = "the phone said \"bye\"".into();
+        drop(second);
+        drop(first);
+        drop(log);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 4, "{text}");
+        let number = |l: &str| l.split('#').nth(1).map(|r| r.split(' ').next().unwrap().to_string());
+        assert_eq!(number(lines[0]), number(lines[3]), "{text}");
+        assert_eq!(number(lines[1]), number(lines[2]), "{text}");
+        assert_ne!(number(lines[0]), number(lines[1]), "{text}");
+        assert!(lines[2].contains(" ended: the phone said 'bye'"), "{text}");
+        assert!(lines[3].ends_with(" ended: closed by this PC"), "{text}");
+        let close = crate::applog::map_line(lines[3].split("] ").nth(1).unwrap()).unwrap();
+        assert_eq!(close.kind, "session_close");
+        assert!(close.fields.iter().any(|(k, _)| *k == "n"), "{close:?}");
+    }
+
     #[test]
     #[cfg(not(feature = "test-hooks"))]
     fn the_log_holds_no_pairing_code() {

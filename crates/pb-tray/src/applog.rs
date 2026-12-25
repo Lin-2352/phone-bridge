@@ -219,10 +219,15 @@ pub fn map_line(msg: &str) -> Option<Ev> {
         if r.starts_with("refused") {
             return None;
         }
-        return Some(match r.find("\" ended: ") {
-            Some(i) => session_close(&r[i + "\" ended: ".len()..]),
-            None => session_open(),
-        });
+        let (head, mut e) = match r.split_once(" ended: ") {
+            Some((head, why)) => (head, session_close(why)),
+            None => (r, session_open()),
+        };
+        // The number that pairs a session's two lines.
+        if let Some(n) = head.rsplit_once('#').and_then(|(_, n)| n.parse::<i64>().ok()) {
+            e.fields.push(("n", n.into()));
+        }
+        return Some(e);
     }
     if msg.starts_with("PAIRED ") {
         return Some(paired());
