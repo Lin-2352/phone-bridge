@@ -66,16 +66,20 @@ import dev.phonebridge.app.ui.home.openSettings
 @Composable
 private fun Running(vararg kinds: SessionKind) {
     val now = liveSessions().filter { it.kind in kinds }
-    if (now.isEmpty()) return
-    RelayCard {
-        now.forEachIndexed { i, s ->
-            if (i > 0) RowDivider()
-            RelayRow(
-                title = s.title,
-                supporting = s.body,
-                leading = { Mark(s.kind.icon) },
-                trailing = { TextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") } },
-            )
+    // What was last running stays in the card while it closes.
+    val kept = remember { arrayOf(now) }
+    if (now.isNotEmpty()) kept[0] = now
+    Reveal(now.isNotEmpty()) {
+        RelayCard {
+            kept[0].forEachIndexed { i, s ->
+                if (i > 0) RowDivider()
+                RelayRow(
+                    title = s.title,
+                    supporting = s.body,
+                    leading = { Mark(s.kind.icon) },
+                    trailing = { TextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") } },
+                )
+            }
         }
     }
 }
@@ -443,7 +447,7 @@ RelayRow(
 
 /** Whether Relay's own information notes remove themselves, and after how long. */
 @Composable
-private fun NoteTimeout() {
+internal fun NoteTimeout() {
     val ctx = LocalContext.current
     val prefs = remember { Prefs(ctx) }
     var on by remember { mutableStateOf(prefs.noteTimeoutOn) }
@@ -458,28 +462,29 @@ private fun NoteTimeout() {
         checked = on,
         onChecked = { on = it; prefs.noteTimeoutOn = it },
     )
-    if (!on) return
-    RowDivider()
-    Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-        androidx.compose.material3.OutlinedTextField(
-            value = typed,
-            onValueChange = { v ->
-                typed = v.filter(Char::isDigit).take(4)
-                amount = noteAmount(typed, amount)
-                prefs.noteTimeoutAmount = amount
-            },
-            label = { Text("Remove after (10 seconds to 60 minutes)") },
-            singleLine = true,
-            keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
-        SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-            NoteUnit.entries.forEachIndexed { i, u ->
-                SegmentedButton(
-                    selected = unit == u,
-                    onClick = { unit = u; prefs.noteTimeoutUnit = u },
-                    shape = SegmentedButtonDefaults.itemShape(i, NoteUnit.entries.size),
-                ) { Text(u.name) }
+    Reveal(on) {
+        RowDivider()
+        Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+            androidx.compose.material3.OutlinedTextField(
+                value = typed,
+                onValueChange = { v ->
+                    typed = v.filter(Char::isDigit).take(4)
+                    amount = noteAmount(typed, amount)
+                    prefs.noteTimeoutAmount = amount
+                },
+                label = { Text("Remove after (10 seconds to 60 minutes)") },
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                NoteUnit.entries.forEachIndexed { i, u ->
+                    SegmentedButton(
+                        selected = unit == u,
+                        onClick = { unit = u; prefs.noteTimeoutUnit = u },
+                        shape = SegmentedButtonDefaults.itemShape(i, NoteUnit.entries.size),
+                    ) { Text(u.name) }
+                }
             }
         }
     }

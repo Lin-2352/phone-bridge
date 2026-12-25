@@ -1,6 +1,7 @@
 package dev.phonebridge.app.ui.home
 
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -79,5 +80,12 @@ class HomeWithoutPcTest {
         open(running = false, ready = false)
         compose.onNode(hasText("Turn on Relay") and hasClickAction()).assertExists()
         for (label in listOf("Pair a PC", "Send files")) compose.onAllNodesWithText(label).assertCountEquals(0)
+    }
+
+    /** P10: the button that was tapped stays where it was while Relay starts. */
+    @Test
+    fun while_it_starts_the_turn_on_button_stays_and_is_disabled() {
+        open(running = true, ready = false)
+        compose.onNode(hasText("Turn on Relay") and hasClickAction()).assertIsNotEnabled()
     }
 }

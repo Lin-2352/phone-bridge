@@ -177,13 +177,13 @@ fun CombinedHome(
     handler: EntryHandler,
     sessions: List<LiveSession>,
     onTransfers: () -> Unit,
-    needs: (@Composable () -> Unit)?,
+    needs: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
         Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null })
-        if (needs != null) Box(Modifier.padding(horizontal = HOME_MARGIN)) { needs() }
+        needs()
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }
@@ -238,10 +238,11 @@ fun HomeDock() {
     androidx.compose.runtime.LaunchedEffect(Unit) { Drafts.load(ctx.applicationContext) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
     // Until the node has read its pairings nobody knows whether there is a PC.
-    if (running && !ready && pc == null) return
+    // The button that was tapped stays, disabled, until it is known whether there is a PC.
+    val starting = running && !ready && pc == null
     Box(Modifier.padding(horizontal = Spacing.sm).padding(top = Spacing.sm, bottom = Spacing.xs)) {
         when {
-            !running -> DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew) { setBridgeEnabled(ctx, true) }
+            starting || !running -> DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew, enabled = !starting) { setBridgeEnabled(ctx, true) }
             pc == null -> DockButton("Pair a PC", Icons.Filled.QrCodeScanner) { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }
             else -> Composer(
                 pc,
@@ -430,9 +431,9 @@ private fun Composer(
 }
 
 @Composable
-private fun DockButton(label: String, icon: ImageVector, onClick: () -> Unit) {
+private fun DockButton(label: String, icon: ImageVector, enabled: Boolean = true, onClick: () -> Unit) {
     val press = remember { MutableInteractionSource() }
-    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), interactionSource = press) {
+    Button(onClick, Modifier.fillMaxWidth().settles(press).heightIn(min = 48.dp), enabled = enabled, interactionSource = press) {
         Icon(icon, null, Modifier.size(20.dp))
         Text(label, Modifier.padding(start = Spacing.sm), style = MaterialTheme.typography.titleSmall)
     }

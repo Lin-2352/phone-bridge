@@ -263,7 +263,14 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 handler = handler,
                 sessions = sessions,
                 onTransfers = onTransfers,
-                needs = if (list.isEmpty()) null else ({ NeedsCard(list, Modifier, fix) }),
+                needs = {
+                    // What was last asked stays in the card while it closes.
+                    val kept = remember { arrayOf(list) }
+                    if (list.isNotEmpty()) kept[0] = list
+                    dev.phonebridge.app.ui.Reveal(list.isNotEmpty()) {
+                        Box(Modifier.padding(horizontal = HOME_MARGIN)) { NeedsCard(kept[0], Modifier, fix) }
+                    }
+                },
             )
             RelaySnackbarHost(snack, Modifier.align(Alignment.BottomCenter))
         }
