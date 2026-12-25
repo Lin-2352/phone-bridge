@@ -72,14 +72,15 @@ Some banking apps refuse to open while Android's accessibility service or USB de
 
 ## Speed
 
-File transfers between the two apps, in MB per second, measured on one phone and one PC on **2026-10-19**. Later versions have not been measured again, and your Wi-Fi decides most of it.
+File transfers between the two apps, in MB per second, measured on one phone and one PC on **2026-10-19**. These runs have not been repeated since, and your Wi-Fi decides most of it.
 
-| Path | Size | PC to phone | Phone to PC |
-|---|---|---|---|
-| 5 GHz, both on a third phone's hotspot | 300 MB to the phone, 2 x 100 MB to the PC | 34 to 38 | 33 to 37 |
-| 2.4 GHz hotspot | 3 x 100 MB to the PC | not measured | 7 to 10 |
+| Path | PC to phone | Phone to PC |
+|---|---|---|
+| 5 GHz, a third phone's hotspot | about 21 | 33 to 37 |
+| 5 GHz, the PC's own hotspot | 34 to 38 (back-to-back runs: 27 to 46) | not measured in the app |
+| 2.4 GHz hotspot | 7 to 9 | 7 to 10 |
 
-Back-to-back transfers to the phone varied from 27 to 46. More in the [design notes](docs/DECISIONS.md).
+More in the [design notes](docs/DECISIONS.md).
 
 ## Questions
 

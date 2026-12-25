@@ -45,7 +45,7 @@ No log holds clipboard text, the words of a notification or what is inside a fil
   network addresses and the six-digit pairing code you compare. *Keep logs* does not turn it off. A file over 5 MB is
   set aside when Relay next starts, and one old file is kept.
 - **PC, daily logs, and phone logs:** technical events. A file name appears only as its extension and rough length.
-  *Keep logs* turns them off and *Clear* deletes them. They are limited to 30 days and to 100 MB on the PC and 30 MB
+  *Keep logs* turns them off and *Clear all logs* deletes them. They are limited to 30 days and to 100 MB on the PC and 30 MB
   on the phone.
 
 Logs leave a device only if you send them to someone. Read them first.
@@ -55,7 +55,8 @@ Logs leave a device only if you send them to someone. Read them first.
 - **Installed PC app:** uninstall it and answer *Yes* to "Also delete Relay's settings, keys and history?". The
   uninstaller cleans up only the Windows account it runs under.
 - **Portable PC app:** turn off *Start with Windows* and *Explorer "Send to"*, remove the camera if you set it up,
-  quit Relay and delete its folder.
+  quit Relay, delete its folder and delete the *Relay* shortcut from the Start menu. One small registry entry for
+  notifications stays behind.
 - **Phone:** uninstall the app, or clear its storage in Android's settings.
 
 Received files and a log folder you chose yourself are yours and are never deleted by these steps. Removing a paired
