@@ -1120,27 +1120,31 @@ pub async fn receive_offer_with(
     }
 }
 
+/// How often, and how long apart, a refused last rename is tried before the bytes are copied instead.
+const RENAME_TRIES: u32 = 5;
+const RENAME_WAIT: Duration = Duration::from_millis(100);
+
 /// The bytes come into `dir` under a partial name first, so a cut-off copy (the partial may be on another drive)
 /// never sits under the real name.
 fn save_into_place(
     src: &Path,
     dir: &Path,
     name: &str,
-    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    mut rename: impl FnMut(&Path, &Path) -> std::io::Result<()>,
 ) -> std::io::Result<PathBuf> {
     let staged = dir.join(format!(".{name}.partial-{:016x}", new_id()));
-    move_into_place_with(src, &staged, rename)?;
-    reserve_unique(dir, name)
-        .and_then(|dest| {
-            std::fs::rename(&staged, &dest)
-                .map(|()| dest.clone())
-                .inspect_err(|_| {
-                    let _ = std::fs::remove_file(&dest);
-                })
-        })
-        .inspect_err(|_| {
-            let _ = std::fs::remove_file(&staged);
-        })
+    move_into_place_with(src, &staged, &mut rename)?;
+    // From here `staged` may be the only full copy: nothing deletes it until the bytes are under the real name.
+    let dest = reserve_unique(dir, name)?;
+    // A scanner or sync client may hold the new file for a moment, which refuses a rename but not a read.
+    for _ in 0..RENAME_TRIES {
+        if rename(&staged, &dest).is_ok() {
+            return Ok(dest);
+        }
+        std::thread::sleep(RENAME_WAIT);
+    }
+    move_into_place_with(&staged, &dest, rename)?;
+    Ok(dest)
 }
 
 /// Puts a finished partial at its destination. The partial lives in the private data folder and the
@@ -1554,7 +1558,11 @@ mod tests {
         let (src, save) = (d.join("kept.part"), d.join("save"));
         std::fs::write(&src, b"hello").unwrap();
         let mut seen = None;
-        let dest = save_into_place(&src, &save, "a.bin", |_, to| {
+        let dest = save_into_place(&src, &save, "a.bin", |from, to| {
+            // Only the first step crosses drives.
+            if !from.ends_with("kept.part") {
+                return std::fs::rename(from, to);
+            }
             seen = Some((to.to_owned(), save.join("a.bin").exists()));
             Err(std::io::Error::from(std::io::ErrorKind::CrossesDevices))
         })
@@ -1572,6 +1580,81 @@ mod tests {
         assert_eq!(std::fs::read_dir(&save).unwrap().count(), 1);
         assert!(!src.exists());
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    fn save_dirs(tag: &str) -> (PathBuf, PathBuf) {
+        let d = std::env::temp_dir().join(format!("pb-held-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("save")).unwrap();
+        std::fs::write(d.join("kept.part"), b"hello").unwrap();
+        (d.join("kept.part"), d.join("save"))
+    }
+
+    /// Opened as a scanner or a sync client may: others can read it, but not rename or delete it.
+    #[cfg(windows)]
+    fn hold_open(p: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        const FILE_SHARE_READ: u32 = 1;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(FILE_SHARE_READ)
+            .open(p)
+            .unwrap()
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_received_file_held_open_for_a_moment_is_still_saved() {
+        let (src, save) = save_dirs("moment");
+        let dest = save_into_place(&src, &save, "a.bin", |from, to| {
+            std::fs::rename(from, to)?;
+            if from.ends_with("kept.part") {
+                let held = hold_open(to);
+                std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(150));
+                    drop(held);
+                });
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(std::fs::read(dest).unwrap(), b"hello");
+        assert_eq!(std::fs::read_dir(&save).unwrap().count(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_received_file_that_stays_held_open_is_copied_into_place() {
+        let (src, save) = save_dirs("stays");
+        let mut held = None;
+        let dest = save_into_place(&src, &save, "a.bin", |from, to| {
+            std::fs::rename(from, to)?;
+            if from.ends_with("kept.part") {
+                held = Some(hold_open(to));
+            }
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(dest, save.join("a.bin"));
+        assert_eq!(std::fs::read(dest).unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_full_copy_is_kept_when_it_cannot_be_put_in_place() {
+        let (src, save) = save_dirs("kept");
+        let mut staged = None;
+        let saved = save_into_place(&src, &save, "a.bin", |from, to| {
+            if from.ends_with("kept.part") {
+                staged = Some(to.to_owned());
+                return std::fs::rename(from, to);
+            }
+            // Neither a rename nor a copy can write there now.
+            let _ = std::fs::remove_file(to);
+            let _ = std::fs::create_dir(to);
+            Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+        });
+        assert!(saved.is_err(), "{saved:?}");
+        assert_eq!(std::fs::read(staged.unwrap()).unwrap(), b"hello");
     }
 
     #[test]
