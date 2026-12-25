@@ -36,7 +36,7 @@ mod camera_register;
 mod camera_status;
 #[cfg(windows)]
 mod camera_window;
-#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
 mod clip_access;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod clip_auto;

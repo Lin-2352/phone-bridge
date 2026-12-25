@@ -778,6 +778,8 @@ mod tests {
         assert_eq!(area(&on, Action::Toggle(Key::Share)), None);
     }
 
+    // The tray window and its menu exist on Windows only.
+    #[cfg(windows)]
     #[test]
     fn settings_tray_and_menu_agree() {
         let cases = [
