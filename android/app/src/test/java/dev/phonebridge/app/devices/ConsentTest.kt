@@ -3,6 +3,7 @@ package dev.phonebridge.app.devices
 import dev.phonebridge.app.AudioShare
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.CameraShare
+import dev.phonebridge.app.ControlService
 import dev.phonebridge.app.ScreenAsk
 import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.audio.AudioDirection
@@ -11,16 +12,45 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import android.os.Looper
+import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
+import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbNode
 import uniffi.pb_ffi.PbPeer
 
 @RunWith(RobolectricTestRunner::class)
 @ConscryptMode(ConscryptMode.Mode.OFF)
 @Config(sdk = [34])
 class ConsentTest {
+    /** The same for control: the session kept only the PC's name. */
+    @Test fun never_after_a_rename_ends_control() {
+        val app = RuntimeEnvironment.getApplication()
+        var stopped = 0
+        Bridge.node = object : PbNode(NoHandle) {
+            override fun peers() = listOf(PbPeer("a", "Desk PC", "f1"))
+            override fun stopControl() { stopped++ }
+        }
+        val service = Robolectric.buildService(ControlService::class.java).get()
+        fun idle() = shadowOf(Looper.getMainLooper()).idle()
+        try {
+            service.onControl(true, "Old name", "a")
+            idle()
+            Bridge.answer(app, PbPeer("b", "Old name", "f2"), ConsentKind.Control, Allow.Never)
+            assertEquals("another PC's Never, whatever it is called", 0, stopped)
+            Bridge.answer(app, PbPeer("a", "Desk PC", "f1"), ConsentKind.Control, Allow.Never)
+            assertEquals(1, stopped)
+        } finally {
+            service.onControl(false, "Old name", "a")
+            idle()
+            Bridge.node = null
+        }
+    }
+
     /** Names were compared, so a share begun before a rename went on after *Never*. */
     @Test fun never_after_a_rename_ends_the_share() {
         val app = RuntimeEnvironment.getApplication()

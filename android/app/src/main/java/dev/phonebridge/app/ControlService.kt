@@ -186,7 +186,7 @@ class ControlService : AccessibilityService(), InputListener {
         }
     }
 
-    override fun onControl(active: Boolean, peerName: String) {
+    override fun onControl(active: Boolean, peerName: String, peerId: String) {
         main.post {
             ctrl = false
             if (active) {
@@ -196,6 +196,7 @@ class ControlService : AccessibilityService(), InputListener {
                 showCursor()
                 holdWifi(true)
                 stats.reset()
+                Bridge.controlledById = peerId
                 Bridge.controlledBy.value = peerName
                 sessionSeen = true
                 Toast.makeText(this, "$peerName is controlling this phone", Toast.LENGTH_SHORT).show()

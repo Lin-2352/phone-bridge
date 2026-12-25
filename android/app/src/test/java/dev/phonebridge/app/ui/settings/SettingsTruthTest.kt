@@ -69,6 +69,7 @@ class SettingsTruthTest {
     @Test
     fun never_ends_the_control_that_pc_has_now_and_no_other() {
         node(studio, laptop)
+        Bridge.controlledById = studio.id
         Bridge.controlledBy.value = "Studio PC"
         Bridge.answer(app, laptop, ConsentKind.Control, Allow.Never)
         Bridge.answer(app, studio, ConsentKind.Control, Allow.Ask)

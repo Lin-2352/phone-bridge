@@ -508,7 +508,7 @@ pub trait InputListener: Send + Sync {
     /// 3 key (a=scan code), 4 character (a=UTF-16 unit).
     fn on_input(&self, kind: u8, a: i32, b: i32, pressed: bool) -> Result<(), PbError>;
     /// Control started (`active`) or ended, with the controlling device.
-    fn on_control(&self, active: bool, peer_name: String) -> Result<(), PbError>;
+    fn on_control(&self, active: bool, peer_name: String, peer_id: String) -> Result<(), PbError>;
 }
 
 /// A phone notification handed over by the Android listener.
@@ -1718,7 +1718,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 let listener = listener.filter(|_| accept);
                 if let Some(l) = &listener {
                     *sh.control.lock().unwrap_or_else(|p| p.into_inner()) = Some(s.closer());
-                    let _ = l.on_control(true, name.clone());
+                    let _ = l.on_control(true, name.clone(), pid.clone());
                 }
                 let l2 = listener.clone();
                 let _ = pb_transport::input::receive_input(&mut s, start, accept, move |e| {
@@ -1747,7 +1747,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 .await;
                 if let Some(l) = &listener {
                     sh.control.lock().unwrap_or_else(|p| p.into_inner()).take();
-                    let _ = l.on_control(false, name.clone());
+                    let _ = l.on_control(false, name.clone(), pid.clone());
                 }
                 if !busy {
                     sh.control_busy
