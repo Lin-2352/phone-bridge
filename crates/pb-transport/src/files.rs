@@ -1264,7 +1264,7 @@ pub async fn receive_offer_with(
             if let Some(b) = &offer.batch {
                 session
                     .quotas
-                    .batch_saved(session.peer, b.id, b.index, &offer.resume_token);
+                    .batch_saved(session.peer, b.id, b.index);
             }
             // Before the answer: it is exactly the answer that may get lost.
             if let Some((r, token)) = &retry {

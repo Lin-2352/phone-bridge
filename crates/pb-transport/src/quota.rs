@@ -117,11 +117,12 @@ pub enum Ask {
 }
 
 struct Taken {
-    name: String,
     size: u64,
     tries: u8,
-    /// Set once the file is saved: the resume token it came with (empty without one).
-    saved: Option<Vec<u8>>,
+    /// A permit for it is out: the same index is not covered a second time meanwhile.
+    receiving: bool,
+    /// The file is saved: its index is not covered again.
+    saved: bool,
 }
 
 struct BatchState {
@@ -301,16 +302,9 @@ impl PeerQuotas {
             Some(at) => {
                 let known = &st.batches[at];
                 let old = known.files.get(&b.index);
-                // Saved: only the retry that lost the answer (same token, name and size) stays in the batch.
-                let again = old.is_some_and(|t| {
-                    t.tries >= FREE_TRIES
-                        || t.saved.as_ref().is_some_and(|token| {
-                            token.is_empty()
-                                || *token != offer.resume_token
-                                || t.name != offer.name
-                                || t.size != size
-                        })
-                });
+                // One copy per index under one yes: nothing for one that is being received or is already saved.
+                let again =
+                    old.is_some_and(|t| t.saved || t.receiving || t.tries >= FREE_TRIES);
                 let others: u64 = known
                     .files
                     .iter()
@@ -366,12 +360,15 @@ impl PeerQuotas {
         let batch = &mut st.batches[at];
         batch.held += 1;
         batch.seen = now;
-        let old = batch.files.remove(&b.index);
+        let tries = batch
+            .files
+            .get(&b.index)
+            .map_or(1, |t| t.tries.saturating_add(1));
         let taken = Taken {
-            name: offer.name.clone(),
             size,
-            tries: old.as_ref().map_or(1, |t| t.tries.saturating_add(1)),
-            saved: old.and_then(|t| t.saved),
+            tries,
+            receiving: true,
+            saved: false,
         };
         batch.files.insert(b.index, taken);
         st.reserved = st.reserved.saturating_add(size);
@@ -395,8 +392,8 @@ impl PeerQuotas {
         }
     }
 
-    /// The file is saved: offering its index again is a new request, unless it is a retry with the same token.
-    pub(crate) fn batch_saved(&self, peer: PeerId, id: u64, index: u32, token: &[u8]) {
+    /// The file is saved: its index is not covered again.
+    pub(crate) fn batch_saved(&self, peer: PeerId, id: u64, index: u32) {
         if let Some(t) = self
             .lock()
             .peers
@@ -404,7 +401,7 @@ impl PeerQuotas {
             .and_then(|s| s.batches.iter_mut().find(|b| b.id == id))
             .and_then(|b| b.files.get_mut(&index))
         {
-            t.saved = Some(token.to_vec());
+            t.saved = true;
         }
     }
 
@@ -428,9 +425,12 @@ impl Drop for OfferPermit {
         let mut g = self.quotas.lock();
         if let Some(st) = g.peers.get_mut(&self.peer) {
             st.reserved = st.reserved.saturating_sub(self.size);
-            if let Some((id, _)) = self.batch {
+            if let Some((id, index)) = self.batch {
                 if let Some(b) = st.batches.iter_mut().find(|b| b.id == id) {
                     b.held = b.held.saturating_sub(1);
+                    if let Some(t) = b.files.get_mut(&index) {
+                        t.receiving = false;
+                    }
                 }
             }
         }
@@ -602,7 +602,7 @@ mod tests {
             .unwrap();
         q.answer_batch(peer(1), 2, true);
         assert_eq!(first.verdict("a.jpg"), Verdict::Accept);
-        q.batch_saved(peer(1), 2, 0, &[]);
+        q.batch_saved(peer(1), 2, 0);
         drop(first);
         // Over the total, past the count, a saved file again, another count: each is a plain offer.
         for extra in [
@@ -619,21 +619,6 @@ mod tests {
             .is_ok_and(|p| p.verdict("a.jpg") == Verdict::Ask(Ask::File)));
     }
 
-    /// A retry of a file whose "saved" answer was lost carries the same token.
-    #[test]
-    fn a_retry_of_a_saved_file_stays_in_its_batch() {
-        let q = PeerQuotas::default();
-        let now = Instant::now();
-        let mut o = part(2, 0, 2, 10, 8);
-        o.resume_token = vec![4; 16];
-        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
-        q.answer_batch(peer(1), 2, true);
-        q.batch_saved(peer(1), 2, 0, &o.resume_token);
-        drop(p);
-        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
-        assert_eq!(p.verdict("a.jpg"), Verdict::Accept);
-    }
-
     fn accepted(q: &PeerQuotas, now: Instant) -> Offer {
         let mut o = part(2, 0, 3, 100, 8);
         o.name = "a.jpg".into();
@@ -644,12 +629,40 @@ mod tests {
         o
     }
 
+    /// Once saved, the yes is used up for that file, or the same offer sent from the start would save copy after copy.
+    #[test]
+    fn a_saved_file_has_no_cover_left() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let o = accepted(&q, now);
+        q.batch_saved(peer(1), 2, 0);
+        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
+        assert_eq!(p.verdict(&o.name), Verdict::Ask(Ask::File));
+    }
+
+    #[test]
+    fn a_file_already_on_its_way_is_not_covered_again() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let mut o = accepted(&q, now);
+        let first = q.offer_file(peer(1), &o, GB, now).unwrap();
+        o.name = "b.jpg".into();
+        let second = q.offer_file(peer(1), &o, GB, now).unwrap();
+        assert_eq!(second.verdict(&o.name), Verdict::Ask(Ask::File));
+        drop(second);
+        assert_eq!(first.verdict("a.jpg"), Verdict::Accept);
+        // The first one ended without saving: it may be tried again.
+        drop(first);
+        let again = q.offer_file(peer(1), &o, GB, now).unwrap();
+        assert_eq!(again.verdict(&o.name), Verdict::Accept);
+    }
+
     #[test]
     fn another_file_under_a_saved_index_is_not_covered() {
         let q = PeerQuotas::default();
         let now = Instant::now();
         let mut o = accepted(&q, now);
-        q.batch_saved(peer(1), 2, 0, &o.resume_token);
+        q.batch_saved(peer(1), 2, 0);
         o.name = "b.jpg".into();
         let p = q.offer_file(peer(1), &o, GB, now).unwrap();
         assert_eq!(p.verdict(&o.name), Verdict::Ask(Ask::File));
