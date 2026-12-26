@@ -63,8 +63,9 @@ object Drafts {
         val text = of[peerId]?.trimEnd().orEmpty()
         if (text.isBlank()) return
         val app = ctx.applicationContext
-        set(app, peerId, "")
+        // Stored as unsent before the draft goes: a process killed in between keeps the text twice, never not at all.
         Outbox.send(app, peerId, text, Timeline.historyOn.value, deliver = deliverTo(app, peerId, text))
+        set(app, peerId, "")
     }
 }
 
@@ -149,6 +150,15 @@ object Outbox {
     fun remove(ctx: Context, m: Outgoing) {
         items.removeAll { it.id == m.id }
         save(ctx)
+    }
+
+    /** A PC was removed: its messages leave the screen and the store. */
+    fun keepOnly(ctx: Context, peerIds: List<String>) {
+        items.removeAll { it.peerId !in peerIds }
+        // By key, not from [items]: what was never loaded into memory must stay.
+        val e = store(ctx).edit()
+        store(ctx).all.keys.filter { it.substringAfter('/') !in peerIds }.forEach { e.remove(it) }
+        e.apply()
     }
 
     fun forgetAll(ctx: Context) {

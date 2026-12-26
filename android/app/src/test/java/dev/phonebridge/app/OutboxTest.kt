@@ -55,4 +55,15 @@ class OutboxTest {
         Outbox.load(app)
         assertEquals("a removed PC's message is gone", emptyList<Outgoing>(), Outbox.items.toList())
     }
+
+    @Test fun removing_a_pc_takes_its_unsent_message_off_the_screen_and_the_disk() = runBlocking {
+        Prefs(app).knownPcs = listOf(PbPeer("a", "Desk PC", "f1"), PbPeer("b", "Laptop", "f2"))
+        Outbox.send(app, "a", "hello", historyOn = true, scope = this, on = now) { "x" }.join()
+        Outbox.send(app, "b", "other", historyOn = true, scope = this, on = now) { "x" }.join()
+        Prefs(app).dropAllowancesExcept(listOf("b"))
+        assertEquals(listOf("other"), Outbox.items.map { it.text })
+        Outbox.items.clear()
+        Outbox.load(app)
+        assertEquals(listOf("other"), Outbox.items.map { it.text })
+    }
 }

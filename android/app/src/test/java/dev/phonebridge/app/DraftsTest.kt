@@ -50,4 +50,22 @@ class DraftsTest {
         restart()
         assertEquals("an emptied box stays empty", null, Drafts.of["a"])
     }
+
+    /** Killed between the two writes, the text is kept twice, never lost. */
+    @Test fun a_message_is_stored_before_its_draft_is_cleared() {
+        Prefs(app).knownPcs = listOf(PbPeer("a", "Desk PC", "f1"))
+        Outbox.forgetAll(app)
+        Drafts.of.clear()
+        Drafts.set(app, "a", "hello")
+        val settings = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+        var kept: List<Any?>? = null
+        val seen = android.content.SharedPreferences.OnSharedPreferenceChangeListener { sp, key ->
+            if (key == "a/draft" && !sp.contains(key)) kept = app.getSharedPreferences("unsent", android.content.Context.MODE_PRIVATE).all.values.toList()
+        }
+        settings.registerOnSharedPreferenceChangeListener(seen)
+        Drafts.send(app, "a")
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        settings.unregisterOnSharedPreferenceChangeListener(seen)
+        assertEquals(listOf<Any?>("hello"), kept)
+    }
 }
