@@ -114,6 +114,12 @@ pub fn choose(want: Backdrop, dwm_ok: bool, dcomp_ok: bool) -> Backdrop {
 
 /// A 0xRRGGBB token colour with straight alpha 0..=1.
 pub fn color(rgb: u32, alpha: f32) -> D2D1_COLOR_F {
+    #[cfg(test)]
+    USED.with(|u| {
+        if let Some(v) = u.borrow_mut().as_mut() {
+            v.push((rgb, alpha));
+        }
+    });
     let ch = |shift: u32| ((rgb >> shift) & 0xFF) as f32 / 255.0;
     D2D1_COLOR_F {
         r: ch(16),
@@ -1357,6 +1363,64 @@ pub(crate) fn seen_changes(a: &[u8], b: &[u8], w: i32) -> Vec<(i32, i32)> {
         .collect()
 }
 
+// The colours brushes were asked for on this thread, while a test is looking.
+#[cfg(test)]
+thread_local!(static USED: std::cell::RefCell<Option<Vec<(u32, f32)>>> = const { std::cell::RefCell::new(None) });
+
+/// Stand-ins for Windows' own high-contrast colours (by `GetSysColor` index), unlike any of Relay's.
+#[cfg(test)]
+pub(crate) fn test_system_colour(i: i32) -> u32 {
+    // COLORREF order (0x00BBGGRR), as GetSysColor gives them: a black theme, each one step off a round value.
+    match i {
+        fluent::SYS_WINDOW => 0x0003_0201,
+        fluent::SYS_BTNFACE => 0x0016_1514,
+        fluent::SYS_WINDOWTEXT => 0x00FB_FCFD,
+        fluent::SYS_GRAYTEXT => 0x003F_F23F,
+        fluent::SYS_HIGHLIGHT => 0x00FF_EB1A,
+        fluent::SYS_HIGHLIGHTTEXT => 0x0002_0100,
+        _ => 0x00FF_00FF,
+    }
+}
+
+/// Draws `paint` as in a high-contrast theme, writes `hc-{name}.png` and fails on any colour that is not one of
+/// Windows' own, or is see-through.
+#[cfg(test)]
+pub(crate) fn assert_windows_colours(
+    kind: crate::look::SurfaceKind,
+    name: &str,
+    (w, h): (u32, u32),
+    paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
+) {
+    let shot = Shot {
+        look: crate::look::Look::Relay,
+        dark: false,
+        high_contrast: true,
+        s: 1.0,
+    };
+    let p = fluent::hc_palette(test_system_colour);
+    let own = [
+        p.bg,
+        p.hover,
+        p.stroke,
+        p.text,
+        p.text2,
+        p.primary,
+        p.on_primary,
+    ];
+    USED.with(|u| *u.borrow_mut() = Some(Vec::new()));
+    let img = render_surface(kind, shot, w, h, paint);
+    let used = USED.with(|u| u.borrow_mut().take()).unwrap_or_default();
+    write_png(&eyes_dir().join(format!("hc-{name}.png")), w, h, &img);
+    let mut bad: Vec<String> = used
+        .iter()
+        .filter(|(rgb, a)| *a > 0.0 && (*a < 1.0 || !own.contains(rgb)))
+        .map(|(rgb, a)| format!("{rgb:06X}@{a}"))
+        .collect();
+    bad.sort();
+    bad.dedup();
+    assert!(bad.is_empty(), "{name}: not Windows' colours: {bad:?}");
+}
+
 /// One review render's conditions: the look, the theme, high contrast and the scale.
 #[cfg(test)]
 #[derive(Clone, Copy)]
@@ -1390,7 +1454,11 @@ pub(crate) fn render_surface(
         animations_on: true,
         dwm_backdrop_ok: true,
     };
-    let mut p = fluent::palette_for(shot.look, shot.dark);
+    let mut p = if shot.high_contrast {
+        fluent::hc_palette(test_system_colour)
+    } else {
+        fluent::palette_for(shot.look, shot.dark)
+    };
     if crate::frost::lit(shot.look, shot.high_contrast) {
         p.frost = Some(shot.dark);
     }

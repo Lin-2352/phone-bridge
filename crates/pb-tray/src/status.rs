@@ -388,6 +388,16 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::StatusPill,
+            "status",
+            (super::W as u32, super::H as u32),
+            |c, area| super::draw(c, area, "Pixel 8 is connected"),
+        );
+    }
+
     /// Review renders of the status pill, both looks, light and dark: `cargo test -p pb-tray -- --ignored review_pngs`.
     #[cfg(windows)]
     #[test]

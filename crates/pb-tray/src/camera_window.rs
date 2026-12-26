@@ -981,6 +981,16 @@ fn collect(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Camera,
+            "camera-window",
+            (super::W as u32, super::H as u32),
+            |c, _| super::draw(c, &looked_at(Some(super::Button::Lens), None)),
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn every_camera_reason_fits() {

@@ -5566,6 +5566,32 @@ mod ux;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let mut shots: Vec<(Page, Option<settings::Page>)> =
+            Page::ALL.into_iter().map(|p| (p, None)).collect();
+        for (sub, _) in crate::settings_groups::pages() {
+            shots.push((Page::Settings, Some(sub)));
+        }
+        for (page, sub) in shots {
+            let mut snap = review_snapshot(page, crate::look::Look::Relay);
+            snap.model.home.relay = false;
+            if let Some(sub) = sub {
+                (snap.model.settings.sub, snap.model.settings.open) = (sub, true);
+            }
+            let name = match sub {
+                Some(s) => format!("main-settings-{s:?}"),
+                None => format!("main-{page:?}"),
+            };
+            crate::d2d::assert_windows_colours(
+                crate::look::SurfaceKind::MainWindow,
+                &name,
+                (1000, 700),
+                |c, area| draw(c, area, &snap),
+            );
+        }
+    }
     use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, HTCAPTION, HTCLIENT};
 
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {

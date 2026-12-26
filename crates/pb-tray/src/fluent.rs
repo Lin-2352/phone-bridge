@@ -173,6 +173,8 @@ pub struct Palette {
     pub frost: Option<bool>,
     /// Relay's own look (solid or frosted). Native and high contrast keep their own control colours.
     pub relay: bool,
+    /// A high-contrast theme: Windows' colours only, opaque. A see-through fill becomes an outline.
+    pub hc: bool,
 }
 
 // GetSysColor indices (winuser.h).
@@ -205,6 +207,7 @@ pub fn hc_palette(get: impl Fn(i32) -> u32) -> Palette {
         attention: rgb(SYS_WINDOWTEXT),
         frost: None,
         relay: false,
+        hc: true,
     }
 }
 
@@ -235,6 +238,9 @@ impl Palette {
     /// The fill of something held down: a step past hover, which shows in light and dark. (The divider colour,
     /// used before, is the same as the hover in Relay's dark.)
     pub fn held(&self) -> u32 {
+        if self.hc {
+            return self.hover;
+        }
         mix(self.hover, self.text, 0.10)
     }
 }
@@ -276,6 +282,7 @@ pub fn palette_for(look: crate::look::Look, dark: bool) -> Palette {
         attention: if relay { t.warning_text } else { t.attention },
         frost: None,
         relay,
+        hc: false,
     }
 }
 
@@ -1233,6 +1240,9 @@ pub fn wash(c: &Canvas, r: &RectF, radius: f32, alpha: f32) {
     if alpha <= 0.0 {
         return;
     }
+    if c.p.hc {
+        return round_rect(c, r, None, Some(c.p.text), radius, false);
+    }
     let q = D2D1_ROUNDED_RECT {
         rect: *r,
         radiusX: radius.min(pill(r)),
@@ -1316,6 +1326,11 @@ pub fn round_rect(
             radiusX: rad,
             radiusY: rad,
         }
+    };
+    // A high-contrast theme has no tints: the shape's edge stands for one.
+    let (fill, stroke) = match fill {
+        Some((rgb, alpha)) if c.p.hc && alpha < 1.0 => (None, stroke.or(Some(rgb))),
+        _ => (fill, stroke),
     };
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.
     unsafe {

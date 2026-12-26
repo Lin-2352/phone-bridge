@@ -1128,6 +1128,22 @@ fn paint_rows(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let mut rows = [row_in("active"), row_in("failed"), row_in("done")];
+        for (k, r) in rows.iter_mut().enumerate() {
+            r.id = k as u64 + 1;
+        }
+        let (l, h) = super::layout(1.0, &rows);
+        let hover = [((rows[0].id, l[0].buttons[0].0), 1.0)];
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Transfers,
+            "transfer-card",
+            (super::WIDTH as u32, h as u32),
+            |c, _| super::paint_rows(c, &rows, &l, &hover, None, None),
+        );
+    }
+
     use super::*;
     use crate::transfers::{Failure, Registry};
     use std::time::Instant;

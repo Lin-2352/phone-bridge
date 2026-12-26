@@ -763,6 +763,27 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let mut on = super::Item::new(' ', "Share clipboard", 1);
+        on.checked = Some(true);
+        let mut off = super::Item::new('\u{E7F4}', "Show screen", 2);
+        off.disabled = Some("Phone not connected".into());
+        let items = [
+            super::Item::heading("Pixel 8"),
+            on,
+            off,
+            super::Item::separator(),
+            super::Item::new('\u{E7E8}', "Quit", 3),
+        ];
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Menu,
+            "menu",
+            (super::W as u32, super::height(1.0, &items) as u32),
+            |c, _| super::draw(c, &items, Some(2), true),
+        );
+    }
+
     use super::*;
 
     /// `cargo test -p pb-tray -- --ignored write_menu_pngs`.

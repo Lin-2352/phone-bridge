@@ -636,6 +636,22 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let h = super::Hint {
+            title: "Send files".into(),
+            text: "Pick files to send to the phone".into(),
+            keys: "Ctrl+O".into(),
+        };
+        let (w, ht) = super::size(1.0, &h);
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Hint,
+            "hint",
+            (w as u32, ht as u32),
+            |c, area| super::draw(c, area, &h),
+        );
+    }
+
     use super::*;
 
     #[test]

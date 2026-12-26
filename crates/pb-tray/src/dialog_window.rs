@@ -987,6 +987,10 @@ pub(crate) fn button_style(
     down: bool,
 ) -> (u32, Option<u32>, u32, f32) {
     if accent {
+        if p.hc {
+            // No shades of Windows' colours: `wash` draws the pointer as an outline.
+            return (p.primary, None, p.on_primary, hover.max(f32::from(u8::from(down))));
+        }
         let fill = if down {
             mix(p.primary, p.on_primary, 0.25)
         } else {
@@ -1487,6 +1491,36 @@ pub(crate) fn presses(vk: u16, lparam: isize) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let dialog = super::Dialog {
+            code: Some("428 119".into()),
+            ..super::Dialog::question(
+                "Pair with Pixel 8?".into(),
+                "Check that the phone shows the same code.".into(),
+                "Pair",
+                "Cancel",
+            )
+        };
+        let layout = super::measure(1.0, &dialog);
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Dialog,
+            "dialog",
+            (super::WIDTH as u32, layout.height as u32),
+            |c, _| {
+                let view = super::View {
+                    dialog: &dialog,
+                    layout: super::measure(1.0, &dialog),
+                    hover: [1.0, 0.0, 0.0],
+                    focus: None,
+                    pressed: None,
+                    confirming: false,
+                };
+                super::paint_dialog(c, &view);
+            },
+        );
+    }
+
     fn wraps_to(font: Font, s: f32, t: &str, width: i32) -> i32 {
         fluent::wrapped_height(font, s, t, width as f32).0.ceil() as i32
     }

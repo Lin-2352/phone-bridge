@@ -1510,6 +1510,24 @@ pub fn close() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let snap = super::Snapshot {
+            relay: true,
+            dragging: false,
+            model: paired("Pixel 8"),
+            focus: None,
+            hover_t: [1.0; super::SLOTS],
+            press_t: [0.0; super::SLOTS],
+        };
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::Flyout,
+            "tray-window",
+            (super::W as u32, super::H as u32),
+            |c, _| super::draw(c, &snap, 1.0),
+        );
+    }
+
     use super::*;
     use crate::look::{Look, SysState};
 

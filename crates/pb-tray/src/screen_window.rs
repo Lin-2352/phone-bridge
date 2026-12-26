@@ -1820,6 +1820,32 @@ mod bar_tests {
     use super::*;
 
     #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        let view = BarView {
+            name: "Pixel 8".into(),
+            status: String::new(),
+            pinned: true,
+            dim: false,
+            touch: true,
+            control: 0,
+            over: Some(Target::Pin),
+            down: None,
+        };
+        let c = RECT {
+            left: 0,
+            top: 0,
+            right: 480,
+            bottom: 600,
+        };
+        crate::d2d::assert_windows_colours(
+            crate::look::SurfaceKind::ScreenBars,
+            "screen-window",
+            (480, 600),
+            |cv, _| draw_bars(cv, c, &view),
+        );
+    }
+
+    #[test]
     fn no_emoji_in_bar_labels() {
         for w in [20.0, 36.0, 59.0, 60.0, 72.0, 200.0] {
             for (pinned, dimmed) in [(false, false), (true, true)] {
