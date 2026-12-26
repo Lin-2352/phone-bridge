@@ -118,7 +118,7 @@ object Bridge {
     fun via(id: String?): String? {
         val link = links.value[id]?.takeIf { it.state == LinkState.Connected } ?: return null
         val v = netView.value
-        return networkLabel(link.address, v.nets, v.wifiIface, v.wifiGateway, link.network)
+        return networkLabel(link.address, v.nets, v.wifis, link.network)
     }
 
     /** The link to PC [id] in one line, for a place that already names the PC. */

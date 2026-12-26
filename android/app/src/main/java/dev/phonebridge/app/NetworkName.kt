@@ -3,7 +3,6 @@ package dev.phonebridge.app
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
 
@@ -12,8 +11,8 @@ data class Subnet(val address: String, val prefix: Int)
 
 data class LocalNet(val name: String, val subnets: List<Subnet>)
 
-/** This phone's interfaces and which of them is Android's own Wi-Fi. Held in memory only, never saved or logged. */
-data class NetView(val nets: List<LocalNet> = emptyList(), val wifiIface: String? = null, val wifiGateway: String? = null)
+/** This phone's interfaces and which of them are Android's own Wi-Fi, each with its gateways. Held in memory only, never saved or logged. */
+data class NetView(val nets: List<LocalNet> = emptyList(), val wifis: Map<String, List<String>> = emptyMap())
 
 private val NO_NAME = listOf("tun", "wg", "ppp", "rmnet", "ccmni")
 private val USB = listOf("rndis", "usb", "ncm")
@@ -23,8 +22,10 @@ private val USB = listOf("rndis", "usb", "ncm")
  * whose subnet holds that address decides (the narrowest one). Not [isLocalIface]: some phones use `wlan0` for the
  * hotspot.
  */
-fun networkLabel(pcAddr: String?, nets: List<LocalNet>, wifiIface: String?, wifiGateway: String?, sentName: String?): String? {
+fun networkLabel(pcAddr: String?, nets: List<LocalNet>, wifis: Map<String, List<String>>, sentName: String?): String? {
     val pc = addressBytes(pcAddr) ?: return null
+    // Before the subnets: a link-local address decides none, and it can still be the gateway.
+    if (wifis.values.flatten().any { addressBytes(it)?.contentEquals(pc) == true }) return "PC's hotspot"
     val iface = nets.flatMap { n -> n.subnets.map { n.name to it } }
         .filter { (_, s) -> holds(s, pc) }
         .maxByOrNull { it.second.prefix }?.first ?: return null
@@ -32,7 +33,7 @@ fun networkLabel(pcAddr: String?, nets: List<LocalNet>, wifiIface: String?, wifi
     return when {
         NO_NAME.any { name.startsWith(it) } -> null
         USB.any { name.startsWith(it) } -> "USB"
-        iface == wifiIface -> if (addressBytes(wifiGateway)?.contentEquals(pc) == true) "PC's hotspot" else sentName?.takeIf { it.isNotBlank() } ?: "Wi-Fi"
+        iface in wifis -> sentName?.takeIf { it.isNotBlank() } ?: "Wi-Fi"
         else -> "This phone's hotspot"
     }
 }
@@ -56,11 +57,14 @@ fun readNetView(ctx: Context): NetView = runCatching {
         LocalNet(i.name, i.interfaceAddresses.mapNotNull { a -> a.address.hostAddress?.let { Subnet(it.substringBefore('%'), a.networkPrefixLength.toInt()) } })
     }
     val cm = ctx.getSystemService(ConnectivityManager::class.java)
-    // A VPN can report the Wi-Fi transport too.
-    val wifi = cm.allNetworks.firstNotNullOfOrNull { n ->
+    // A VPN can report the Wi-Fi transport too. A phone can be on two Wi-Fi networks at once.
+    val wifis = cm.allNetworks.mapNotNull { n ->
         cm.getNetworkCapabilities(n)
             ?.takeIf { it.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) && !it.hasTransport(NetworkCapabilities.TRANSPORT_VPN) }
             ?.let { cm.getLinkProperties(n) }
-    }
-    NetView(nets, wifi?.interfaceName, wifi?.routes?.firstOrNull { it.isDefaultRoute && it.gateway is Inet4Address }?.gateway?.hostAddress)
+    }.mapNotNull { l ->
+        val gateways = l.routes.filter { it.isDefaultRoute }.mapNotNull { it.gateway?.takeUnless { g -> g.isAnyLocalAddress }?.hostAddress?.substringBefore('%') }
+        l.interfaceName?.let { it to gateways }
+    }.toMap()
+    NetView(nets, wifis)
 }.getOrDefault(NetView())
