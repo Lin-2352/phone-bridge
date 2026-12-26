@@ -32,6 +32,9 @@ sealed interface TransferSignal {
     /** That file's transfer is over: [state] is its outcome, [why] the reason to show, [retry] whether Retry is offered. */
     data class Ended(val transfer: Long, val incoming: Boolean, val state: TransferState, val why: String? = null, val retry: Boolean = false) : TransferSignal
 
+    /** A file this phone was to send is taken off the list. */
+    data class Removed(val transfer: Long) : TransferSignal
+
     /** A received file is at [uri] now (see [TransferItem.uri]). */
     data class Saved(val peerId: String, val name: String, val size: Long, val uri: String) : TransferSignal
 }
@@ -59,6 +62,7 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
             val byId = fresh.associateBy { it.id }
             items.map { byId[it.id] ?: it } + fresh.filter { it.id > newest }
         }
+        is TransferSignal.Removed -> items.filterNot { it.outgoing && it.transfer == signal.transfer }
         is TransferSignal.Asked -> change(signal.transfer, outgoing = true) { it.copy(asked = true) }
         is TransferSignal.Progress ->
             if (signal.incoming && items.none { !it.outgoing && it.transfer == signal.transfer }) {
@@ -83,7 +87,7 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
         is TransferSignal.Ended -> change(signal.transfer, !signal.incoming) { it.copy(state = signal.state, why = signal.why, retry = signal.retry) }
     }
     if (next.size <= MAX_TRANSFERS) return next
-    // Drop the oldest finished rows first; never one still on its way.
-    val drop = next.filterNot { it.active() }.sortedBy { it.id }.take(next.size - MAX_TRANSFERS).map { it.id }.toSet()
+    // Drop the oldest finished rows first; never one still on its way, or paused.
+    val drop = next.filterNot { it.active() || it.state == TransferState.Paused }.sortedBy { it.id }.take(next.size - MAX_TRANSFERS).map { it.id }.toSet()
     return next.filter { it.id !in drop }
 }

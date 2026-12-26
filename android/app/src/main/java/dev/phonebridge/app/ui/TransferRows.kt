@@ -6,7 +6,7 @@ import dev.phonebridge.app.sizeText
 import dev.phonebridge.app.transferLine
 
 /** Where a transfer is. */
-enum class TransferState { Waiting, Running, Done, Failed, Cancelled }
+enum class TransferState { Waiting, Running, Paused, Done, Failed, Cancelled }
 
 /** One file moving between this phone and a PC (what the Transfers screen shows). */
 data class TransferItem(
@@ -64,10 +64,11 @@ fun transferRows(items: List<TransferItem>): List<TransferItem> {
         when (s) {
             TransferState.Running -> 0
             TransferState.Waiting -> 1
-            else -> 2
+            TransferState.Paused -> 2
+            else -> 3
         }
     }
-    return items.sortedWith(compareBy<TransferItem>({ rank(it.state) }, { if (rank(it.state) == 2) -it.id else it.id }))
+    return items.sortedWith(compareBy<TransferItem>({ rank(it.state) }, { if (rank(it.state) == 3) -it.id else it.id }))
 }
 
 private fun percent(done: Long, size: Long) = if (size <= 0L) 0 else Math.round(done * 100.0 / size).toInt()
@@ -86,6 +87,7 @@ private fun statusText(t: TransferItem, now: Long): String = when (t.state) {
     TransferState.Done -> if (t.unsaved) "Not saved yet \u00b7 ${sizeText(t.size)}" else "${if (t.outgoing) "Sent to" else "Received from"} ${t.peerName} \u00b7 ${sizeText(t.size)}"
     TransferState.Failed -> t.why ?: "Did not arrive on ${if (t.outgoing) t.peerName else "this phone"}"
     TransferState.Cancelled -> "Cancelled"
+    TransferState.Paused -> t.why ?: listOfNotNull("Paused", if (t.done > 0) "${percent(t.done, t.size)}%" else null).joinToString(" \u00b7 ")
 }
 
 /** The progress notification of one direction; [percent] null: nothing has moved yet. */

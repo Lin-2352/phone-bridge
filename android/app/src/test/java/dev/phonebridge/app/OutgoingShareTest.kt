@@ -62,16 +62,19 @@ class OutgoingShareTest {
         }
         override fun cancelTransfer(transfer: ULong, incoming: Boolean) { if (known) stopped += transfer.toLong() }
         override fun cancelTransfers(incoming: Boolean) {}
+        override fun pauseTransfer(transfer: ULong) { if (known) stopped += transfer.toLong() }
         override suspend fun sendFileResumable(transfer: ULong, peerId: String, opener: FileOpener, name: String, size: ULong, mime: String, token: ByteArray) {
             asked += name
             tokens += token.toList()
+            stopped -= transfer.toLong()
             beforeKnown()
             known = true
             opener.open()
+            // Raw descriptors do not exist on the desktop: opening the file again is checked on the phone.
+            val why = answer(name)
             known = false
             if (transfer.toLong() in stopped) throw PbException.Failed("transfer cancelled")
-            // Raw descriptors do not exist on the desktop: opening the file again is checked on the phone.
-            answer(name)?.let { throw PbException.Failed(it) }
+            why?.let { throw PbException.Failed(it) }
         }
     }
 
@@ -312,6 +315,65 @@ class OutgoingShareTest {
             waitFor { asked.size == 1 && states().none { it == TransferState.Waiting } }
             assertTrue("$reason", batches.singleOrNull()?.id != first)
         }
+    }
+
+    @Test fun pause_stops_that_file_alone_and_resume_sends_it_with_the_same_token_and_batch() {
+        knowsBatches = true
+        val files = listOf("a", "b").map(::file)
+        answer = { if (it == "a") OutgoingShare.pause(app, files[0].id); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals("the rest goes on", listOf(TransferState.Paused, TransferState.Done), states())
+        assertEquals("a pause is not a failure", null, note())
+        val token = tokens[0]
+        val was = batches[0]!!
+        answer = { null }
+        asked.clear(); tokens.clear(); batches.clear()
+        OutgoingShare.resume(app, longArrayOf(files[0].id))
+        waitFor { states().all { it == TransferState.Done } }
+        assertEquals(listOf("a"), asked)
+        assertEquals(token, tokens.single())
+        assertEquals(was, batches.single())
+    }
+
+    @Test fun a_paused_waiting_file_is_not_offered() {
+        val files = listOf("a", "b").map(::file)
+        answer = { if (it == "a") OutgoingShare.pause(app, files[1].id); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals(listOf("a"), asked)
+        assertEquals(listOf(TransferState.Done, TransferState.Paused), states())
+        assertEquals(null, note())
+    }
+
+    @Test fun a_removed_file_never_starts_again() {
+        val files = listOf("a").map(::file)
+        answer = { OutgoingShare.pause(app, files[0].id); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        asked.clear()
+        OutgoingShare.remove(app, files[0].id)
+        assertEquals(emptyList<TransferState>(), states())
+        OutgoingShare.resume(app, longArrayOf(files[0].id))
+        OutgoingShare.retry(app, longArrayOf(files[0].id))
+        Thread.sleep(200)
+        assertEquals(emptyList<String>(), asked)
+    }
+
+    @Test fun a_cancel_right_after_resume_is_not_lost() {
+        val files = listOf("a").map(::file)
+        answer = { OutgoingShare.pause(app, files[0].id); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        answer = { null }
+        asked.clear()
+        OutgoingShare.resume(app, longArrayOf(files[0].id))
+        OutgoingShare.cancel(files[0].id)
+        waitFor { states() == listOf(TransferState.Cancelled) }
+    }
+
+    @Test fun pausing_every_file_of_a_long_list_keeps_every_row() {
+        val files = List(60) { file("f$it") }
+        answer = { files.asReversed().forEach { OutgoingShare.pause(app, it.id) }; null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals(List(60) { TransferState.Paused }, states())
+        assertEquals(listOf("f0"), asked)
     }
 
     @Test fun one_file_keeps_its_folder() {

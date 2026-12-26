@@ -54,6 +54,15 @@ class TransferRowsTest {
         assertEquals("an empty file", "0%", transferRow(item(1, TransferState.Running, size = 0), 0).status)
     }
 
+    @Test
+    fun late_progress_does_not_wake_a_paused_row_and_it_sorts_before_the_finished() {
+        val paused = listOf(item(1, TransferState.Paused, done = 4), item(2, TransferState.Done))
+        val after = applyTransferSignal(paused, TransferSignal.Progress(1, "p", "Pixel", "file1.bin", 8, 10, incoming = false, at = 5))
+        assertEquals(paused, after)
+        assertEquals(listOf(1L, 2L), transferRows(after).map { it.id })
+        assertEquals("Paused · 40%", transferRow(paused[0], 0).status)
+    }
+
     /** P7: the list is this run's only, so an empty one must not say nothing was ever sent. */
     @Test
     fun empty_list_text() {

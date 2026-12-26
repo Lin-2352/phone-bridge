@@ -144,11 +144,18 @@ object OutgoingShare {
     /** Files whose Cancel was tapped; true: on the notification, which then says what was not sent and offers Retry. */
     private val cancelled = ConcurrentHashMap<Long, Boolean>()
 
+    /** Files whose Pause was tapped and whose send has not ended yet. */
+    private val pausing = ConcurrentHashMap.newKeySet<Long>()
+
+    /** Paused files, open. Unlike [kept], none is ever dropped to make room. */
+    private val held = ConcurrentHashMap<Long, Kept>()
+
     /** A fresh descriptor at the file's start for each read (a resume reads the start again, then the rest). */
     private class Reopen(private val id: Long, private val file: ParcelFileDescriptor) : uniffi.pb_ffi.FileOpener {
         override fun open(): Int = runCatching {
             // The first read comes once the node can cancel this file: a Cancel tapped just before was lost on it.
             if (cancelled.containsKey(id)) Bridge.node?.cancelTransfer(id.toULong(), incoming = false)
+            else if (id in pausing) Bridge.node?.pauseTransfer(id.toULong())
             android.system.Os.lseek(file.fileDescriptor, 0, android.system.OsConstants.SEEK_SET)
             file.dup().detachFd()
         }.getOrDefault(-1)
@@ -183,7 +190,6 @@ object OutgoingShare {
     suspend fun send(app: Context, node: PbNode, peer: PbPeer, files: List<Out>) {
         if (files.isEmpty()) return
         val pc = Bridge.pcs.value.name(peer.id) ?: peer.name
-        files.forEach { cancelled.remove(it.id) }
         files.filter { it.batch == null }.chunked(MAX_BATCH).filter { it.size > 1 || it[0].folder.isNotEmpty() }.forEach { group ->
             val id = java.security.SecureRandom().nextLong().toULong()
             val total = group.sumOf { it.size }.toULong()
@@ -205,6 +211,8 @@ object OutgoingShare {
         val cut = HashSet<ULong>()
         for (f in files) {
             if (!waiting.remove(f.id, mine.getValue(f.id))) {
+                // Paused while it waited, or already sent again: nothing to say about it here.
+                if (cancelled[f.id] == null) continue
                 // Cancelled while it waited: its row has ended and offers Retry (which may be under way again).
                 failed.add(f.name to sendProblem(CANCELLED_HERE, pc, f.name, LanRoute.fact).text)
                 retryable.add(f.id)
@@ -212,13 +220,19 @@ object OutgoingShare {
                 continue
             }
             val reason = when {
-                cancelled.containsKey(f.id) -> CANCELLED_HERE
+                cancelled.containsKey(f.id) || f.id in pausing -> CANCELLED_HERE
                 away != null -> away
                 else -> over[f.batch?.id] ?: run {
                     Transfers.feed(TransferSignal.Asked(f.id))
                     TransferNotes.show(app, incoming = false)
                     sendOne(app, node, peer.id, pc, f)
                 }
+            }
+            // A Cancel beats a Pause, and a file that arrived anyway is done.
+            val paused = pausing.remove(f.id) && !cancelled.containsKey(f.id)
+            if (paused && reason != null && (CANCELLED_HERE in reason || !sendProblem(reason, pc, f.name, LanRoute.fact).reached)) {
+                hold(mine.getValue(f.id))
+                continue
             }
             if (reason == null) {
                 Transfers.feed(TransferSignal.Ended(f.id, incoming = false, TransferState.Done))
@@ -297,6 +311,7 @@ object OutgoingShare {
     /** Cancel on one row: that file alone, waiting or on its way. */
     fun cancel(id: Long) {
         cancelled[id] = false
+        pausing.remove(id)
         if (!endWaiting(id)) Bridge.node?.cancelTransfer(id.toULong(), incoming = false)
     }
 
@@ -316,6 +331,49 @@ object OutgoingShare {
         Bridge.node?.cancelTransfers(incoming = false)
     }
 
+    /** Stops one file, waiting or on its way, until Resume. The PC keeps what it has of it. */
+    fun pause(app: Context, id: Long) {
+        if (cancelled.containsKey(id)) return
+        pausing.add(id)
+        val k = waiting.remove(id)
+        if (k == null) Bridge.node?.pauseTransfer(id.toULong()) else {
+            pausing.remove(id)
+            hold(k)
+        }
+    }
+
+    private fun hold(k: Kept) {
+        held[k.file.id] = k
+        Transfers.feed(TransferSignal.Ended(k.file.id, incoming = false, TransferState.Paused, retry = true))
+    }
+
+    /** Sends the paused files [ids] on, from where they stopped. */
+    fun resume(app: Context, ids: LongArray) {
+        if (!Prefs(app).enabled) return toast(app, "$APP_NAME is off. Turn it on, then try again")
+        val again = ids.sorted().mapNotNull(held::remove)
+        again.forEach { cancelled.remove(it.file.id); pausing.remove(it.file.id) }
+        // The rows wait at once, so Pause and Cancel work from here on.
+        again.groupBy { it.peerId }.forEach { (peerId, files) ->
+            Transfers.feed(TransferSignal.Queued(peerId, files[0].pc, files.map { QueuedFile(it.file.id, it.file.name, it.file.size) }))
+        }
+        Bridge.scope.launch { sendAgain(app, again, ::hold) }
+    }
+
+    /** Forgets the paused file [id]: it is never sent. */
+    fun remove(app: Context, id: Long) {
+        val k = held.remove(id) ?: return
+        k.file.close()
+        Transfers.feed(TransferSignal.Removed(id))
+    }
+
+    private suspend fun sendAgain(app: Context, files: List<Kept>, unreached: (Kept) -> Unit) {
+        for ((peerId, theirs) in files.groupBy { it.peerId }) {
+            val to = target(app, peerId)
+            if (to == null) theirs.forEach(unreached)
+            else send(app, to.first, to.second, theirs.map { it.file })
+        }
+    }
+
     /** Sends the failed files [ids] again, from where they stopped. */
     fun retry(app: Context, ids: LongArray) {
         // Off since the send failed: the files stay for another try.
@@ -324,12 +382,8 @@ object OutgoingShare {
         if (again.isEmpty()) return toast(app, "That file is no longer available. Share it again")
         val nm = app.getSystemService(NotificationManager::class.java)
         again.map { it.note }.distinct().forEach { note -> if (kept.none { it.note == note }) nm.cancel(note) }
-        Bridge.scope.launch {
-            for ((peerId, files) in again.groupBy { it.peerId }) {
-                val to = target(app, peerId)
-                if (to == null) files.forEach { k -> kept.put(k.file.id, k).forEach { it.file.close() } }
-                else send(app, to.first, to.second, files.map { it.file })
-            }
-        }
+        // Here, not in send(): a Cancel tapped while the PC is being looked up must stay.
+        again.forEach { cancelled.remove(it.file.id) }
+        Bridge.scope.launch { sendAgain(app, again) { k -> kept.put(k.file.id, k).forEach { it.file.close() } } }
     }
 }
