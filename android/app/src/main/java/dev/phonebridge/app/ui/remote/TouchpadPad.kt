@@ -140,6 +140,21 @@ private class TouchpadSession(private val appContext: android.content.Context) {
     var status by mutableStateOf("Connecting…")
     var phase by mutableStateOf(LinkPhase.Connecting)
     private var peerName = "your PC"
+    var peerId by mutableStateOf<String?>(null)
+    private var wasUp = false
+
+    /** The PC can leave while nobody touches the pad, so no send would ever be refused. */
+    fun linkChanged(link: dev.phonebridge.app.LinkState?) {
+        if (link == dev.phonebridge.app.LinkState.Connected || link == dev.phonebridge.app.LinkState.Ready) wasUp = true
+        if (linkAfterLinks(phase, wasUp, link) == LinkPhase.Lost && phase != LinkPhase.Lost) lost()
+    }
+
+    private fun lost() {
+        stop()
+        phase = LinkPhase.Lost
+        status = linkText(LinkPhase.Lost, peerName)
+        Log.i(TAG, "INPUT lost")
+    }
 
     private fun fail(text: String) {
         status = text
@@ -150,17 +165,13 @@ private class TouchpadSession(private val appContext: android.content.Context) {
     fun send(event: (PbInput) -> Boolean) {
         val i = input ?: return
         if (event(i)) return
-        if (linkAfterSend(phase, false) == LinkPhase.Lost) {
-            stop()
-            phase = LinkPhase.Lost
-            status = linkText(LinkPhase.Lost, peerName)
-            Log.i(TAG, "INPUT lost")
-        }
+        if (linkAfterSend(phase, false) == LinkPhase.Lost) lost()
     }
 
     fun start() {
         val gen = generation.incrementAndGet()
         status = linkText(LinkPhase.Connecting, "")
+        wasUp = false
         phase = LinkPhase.Connecting
         if (!Bridge.shownOn()) {
             // A shortcut can open this while Android has the service stopped: start it, as every other tap does.
@@ -190,6 +201,7 @@ private class TouchpadSession(private val appContext: android.content.Context) {
                     input = session
                 }
                 peerName = name
+                peerId = peer.id
                 phase = LinkPhase.Connected
                 status = linkText(LinkPhase.Connected, name)
                 Log.i(TAG, "INPUT started to ${peer.name}")
@@ -249,6 +261,8 @@ fun TouchpadPad(title: String, onBack: (() -> Unit)? = null) {
     }
     // The screen is held on only while this really controls a PC: a pad with no answer must not keep the phone awake.
     LaunchedEffect(session.phase) { view.keepScreenOn = session.phase == LinkPhase.Connected }
+    val link = session.peerId?.let { Bridge.links.value[it]?.state }
+    LaunchedEffect(session.phase, session.peerId, link) { session.linkChanged(link) }
     var keyboard by rememberSaveable { mutableStateOf(false) }
     val prefs = remember { dev.phonebridge.app.Prefs(appCtx) }
     var speed by remember { mutableIntStateOf(prefs.pointerSpeed.coerceIn(SPEEDS.indices)) }

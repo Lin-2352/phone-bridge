@@ -68,4 +68,14 @@ class RemoteLinkTest {
         val t = startFailureText("DESK", "reason=the other device runs an older version of Relay: update Relay there")
         org.junit.Assert.assertEquals("DESK runs an older version of Relay. Update Relay on DESK", t)
     }
+
+    @Test fun a_pc_that_left_is_not_still_controlled() {
+        fun after(wasUp: Boolean, link: dev.phonebridge.app.LinkState?) = linkAfterLinks(LinkPhase.Connected, wasUp, link)
+        assertEquals(LinkPhase.Lost, after(true, dev.phonebridge.app.LinkState.CantReach))
+        assertEquals(LinkPhase.Lost, after(true, dev.phonebridge.app.LinkState.Away))
+        assertEquals(LinkPhase.Lost, after(true, null))
+        assertEquals(LinkPhase.Connected, after(true, dev.phonebridge.app.LinkState.Connecting))
+        assertEquals("a list that lags behind a new session", LinkPhase.Connected, after(false, dev.phonebridge.app.LinkState.Away))
+        assertEquals(LinkPhase.Failed, linkAfterLinks(LinkPhase.Failed, true, null))
+    }
 }

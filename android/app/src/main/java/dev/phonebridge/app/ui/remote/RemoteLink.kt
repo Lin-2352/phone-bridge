@@ -25,6 +25,13 @@ fun linkText(phase: LinkPhase, peer: String): String = when (phase) {
     LinkPhase.Failed, LinkPhase.Off -> ""
 }
 
+/** The status after the PC's link changed. */
+fun linkAfterLinks(phase: LinkPhase, wasUp: Boolean, link: dev.phonebridge.app.LinkState?): LinkPhase {
+    val gone = link == null || link == dev.phonebridge.app.LinkState.Away || link == dev.phonebridge.app.LinkState.CantReach
+    // Only after it was seen up: the list can lag behind a session that has just started.
+    return if (phase == LinkPhase.Connected && wasUp && gone) LinkPhase.Lost else phase
+}
+
 /** Why the input session could not start, with what to do. */
 fun startFailureText(peer: String, reason: String?, net: LanFact = LanFact.Ok): String =
     outdatedText(reason, peer) ?: if (reason?.contains("declined") == true) {
