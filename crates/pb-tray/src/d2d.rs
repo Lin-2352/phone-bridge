@@ -31,7 +31,8 @@ use windows::{
             },
             Direct3D11::{
                 D3D11CreateDevice, ID3D11Device, D3D11_CREATE_DEVICE_BGRA_SUPPORT,
-                D3D11_SDK_VERSION,
+                D3D11_CREATE_DEVICE_FLAG,
+                D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS, D3D11_SDK_VERSION,
             },
             DirectComposition::{
                 DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
@@ -149,6 +150,17 @@ pub fn factories() -> &'static Factories {
     try_factories().expect("Direct2D factories")
 }
 
+/// A driver's own worker threads hold about 4 MB of private memory, so a GPU is asked to start none. Frame times
+/// measured the same either way. WARP, which does all its drawing on threads, keeps them.
+fn flags(driver: D3D_DRIVER_TYPE) -> D3D11_CREATE_DEVICE_FLAG {
+    if driver == D3D_DRIVER_TYPE_WARP {
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT
+    } else {
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT
+            | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS
+    }
+}
+
 /// A BGRA D3D11 device: the window's own GPU, else the default GPU, else
 /// WARP (software; also what a GPU-less CI runner gets).
 fn device(hwnd: HWND) -> Result<ID3D11Device, String> {
@@ -168,7 +180,7 @@ fn device(hwnd: HWND) -> Result<ID3D11Device, String> {
                 adapter.as_ref(),
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags(driver),
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -995,6 +1007,20 @@ mod tests {
     }
 
     #[cfg(windows)]
+    /// The driver's own worker threads hold about 4 MB of private memory, and the budget is 80 MB.
+    #[cfg(windows)]
+    #[test]
+    fn a_hardware_device_starts_no_driver_threads() {
+        use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS as NO_THREADS;
+        let hwnd = test_window();
+        let d = device(hwnd).expect("device");
+        // SAFETY: plain query on a live device; our own test window, made above on this thread.
+        unsafe {
+            assert_ne!(d.GetCreationFlags() & NO_THREADS.0 as u32, 0);
+            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+        }
+    }
+
     #[test]
     fn windows_on_a_thread_share_one_device() {
         let device = || SHARED.with(|c| c.borrow().as_ref().map(|s| s.d3d.as_raw()));
@@ -1159,7 +1185,7 @@ impl Offscreen {
                 None,
                 driver,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT,
+                flags(driver),
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut d3d),

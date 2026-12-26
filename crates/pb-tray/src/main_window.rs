@@ -7214,7 +7214,8 @@ mod tests {
     #[ignore]
     fn window_memory() {
         let s = 1.25f32;
-        for look in [crate::look::Look::Native, crate::look::Look::Relay] {
+        // Relay first: its figures then start from a process that has drawn nothing.
+        for look in [crate::look::Look::Relay, crate::look::Look::Native] {
             let hwnd = crate::d2d::test_window();
             let mut surface = crate::d2d::Surface::new(
                 hwnd,
@@ -7259,8 +7260,9 @@ mod tests {
                         .expect("frame");
                     most = most.max(private_mb());
                 }
-                // A second and a half at rest.
-                let end = Instant::now() + Duration::from_millis(1500);
+                // At rest. The driver frees what a resize left behind on its own time: read after 1.5 s it showed up
+                // to 60 MB that were gone a second later.
+                let end = Instant::now() + Duration::from_secs(6);
                 while Instant::now() < end {
                     let mut m = windows::Win32::UI::WindowsAndMessaging::MSG::default();
                     // SAFETY: this thread's own message queue.
