@@ -39,6 +39,13 @@ class TransferTextTest {
         assertEquals(notReceivedText("ROG", "a.zip", LanFact.Ok), why("transport error: lost").text)
     }
 
+    @Test fun a_full_pc_is_said_and_not_tried_again() {
+        val p = why("there is no room for the file")
+        assertEquals("ROG has no room for it", p.text)
+        assertFalse(p.retry)
+        assertTrue(p.reached)
+    }
+
     @Test fun only_a_pc_that_never_answered_counts_as_not_reached() {
         assertFalse(why("could not be reached").reached)
         assertFalse(why("connection closed").reached)

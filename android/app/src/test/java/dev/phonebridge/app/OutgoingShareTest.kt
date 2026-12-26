@@ -25,6 +25,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import uniffi.pb_ffi.FileOpener
 import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbBatch
 import uniffi.pb_ffi.PbException
 import uniffi.pb_ffi.PbNode
 import uniffi.pb_ffi.PbPeer
@@ -48,8 +49,17 @@ class OutgoingShareTest {
     /** What the PC does with a file, by name; null: it arrives. */
     private var answer: (String) -> String? = { null }
 
+    /** The place in a batch each file was offered with, and whether the PC knows batches. */
+    private val batches = ArrayList<PbBatch?>()
+    private var knowsBatches = false
+
     private val node = object : PbNode(NoHandle) {
         override fun peers() = listOf(pc)
+        override fun peerSupports(peerId: String, capability: String) = knowsBatches
+        override suspend fun sendFileInBatch(transfer: ULong, peerId: String, opener: FileOpener, name: String, size: ULong, mime: String, token: ByteArray, batch: PbBatch?, modified: Long) {
+            batches += batch
+            sendFileResumable(transfer, peerId, opener, name, size, mime, token)
+        }
         override fun cancelTransfer(transfer: ULong, incoming: Boolean) { if (known) stopped += transfer.toLong() }
         override fun cancelTransfers(incoming: Boolean) {}
         override suspend fun sendFileResumable(transfer: ULong, peerId: String, opener: FileOpener, name: String, size: ULong, mime: String, token: ByteArray) {
@@ -238,5 +248,50 @@ class OutgoingShareTest {
             Thread.sleep(10)
         }
         Thread.sleep(50)
+    }
+
+    @Test fun several_files_go_as_one_batch() {
+        send("a", "b", "c")
+        assertEquals(1, batches.map { it!!.id }.toSet().size)
+        assertEquals(listOf(0u, 1u, 2u), batches.map { it!!.index })
+        assertEquals(listOf(3u, 3u, 3u), batches.map { it!!.count })
+        assertEquals(listOf(3uL, 3uL, 3uL), batches.map { it!!.total })
+    }
+
+    @Test fun a_declined_batch_is_not_asked_about_again_and_its_retry_is_a_new_one() {
+        knowsBatches = true
+        answer = { "the other device declined" }
+        val files = send("a", "b", "c")
+        assertEquals(listOf("a"), asked)
+        assertEquals(List(3) { TransferState.Failed }, states())
+        val first = batches.single()!!.id
+        answer = { null }
+        asked.clear()
+        batches.clear()
+        OutgoingShare.retry(app, files.map { it.id }.toLongArray())
+        waitFor { asked.size == 3 && states().none { it == TransferState.Waiting } }
+        assertTrue(batches.all { it!!.id != first })
+        assertEquals(listOf(0u, 1u, 2u), batches.map { it!!.index })
+    }
+
+    @Test fun a_retry_after_a_lost_link_keeps_its_place_in_the_batch() {
+        knowsBatches = true
+        answer = { if (it == "b") "transport error: lost" else null }
+        val files = send("a", "b")
+        val was = batches[1]!!
+        answer = { null }
+        batches.clear()
+        asked.clear()
+        OutgoingShare.retry(app, longArrayOf(files[1].id))
+        waitFor { asked.size == 1 && states().none { it == TransferState.Waiting } }
+        assertEquals(was, batches.single())
+    }
+
+    @Test fun a_pc_with_no_room_is_not_sent_the_rest() {
+        knowsBatches = true
+        answer = { "there is no room for the file" }
+        send("a", "b", "c")
+        assertEquals(listOf("a"), asked)
+        assertTrue(Transfers.items.toList().none { it.retry })
     }
 }

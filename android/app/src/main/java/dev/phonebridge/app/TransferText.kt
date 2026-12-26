@@ -2,6 +2,8 @@ package dev.phonebridge.app
 
 /** pb-transport's two cancel messages, word for word (pinned in pb-ffi's tests): other reasons may name a file. */
 internal const val CANCELLED_HERE = "transfer cancelled"
+/** pb-transport's words when the receiving side's disk is full (pinned in pb-ffi's tests). */
+internal const val NO_ROOM = "there is no room for the file"
 private val CANCELS = setOf(CANCELLED_HERE, "the other device cancelled the transfer")
 
 /** A failed send arrives as an exception, whose message starts with "reason=". */
@@ -26,6 +28,7 @@ fun sendProblem(reason: String, pc: String, file: String, net: LanFact): SendPro
         "the other device cancelled the transfer" in reason -> SendProblem("Cancelled on $pc")
         CANCELLED_HERE in reason -> SendProblem("$file was not sent to $pc")
         "the other device declined" in reason -> SendProblem("$pc declined it")
+        NO_ROOM in reason -> SendProblem("$pc has no room for it", retry = false)
         "too large to send" in reason -> SendProblem("It is too large for $pc, or $pc is out of space")
         "timed out" in reason -> SendProblem("Nobody answered on $pc")
         "the other device is busy" in reason -> SendProblem("$pc is busy. Try again in a moment")

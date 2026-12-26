@@ -22,6 +22,7 @@ import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.launch
+import uniffi.pb_ffi.PbBatch
 import uniffi.pb_ffi.PbNode
 import uniffi.pb_ffi.PbPeer
 
@@ -34,17 +35,22 @@ private const val MAX_KEPT = 200
 private const val MAX_COPY = 4L shl 30
 private const val SPACE_LEFT = 256L shl 20
 
+/** The most files one batch holds (pb-transport's limit): more go as several, each asked about. */
+private const val MAX_BATCH = 5_000
+
 /**
  * Opens a file another app shared or dropped, while its permission still holds. Reads its provider: never call it on the
  * main thread. A stream without a length (a document made on the fly) is copied first: the PC is told the size before
  * the first byte, and a resume has to read from the start again. That copy ends when [wanted] says no.
  */
-internal fun openForSending(resolver: ContentResolver, uri: Uri, cache: File, wanted: () -> Boolean = { true }): OutgoingShare.Out? = try {
+internal fun openForSending(resolver: ContentResolver, uri: Uri, cache: File, folder: String = "", wanted: () -> Boolean = { true }): OutgoingShare.Out? = try {
     val name = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)
         ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "file"
     val opened = resolver.openFileDescriptor(uri, "r") ?: error("no file descriptor")
+    // Read before a copy, which would be dated now. 0: the provider does not say.
+    val modified = runCatching { android.system.Os.fstat(opened.fileDescriptor).st_mtime }.getOrDefault(0L)
     val file = if (opened.statSize >= 0) opened else opened.use { wholeCopy(it, cache, wanted = wanted) }
-    OutgoingShare.Out(name, file.statSize, resolver.getType(uri) ?: "", file)
+    OutgoingShare.Out(name, file.statSize, resolver.getType(uri) ?: "", file, if (opened === file) modified else 0L, folder)
 } catch (t: Throwable) {
     Log.e(TAG, "SHARE could not open a file: ${t.javaClass.simpleName}")
     null
@@ -85,7 +91,15 @@ object OutgoingShare {
     private val seq = AtomicLong(System.currentTimeMillis())
 
     /** One opened file. [id] is its number in the Transfers list; [token] names it for the PC, so a retry sends only the rest. */
-    class Out(val name: String, val size: Long, val mime: String, val file: ParcelFileDescriptor) {
+    class Out(
+        val name: String, val size: Long, val mime: String, val file: ParcelFileDescriptor,
+        /** Unix seconds, 0 unknown. */
+        val modified: Long = 0,
+        /** Where it sat in the folder being sent, `/` between the parts. */
+        val folder: String = "",
+    ) {
+        /** Its place among files sent together: kept for a retry, dropped once the PC said no to them. */
+        var batch: PbBatch? = null
         val id = seq.getAndIncrement()
         val token = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         fun close() { runCatching { file.close() } }
@@ -142,6 +156,11 @@ object OutgoingShare {
         if (files.isEmpty()) return
         val pc = Bridge.pcs.value.name(peer.id) ?: peer.name
         files.forEach { cancelled.remove(it.id) }
+        files.filter { it.batch == null }.chunked(MAX_BATCH).filter { it.size > 1 }.forEach { group ->
+            val id = java.security.SecureRandom().nextLong().toULong()
+            val total = group.sumOf { it.size }.toULong()
+            group.forEachIndexed { i, f -> f.batch = PbBatch(id, i.toUInt(), group.size.toUInt(), total, f.folder) }
+        }
         Transfers.feed(TransferSignal.Queued(peer.id, pc, files.map { QueuedFile(it.id, it.name, it.size) }))
         val note = 300 + Math.floorMod(notes.getAndIncrement(), 20L).toInt()
         val failed = ArrayList<Pair<String, String>>()
@@ -152,6 +171,8 @@ object OutgoingShare {
         var tell = false
         // Set once the PC could not be reached: the files after that one do not each wait for it again.
         var away: String? = null
+        // Batches the PC said no to, or has no room for, with why: their other files are not offered.
+        val over = HashMap<ULong, String>()
         for (f in files) {
             if (!waiting.remove(f.id, mine.getValue(f.id))) {
                 // Cancelled while it waited: its row has ended and offers Retry (which may be under way again).
@@ -163,7 +184,7 @@ object OutgoingShare {
             val reason = when {
                 cancelled.containsKey(f.id) -> CANCELLED_HERE
                 away != null -> away
-                else -> {
+                else -> over[f.batch?.id] ?: run {
                     Transfers.feed(TransferSignal.Asked(f.id))
                     TransferNotes.show(app, incoming = false)
                     sendOne(app, node, peer.id, pc, f)
@@ -173,6 +194,10 @@ object OutgoingShare {
                 Transfers.feed(TransferSignal.Ended(f.id, incoming = false, TransferState.Done))
                 f.close()
                 continue
+            }
+            f.batch?.let { b ->
+                // A PC without batches answers about each file by itself: its no is about that one alone.
+                if (("the other device declined" in reason || NO_ROOM in reason) && node.peerSupports(peer.id, "batch")) over[b.id] = reason
             }
             val p = sendProblem(reason, pc, f.name, LanRoute.fact)
             val stopped = isCancelled(reason)
@@ -192,13 +217,20 @@ object OutgoingShare {
             // Cancelled on its own row: that row already says it.
             tell = tell || cancelled[f.id] != false
         }
+        // Sending these again is a new question: the old batch stays answered on the PC.
+        files.filter { it.batch?.id in over }.forEach { it.batch = null }
         TransferNotes.show(app, incoming = false)
         if (tell) notifyFailed(app, note, batchNote(files.size, failed, allCancelled, pc), retryable)
     }
 
     /** Null: it arrived. Otherwise why it did not. */
     private suspend fun sendOne(app: Context, node: PbNode, peerId: String, pc: String, f: Out): String? = try {
-        node.sendFileResumable(f.id.toULong(), peerId, Reopen(f.id, f.file), f.name, f.size.toULong(), f.mime, f.token)
+        val batch = f.batch
+        if (batch == null && f.modified == 0L) {
+            node.sendFileResumable(f.id.toULong(), peerId, Reopen(f.id, f.file), f.name, f.size.toULong(), f.mime, f.token)
+        } else {
+            node.sendFileInBatch(f.id.toULong(), peerId, Reopen(f.id, f.file), f.name, f.size.toULong(), f.mime, f.token, batch, f.modified)
+        }
         Log.i(TAG, "SHARE sent file ext=${LogFields.extOnly(f.name)} (${f.size} bytes)")
         Bridge.attemptDone(app, reached = true)
         AppLog.event("events", "share_sent", "kind" to "file", "ext" to LogFields.extOnly(f.name), "bytes" to f.size)
@@ -248,7 +280,11 @@ object OutgoingShare {
     /** Cancel on the notification: everything this phone is sending. */
     fun cancelAll() {
         Transfers.items.toList().filter { it.outgoing && (it.state == TransferState.Waiting || it.state == TransferState.Running) }
-            .forEach { cancelled[it.transfer] = true; endWaiting(it.transfer) }
+            .forEach {
+                cancelled[it.transfer] = true
+                waiting[it.transfer]?.file?.batch = null
+                endWaiting(it.transfer)
+            }
         Bridge.node?.cancelTransfers(incoming = false)
     }
 

@@ -24,6 +24,9 @@ sealed interface TransferSignal {
         val total: Long,
         val incoming: Boolean,
         val at: Long,
+        /** A received file's place in its batch; 0 of 0 when it came alone. */
+        val part: Int = 0,
+        val of: Int = 0,
     ) : TransferSignal
 
     /** That file's transfer is over: [state] is its outcome, [why] the reason to show, [retry] whether Retry is offered. */
@@ -62,7 +65,7 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
                 items + TransferItem(
                     id = newest + 1, transfer = signal.transfer, peerId = signal.peerId, peerName = signal.peerName, name = signal.name,
                     size = signal.total, done = signal.done, outgoing = false, state = TransferState.Running,
-                    startedAt = signal.at, startedDone = signal.done,
+                    startedAt = signal.at, startedDone = signal.done, part = signal.part, of = signal.of,
                 )
             } else {
                 change(signal.transfer, !signal.incoming) {

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.MediaStore
 import android.util.Log
 import android.webkit.MimeTypeMap
@@ -44,6 +45,40 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         synchronized(saving) { if (!halfSaveChecked) { dropIt(); halfSaveChecked = true } }
     }
 
+    /** Where it sat in what was sent. A save tried again no longer says, so it is read from where the file lies. */
+    private fun folderOf(e: PbEvent.FileReceived): String = e.folder.ifEmpty {
+        File(e.path).parentFile?.relativeToOrNull(File(ctx.filesDir, "incoming"))?.invariantSeparatorsPath
+            ?.takeUnless { it.startsWith("..") }.orEmpty()
+    }
+
+    /** [folder] under the chosen folder [tree], made where it is missing. Each step is looked up anew: it may be gone. */
+    private fun folderIn(tree: Uri, folder: String): Uri {
+        var dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+        for (name in folder.split('/').filter { it.isNotEmpty() }) {
+            val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, DocumentsContract.getDocumentId(dir))
+            val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+            // A created folder that exists already would become "Name (1)".
+            val found = ctx.contentResolver.query(children, columns, null, null, null)?.use { c ->
+                var id: String? = null
+                while (id == null && c.moveToNext()) if (c.getString(1) == name && c.getString(2) == Document.MIME_TYPE_DIR) id = c.getString(0)
+                id
+            }
+            dir = found?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }
+                ?: DocumentsContract.createDocument(ctx.contentResolver, dir, Document.MIME_TYPE_DIR, name)
+                ?: error("couldn't create the folder")
+        }
+        return dir
+    }
+
+    /** The saved copy keeps the date the file had, where storage allows it (the received file carries it). */
+    private fun keepDate(uri: Uri, at: Long) {
+        if (at <= 0) return
+        val kept = runCatching {
+            ctx.contentResolver.openFileDescriptor(uri, "rw")?.use { File("/proc/self/fd/${it.fd}").setLastModified(at) }
+        }.getOrNull()
+        if (kept != true) Log.i(TAG, "FILE saved with today's date: storage does not take another")
+    }
+
     private fun dropIt() {
         val p = Prefs(ctx)
         val uri = p.halfSaved?.let(Uri::parse) ?: return
@@ -73,7 +108,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         if (tree != null) {
             var created: Uri? = null
             val saved = try {
-                val dir = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
+                val dir = folderIn(tree, folderOf(e))
                 val uri = DocumentsContract.createDocument(ctx.contentResolver, dir, mime, e.name) ?: error("couldn't create the file")
                 created = uri
                 // Known before the first byte: a kill during the copy must not leave a cut-off file under the real name.
@@ -90,6 +125,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
                 Prefs(ctx).halfSaved = null
             }
             if (saved != null) {
+                keepDate(saved, src.lastModified())
                 // Only now, with the copy complete and no longer marked half-saved, may the received file go.
                 // A file kept after an earlier failed save leaves the kept list too.
                 if (afterSaveOf(e, src, saved.toString()).deleteReceived) src.delete()
@@ -108,7 +144,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
         val values = ContentValues().apply {
             put(MediaStore.Downloads.DISPLAY_NAME, e.name)
             put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/$APP_NAME")
+            put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/$APP_NAME" + folderOf(e).let { if (it.isEmpty()) "" else "/$it" })
             put(MediaStore.Downloads.IS_PENDING, 1)
         }
         val uri = try {
@@ -125,6 +161,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
             runCatching { ctx.contentResolver.delete(uri, null, null) }
             return keepReceived(e, src, t.javaClass.simpleName)
         }
+        keepDate(uri, src.lastModified())
         // Saved: only now does the received copy go (nothing after this can undo the save).
         val after = afterSaveOf(e, src, uri.toString())
         if (after.deleteReceived) src.delete()

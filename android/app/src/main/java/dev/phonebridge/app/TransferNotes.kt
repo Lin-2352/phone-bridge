@@ -48,6 +48,8 @@ object TransferNotes {
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
+                // A batch's notice stays up between two files: it goes by itself if no next one comes.
+                .apply { if (incoming && Transfers.items.any { !it.outgoing && it.of > 1 }) setTimeoutAfter(60_000) }
                 .build(),
         )
     }
@@ -55,14 +57,19 @@ object TransferNotes {
     /** A step of a file, either way. */
     fun progress(ctx: Context, e: PbEvent.TransferProgress) {
         val pc = Bridge.pcs.value.name(e.peerId) ?: e.peerName
-        Transfers.feed(TransferSignal.Progress(e.transfer.toLong(), e.peerId, pc, e.name, e.done.toLong(), e.total.toLong(), e.incoming, SystemClock.elapsedRealtime()))
+        val of = e.batchCount.toInt()
+        val part = if (of > 0) e.batchIndex.toInt() + 1 else 0
+        Transfers.feed(TransferSignal.Progress(e.transfer.toLong(), e.peerId, pc, e.name, e.done.toLong(), e.total.toLong(), e.incoming, SystemClock.elapsedRealtime(), part, of))
         show(ctx, e.incoming)
     }
 
     /** A file this phone was receiving is over. */
     fun received(ctx: Context, e: PbEvent.TransferEnded) {
         val state = e.failed?.let { if (isCancelled(it)) TransferState.Cancelled else TransferState.Failed } ?: TransferState.Done
+        val row = Transfers.items.firstOrNull { !it.outgoing && it.transfer == e.transfer.toLong() }
         Transfers.feed(TransferSignal.Ended(e.transfer.toLong(), incoming = true, state, e.failed?.let(::receiveProblem)))
+        // More of its batch is coming: the notice is not taken down and put up again for every file.
+        if (state == TransferState.Done && row != null && row.part < row.of && progressNote(Transfers.items.toList(), true, 0) == null) return
         show(ctx, incoming = true)
     }
 

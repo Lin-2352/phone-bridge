@@ -156,4 +156,10 @@ class TransferFeedTest {
         Transfers.items.clear()
         assertEquals(1, fewest)
     }
+
+    @Test
+    fun a_received_file_of_a_batch_says_its_place() {
+        val rows = after(TransferSignal.Progress(1, "p", "Pixel", "a.bin", 1, 10, true, 0, part = 3, of = 12))
+        assertEquals("Receiving 3 of 12 \u00b7 a.bin", progressNote(rows, incoming = true, now = 0)!!.title)
+    }
 }
