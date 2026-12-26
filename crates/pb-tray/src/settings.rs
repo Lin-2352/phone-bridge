@@ -53,6 +53,8 @@ pub struct Settings {
     pub default_device: String,
     /// Let a paired phone drive this PC's pointer and keyboard.
     pub allow_control: bool,
+    /// "Let my phone lock this PC". Off by default.
+    pub allow_lock: bool,
     /// Show the phone's notifications as Windows toasts.
     pub notify_enabled: bool,
     /// 0 = full, 1 = full but hidden while the PC is locked, 2 = sender only.
@@ -154,6 +156,7 @@ impl Default for Settings {
             gate_control: true,
             default_device: String::new(),
             allow_control: false,
+            allow_lock: false,
             notify_enabled: true,
             notify_content: 1,
             notify_lock_screen: false,
@@ -194,8 +197,9 @@ impl Default for Settings {
 /// Turns every PC-side "always allow" off (the "Disconnect everything" action): the phone may no longer control
 /// this PC, and PC audio to the phone asks again. Returns whether anything changed. Nothing else is touched.
 pub fn always_allow_off(s: &mut Settings) -> bool {
-    let changed = s.allow_control || s.audio_skip_confirm_pc_to_phone;
+    let changed = s.allow_control || s.allow_lock || s.audio_skip_confirm_pc_to_phone;
     s.allow_control = false;
+    s.allow_lock = false;
     s.audio_skip_confirm_pc_to_phone = false;
     changed
 }
@@ -359,6 +363,7 @@ impl Settings {
                 "gate_control" => s.gate_control = parse_bool(v).unwrap_or(s.gate_control),
                 "perms_moved" => s.perms_moved = parse_bool(v).unwrap_or(s.perms_moved),
                 "allow_control" => s.allow_control = parse_bool(v).unwrap_or(s.allow_control),
+                "allow_lock" => s.allow_lock = parse_bool(v).unwrap_or(s.allow_lock),
                 "skip_private" => s.skip_private = parse_bool(v).unwrap_or(s.skip_private),
                 "keep_in_history" => s.keep_in_history = parse_bool(v).unwrap_or(s.keep_in_history),
                 "toast_show_text" => s.toast_show_text = parse_bool(v).unwrap_or(s.toast_show_text),
@@ -491,7 +496,7 @@ impl Settings {
         }
         let mut text = format!("version={}\n", self.version);
         text += &format!(
-            "universal_clipboard={}\nskip_private={}\nkeep_in_history={}\nshare_images={}\nauto_accept={}\ntheme={}\nlook={}\nunlock_gate={}\ndefault_device={}\nallow_control={}\nsave_dir={}\n",
+            "universal_clipboard={}\nskip_private={}\nkeep_in_history={}\nshare_images={}\nauto_accept={}\ntheme={}\nlook={}\nunlock_gate={}\ndefault_device={}\nallow_control={}\nsave_dir={}\nallow_lock={}\n",
             self.universal_clipboard,
             self.skip_private,
             self.keep_in_history,
@@ -502,7 +507,8 @@ impl Settings {
             self.unlock_gate,
             self.default_device,
             self.allow_control,
-            self.save_dir.display()
+            self.save_dir.display(),
+            self.allow_lock
         );
         text += &format!("perms_moved={}\n", self.perms_moved);
         text += &format!(
@@ -652,6 +658,7 @@ mod tests {
     fn always_allow_off_clears_every_switch() {
         let mut s = Settings {
             allow_control: true,
+            allow_lock: true,
             audio_skip_confirm_pc_to_phone: true,
             ..Settings::default()
         };
@@ -1295,6 +1302,7 @@ pause_until=soon
             gate_control: false,
             default_device: "cd".repeat(32),
             allow_control: false,
+            allow_lock: false,
             notify_enabled: false,
             notify_content: 2,
             notify_lock_screen: true,

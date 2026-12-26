@@ -61,6 +61,8 @@ mod d2d;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod devices;
 #[cfg(windows)]
+mod diagnose;
+#[cfg(windows)]
 mod dialog_window;
 #[cfg(windows)]
 mod drag_out;

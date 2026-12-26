@@ -3484,6 +3484,11 @@ fn retry_tokens() -> &'static RetryTokens {
     T.get_or_init(Mutex::default)
 }
 
+/// The phone asked to lock this PC: `lock` runs only with the switch on. True when the PC is locked.
+fn answer_lock(allowed: bool, lock: impl FnOnce() -> bool) -> bool {
+    allowed && lock()
+}
+
 /// Sets of files arriving now (`Offer.batch`).
 fn sets() -> std::sync::MutexGuard<'static, crate::receive_batch::Sets> {
     static S: Mutex<crate::receive_batch::Sets> = Mutex::new(crate::receive_batch::Sets::new());
@@ -4689,10 +4694,22 @@ async fn pump_session(
                 }
                 break;
             }
-            // Nothing here locks yet: the phone must not read the close at the end of its stream as done.
             Ok(Some(ControlMsg::LockPc(_))) => {
-                lines.why = "asked to lock, not allowed".into();
-                s.close_declined();
+                let allowed = settings.lock().map(|x| x.allow_lock).unwrap_or(false);
+                let from = s.peer_name.clone();
+                if answer_lock(allowed, crate::diagnose::lock_this_pc) {
+                    lines.why = "asked to lock, locked".into();
+                    s.close_taken();
+                } else {
+                    // The phone must not read the close at the end of its stream as done.
+                    lines.why = "asked to lock, not done".into();
+                    s.close_declined();
+                    ui(UiEvent::Info(if allowed {
+                        format!("Windows didn't let {from} lock this PC")
+                    } else {
+                        format!("{from} asked to lock this PC. Turn on Let my phone lock this PC to allow it")
+                    }));
+                }
                 break;
             }
             Ok(Some(_)) => {}
@@ -5882,5 +5899,32 @@ mod left_out_tests {
         let said = super::left_out_notices(&found);
         assert_eq!(said.len(), 1);
         assert!(said[0].contains("37") && said[0].contains("z.jpg"), "{said:?}");
+    }
+}
+
+#[cfg(test)]
+mod lock_tests {
+    /// The phone can lock this PC only with "Let my phone lock this PC" on. No test ever locks it.
+    #[test]
+    fn lock_needs_its_switch() {
+        let mut locked = 0;
+        assert!(!super::answer_lock(false, || {
+            locked += 1;
+            true
+        }));
+        assert_eq!(locked, 0);
+        assert!(super::answer_lock(true, || {
+            locked += 1;
+            true
+        }));
+        assert!(!super::answer_lock(true, || false), "Windows said no: not done");
+        assert_eq!(locked, 1);
+        let off = crate::settings::Settings::default();
+        assert!(!off.allow_lock, "off until allowed");
+        let mut on = crate::settings::Settings {
+            allow_lock: true,
+            ..Default::default()
+        };
+        assert!(crate::settings::always_allow_off(&mut on) && !on.allow_lock);
     }
 }
