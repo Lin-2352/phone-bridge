@@ -169,6 +169,13 @@ pub enum Action {
     /// them (`true` = open). Handled by the window, which owns the state.
     TimelineDay(i64),
     TimelineAll(bool),
+    /// Timeline: show only one kind of row.
+    TimelineFilter(timeline::Filter),
+    /// Timeline: the bar over ticked rows.
+    ShowSelected,
+    DeleteSelected,
+    /// Home's "...": the shown phone's menu (handled by the window, which owns the menu).
+    PhoneMenu,
     /// Timeline: the row with this key asked for its "..." menu (handled by
     /// the window, which owns the menu).
     TimelineMenu(u32),

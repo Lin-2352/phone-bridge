@@ -3149,18 +3149,6 @@ fn activate(hwnd: HWND, t: Target) {
             return;
         }
     }
-    // Home's "..." opens the shown phone's menu.
-    if let Target::Hit(id) = t {
-        let dots = with(hwnd, |st| {
-            pages::combined::menu_phone(st.page, id, &st.model.devices).is_some()
-                && id < pages::transfers::check_id(0)
-        });
-        if dots == Some(true) {
-            menu_below(hwnd, id);
-            repaint(hwnd);
-            return;
-        }
-    }
     let action = with(hwnd, |st| match t {
         Target::Fold | Target::Undo => None,
         Target::Nav(p) => {
@@ -3199,11 +3187,11 @@ fn activate(hwnd: HWND, t: Target) {
 /// and the search box sends notifications back here.
 fn perform(hwnd: HWND, action: Option<pages::Action>) {
     match action {
-        Some(pages::Action::TimelineDay(timeline::DELETE_DAY)) => {
+        Some(pages::Action::DeleteSelected) => {
             let keys = with(hwnd, |st| st.sel.clone()).unwrap_or_default();
             delete_rows(hwnd, &keys);
         }
-        Some(pages::Action::TimelineDay(timeline::SHOW_DAY)) => {
+        Some(pages::Action::ShowSelected) => {
             let path = with(hwnd, |st| {
                 st.model.timeline.selected_file().map(str::to_owned)
             });
@@ -3211,19 +3199,18 @@ fn perform(hwnd: HWND, action: Option<pages::Action>) {
                 (host.act)(pages::Action::ShowInFolder(p));
             }
         }
-        Some(pages::Action::TimelineDay(day)) => match timeline::filter_of_day(day) {
-            Some(f) => {
-                with(hwnd, |st| {
-                    st.tfilter = f;
-                    let exp = st.model.timeline.exp.clone();
-                    rebuild_timeline(st, &exp);
-                });
-                fit_scroll(hwnd);
-            }
-            None => retimeline(hwnd, |exp, m| {
-                exp.toggle(&m.days(), day);
-            }),
-        },
+        Some(pages::Action::TimelineFilter(f)) => {
+            with(hwnd, |st| {
+                st.tfilter = f;
+                let exp = st.model.timeline.exp.clone();
+                rebuild_timeline(st, &exp);
+            });
+            fit_scroll(hwnd);
+        }
+        Some(pages::Action::TimelineDay(day)) => retimeline(hwnd, |exp, m| {
+            exp.toggle(&m.days(), day);
+        }),
+        Some(pages::Action::PhoneMenu) => menu_below(hwnd, pages::combined::MORE),
         Some(pages::Action::TimelineAll(open)) => retimeline(hwnd, |exp, m| {
             exp.set_all(&m.days(), open);
         }),

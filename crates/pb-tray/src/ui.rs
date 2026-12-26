@@ -883,6 +883,10 @@ fn page_action(a: crate::pages::Action) {
         Action::Go(_)
         | Action::TimelineDay(_)
         | Action::TimelineAll(_)
+        | Action::TimelineFilter(_)
+        | Action::ShowSelected
+        | Action::DeleteSelected
+        | Action::PhoneMenu
         | Action::TimelineMenu(_)
         | Action::TimelineDetails(_) => {}
         Action::CopyText(t) => match set_clipboard_own(HWND(raw as *mut _), &t, false) {

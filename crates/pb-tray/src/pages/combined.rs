@@ -22,7 +22,7 @@ const ASK_CANCEL: u32 = 60;
 const SEND: u32 = 10;
 const CLIP: u32 = 11;
 const MESSAGE: u32 = 12;
-const MORE: u32 = 13;
+pub const MORE: u32 = 13;
 const DOCK: u32 = 70;
 /// Stop in the panel, by kind: a share that ends cannot hand its button to the next one.
 const STOP: u32 = 80;
@@ -719,8 +719,8 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             d("Phone details")
                 .hint("Opens the phone's menu")
                 .icon_only(),
-            // The window opens the menu instead (`menu_phone`); this keeps the control live.
-            Action::Go(Page::Devices),
+            // The window opens the shown phone's menu under the button.
+            Action::PhoneMenu,
         ),
         MESSAGE => (
             d("Send message")
@@ -1987,7 +1987,7 @@ mod tests {
             .iter()
             .find(|h| h.id == MORE)
             .and_then(|h| click(h, &m));
-        assert_eq!(more, Some(Action::Go(Page::Devices)));
+        assert_eq!(more, Some(Action::PhoneMenu));
         let devices = crate::review_samples::main_model().devices;
         let side = side_layout(rectf(0.0, 0.0, 224.0, 200.0), 1.0, &devices);
         assert!(matches!(

@@ -195,8 +195,6 @@ const FILTER_BASE: u32 = ALL_ID - 16;
 const SEL_SHOW: u32 = FILTER_BASE + 8;
 const SEL_DELETE: u32 = FILTER_BASE + 9;
 /// What they click as: days before 1970, like the filters.
-pub const SHOW_DAY: i64 = -101;
-pub const DELETE_DAY: i64 = -102;
 
 /// "3 selected", Show in folder, Delete.
 fn selection_rects(r: RectF, s: f32, relay: bool) -> [RectF; 3] {
@@ -254,12 +252,6 @@ impl TimelineModel {
 /// The line of filter buttons above the list, logical px; each button's width there.
 const CHIPS_H: f32 = 40.0;
 const CHIP_W: [f32; 5] = [56.0, 64.0, 64.0, 64.0, 112.0];
-
-/// A filter button clicks as `Action::TimelineDay` with a day before 1970, which no real day is: the
-/// window keeps the filter itself and reads it back here.
-pub fn filter_of_day(day: i64) -> Option<Filter> {
-    Filter::ALL.get(usize::try_from(-1 - day).ok()?).copied()
-}
 
 fn filter_of(id: u32) -> Option<Filter> {
     Filter::ALL
@@ -1404,9 +1396,9 @@ pub fn click_with(
     state: &dyn Fn(&str) -> FileState,
 ) -> Option<Action> {
     Some(match control(hit.id, m)? {
-        Control::Filter(f) => Action::TimelineDay(-1 - f as i64),
-        Control::SelShow => Action::TimelineDay(SHOW_DAY),
-        Control::SelDelete => Action::TimelineDay(DELETE_DAY),
+        Control::Filter(f) => Action::TimelineFilter(f),
+        Control::SelShow => Action::ShowSelected,
+        Control::SelDelete => Action::DeleteSelected,
         Control::AllDays => Action::TimelineAll(!m.all_open()),
         Control::Day(g) => Action::TimelineDay(g.day),
         // A kept file opens (the tray re-checks it is there); anything else shows its Details.
@@ -1782,6 +1774,32 @@ mod tests {
         assert_eq!(keys, [10, 11, 14]);
         pick(&mut keys, &mut anchor, &order, &11, false);
         assert_eq!(keys, [10, 14]);
+    }
+
+    /// The filter and selection buttons say what they are, not a day that never was.
+    #[test]
+    fn filter_and_selection_buttons_have_their_own_actions() {
+        let now = DAY + 8 * H;
+        // A file that is there: a missing one would be reported to other tests' file-check listener.
+        let entries = [file(
+            now - 60,
+            concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml"),
+        )];
+        let mut m = build(&entries, true, now, 0);
+        let page = rectf(0.0, 0.0, 900.0, 2000.0);
+        let clicks = |m: &TimelineModel| -> Vec<Action> {
+            layout(page, page, 1.0, m)
+                .iter()
+                .filter_map(|h| click(h, m))
+                .collect()
+        };
+        for f in Filter::ALL {
+            assert!(clicks(&m).contains(&Action::TimelineFilter(f)), "{f:?}");
+        }
+        m.selected = m.row_keys();
+        let ticked = clicks(&m);
+        assert!(ticked.contains(&Action::ShowSelected), "{ticked:?}");
+        assert!(ticked.contains(&Action::DeleteSelected), "{ticked:?}");
     }
 
     #[test]
