@@ -799,6 +799,10 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
     let now = crate::review_samples::NOW;
     there.timeline = std::sync::Arc::new(crate::pages::timeline::build(&entries, true, now, 0));
     there.set_relay(relay);
+    let mut ticked = there.clone();
+    let keys = ticked.timeline.row_keys();
+    std::sync::Arc::make_mut(&mut ticked.timeline).selected = keys;
+    states.push(("History-selected".into(), Page::Timeline, ticked));
     states.push(("History-files".into(), Page::Timeline, there));
     {
         use crate::pages::home::{Failed, Moving, Session, SessionKind, Way};

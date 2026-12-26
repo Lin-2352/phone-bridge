@@ -966,7 +966,7 @@ pub fn phone_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
             vec![page.clone(), Action::StartRename(i)],
         ),
         (
-            '\u{E73E}',
+            '\u{E734}',
             "Send here first",
             None,
             vec![Action::MakeDefault(i)],
