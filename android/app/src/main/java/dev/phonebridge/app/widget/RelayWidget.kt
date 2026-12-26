@@ -9,7 +9,15 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.glance.GlanceId
+import androidx.glance.ColorFilter
 import androidx.glance.GlanceModifier
+import androidx.glance.Image
+import androidx.glance.ImageProvider
+import androidx.glance.semantics.contentDescription
+import androidx.glance.semantics.semantics
+import androidx.glance.layout.fillMaxHeight
+import androidx.glance.layout.size
+import androidx.glance.text.TextAlign
 import androidx.glance.GlanceTheme
 import androidx.glance.LocalSize
 import androidx.glance.action.clickable
@@ -37,6 +45,7 @@ import androidx.glance.text.TextStyle
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.MainActivity
 import dev.phonebridge.app.Prefs
+import dev.phonebridge.app.R
 import dev.phonebridge.app.SendClipboardActivity
 import dev.phonebridge.app.ui.ThemeChoice
 import dev.phonebridge.app.ui.lookOf
@@ -53,8 +62,8 @@ private const val TAG = "PhoneBridge"
  * service renders "Relay is off".
  */
 class RelayWidget : GlanceAppWidget() {
-    // A one-row cell can be as low as the 40 dp minimum: a compact variant fits it; taller cells get room.
-    override val sizeMode = SizeMode.Responsive(setOf(COMPACT, ROOMY))
+    // Each size says whether there is room for words; the buttons take the height the status line leaves.
+    override val sizeMode = SizeMode.Responsive((WIDTHS * HEIGHTS))
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
         // The same rule as update(): this one runs only when a session starts, so it must not undo what update() armed.
@@ -81,74 +90,89 @@ class RelayWidget : GlanceAppWidget() {
         val label = widgetLine(ctx)
         // "As of": a Connected drawn by a process that was killed later cannot be told from a live one otherwise.
         val asOf = if (Bridge.defaultLink() == dev.phonebridge.app.LinkState.Connected) java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(java.util.Date(now)) else null
-        // Compact: 2 + 14 + 2 + 22 = 40 dp; roomy: 4 + 17 + 4 + 30 + 4 = 59 dp.
-        val compact = LocalSize.current.height < ROOMY.height
-        val pad = if (compact) 2.dp else 4.dp
+        val small = LocalSize.current.height < LARGE
+        val font = ctx.resources.configuration.fontScale
+        // Words need about 160 dp for two buttons at the usual text size; narrower than that they are glyphs.
+        val words = LocalSize.current.width >= (WORDS_DP * font).dp
+        // The line grows with large text up to 1.3 times: past that it would leave the buttons nothing.
+        val line = (if (small) 11f else 13f) * minOf(font, 1.3f) / font
+        val pad = if (small) 0.dp else Spacing.xs
         Column(
             GlanceModifier.fillMaxSize().background(GlanceTheme.colors.surface).cornerRadius(16.dp)
-                .padding(horizontal = 6.dp, vertical = pad),
-            verticalAlignment = Alignment.CenterVertically,
+                .clickable(actionStartActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
+                .padding(horizontal = Spacing.xs, vertical = Spacing.xs),
         ) {
             Text(
-                if (asOf != null && !compact) "$label \u00b7 $asOf" else label,
-                GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs)
-                    .clickable(actionStartActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
+                if (asOf != null && !small) "$label \u00b7 $asOf" else label,
+                GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs),
                 style = TextStyle(
                     color = if (connected) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,
-                    fontSize = if (compact) 11.sp else 13.sp,
+                    fontSize = line.sp,
                     fontWeight = FontWeight.Medium,
                 ),
                 maxLines = 1,
             )
             Spacer(GlanceModifier.height(pad))
-            Row(GlanceModifier.fillMaxWidth()) {
+            Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
                 // Started exactly as the Quick Settings tile does: the activity reads the clipboard once focused.
                 WidgetButton(
-                    "Send clipboard",
+                    "Send clipboard", R.drawable.ic_glyph_clipboard, words,
                     Intent(ctx, SendClipboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    compact,
                     GlanceModifier.defaultWeight(),
                 )
-                Spacer(GlanceModifier.width(6.dp))
+                Spacer(GlanceModifier.width(Spacing.xs))
                 WidgetButton(
-                    "Send file",
+                    "Send file", R.drawable.ic_glyph_file, words,
                     Intent(ctx, PickFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                    compact,
                     GlanceModifier.defaultWeight(),
                 )
                 // Glance has no long-press, so with several PCs paired a small button opens the list.
                 if (Bridge.node?.peers().orEmpty().size > 1) {
-                    Spacer(GlanceModifier.width(6.dp))
-                    WidgetButton(
-                        "PC ▾",
-                        Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-                        compact,
-                        GlanceModifier.width(56.dp),
-                    )
+                    Spacer(GlanceModifier.width(Spacing.xs))
+                    Box(
+                        GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+                            .semantics { contentDescription = "Choose PC" }
+                            .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("PC \u25be", style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    }
                 }
             }
         }
     }
 
     @Composable
-    private fun WidgetButton(label: String, intent: Intent, compact: Boolean, modifier: GlanceModifier) {
-        val h = if (compact) 22.dp else 30.dp
+    private fun WidgetButton(label: String, glyph: Int, words: Boolean, intent: Intent, modifier: GlanceModifier) {
         Box(
-            modifier.height(h).background(GlanceTheme.colors.primaryContainer).cornerRadius(h / 2)
+            modifier.fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+                .semantics { contentDescription = label }
                 .clickable(actionStartActivity(intent)),
             contentAlignment = Alignment.Center,
         ) {
-            Text(
-                label,
-                style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = if (compact) 11.sp else 12.sp, fontWeight = FontWeight.Medium),
-                maxLines = 1,
-            )
+            if (words) {
+                Text(
+                    label,
+                    style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
+                    maxLines = 2,
+                )
+            } else {
+                Image(ImageProvider(glyph), contentDescription = null, modifier = GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer))
+            }
         }
     }
 
     companion object {
-        private val COMPACT = DpSize(110.dp, 40.dp)
-        private val ROOMY = DpSize(110.dp, 60.dp)
+        private val LARGE = 80.dp
+        private val HEIGHTS = listOf(64.dp, LARGE)
+        private val WIDTHS = listOf(110.dp, 160.dp, 240.dp)
+        private const val WORDS_DP = 160
+
+        /** More than half of any height: the ends are round. */
+        private val CAPSULE = 100.dp
+
+        private operator fun List<androidx.compose.ui.unit.Dp>.times(heights: List<androidx.compose.ui.unit.Dp>) =
+            flatMap { w -> heights.map { DpSize(w, it) } }.toSet()
         private val pending = AtomicBoolean(false)
 
         /** Broadcast to [RelayWidgetReceiver] by the staleness alarm. */
