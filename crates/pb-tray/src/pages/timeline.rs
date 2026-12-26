@@ -435,7 +435,12 @@ pub fn details(x: &RowModel, present: bool) -> String {
 /// title or the caption, ignoring case.
 pub fn matches(row: &RowModel, query: &str) -> bool {
     let full = row.full.as_deref().unwrap_or_default();
-    let hay = format!("{} {} {full}", row.title, row.meta).to_lowercase();
+    words_match(&format!("{} {} {full}", row.title, row.meta), query)
+}
+
+/// Every word of the search is somewhere in `hay`, whatever its case.
+pub fn words_match(hay: &str, query: &str) -> bool {
+    let hay = hay.to_lowercase();
     query
         .to_lowercase()
         .split_whitespace()

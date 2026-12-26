@@ -103,6 +103,10 @@ pub struct TransfersModel {
     pub selected: Vec<SelKey>,
     /// The Relay look is on.
     pub relay: bool,
+    /// What the search field holds.
+    pub query: String,
+    /// How many rows the search leaves out.
+    pub hidden: usize,
 }
 
 static SELECTION: Mutex<Vec<SelKey>> = Mutex::new(Vec::new());
@@ -144,6 +148,8 @@ impl TransfersModel {
             paused: crate::core::queue_paused(),
             selected: Vec::new(),
             relay: false,
+            query: String::new(),
+            hidden: 0,
         };
         // A ticked row that is gone (finished and dismissed, sent) is no longer ticked.
         if let Ok(mut s) = SELECTION.lock() {
@@ -187,6 +193,38 @@ impl TransfersModel {
     }
 }
 
+impl TransfersModel {
+    /// The list as the search leaves it.
+    pub fn filtered(&self, query: &str) -> Self {
+        let mut m = self.clone();
+        let hit = |hay: String| crate::pages::timeline::words_match(&hay, query);
+        m.query = query.to_owned();
+        m.rows
+            .retain(|r| hit(format!("{} {} {}", r.name, r.peer, r.status)));
+        m.queued.retain(|q| hit(format!("{} {}", q.name, q.status)));
+        m.hidden = self.total() - m.count();
+        // A row that is not on screen is never ticked, so Delete cannot take what is not seen.
+        let shown = m.keys();
+        m.selected.retain(|k| shown.contains(k));
+        m
+    }
+
+    /// Every row, whether the search shows it or not.
+    fn total(&self) -> usize {
+        self.count() + self.hidden
+    }
+
+    /// The list is long enough to search, or is being searched.
+    pub fn searchable(&self) -> bool {
+        self.total() > SEARCH_OVER || !self.query.is_empty()
+    }
+}
+
+/// Where the search field is, on a list long enough to need one.
+pub fn search_rect(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Option<RectF> {
+    parts(r, view, s, m).search
+}
+
 /// Running first, then waiting (oldest first, the order they will finish in); then everything that has
 /// ended, newest first.
 pub fn order(mut rows: Vec<TransferRow>) -> Vec<TransferRow> {
@@ -216,6 +254,15 @@ pub fn empty_text() -> (&'static str, &'static str) {
         crate::strings::TRANSFERS_EMPTY,
         crate::strings::TRANSFERS_EMPTY_HINT,
     )
+}
+
+/// The empty card's words: nothing yet, or nothing the search finds.
+pub fn empty_words(m: &TransfersModel) -> (&'static str, &'static str) {
+    if m.total() > 0 || !m.query.is_empty() {
+        ("No matches", "Nothing in the list matches that search.")
+    } else {
+        empty_text()
+    }
 }
 
 /// A button on one row, left to right as drawn.
@@ -491,6 +538,8 @@ const BUTTON_H: f32 = 32.0;
 const HEAD_BTN_W: f32 = 112.0;
 const BAR_H: f32 = 4.0;
 const CHECK: f32 = 20.0;
+/// More rows than this and the page has a search field.
+const SEARCH_OVER: usize = 10;
 
 #[cfg(test)]
 pub(crate) fn sample_row(id: u64) -> TransferRow {
@@ -520,6 +569,8 @@ struct RowParts {
 
 struct Parts {
     title: RectF,
+    /// The search field, on its own line under the title.
+    search: Option<RectF>,
     /// Select all, Pause or Resume queue and Cancel all, right of the title, left to right.
     select_all: Option<RectF>,
     queue: Option<RectF>,
@@ -534,7 +585,7 @@ struct Parts {
 
 /// Select all, Pause or Resume queue and Cancel all, ending with the title's line.
 fn head_buttons(line: RectF, s: f32, m: &TransfersModel) -> [Option<RectF>; 3] {
-    let count = m.count();
+    let (count, total) = (m.count(), m.total());
     let mid = (line.top + line.bottom) / 2.0;
     let mut x = line.right;
     let mut next = |w: f32| {
@@ -543,8 +594,8 @@ fn head_buttons(line: RectF, s: f32, m: &TransfersModel) -> [Option<RectF>; 3] {
         x = (l - widgets::grid(m.relay).buttons * s).max(line.left);
         rect
     };
-    let cancel_all = (count > 0).then(|| next(HEAD_BTN_W));
-    let queue = (count > 0 || m.paused).then(|| next(HEAD_BTN_W));
+    let cancel_all = (total > 0).then(|| next(HEAD_BTN_W));
+    let queue = (total > 0 || m.paused).then(|| next(HEAD_BTN_W));
     [(count > 0).then(|| next(HEAD_BTN_W)), queue, cancel_all]
 }
 
@@ -557,6 +608,11 @@ fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
     let gap = g.buttons * s;
     let [select_all, queue, cancel_all] = head_buttons(title, s, m);
     let mut y = r.top + g.first * s;
+    let search = m.searchable().then(|| {
+        let field = rectf(left, y, right, y + crate::search_box::HEIGHT * s);
+        y = field.bottom + gap;
+        field
+    });
     let (mut bar, mut bulk) = (None, Vec::new());
     if !m.selected.is_empty() && count > 0 {
         let b = rectf(left, y, right, y + BAR_ROW_H * s);
@@ -590,6 +646,7 @@ fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
         }
         return Parts {
             title,
+            search,
             select_all,
             queue,
             cancel_all,
@@ -632,6 +689,7 @@ fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {
         .collect();
     Parts {
         title,
+        search,
         select_all,
         queue,
         cancel_all,
@@ -771,7 +829,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &TransfersModel, was: Opti
         widgets::card(c, card);
     }
     if m.count() == 0 {
-        let (title, hint) = empty_text();
+        let (title, hint) = empty_words(m);
         widgets::empty_state(c, p.card, fluent::glyph::SEND, title, hint);
         return;
     }
@@ -1464,6 +1522,69 @@ mod tests {
         m.selected.clear();
         let h = hit_for(&m, "Select file1.bin");
         assert_eq!(describe(&h, &m).unwrap().toggled, Some(false));
+    }
+
+    fn long(n: u64) -> TransfersModel {
+        TransfersModel {
+            rows: (1..=n).map(|i| row(i, Kind::Done, 10, 10)).collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn search_comes_with_the_eleventh_row_and_stays_while_it_narrows() {
+        let field = |m: &TransfersModel| search_rect(page(), page(), 1.0, m);
+        assert_eq!(field(&long(10)), None);
+        assert!(field(&long(11)).is_some());
+        let one = long(11).filtered("FILE3.BIN");
+        assert_eq!(one.keys(), [SelKey::Transfer(3)]);
+        assert!(field(&one).is_some(), "the field stays with one row left");
+        assert!(field(&long(11).filtered("pixel")).is_some());
+        assert_eq!(long(11).filtered("pixel").keys().len(), 11, "by phone too");
+        let none = long(11).filtered("zebra");
+        assert!(none.keys().is_empty());
+        assert!(field(&none).is_some());
+        assert_eq!(empty_words(&none).0, "No matches");
+        // The whole queue can still be stopped from here.
+        hit_for(&none, "Cancel all");
+        hit_for(&none, "Pause queue");
+    }
+
+    #[test]
+    fn a_row_the_search_hides_is_not_ticked_or_acted_on() {
+        let mut m = long(11);
+        m.selected = vec![SelKey::Transfer(2), SelKey::Transfer(3)];
+        let one = m.filtered("file3");
+        assert_eq!(one.selected, [SelKey::Transfer(3)]);
+        assert_eq!(delete_of(&one).0, [3]);
+        assert_eq!(
+            click(&hit_for(&one, "Remove file3.bin"), &one),
+            Some(Action::TransferDismiss(3))
+        );
+        m.selected.clear();
+        let one = m.filtered("file3");
+        assert_eq!(
+            click(&hit_for(&one, "Select all"), &one),
+            Some(Action::SelectAll(vec![SelKey::Transfer(3)]))
+        );
+    }
+
+    #[test]
+    fn the_search_field_has_its_own_line() {
+        let mut m = long(11);
+        m.selected = vec![SelKey::Transfer(1)];
+        let (_, relay_r, relay_view) = crate::main_window::relay_list(640.0, 480.0, 1.0);
+        let native = crate::main_window::home_page(crate::look::Look::Native, 640.0, 480.0, 1.0);
+        for (relay, r, view) in [(false, native, native), (true, relay_r, relay_view)] {
+            m.relay = relay;
+            let f = search_rect(r, view, 1.0, &m).expect("shown");
+            assert_eq!(f.bottom - f.top, 32.0);
+            assert!(f.left >= r.left && f.right <= r.right);
+            for h in layout(r, view, 1.0, &m) {
+                let apart = h.r.bottom <= f.top || h.r.top >= f.bottom;
+                assert!(apart, "relay {relay}: control {} on the field", h.id);
+            }
+        }
     }
 
     #[test]

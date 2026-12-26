@@ -95,6 +95,8 @@ fn transfer(
 
 pub(crate) fn transfers() -> TransfersModel {
     TransfersModel {
+        query: String::new(),
+        hidden: 0,
         relay: false,
         rows: vec![
             transfer(

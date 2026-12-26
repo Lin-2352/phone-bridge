@@ -800,6 +800,14 @@ fn search_now(st: &State, f: &Frame) -> Option<RectF> {
         let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
         return pages::devices::field(r, st.scale, &st.model.devices, k);
     }
+    // Under the page's head with the rows, which pass under it together.
+    if st.page == Page::Transfers {
+        let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
+        let m = &st.model.transfers;
+        return (!f.over)
+            .then(|| pages::transfers::search_rect(r, view_of(st.page, f), st.scale, m))
+            .flatten();
+    }
     search_frame(
         st.page,
         f,
@@ -925,6 +933,8 @@ struct State {
     /// The Timeline search text, rows deleted but still undoable, and that
     /// undo window.
     tquery: String,
+    /// The Transfers search text.
+    xquery: String,
     /// The kind of row History is narrowed to.
     tfilter: pages::timeline::Filter,
     /// The ticked History rows, and where a Shift+click starts in each list.
@@ -1043,6 +1053,7 @@ impl State {
             drag: None,
             tl_base,
             tquery: String::new(),
+            xquery: String::new(),
             tfilter: Default::default(),
             sel: Vec::new(),
             anchor: None,
@@ -1281,6 +1292,13 @@ fn sync_search(hwnd: HWND) {
                 // A name takes Enter like a message and keeps what is typed on Esc.
                 true,
             ),
+            Page::Transfers => (
+                r,
+                st.scale,
+                st.xquery.clone(),
+                "Search transfers".to_owned(),
+                false,
+            ),
             _ => (
                 r,
                 st.scale,
@@ -1406,6 +1424,15 @@ fn on_search(hwnd: HWND, code: u32) {
                     let exp = st.model.timeline.exp.clone();
                     rebuild_timeline(st, &exp);
                     let sc = &mut st.scroll[Page::Timeline.index()];
+                    *sc = Scroll::new(sc.content, sc.view);
+                    return true;
+                }
+                if st.page == Page::Transfers {
+                    if st.xquery == q {
+                        return false;
+                    }
+                    st.xquery = q;
+                    let sc = &mut st.scroll[Page::Transfers.index()];
                     *sc = Scroll::new(sc.content, sc.view);
                     return true;
                 }
@@ -1885,6 +1912,11 @@ fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
             "Enter sends; Shift+Enter new line; Esc leaves",
         ),
         Page::Devices => ("Name", "Press Enter to save", "Enter saves; Esc cancels"),
+        Page::Transfers => (
+            "Search transfers",
+            "Finds a file by its name or phone",
+            "Ctrl+F; Esc clears",
+        ),
         _ => (
             "Search history",
             "Finds files, texts, links and notifications",
@@ -2705,7 +2737,8 @@ fn shortcut_key(hwnd: HWND, vk: u16, lparam: isize) -> bool {
     match key {
         Shortcut::Search => {
             with(hwnd, |st| {
-                if !matches!(st.page, Page::Timeline | Page::Settings) {
+                let here = st.page == Page::Transfers && st.model.transfers.searchable();
+                if !here && !matches!(st.page, Page::Timeline | Page::Settings) {
                     switch(st, Page::Timeline);
                 }
             });
@@ -3943,8 +3976,8 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             }
         }
     };
-    // The search of a list page is on its head; a name is typed in its row.
-    let field_on_head = f.head.is_some() && f.page != Page::Devices;
+    // The History search is on its head; a name is typed in its row, and Transfers searches under the head.
+    let field_on_head = f.head.is_some() && !matches!(f.page, Page::Devices | Page::Transfers);
     if let Some(field) = snap.search.as_ref().filter(|_| !field_on_head) {
         search_box::draw_field(c, field);
         if f.page == Page::Home {
@@ -4920,6 +4953,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     && !st.model.home.panel_open;
                 let search = has_search
                     && (message
+                        || (st.page == Page::Transfers && st.model.transfers.searchable())
                         || st.page == Page::Settings
                         || (st.page == Page::Timeline
                             && (!st.tl_base.groups.is_empty() || !st.tquery.is_empty())));
@@ -5368,6 +5402,10 @@ pub fn refresh() {
         } else {
             model.timeline = st.model.timeline.clone();
         }
+        model.transfers = model.transfers.filtered(&st.xquery);
+        if !st.xquery.is_empty() {
+            pages::transfers::set_selection(model.transfers.selected.clone());
+        }
         let changed = st.model != model;
         // A file that left or joined the list: the others move up or down to their places.
         if st.page == Page::Transfers && st.model.transfers.keys() != model.transfers.keys() {
@@ -5407,6 +5445,8 @@ pub fn refresh() {
         repaint(hwnd);
         // A switch that changed under the user's eyes asks for its frames.
         sync_timer(hwnd);
+        // A list that grew long enough gets its search field.
+        sync_search(hwnd);
     }
 }
 
