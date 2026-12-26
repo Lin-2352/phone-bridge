@@ -4142,17 +4142,29 @@ mod screen {
         server.notice("last");
         tokio::time::sleep(Duration::from_secs(1)).await;
         let (mut control, mut notice) = (0, String::new());
+        let mut cleared = false;
         while notice != "last" || control != SCREEN_CONTROL_SERVICE_OFF {
             let s = tokio::time::timeout(Duration::from_secs(5), view.state.recv())
                 .await
                 .unwrap_or_else(|_| panic!("stopped at {notice:?}, control {control}"))
                 .unwrap();
+            // The PC reads a message with a control value as that report only, so the two never travel as one.
+            assert!(s.control == 0 || s.notice.is_empty(), "{s:?}");
             if s.control != 0 {
                 control = s.control;
             }
             if !s.notice.is_empty() {
                 notice = s.notice;
             }
+        }
+        // An empty notice clears the line, so it must arrive as one.
+        server.notice("");
+        while !cleared {
+            let s = tokio::time::timeout(Duration::from_secs(5), view.state.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            cleared = s.control == 0 && s.notice.is_empty();
         }
     }
 

@@ -51,19 +51,6 @@ pub(crate) const RECORDS_CHANNEL: usize = 16;
 /// new request from the same PC resumes without Android's prompt.
 pub const RESUME_GRACE: Duration = Duration::from_secs(30);
 
-/// `next` over a state not yet read: a report that leaves the control value or the notice out keeps the older one.
-fn newest(older: Option<ScreenState>, mut next: ScreenState) -> ScreenState {
-    if let Some(older) = older {
-        if next.control == 0 {
-            next.control = older.control;
-        }
-        if next.notice.is_empty() {
-            next.notice = older.notice;
-        }
-    }
-    next
-}
-
 /// PC side of a running screen session.
 pub struct ScreenView {
     pub accept: ScreenAccept,
@@ -234,15 +221,18 @@ impl Node {
         let (state_tx, state) = mpsc::channel(8);
         tokio::spawn(async move {
             let mut lost = false;
-            // The newest state the reader has no room for yet: it waits here, never in front of the session.
-            let mut waiting: Option<ScreenState> = None;
+            // What the reader has no room for yet waits here, never in front of the session: the newest notice and
+            // the newest control report, which the PC reads apart.
+            let mut waiting: [Option<ScreenState>; 2] = [None, None];
             loop {
                 tokio::select! {
-                    p = state_tx.reserve(), if waiting.is_some() => match (p, waiting.take()) {
-                        (Ok(p), Some(st)) => p.send(st),
-                        // Nobody reads states any more; the session goes on.
-                        _ => {}
-                    },
+                    p = state_tx.reserve(), if waiting.iter().any(Option::is_some) => {
+                        match (p, waiting.iter_mut().find_map(Option::take)) {
+                            (Ok(p), Some(st)) => p.send(st),
+                            // Nobody reads states any more; the session goes on.
+                            _ => waiting = [None, None],
+                        }
+                    }
                     m = ctl_rx.recv() => match m {
                         Some(m) => {
                             if s.send(m).await.is_err() {
@@ -254,7 +244,8 @@ impl Node {
                     },
                     r = s.recv() => match r {
                         Ok(Some(ControlMsg::ScreenState(st))) => {
-                            waiting = Some(newest(waiting.take(), st));
+                            let slot = usize::from(st.control != 0);
+                            waiting[slot] = Some(st);
                         }
                         Ok(Some(_)) => {}
                         other => {
