@@ -470,7 +470,7 @@ mod tests {
             "pairing-code",
             (460, 536),
             &[0xFF_FFFF, 0x00_0000],
-            |c, area| super::draw(c, area),
+            super::draw,
         );
         *super::CURRENT.lock().unwrap() = None;
     }

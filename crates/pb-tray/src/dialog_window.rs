@@ -989,7 +989,12 @@ pub(crate) fn button_style(
     if accent {
         if p.hc {
             // No shades of Windows' colours: `wash` draws the pointer as an outline.
-            return (p.primary, None, p.on_primary, hover.max(f32::from(u8::from(down))));
+            return (
+                p.primary,
+                None,
+                p.on_primary,
+                hover.max(f32::from(u8::from(down))),
+            );
         }
         let fill = if down {
             mix(p.primary, p.on_primary, 0.25)

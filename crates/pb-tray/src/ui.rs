@@ -4791,6 +4791,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     }
 }
 
+/// Tells the window thread that Windows' text size changed; called on the event's own thread.
+fn post_text_scale(raw: isize) {
+    // SAFETY: posts to our own window.
+    let _ = unsafe {
+        PostMessageW(
+            Some(HWND(raw as *mut _)),
+            WM_TEXT_SCALE,
+            WPARAM(0),
+            LPARAM(0),
+        )
+    };
+}
+
 /// OLE on this thread, which drag and drop needs; it also makes the thread single-threaded for COM.
 fn start_ole() -> windows::core::Result<()> {
     // SAFETY: COM init on this thread, which lives as long as the process.
@@ -4876,15 +4889,7 @@ pub fn create(
         TRAY_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
         let raw = hwnd.0 as isize;
         match crate::fluent::watch_text_scale(move || {
-            // SAFETY: posts to our own window, from the event's thread.
-            let _ = unsafe {
-                PostMessageW(
-                    Some(HWND(raw as *mut _)),
-                    WM_TEXT_SCALE,
-                    WPARAM(0),
-                    LPARAM(0),
-                )
-            };
+            post_text_scale(raw);
         }) {
             // Kept for as long as the process: the event stops with it.
             Ok(settings) => std::mem::forget(settings),

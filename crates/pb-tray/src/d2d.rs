@@ -1420,7 +1420,7 @@ pub(crate) fn assert_windows_colours_but(
         p.on_primary,
     ];
     USED.with(|u| *u.borrow_mut() = Some(Vec::new()));
-    let img = render_surface(kind, shot, w, h, paint);
+    let img = render_in(kind, shot, p, w, h, paint);
     let used = USED.with(|u| u.borrow_mut().take()).unwrap_or_default();
     write_png(&eyes_dir().join(format!("hc-{name}.png")), w, h, &img);
     let mut bad: Vec<String> = used
@@ -1459,17 +1459,26 @@ pub(crate) fn render_surface(
     h: u32,
     paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
 ) -> Vec<u8> {
+    let p = fluent::palette_for(shot.look, shot.dark);
+    render_in(kind, shot, p, w, h, paint)
+}
+
+/// `render_surface` in a palette of the caller's.
+#[cfg(test)]
+fn render_in(
+    kind: crate::look::SurfaceKind,
+    shot: Shot,
+    mut p: fluent::Palette,
+    w: u32,
+    h: u32,
+    paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
+) -> Vec<u8> {
     let sys = crate::look::SysState {
         dark: shot.dark,
         transparency_on: true,
         high_contrast: shot.high_contrast,
         animations_on: true,
         dwm_backdrop_ok: true,
-    };
-    let mut p = if shot.high_contrast {
-        fluent::hc_palette(test_system_colour)
-    } else {
-        fluent::palette_for(shot.look, shot.dark)
     };
     if crate::frost::lit(shot.look, shot.high_contrast) {
         p.frost = Some(shot.dark);

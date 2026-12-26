@@ -47,21 +47,22 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetCursorPos,
-                GetSystemMetrics, GetWindowRect, IsIconic, IsZoomed, KillTimer, LoadCursorW,
-                LoadIconW, PeekMessageW, PostMessageW, RegisterClassW, SetCursor,
-                SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
-                EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
-                IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_SIZEWE, MINMAXINFO, MSG, NCCALCSIZE_PARAMS,
-                PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
-                SIZE_RESTORED, SM_CXDRAG, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYDRAG,
+                GetSystemMetrics, GetWindowPlacement, GetWindowRect, IsIconic, IsWindowVisible,
+                IsZoomed, KillTimer, LoadCursorW, LoadIconW, PeekMessageW, PostMessageW,
+                RegisterClassW, SetCursor, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow,
+                TranslateMessage, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, HTCLIENT, HTCLOSE,
+                HTMAXBUTTON, HTMINBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_SIZEWE, MINMAXINFO,
+                MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE,
+                SC_RESTORE, SIZE_RESTORED, SM_CXDRAG, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYDRAG,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-                GetWindowPlacement, IsWindowVisible, SW_SHOW, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
-                WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
-                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
-                WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
-                WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+                SW_SHOW, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WM_ACTIVATE, WM_CAPTURECHANGED,
+                WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND,
+                WM_EXITSIZEMOVE, WM_GETMINMAXINFO, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN,
+                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
+                WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+                WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT, WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND,
+                WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_CLIPCHILDREN,
+                WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -1851,7 +1852,11 @@ fn publish_tree(hwnd: HWND, force: bool) {
 }
 
 /// What to say when the conversation gains a message from a phone: who sent what kind, never its words.
-fn arrived(old: &[crate::timeline::Entry], new: &[crate::timeline::Entry], now: u64) -> Option<String> {
+fn arrived(
+    old: &[crate::timeline::Entry],
+    new: &[crate::timeline::Entry],
+    now: u64,
+) -> Option<String> {
     use crate::timeline::{Dir, Kind};
     let fresh = new
         .iter()
@@ -5454,7 +5459,11 @@ fn create(page: Option<Page>, opened: Instant) {
     fluent::register_window(hwnd);
     // SAFETY: show and raise our own window.
     unsafe {
-        let show = if back.maximized { SW_SHOWMAXIMIZED } else { SW_SHOW };
+        let show = if back.maximized {
+            SW_SHOWMAXIMIZED
+        } else {
+            SW_SHOW
+        };
         let _ = ShowWindow(hwnd, show);
         let _ = SetForegroundWindow(hwnd);
     }
@@ -5713,7 +5722,7 @@ mod tests {
         let old = clip_text_entry("Pixel 8", Dir::ToPc, "before", false);
         let now = old.at;
         let new = clip_text_entry("Pixel 8", Dir::ToPc, "the door code", false);
-        let said = arrived(&[old.clone()], &[new.clone(), old.clone()], now);
+        let said = arrived(std::slice::from_ref(&old), &[new.clone(), old.clone()], now);
         assert_eq!(said.as_deref(), Some("Text from Pixel 8"));
         // The same list again, an own send, a notification (Windows reads its toast) and an old row say nothing.
         let same = [new.clone(), old.clone()];

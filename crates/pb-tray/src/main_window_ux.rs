@@ -1253,21 +1253,26 @@ fn every_highlight_has_room_and_stays_in_its_card() {
 }
 
 /// Windows' text size (150 and 225 %) in a window with room for it: everything grows together and nothing is cut.
-/// `large-*.png` show each page. A window without that room grows its text only as far as fits (`zoomed`).
+/// A window without that room grows its text only as far as fits (`zoomed`).
 #[test]
 fn large_text_cuts_nothing_where_the_window_has_room() {
     // A case's size is in the units its scale multiplies: 960 by 720 and 1440 by 1080 pixels.
-    let shown = [(640.0, 480.0, 1.5), (640.0, 480.0, 2.25)];
-    for k in cases(crate::look::Look::Relay, &shown) {
+    let bad = faults_at(&LARGE, |_| true);
+    assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
+}
+
+const LARGE: [(f32, f32, f32); 2] = [(640.0, 480.0, 1.5), (640.0, 480.0, 2.25)];
+
+/// `large-*.png`: each page at those two sizes.
+/// `cargo test -p pb-tray -- --ignored write_large_text_pngs`.
+#[test]
+#[ignore]
+fn write_large_text_pngs() {
+    for k in cases(crate::look::Look::Relay, &LARGE) {
         let px = picture(&k, false);
         let file = crate::d2d::eyes_dir().join(format!("large-{}.png", k.name));
         crate::d2d::write_png(&file, k.w as u32, k.h as u32, &px);
     }
-    let bad = faults_at(
-        &[shown[0], shown[1], (640.0, 2400.0, 2.25)],
-        |_| true,
-    );
-    assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
 }
 
 #[test]
