@@ -11,8 +11,120 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// At most this many unfinished items wait for one phone.
+/// At most this many unfinished items wait for one phone; a whole set (folders, many files) takes one place.
 pub const MAX_PER_DEVICE: usize = 64;
+
+/// At most this many files go at once (the wire's limit for a set).
+pub const MAX_SET: usize = pb_protocol::control::MAX_BATCH_FILES as usize;
+
+pub use pb_protocol::control::Batch as SetPlace;
+
+/// A file to send, as found in what the person picked or dropped.
+#[derive(Debug)]
+pub struct Found {
+    pub path: PathBuf,
+    pub name: String,
+    pub size: u64,
+    /// Unix seconds, 0 unknown.
+    pub modified: i64,
+    /// Where it sits under what was picked, with `/`; empty for a file picked by itself.
+    pub folder: String,
+}
+
+#[derive(Default, Debug)]
+pub struct Expanded {
+    pub files: Vec<Found>,
+    /// Files beyond [`MAX_SET`], and the name of the first of them.
+    pub left_out: usize,
+    pub first_left_out: String,
+    /// Folders or files that could not be read.
+    pub unreadable: usize,
+}
+
+/// The files behind what was picked or dropped, folders walked in name order. Links and junctions are not
+/// followed (one could lead back into itself). Reads the disk: keep it off the UI thread.
+pub fn expand(paths: &[PathBuf]) -> Expanded {
+    let mut out = Expanded::default();
+    for p in paths {
+        match std::fs::metadata(p) {
+            Ok(m) if m.is_dir() => walk(p, &name_of(p), &mut out),
+            Ok(m) => take(p.clone(), &m, String::new(), &mut out),
+            // Gone or locked: the send of it fails and says why.
+            Err(_) => add(p.clone(), 0, 0, String::new(), &mut out),
+        }
+    }
+    out
+}
+
+fn name_of(p: &Path) -> String {
+    // A drive's root has no name of its own.
+    p.file_name()
+        .map_or_else(|| "Drive".into(), |n| n.to_string_lossy().into_owned())
+}
+
+fn walk(dir: &Path, folder: &str, out: &mut Expanded) {
+    let Ok(read) = std::fs::read_dir(dir) else {
+        out.unreadable += 1;
+        return;
+    };
+    let mut entries = Vec::new();
+    for e in read {
+        match e {
+            Ok(e) => entries.push(e),
+            Err(_) => out.unreadable += 1,
+        }
+    }
+    entries.sort_by_key(|e| e.file_name().to_string_lossy().to_lowercase());
+    for e in entries {
+        // Of the entry itself: a link is neither a file nor a folder here.
+        match e.metadata() {
+            Ok(m) if m.is_dir() => {
+                let inner = format!("{folder}/{}", e.file_name().to_string_lossy());
+                walk(&e.path(), &inner, out);
+            }
+            Ok(m) if m.is_file() => take(e.path(), &m, folder.to_owned(), out),
+            Ok(_) => {}
+            Err(_) => out.unreadable += 1,
+        }
+    }
+}
+
+fn take(path: PathBuf, m: &std::fs::Metadata, folder: String, out: &mut Expanded) {
+    let modified = m
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map_or(0, |d| d.as_secs() as i64);
+    add(path, m.len(), modified, folder, out);
+}
+
+fn add(path: PathBuf, size: u64, modified: i64, folder: String, out: &mut Expanded) {
+    let name = name_of(&path);
+    if out.files.len() >= MAX_SET {
+        if out.left_out == 0 {
+            out.first_left_out = name;
+        }
+        out.left_out += 1;
+        return;
+    }
+    out.files.push(Found {
+        path,
+        name,
+        size,
+        modified,
+        folder,
+    });
+}
+
+/// What of a set is still to come.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SetLeft {
+    /// Files not finished and not failed, the one sending included.
+    pub waiting: usize,
+    pub failed: usize,
+    /// Bytes of both.
+    pub bytes: u64,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QueueState {
@@ -25,7 +137,7 @@ pub enum QueueState {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Item {
     pub id: u64,
     pub path: PathBuf,
@@ -34,6 +146,16 @@ pub struct Item {
     /// The resume token of this item, kept across retries and restarts.
     pub token: [u8; 16],
     pub state: QueueState,
+    /// Unix seconds the file was last changed, 0 unknown.
+    pub modified: i64,
+    /// Its place in a set, kept across retries and restarts.
+    pub batch: Option<SetPlace>,
+}
+
+impl Item {
+    pub fn set_id(&self) -> Option<u64> {
+        self.batch.as_ref().map(|b| b.id)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -52,10 +174,102 @@ pub struct SendQueue {
 
 impl SendQueue {
     fn unfinished(&self) -> usize {
+        let mut sets = std::collections::HashSet::new();
         self.items
             .iter()
             .filter(|i| !matches!(i.state, QueueState::Done | QueueState::Failed))
+            .filter(|i| i.set_id().is_none_or(|set| sets.insert(set)))
             .count()
+    }
+
+    /// The files of one choice. More than one, or one from a folder, is a set with `set` as its id.
+    pub fn enqueue_set(
+        &mut self,
+        files: Vec<Found>,
+        set: u64,
+        mut token: impl FnMut() -> [u8; 16],
+    ) -> Result<(), EnqueueError> {
+        if self.unfinished() >= MAX_PER_DEVICE {
+            return Err(EnqueueError::Full);
+        }
+        let count = files.len() as u32;
+        let total = files.iter().map(|f| f.size).sum();
+        let alone = count == 1 && files[0].folder.is_empty();
+        for (index, f) in files.into_iter().enumerate() {
+            self.next_id += 1;
+            self.items.push(Item {
+                id: self.next_id,
+                path: f.path,
+                name: f.name,
+                size: f.size,
+                token: token(),
+                state: QueueState::Waiting,
+                modified: f.modified,
+                batch: (!alone).then(|| SetPlace {
+                    id: set,
+                    index: index as u32,
+                    count,
+                    total,
+                    folder: f.folder,
+                }),
+            });
+        }
+        Ok(())
+    }
+
+    fn set_of(&self, id: u64) -> Option<u64> {
+        self.items.iter().find(|i| i.id == id)?.set_id()
+    }
+
+    /// The item `id`, with every other file of its set.
+    fn with_set(&self, id: u64) -> impl Fn(&Item) -> bool {
+        let set = self.set_of(id);
+        move |i: &Item| i.id == id || (set.is_some() && i.set_id() == set)
+    }
+
+    pub fn set_left(&self, set: u64) -> SetLeft {
+        let mut left = SetLeft::default();
+        for i in self.items.iter().filter(|i| i.set_id() == Some(set)) {
+            match i.state {
+                QueueState::Done => continue,
+                QueueState::Failed => left.failed += 1,
+                _ => left.waiting += 1,
+            }
+            left.bytes += i.size;
+        }
+        left
+    }
+
+    /// The set cannot go on (declined, no room): what has not gone has failed.
+    pub fn fail_set(&mut self, set: u64) {
+        for i in &mut self.items {
+            if i.set_id() == Some(set) && i.state != QueueState::Done {
+                i.state = QueueState::Failed;
+            }
+        }
+    }
+
+    pub fn drop_set(&mut self, set: u64) {
+        self.items.retain(|i| i.set_id() != Some(set));
+    }
+
+    /// The failed files of a set wait again. `again_as` makes them a set of their own, for a set the other
+    /// device has said no to (that answer stays with the old id).
+    pub fn retry_set(&mut self, set: u64, again_as: Option<u64>) {
+        let failed = |i: &&mut Item| i.set_id() == Some(set) && i.state == QueueState::Failed;
+        let count = self.set_left(set).failed as u32;
+        let total = self
+            .items
+            .iter()
+            .filter(|i| i.set_id() == Some(set) && i.state == QueueState::Failed)
+            .map(|i| i.size)
+            .sum();
+        for (index, i) in self.items.iter_mut().filter(failed).enumerate() {
+            i.state = QueueState::Waiting;
+            if let (Some(id), Some(b)) = (again_as, i.batch.as_mut()) {
+                (b.id, b.index, b.count, b.total) = (id, index as u32, count, total);
+            }
+        }
     }
 
     pub fn enqueue(
@@ -77,6 +291,8 @@ impl SendQueue {
             size,
             token,
             state: QueueState::Waiting,
+            modified: 0,
+            batch: None,
         });
         Ok(id)
     }
@@ -122,32 +338,32 @@ impl SendQueue {
     /// Holds one file: it is skipped until [`release`](Self::release). True when it is the file sending,
     /// which the caller must stop (the engine then reports it through [`stopped_for_hold`](Self::stopped_for_hold)).
     pub fn hold(&mut self, id: u64) -> bool {
-        let Some(i) = self.items.iter_mut().find(|i| i.id == id) else {
-            return false;
-        };
-        match i.state {
-            QueueState::Waiting | QueueState::NeedsFile => {
-                i.state = QueueState::Paused;
-                false
-            }
-            QueueState::Sending => {
-                if !self.holding.contains(&id) {
-                    self.holding.push(id);
+        let same = self.with_set(id);
+        let mut stop = false;
+        for i in self.items.iter_mut().filter(|i| same(i)) {
+            match i.state {
+                QueueState::Waiting | QueueState::NeedsFile => i.state = QueueState::Paused,
+                QueueState::Sending => {
+                    if !self.holding.contains(&i.id) {
+                        self.holding.push(i.id);
+                    }
+                    stop = true;
                 }
-                true
+                _ => {}
             }
-            _ => false,
         }
+        stop
     }
 
     /// A held file waits its turn again.
     pub fn release(&mut self, id: u64) {
-        if let Some(i) = self.items.iter_mut().find(|i| i.id == id) {
+        let same = self.with_set(id);
+        for i in self.items.iter_mut().filter(|i| same(i)) {
             if i.state == QueueState::Paused {
                 i.state = QueueState::Waiting;
             }
+            self.holding.retain(|h| *h != i.id);
         }
-        self.holding.retain(|h| *h != id);
     }
 
     /// The engine stopped file `id` because Relay was told to pause. True when that was a hold of this one
@@ -165,8 +381,9 @@ impl SendQueue {
     /// go on without a place in the queue.
     pub fn remove_waiting(&mut self, id: u64) -> bool {
         let before = self.items.len();
+        let same = self.with_set(id);
         self.items
-            .retain(|i| i.id != id || i.state == QueueState::Sending);
+            .retain(|i| !same(i) || i.state == QueueState::Sending);
         self.items.len() != before
     }
 
@@ -374,7 +591,7 @@ impl Queues {
                     continue;
                 }
                 out.push_str(&format!(
-                    "{}\t{}\t{}\t{}\t{}\t{}\n",
+                    "{}\t{}\t{}\t{}\t{}\t{}",
                     esc(p),
                     i.id,
                     hex(&i.token),
@@ -382,6 +599,19 @@ impl Queues {
                     esc(&i.name),
                     esc(&i.path.to_string_lossy())
                 ));
+                if i.batch.is_some() || i.modified != 0 {
+                    let b = i.batch.clone().unwrap_or_default();
+                    out.push_str(&format!(
+                        "\t{}\t{}\t{}\t{}\t{}\t{}",
+                        i.modified,
+                        b.id,
+                        b.index,
+                        b.count,
+                        b.total,
+                        esc(&b.folder)
+                    ));
+                }
+                out.push('\n');
             }
         }
         out
@@ -394,9 +624,17 @@ impl Queues {
         let mut q = Queues::default();
         for line in text.lines() {
             let f: Vec<&str> = line.split('\t').collect();
-            if f.len() != 6 {
+            if f.len() != 6 && f.len() != 12 {
                 continue;
             }
+            let number = |k: usize| f.get(k).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+            let batch = (number(9) > 0).then(|| SetPlace {
+                id: number(7),
+                index: number(8) as u32,
+                count: number(9) as u32,
+                total: number(10),
+                folder: unesc(f[11]),
+            });
             let (Ok(id), Ok(size), Some(token)) =
                 (f[1].parse::<u64>(), f[3].parse::<u64>(), unhex(f[2]))
             else {
@@ -404,7 +642,10 @@ impl Queues {
             };
             let path = PathBuf::from(unesc(f[5]));
             let queue = q.of(&unesc(f[0]));
-            if queue.unfinished() >= MAX_PER_DEVICE {
+            let known = batch
+                .as_ref()
+                .is_some_and(|b| queue.items.iter().any(|i| i.set_id() == Some(b.id)));
+            if !known && queue.unfinished() >= MAX_PER_DEVICE {
                 continue;
             }
             queue.paused = true;
@@ -421,6 +662,8 @@ impl Queues {
                 size,
                 token,
                 state,
+                modified: number(6) as i64,
+                batch,
             });
         }
         // Everything that came back is paused, and so is a phone met after the restart.
@@ -797,5 +1040,120 @@ mod tests {
         let q = back.get("a\tb").unwrap();
         assert_eq!(q.items()[0].name, "na\tme\n%.bin");
         assert_eq!(q.items().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod set_tests {
+    use super::*;
+
+    fn scratch(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("pb-queue-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn token() -> [u8; 16] {
+        [7; 16]
+    }
+
+    #[test]
+    fn a_dropped_folder_is_sent_with_its_folders() {
+        let d = scratch("folder");
+        std::fs::create_dir_all(d.join("Holiday/Day 1")).unwrap();
+        std::fs::write(d.join("Holiday/a.txt"), "aa").unwrap();
+        std::fs::write(d.join("Holiday/Day 1/b.txt"), "bbb").unwrap();
+        std::fs::write(d.join("note.txt"), "n").unwrap();
+        let found = expand(&[d.join("Holiday"), d.join("note.txt")]);
+        let folders: Vec<_> = found.files.iter().map(|f| (&*f.name, &*f.folder)).collect();
+        assert_eq!(
+            folders,
+            [("a.txt", "Holiday"), ("b.txt", "Holiday/Day 1"), ("note.txt", "")]
+        );
+        assert!(found.files.iter().all(|f| f.modified > 0), "dates are kept");
+        let mut q = Queues::default();
+        q.of("p").enqueue_set(found.files, 9, token).unwrap();
+        // The set survives a restart with its numbers.
+        let back = Queues::load(&q.save(), |_| true);
+        let items = back.get("p").unwrap().items();
+        let b = items[1].batch.as_ref().unwrap();
+        assert_eq!((b.id, b.index, b.count, b.total), (9, 1, 3, 6));
+        assert_eq!(b.folder, "Holiday/Day 1");
+        assert!(items[1].modified > 0);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn five_thousand_files_are_queued_within_two_seconds() {
+        let d = scratch("many");
+        for i in 0..MAX_SET + 2 {
+            std::fs::write(d.join(format!("{i:05}.txt")), "x").unwrap();
+        }
+        let started = std::time::Instant::now();
+        let found = expand(std::slice::from_ref(&d));
+        assert_eq!((found.files.len(), found.left_out), (MAX_SET, 2));
+        let mut q = Queues::default();
+        q.of("p").enqueue_set(found.files, 1, token).unwrap();
+        let _ = q.save();
+        assert!(
+            started.elapsed().as_secs_f64() < 2.0,
+            "{:?}",
+            started.elapsed()
+        );
+        assert_eq!(q.get("p").unwrap().pending(), MAX_SET);
+        // A whole set takes one of the places.
+        assert_eq!(Queues::load(&q.save(), |_| true).get("p").unwrap().pending(), MAX_SET);
+        assert!(q.of("p").enqueue(PathBuf::from("C:/x"), "x".into(), 1, token()).is_ok());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    fn set_of(q: &mut SendQueue, n: usize) {
+        let files = (0..n)
+            .map(|i| Found {
+                path: PathBuf::from(format!("C:/x/{i}")),
+                name: format!("{i}"),
+                size: 10,
+                modified: 1,
+                folder: "Holiday".into(),
+            })
+            .collect();
+        q.enqueue_set(files, 5, token).unwrap();
+    }
+
+    #[test]
+    fn retry_sends_only_what_failed_and_a_declined_set_is_asked_again() {
+        let mut q = SendQueue::default();
+        set_of(&mut q, 3);
+        let a = q.next().unwrap();
+        q.fail(a.id);
+        let b = q.next().unwrap();
+        q.finish(b.id);
+        assert_eq!(q.set_left(5), SetLeft { waiting: 1, failed: 1, bytes: 20 });
+        let c = q.next().unwrap();
+        q.fail(c.id);
+        q.retry_set(5, None);
+        let again = q.next().unwrap();
+        let set = again.batch.unwrap();
+        assert_eq!((set.id, set.index, set.count), (5, 0, 3), "the same answer covers it");
+        // Declined: nothing more goes, and sending again is a new set.
+        q.fail_set(5);
+        assert_eq!(q.set_left(5).failed, 2);
+        q.retry_set(5, Some(6));
+        let first = q.next().unwrap().batch.unwrap();
+        assert_eq!((first.id, first.index, first.count, first.total), (6, 0, 2, 20));
+    }
+
+    #[test]
+    fn hold_and_cancel_take_the_whole_set() {
+        let mut q = SendQueue::default();
+        set_of(&mut q, 3);
+        let first = q.items()[0].id;
+        q.hold(first);
+        assert!(q.next().is_none());
+        q.release(first);
+        assert!(q.next().is_some());
+        q.drop_set(5);
+        assert!(q.items().is_empty());
     }
 }

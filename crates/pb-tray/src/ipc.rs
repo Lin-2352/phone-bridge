@@ -286,6 +286,19 @@ fn owner_only() -> Option<usize> {
     Some(Box::into_raw(sa) as usize)
 }
 
+/// The longest request taken: 5,000 long paths fit with room to spare.
+const MAX_REQUEST: usize = 4 * 1024 * 1024;
+
+/// A whole request, or nothing: one over the limit is refused, not cut in the middle of a path.
+async fn read_request(from: impl tokio::io::AsyncRead + Unpin) -> Option<String> {
+    let mut buf = Vec::new();
+    from.take(MAX_REQUEST as u64 + 1)
+        .read_to_end(&mut buf)
+        .await
+        .ok()?;
+    (buf.len() <= MAX_REQUEST).then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
 /// Server side: accept requests forever. Requests that need the UI thread
 /// (clipboard, windows) go to `on_ui`.
 pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send + Sync + 'static) {
@@ -333,23 +346,20 @@ pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send +
         let (cmds, on_ui) = (cmds.clone(), on_ui.clone());
         tokio::spawn(async move {
             let mut client = client;
-            let mut buf = Vec::new();
-            // Bounded in size and time: a request is a handful of paths, and a
-            // client that never finishes must not hold anything.
-            let mut limited = (&mut client).take(64 * 1024);
-            let read = limited.read_to_end(&mut buf);
-            if tokio::time::timeout(std::time::Duration::from_secs(2), read)
-                .await
-                .is_err()
-            {
+            // Bounded in size and time: a client that never finishes must not hold anything.
+            let read = read_request(&mut client);
+            let Ok(Some(request)) =
+                tokio::time::timeout(std::time::Duration::from_secs(2), read).await
+            else {
                 return;
-            }
-            match decode(&String::from_utf8_lossy(&buf)) {
+            };
+            match decode(&request) {
                 Some(Request::Pair) => {
                     let _ = cmds.send(Cmd::Pair);
                 }
                 Some(Request::Send(files)) => {
-                    let files: Vec<_> = files.into_iter().filter(|f| f.is_file()).collect();
+                    // Folders too; they are walked by the engine.
+                    let files: Vec<_> = files.into_iter().filter(|f| f.exists()).collect();
                     if !files.is_empty() {
                         let _ = cmds.send(Cmd::SendFiles(None, files));
                     }
@@ -545,5 +555,27 @@ mod tests {
         let d = super::unreached_notice(false).expect("a message");
         assert_eq!(d.primary, "Restart Relay");
         assert!(d.secondary.is_some(), "and a way to leave it");
+    }
+}
+
+#[cfg(test)]
+mod read_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn requests_over_64_kb_arrive_whole() {
+        let files: Vec<PathBuf> = (0..5000)
+            .map(|i| PathBuf::from(format!(r"C:\Pictures\Holiday\{i:05} a picture.jpg")))
+            .collect();
+        let sent = encode(&Request::Send(files));
+        assert!(sent.len() > 64 * 1024);
+        let got = read_request(sent.as_bytes()).await.expect("whole");
+        match decode(&got) {
+            Some(Request::Send(f)) => assert_eq!(f.len(), 5000),
+            _ => panic!("not a send"),
+        }
+        // Over the limit the request is refused, never cut in the middle of a path.
+        let huge = vec![b'a'; MAX_REQUEST + 1];
+        assert!(read_request(&huge[..]).await.is_none());
     }
 }
