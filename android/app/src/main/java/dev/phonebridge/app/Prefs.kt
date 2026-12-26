@@ -314,8 +314,9 @@ class Prefs(context: Context) {
     /** The step Relay left that output's stream playing at, -1 while muted or not sharing (survives a kill). */
     fun audioLastSet(earphones: Boolean): Int = sp.getInt(heldKey(earphones) + "_last_set", -1)
 
+    // apply(), not commit(): called on the main thread at every volume report, and only tells a stale hold from a volume set since.
     fun setAudioLastSet(earphones: Boolean, index: Int) {
-        sp.edit().putInt(heldKey(earphones) + "_last_set", index).commit()
+        sp.edit().putInt(heldKey(earphones) + "_last_set", index).apply()
     }
 
     /** The one-time pairing is done: Relay may start the helper by itself. */
