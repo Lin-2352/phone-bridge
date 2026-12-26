@@ -51,6 +51,19 @@ pub(crate) const RECORDS_CHANNEL: usize = 16;
 /// new request from the same PC resumes without Android's prompt.
 pub const RESUME_GRACE: Duration = Duration::from_secs(30);
 
+/// `next` over a state not yet read: a report that leaves the control value or the notice out keeps the older one.
+fn newest(older: Option<ScreenState>, mut next: ScreenState) -> ScreenState {
+    if let Some(older) = older {
+        if next.control == 0 {
+            next.control = older.control;
+        }
+        if next.notice.is_empty() {
+            next.notice = older.notice;
+        }
+    }
+    next
+}
+
 /// PC side of a running screen session.
 pub struct ScreenView {
     pub accept: ScreenAccept,
@@ -221,8 +234,15 @@ impl Node {
         let (state_tx, state) = mpsc::channel(8);
         tokio::spawn(async move {
             let mut lost = false;
+            // The newest state the reader has no room for yet: it waits here, never in front of the session.
+            let mut waiting: Option<ScreenState> = None;
             loop {
                 tokio::select! {
+                    p = state_tx.reserve(), if waiting.is_some() => match (p, waiting.take()) {
+                        (Ok(p), Some(st)) => p.send(st),
+                        // Nobody reads states any more; the session goes on.
+                        _ => {}
+                    },
                     m = ctl_rx.recv() => match m {
                         Some(m) => {
                             if s.send(m).await.is_err() {
@@ -234,7 +254,7 @@ impl Node {
                     },
                     r = s.recv() => match r {
                         Ok(Some(ControlMsg::ScreenState(st))) => {
-                            let _ = state_tx.try_send(st);
+                            waiting = Some(newest(waiting.take(), st));
                         }
                         Ok(Some(_)) => {}
                         other => {

@@ -4121,6 +4121,39 @@ mod screen {
         assert_eq!(s.notice, "Lower quality to save memory");
     }
 
+    /// Nothing reads the states for a while: the newest still arrives, with the control report the notices came after.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_slow_reader_still_gets_the_newest_screen_state() {
+        use pb_protocol::control::SCREEN_CONTROL_SERVICE_OFF;
+        let (pc, _pc_ev, phone, mut phone_ev) = paired().await;
+        let phone_task =
+            tokio::spawn(async move { phone_side(&mut phone_ev, Some(accept())).await });
+        let mut view = pc
+            .open_screen(&phone.peer_id(), start(), || {})
+            .await
+            .unwrap();
+        let server = phone_task.await.unwrap().unwrap();
+        for i in 0..20 {
+            server.notice(&format!("notice {i}"));
+        }
+        server.control_state(SCREEN_CONTROL_SERVICE_OFF);
+        server.notice("last");
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let (mut control, mut notice) = (0, String::new());
+        while notice != "last" || control != SCREEN_CONTROL_SERVICE_OFF {
+            let s = tokio::time::timeout(Duration::from_secs(5), view.state.recv())
+                .await
+                .unwrap_or_else(|_| panic!("stopped at {notice:?}, control {control}"))
+                .unwrap();
+            if s.control != 0 {
+                control = s.control;
+            }
+            if !s.notice.is_empty() {
+                notice = s.notice;
+            }
+        }
+    }
+
     /// The link dies one way: the PC's watchdog fires first and its close still arrives. The phone must read that as a
     /// lost link (it keeps its grace and resumes without asking again), not as the PC closing the window.
     #[tokio::test(flavor = "multi_thread")]
