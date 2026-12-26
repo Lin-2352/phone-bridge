@@ -933,32 +933,29 @@ pub fn menu_phone(page: Page, id: u32, m: &DevicesModel) -> Option<usize> {
 /// An entry of a phone's menu: its icon, its words, why it is off now, and what it does.
 pub type PhoneEntry = (char, &'static str, Option<&'static str>, Vec<Action>);
 
-/// A phone's menu, from its side bar row or Home's "...". Sends go to the default phone, so the
-/// entries that send make this one the default first.
+/// A phone's menu, from its side bar row or Home's "...". Every entry is about this phone; only
+/// "Send here first" makes it the default.
 pub fn phone_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
+    use super::PhoneDo;
     let shown = m.devices.default.unwrap_or(0) == i;
     let off = |q: Quick| if shown { q.why_off(&m.home) } else { None };
-    let first = |a: Action| vec![Action::MakeDefault(i), a];
+    let id = m.devices.live.get(i).map(|d| d.id.to_string());
+    let on = |what: PhoneDo| vec![Action::OnPhone(id.clone().unwrap_or_default(), what)];
     let page = Action::Go(Page::Devices);
     vec![
         (
             '\u{E724}',
             "Send files",
             off(Quick::SendFile),
-            first(Action::Flyout(flyout::Action::SendFiles)),
+            on(PhoneDo::SendFiles),
         ),
         (
             '\u{E77F}',
             "Send clipboard",
             off(Quick::Clipboard),
-            first(Action::SendClipboard),
+            on(PhoneDo::SendClipboard),
         ),
-        (
-            '\u{E7F4}',
-            "Screen",
-            None,
-            first(Action::Flyout(flyout::Action::ShowScreen)),
-        ),
+        ('\u{E7F4}', "Screen", None, on(PhoneDo::Screen)),
         (
             '\u{E8AC}',
             "Rename",
@@ -1977,6 +1974,36 @@ mod tests {
         assert!(!can_send_text(&m));
         m.phone = None;
         assert!(!can_send_text(&m));
+    }
+
+    /// A menu acts on its own phone; only "Send here first" moves the default.
+    #[test]
+    fn a_phone_menu_acts_on_its_phone_and_keeps_the_default() {
+        use crate::pages::PhoneDo;
+        let m = crate::review_samples::main_model();
+        for (i, phone) in m.devices.live.iter().enumerate() {
+            let menu = phone_menu(&m, i);
+            let does = |label: &str| {
+                let entry = menu.iter().find(|e| e.1 == label);
+                entry.unwrap_or_else(|| panic!("no {label}")).3.clone()
+            };
+            for (label, what) in [
+                ("Send files", PhoneDo::SendFiles),
+                ("Send clipboard", PhoneDo::SendClipboard),
+                ("Screen", PhoneDo::Screen),
+            ] {
+                assert_eq!(
+                    does(label),
+                    vec![Action::OnPhone(phone.id.to_string(), what)]
+                );
+            }
+            let moves: Vec<_> = menu
+                .iter()
+                .filter(|e| e.3.contains(&Action::MakeDefault(i)))
+                .map(|e| e.1)
+                .collect();
+            assert_eq!(moves, ["Send here first"]);
+        }
     }
 
     #[test]

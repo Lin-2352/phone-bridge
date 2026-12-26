@@ -874,7 +874,7 @@ fn drop_files(raw: isize, files: Vec<std::path::PathBuf>) {
 /// A main window page action other than switching pages. Stop takes the
 /// same path as the tray menu's stop items.
 fn page_action(a: crate::pages::Action) {
-    use crate::pages::{home::SessionKind, Action};
+    use crate::pages::{home::SessionKind, Action, PhoneDo};
     let raw = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
     let Some(st) = STATE.get().filter(|_| raw != 0) else {
         return;
@@ -903,8 +903,28 @@ fn page_action(a: crate::pages::Action) {
         Action::SendDraft => {}
         // The window opens Home and asks for `MakeDefault`.
         Action::OpenPhone(_) => {}
+        // To the phone it names, past the "Send to" question and the default.
+        Action::OnPhone(id, what) => {
+            let hwnd = HWND(raw as *mut _);
+            match what {
+                PhoneDo::SendFiles => send(hwnd, st, ID_SEND_FILES, Some(id)),
+                PhoneDo::SendClipboard => send(hwnd, st, ID_SEND_CLIPBOARD, Some(id)),
+                PhoneDo::Screen => screen_on(st, id),
+                PhoneDo::Text(text) => {
+                    let _ = st.cmds.send(Cmd::SendText {
+                        text,
+                        link: false,
+                        to: Some(id),
+                    });
+                }
+            }
+        }
         Action::SendText(text) => {
-            let _ = st.cmds.send(Cmd::SendText { text, link: false });
+            let _ = st.cmds.send(Cmd::SendText {
+                text,
+                link: false,
+                to: None,
+            });
         }
         Action::Restart => restart_app(raw),
         // The page only offers Resume while paused, so the menu's toggle resumes.
@@ -4007,6 +4027,46 @@ fn send_choice(offered: &[String], paired: &[String], item: usize) -> Option<Str
     offered.get(item).filter(|id| paired.contains(id)).cloned()
 }
 
+/// What a phone menu's "Screen" does, with one screen window for all phones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ScreenDo {
+    Show,
+    Close,
+    Cancel,
+    /// Another phone's screen is open or asked for: say so, leave it.
+    Elsewhere,
+}
+
+fn screen_choice(open: bool, pending: bool, on: Option<&str>, want: &str) -> ScreenDo {
+    if !open && !pending {
+        ScreenDo::Show
+    } else if on != Some(want) {
+        ScreenDo::Elsewhere
+    } else if open {
+        ScreenDo::Close
+    } else {
+        ScreenDo::Cancel
+    }
+}
+
+/// A phone menu's "Screen", for the phone `id` (hex).
+fn screen_on(st: &State, id: String) {
+    let on = crate::core::session_phone(crate::core::SCREEN_PHONE).map(|p| p.to_string());
+    let open = crate::screen_window::is_open();
+    match screen_choice(open, crate::core::screen_pending(), on.as_deref(), &id) {
+        ScreenDo::Show => {
+            let _ = st.cmds.send(Cmd::ShowScreen(Some(id)));
+        }
+        ScreenDo::Close => crate::screen_window::close(),
+        ScreenDo::Cancel => {
+            let _ = st.cmds.send(Cmd::CancelScreen);
+        }
+        ScreenDo::Elsewhere => {
+            crate::status::show("Another phone's screen is showing. Close it first", 4)
+        }
+    }
+}
+
 /// Runs one of the three sends, to the phone `to` (hex) or the default one. The phone travels with the command: a
 /// file dialog can stay open for as long as it likes.
 fn send(hwnd: HWND, st: &State, what: usize, to: Option<String>) {
@@ -4173,7 +4233,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         }
         ID_SCREEN_SHOW => {
             if !crate::screen_window::is_open() && !crate::core::screen_pending() {
-                let _ = st.cmds.send(Cmd::ShowScreen);
+                let _ = st.cmds.send(Cmd::ShowScreen(None));
             }
         }
         ID_SCREEN_HIDE => crate::screen_window::close(),
@@ -4232,7 +4292,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             } else if crate::core::screen_pending() {
                 let _ = st.cmds.send(Cmd::CancelScreen);
             } else {
-                let _ = st.cmds.send(Cmd::ShowScreen);
+                let _ = st.cmds.send(Cmd::ShowScreen(None));
             }
         }
         ID_QUIT => {
@@ -5229,6 +5289,19 @@ mod tests {
         assert_eq!(link(), None);
         let _ = std::fs::remove_dir_all(dir);
     }
+    #[test]
+    fn a_phone_menu_screen_only_closes_that_phones_screen() {
+        use super::{screen_choice, ScreenDo};
+        let a = Some("a");
+        assert_eq!(screen_choice(false, false, None, "a"), ScreenDo::Show);
+        // The last phone's id stays after its window has closed.
+        assert_eq!(screen_choice(false, false, a, "b"), ScreenDo::Show);
+        assert_eq!(screen_choice(true, false, a, "a"), ScreenDo::Close);
+        assert_eq!(screen_choice(false, true, a, "a"), ScreenDo::Cancel);
+        assert_eq!(screen_choice(true, false, a, "b"), ScreenDo::Elsewhere);
+        assert_eq!(screen_choice(false, true, a, "b"), ScreenDo::Elsewhere);
+    }
+
     /// Choosing a phone repaints both windows from the change itself, not from the next tick.
     #[test]
     fn a_new_default_phone_is_shown_at_once() {

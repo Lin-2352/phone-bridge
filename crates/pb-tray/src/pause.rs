@@ -78,7 +78,7 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::ClipboardImageChanged { .. }
         | Cmd::PullClipboard { .. }
         | Cmd::ControlPhone
-        | Cmd::ShowScreen
+        | Cmd::ShowScreen(_)
         | Cmd::StartCamera
         | Cmd::StartAudio(_)
         | Cmd::SendText { .. }
@@ -312,7 +312,7 @@ mod tests {
     #[test]
     fn sending_is_refused_but_stopping_and_unpairing_are_not() {
         assert!(needs_network(&Cmd::SendFiles(None, vec![])));
-        assert!(needs_network(&Cmd::ShowScreen));
+        assert!(needs_network(&Cmd::ShowScreen(None)));
         assert!(needs_network(&Cmd::StartCamera));
         assert!(needs_network(&Cmd::ControlPhone));
         assert!(needs_network(&Cmd::StartAudio(

@@ -355,7 +355,11 @@ pub async fn serve(cmds: UnboundedSender<Cmd>, on_ui: impl Fn(&Request) + Send +
                     }
                 }
                 Some(Request::Text { link, text }) => {
-                    let _ = cmds.send(Cmd::SendText { text, link });
+                    let _ = cmds.send(Cmd::SendText {
+                        text,
+                        link,
+                        to: None,
+                    });
                 }
                 Some(
                     r @ (Request::SendClipboard

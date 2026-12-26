@@ -174,6 +174,8 @@ pub enum Action {
     /// Timeline: the bar over ticked rows.
     ShowSelected,
     DeleteSelected,
+    /// Do this on the phone with this id (hex), without making it the default.
+    OnPhone(String, PhoneDo),
     /// Home's "...": the shown phone's menu (handled by the window, which owns the menu).
     PhoneMenu,
     /// Timeline: the row with this key asked for its "..." menu (handled by
@@ -184,6 +186,17 @@ pub enum Action {
     TimelineDetails(u32),
     /// Put this text on the clipboard (a row's path); not shared with the phone.
     CopyText(String),
+}
+
+/// What a row or a phone's menu asks of one phone.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PhoneDo {
+    SendFiles,
+    SendClipboard,
+    /// Show its screen, or close it if it is the one showing.
+    Screen,
+    /// Send this text again.
+    Text(String),
 }
 
 /// What kind of control a hit is, for screen readers (UI Automation).

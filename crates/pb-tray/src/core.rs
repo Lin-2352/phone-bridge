@@ -980,8 +980,8 @@ pub enum Cmd {
     },
     /// Start driving the phone with this PC's mouse and keyboard.
     ControlPhone,
-    /// Show the phone's screen in a window.
-    ShowScreen,
+    /// Show a phone's screen in a window: the phone with this id (hex), or the default one.
+    ShowScreen(Option<String>),
     /// Give up on a phone-screen request the phone has not answered yet.
     CancelScreen,
     /// Use the phone's camera as a webcam on this PC.
@@ -1002,6 +1002,8 @@ pub enum Cmd {
     SendText {
         text: String,
         link: bool,
+        /// The phone's id (hex); `None`: the default phone.
+        to: Option<String>,
     },
     Decide {
         id: u64,
@@ -2677,11 +2679,13 @@ pub async fn run(
                         }
                     });
                 }
-                Some(Cmd::ShowScreen) => {
-                    let target = default_target(&peers, &settings);
-                    let Some((id, name)) = target else {
-                        ui(UiEvent::Info("Pair a phone first".into()));
-                        continue;
+                Some(Cmd::ShowScreen(to)) => {
+                    let (id, name) = match send_target(&peers, &settings, to.as_deref()) {
+                        Ok(t) => t,
+                        Err(why) => {
+                            ui(UiEvent::Info(why.into()));
+                            continue;
+                        }
                     };
                     // A new request from the person replaces a reconnect still pending for a window they closed.
                     if !crate::screen_window::is_open() {
@@ -2834,17 +2838,23 @@ pub async fn run(
                     });
                     *CONTROL_REQUEST.lock().unwrap_or_else(|p| p.into_inner()) = Some(task.abort_handle());
                 }
-                Some(Cmd::SendText { text, link }) => {
+                Some(Cmd::SendText { text, link, to }) => {
                     let (node, log, ui, settings) =
                         (node.clone(), log.clone(), ui.clone(), settings.clone());
-                    let target = default_target(&peers, &settings);
+                    let target = send_target(&peers, &settings, to.as_deref());
+                    // Only a typed message goes back into the box, which writes to the default phone: a text
+                    // sent again to a chosen phone stays in History.
+                    let typed = !link && to.is_none();
                     tokio::spawn(async move {
-                        let Some((id, name)) = target else {
-                            if !link {
-                                ui(UiEvent::TextNotSent(text));
+                        let (id, name) = match target {
+                            Ok(t) => t,
+                            Err(why) => {
+                                if typed {
+                                    ui(UiEvent::TextNotSent(text));
+                                }
+                                ui(UiEvent::Info(why.into()));
+                                return;
                             }
-                            ui(UiEvent::Info("Pair a phone first".into()));
-                            return;
                         };
                         match dial(&node, &id, node.send_text(&id, &text, link)).await {
                             Ok(()) => {
@@ -2861,7 +2871,7 @@ pub async fn run(
                             }
                             Err(e) => {
                                 log.line(&format!("SHARE failed: {e}"));
-                                if !link {
+                                if typed {
                                     ui(UiEvent::TextNotSent(text));
                                 }
                                 ui(UiEvent::Info(format!("Couldn't send to {name}: {e}")));
