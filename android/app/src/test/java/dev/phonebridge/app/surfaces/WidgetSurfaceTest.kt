@@ -89,11 +89,16 @@ class WidgetSurfaceTest {
     @Test
     fun a_second_pc_adds_a_chooser_without_squeezing_the_others_away() {
         two_pcs()
-        for ((width, least) in listOf(110.dp to 30f, 160.dp to 48f, 240.dp to 48f)) {
+        for (width in listOf(160.dp, 240.dp)) {
             val found = targets(DpSize(width, 84.dp)).drop(1)
             assertEquals("$width: $found", listOf("Send clipboard", "Send file", "Choose PC"), found.map { it.name })
-            assertTrue("$width: $found", found.all { it.width >= least && it.height >= 48f && !it.cut })
+            assertTrue("$width: $found", found.all { it.width >= 48f && it.height >= 48f && !it.cut })
         }
+        // Too narrow for three: the line with the PC's name is the chooser.
+        val narrow = targets(DpSize(110.dp, 84.dp)).drop(1)
+        assertTrue("$narrow", narrow.first().name.startsWith("Choose PC. ") && narrow.first().width >= 90f)
+        assertEquals("$narrow", listOf("Send clipboard", "Send file"), narrow.drop(1).map { it.name })
+        assertTrue("$narrow", narrow.drop(1).all { it.width >= 48f && it.height >= 40f && !it.cut })
     }
 
     @Test

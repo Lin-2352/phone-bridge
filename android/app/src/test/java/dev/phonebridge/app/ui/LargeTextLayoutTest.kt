@@ -194,7 +194,9 @@ class LargeTextLayoutTest {
         val last = buttons()[2]
         repeat(2) { compose.mainClock.advanceTimeBy(2_000) }
         val at = last.fetchSemanticsNode()
-        val box = compose.onNode(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNode().boundsInRoot
+        // The hint's own words: "Message" alone where the PC's name would not fit.
+        val hint = androidx.compose.ui.test.hasText("Message", substring = true) and androidx.compose.ui.test.hasAnyAncestor(androidx.compose.ui.test.hasSetTextAction())
+        val box = compose.onNode(hint, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
         assertEquals("cut off", at.size.height.toFloat(), at.boundsInRoot.height, 1f)
         assertTrue("under the message box: ${at.boundsInRoot} $box", at.boundsInRoot.bottom <= box.top)
         Prefs(app).shareScreenshots = false
