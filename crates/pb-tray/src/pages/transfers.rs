@@ -1005,8 +1005,12 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
                     "Takes ticked files off the list; nothing is deleted",
                 ),
             };
+            let keys = if b == Bulk::Remove { "Delete" } else { "" };
             Some((
-                Desc::new(b.name(), Role::Button).title(title).hint(hint),
+                Desc::new(b.name(), Role::Button)
+                    .title(title)
+                    .hint(hint)
+                    .keys(keys),
                 then_clear(bulk_actions(m, b))?,
             ))
         }

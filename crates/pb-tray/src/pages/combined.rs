@@ -702,6 +702,7 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         SEND => (
             d("Send files")
                 .hint("Pick files to send to the phone")
+                .keys("Ctrl+O")
                 .icon_only()
                 .off(Quick::SendFile.why_off(m)),
             Action::Flyout(flyout::Action::SendFiles),

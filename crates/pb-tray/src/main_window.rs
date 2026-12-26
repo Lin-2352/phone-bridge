@@ -19,7 +19,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
 use windows::{
     core::{w, PCWSTR},
     Win32::{
@@ -47,20 +47,21 @@ use windows::{
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetCursorPos,
-                GetWindowRect, IsIconic, IsZoomed, KillTimer, LoadCursorW, LoadIconW, PeekMessageW,
-                PostMessageW, RegisterClassW, SetCursor, SetForegroundWindow, SetTimer,
-                SetWindowPos, ShowWindow, TranslateMessage, EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS,
-                HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON, IDC_ARROW, IDC_HAND, IDC_IBEAM,
-                IDC_SIZEWE, MINMAXINFO, MSG, NCCALCSIZE_PARAMS, PM_QS_INPUT, PM_REMOVE, SC_CLOSE,
-                SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SIZE_RESTORED, SM_CXFRAME, SM_CXPADDEDBORDER,
+                GetSystemMetrics, GetWindowRect, IsIconic, IsZoomed, KillTimer, LoadCursorW,
+                LoadIconW, PeekMessageW, PostMessageW, RegisterClassW, SetCursor,
+                SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
+                EN_CHANGE, EN_KILLFOCUS, EN_SETFOCUS, HTCLIENT, HTCLOSE, HTMAXBUTTON, HTMINBUTTON,
+                IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_SIZEWE, MINMAXINFO, MSG, NCCALCSIZE_PARAMS,
+                PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
+                SIZE_RESTORED, SM_CXDRAG, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYDRAG,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
                 SW_SHOW, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
                 WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
                 WM_NCLBUTTONDOWN, WM_NCLBUTTONUP, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_PAINT,
-                WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_TIMER, WNDCLASSW, WS_CLIPCHILDREN,
-                WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
+                WM_SETCURSOR, WM_SIZE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WNDCLASSW,
+                WS_CLIPCHILDREN, WS_EX_APPWINDOW, WS_OVERLAPPEDWINDOW,
             },
         },
     },
@@ -928,6 +929,10 @@ struct State {
     sel: Vec<u32>,
     anchor: Option<u32>,
     anchor_transfer: Option<pages::transfers::SelKey>,
+    /// The page Alt+Left goes back to.
+    came_from: Option<Page>,
+    /// A file the button went down on, and where: a drag once the pointer has gone far enough.
+    drag_file: Option<(String, (i32, i32))>,
     undo_transfers: bool,
     hidden: std::collections::HashSet<u32>,
     undo: Option<Undo>,
@@ -1040,6 +1045,8 @@ impl State {
             sel: Vec::new(),
             anchor: None,
             anchor_transfer: None,
+            came_from: None,
+            drag_file: None,
             undo_transfers: false,
             hidden: Default::default(),
             undo: None,
@@ -1701,7 +1708,7 @@ fn publish_tree(hwnd: HWND, force: bool) {
             .map(|(r, p)| crate::a11y::NavItem {
                 id: focus_id(Target::Nav(*p)),
                 label: p.label(),
-                desc: pages::nav_desc(*p, false),
+                desc: nav_hint(*p, false),
                 rect: *r,
                 current: *p == st.page,
             })
@@ -1858,7 +1865,7 @@ fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
         Page::Settings => (
             "Search settings",
             "Finds a setting by a word in it",
-            "Esc clears",
+            "Ctrl+F; Esc clears",
         ),
         Page::Home => (
             "Message",
@@ -1869,7 +1876,7 @@ fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
         _ => (
             "Search history",
             "Finds files, texts, links and notifications",
-            "Esc clears",
+            "Ctrl+F; Esc clears",
         ),
     };
     let d = Desc::new(name, Role::Button).hint(hint).keys(keys);
@@ -1973,7 +1980,7 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
         Target::Fold => done(id, f.fold?, &pages::fold_desc(folded(&f)), None),
         Target::Nav(p) => {
             let r = f.nav.iter().find(|n| n.1 == p)?.0;
-            done(id, r, &pages::nav_desc(p, folded(&f)), None)
+            done(id, r, &nav_hint(p, folded(&f)), None)
         }
         Target::Hit(hit) => {
             let h = hits.iter().find(|h| h.id == hit)?;
@@ -1982,6 +1989,9 @@ fn hint_target(hwnd: HWND, st: &State, on: bool) -> Option<(u64, RectF, crate::h
                 return None;
             }
             let mut d = pages::describe(st.page, h, &st.model)?;
+            if st.page == Page::Settings && d.name == "Back" {
+                d = d.keys(Shortcut::Back.words());
+            }
             let mut cut = None;
             if pages::combined::is_side(h) {
                 if folded(&f) {
@@ -2529,6 +2539,208 @@ fn tick_row(hwnd: HWND, id: u32) -> bool {
     ticked
 }
 
+/// A keyboard shortcut of the window. Each is named in the hint of the control that does the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Shortcut {
+    Search,
+    SendFiles,
+    Go(Page),
+    Back,
+    Rename,
+    Delete,
+}
+
+impl Shortcut {
+    #[cfg(test)]
+    const ALL: [Shortcut; 10] = [
+        Shortcut::Search,
+        Shortcut::SendFiles,
+        Shortcut::Go(Page::Home),
+        Shortcut::Go(Page::Devices),
+        Shortcut::Go(Page::Transfers),
+        Shortcut::Go(Page::Timeline),
+        Shortcut::Go(Page::Settings),
+        Shortcut::Back,
+        Shortcut::Rename,
+        Shortcut::Delete,
+    ];
+
+    /// As the hint writes it.
+    fn words(self) -> &'static str {
+        match self {
+            Shortcut::Search => "Ctrl+F",
+            Shortcut::SendFiles => "Ctrl+O",
+            Shortcut::Go(Page::Home) => "Ctrl+1",
+            Shortcut::Go(Page::Devices) => "Ctrl+2",
+            Shortcut::Go(Page::Transfers) => "Ctrl+3",
+            Shortcut::Go(Page::Timeline) => "Ctrl+4",
+            Shortcut::Go(Page::Settings) => "Ctrl+,",
+            Shortcut::Back => "Alt+Left",
+            Shortcut::Rename => "F2",
+            Shortcut::Delete => "Delete",
+        }
+    }
+
+    /// The key press that means it. Delete is taken by the list it deletes from (`list_key`).
+    fn of(vk: u16, ctrl: bool, alt: bool) -> Option<Shortcut> {
+        Some(match (vk, ctrl, alt) {
+            (0x46, true, false) => Shortcut::Search,
+            (0x4F, true, false) => Shortcut::SendFiles,
+            (0x31, true, false) => Shortcut::Go(Page::Home),
+            (0x32, true, false) => Shortcut::Go(Page::Devices),
+            (0x33, true, false) => Shortcut::Go(Page::Transfers),
+            (0x34, true, false) => Shortcut::Go(Page::Timeline),
+            (0xBC, true, false) => Shortcut::Go(Page::Settings),
+            (0x25, false, true) => Shortcut::Back,
+            (0x71, false, false) => Shortcut::Rename,
+            (0x2E, false, false) => Shortcut::Delete,
+            _ => return None,
+        })
+    }
+}
+
+fn nav_hint(page: Page, folded: bool) -> pages::Desc {
+    pages::nav_desc(page, folded).keys(Shortcut::Go(page).words())
+}
+
+/// Whether a key press in the search or name field is the window's, not the field's.
+pub(crate) fn is_window_shortcut(vk: u16, ctrl: bool, alt: bool) -> bool {
+    let key = Shortcut::of(vk, ctrl, alt);
+    key.is_some_and(|k| !matches!(k, Shortcut::Rename | Shortcut::Delete))
+}
+
+/// Does what a shortcut says; false when this press is none of them.
+fn shortcut_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool) -> bool {
+    let Some(key) = Shortcut::of(vk, ctrl, alt) else {
+        return false;
+    };
+    match key {
+        Shortcut::Search => {
+            with(hwnd, |st| {
+                if !matches!(st.page, Page::Timeline | Page::Settings) {
+                    switch(st, Page::Timeline);
+                }
+            });
+            perform(hwnd, None);
+            with_search(|sb| sb.focus());
+        }
+        Shortcut::SendFiles => perform(
+            hwnd,
+            Some(pages::Action::Flyout(crate::flyout::Action::SendFiles)),
+        ),
+        Shortcut::Go(p) => {
+            with(hwnd, |st| switch(st, p));
+            perform(hwnd, None);
+        }
+        Shortcut::Back => {
+            // A page over its list (Settings, narrow) has a Back control of its own.
+            let link = with(hwnd, |st| {
+                let (_, hits) = layout_now(hwnd, st);
+                hits.iter()
+                    .find(|h| {
+                        pages::describe(st.page, h, &st.model).is_some_and(|d| d.name == "Back")
+                    })
+                    .map(|h| h.id)
+            });
+            match link.flatten() {
+                Some(id) => activate(hwnd, Target::Hit(id)),
+                None => {
+                    with(hwnd, |st| {
+                        if let Some(p) = st.came_from {
+                            switch(st, p);
+                        }
+                    });
+                    perform(hwnd, None);
+                }
+            }
+        }
+        Shortcut::Rename => {
+            let k = with(hwnd, |st| {
+                let focused = st.focus.and_then(target_of).and_then(|t| match t {
+                    Target::Hit(id) if st.page == Page::Devices => pages::devices::phone_of_hit(id),
+                    _ => None,
+                });
+                let k = focused.or(st.model.devices.default).unwrap_or(0);
+                (k < st.model.devices.devices.len()).then(|| {
+                    switch(st, Page::Devices);
+                    k
+                })
+            });
+            if let Some(k) = k.flatten() {
+                perform(hwnd, Some(pages::Action::StartRename(k)));
+            }
+        }
+        // The list takes it first (`list_key`).
+        Shortcut::Delete => return false,
+    }
+    true
+}
+
+/// The received file of the row under a point, when it can be pulled out.
+fn file_at(st: &State, f: &Frame, hits: &[Hit], x: f32, y: f32) -> Option<String> {
+    if !f.on_page(x, y) {
+        return None;
+    }
+    let target = target_at(f, hits, search_now(st, f), x, y);
+    let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
+    let view = view_of(st.page, f);
+    let path = match st.page {
+        Page::Timeline => {
+            let Some(Target::Hit(id)) = target else {
+                return None;
+            };
+            let key = timeline::row_key_of(id, &st.model.timeline)?;
+            row_by_key(&st.model.timeline, key)?.file
+        }
+        Page::Home => {
+            let m = &st.model.home;
+            let id = pages::combined::bubble_at(r, view, st.scale, m, (x, y))?;
+            pages::combined::entry_of_hit(id, m)?.path.clone()
+        }
+        Page::Transfers if target.is_none() => {
+            let m = &st.model.transfers;
+            let p = pages::transfers::row_at_point(r, view, st.scale, m, (x, y))?;
+            let row = m.rows.get(p)?;
+            let arrived = !row.outgoing && row.kind == pages::transfers::Kind::Done;
+            let path = row.path.as_ref().filter(|_| arrived)?;
+            Some(path.to_string_lossy().into_owned())
+        }
+        _ => None,
+    };
+    let missing = |p: &str| timeline::files::lookup(p) == timeline::FileState::Missing;
+    path.filter(|p| crate::drag_out::can_drag(Some(p), missing))
+}
+
+/// Starts the drag once the held pointer is far enough from where it went down.
+fn drag_row(hwnd: HWND, x: i32, y: i32, held: bool) -> bool {
+    // SAFETY: plain metric queries.
+    let distance = unsafe { (GetSystemMetrics(SM_CXDRAG), GetSystemMetrics(SM_CYDRAG)) };
+    let path = with(hwnd, |st| {
+        if !held {
+            st.drag_file = None;
+        }
+        let (_, down) = st.drag_file.as_ref()?;
+        if !crate::drag_out::drag_starts(*down, (x, y), distance) {
+            return None;
+        }
+        st.pressed = None;
+        st.pressed_does = None;
+        st.drag_file.take().map(|d| d.0)
+    })
+    .flatten();
+    let Some(path) = path else { return false };
+    // SAFETY: our own capture and window. The window takes no files while its own file is out, so a row
+    // let go over Relay is not sent to the phone.
+    unsafe {
+        let _ = ReleaseCapture();
+        DragAcceptFiles(hwnd, false);
+        crate::drag_out::drag(hwnd, &path);
+        DragAcceptFiles(hwnd, true);
+    }
+    repaint(hwnd);
+    true
+}
+
 /// Ctrl+A, Esc and Delete on History and Transfers. The search and name fields keep these keys: they
 /// have the keyboard themselves, so none of them arrives here.
 fn list_key(hwnd: HWND, vk: u16, ctrl: bool) -> bool {
@@ -2738,6 +2950,7 @@ fn switch(st: &mut State, page: Page) {
     }
     st.rows_live = false;
     st.was = None;
+    st.came_from = Some(st.page);
     st.page = page;
     st.panel = false;
     if page == Page::Home {
@@ -4232,6 +4445,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_MOUSEMOVE => {
+            // 1 is MK_LBUTTON.
+            if drag_row(hwnd, lo(lparam.0), hi(lparam.0), wparam.0 & 1 != 0) {
+                return LRESULT(0);
+            }
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
             // Selecting in the search field: the selection follows the pointer (captured).
             let select = with(hwnd, |st| {
@@ -4319,6 +4536,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_LBUTTONDOWN => {
+            let (px, py) = (lo(lparam.0), hi(lparam.0));
+            with(hwnd, |st| {
+                let (f, hits) = layout_now(hwnd, st);
+                let file = file_at(st, &f, &hits, px as f32, py as f32);
+                st.drag_file = file.map(|p| (p, (px, py)));
+            });
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
             // A press outside the opened side bar only closes it.
             let closed = with(hwnd, |st| {
@@ -4446,6 +4669,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_LBUTTONUP => {
+            with(hwnd, |st| st.drag_file = None);
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
             let wide = with(hwnd, |st| {
                 matches!(st.drag, Some(Drag::Side)).then(|| st.side.open_width() as u32)
@@ -4567,6 +4791,19 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_KEYDOWN if list_key(hwnd, wparam.0 as u16, unsafe { GetKeyState(0x11) } < 0) => {
             LRESULT(0)
         }
+        // SAFETY: a plain keyboard state query.
+        WM_KEYDOWN
+            if shortcut_key(
+                hwnd,
+                wparam.0 as u16,
+                unsafe { GetKeyState(0x11) } < 0,
+                false,
+            ) =>
+        {
+            LRESULT(0)
+        }
+        // Alt+Left comes as a system key.
+        WM_SYSKEYDOWN if shortcut_key(hwnd, wparam.0 as u16, false, true) => LRESULT(0),
         WM_KEYDOWN if arrow_key(hwnd, wparam.0 as u16) => LRESULT(0),
         WM_KEYDOWN if scroll_key(wparam.0 as u16) => {
             let key = wparam.0 as u16;
@@ -7416,6 +7653,44 @@ mod tests {
         assert_eq!(send_again("hi", Some(&first), live, Some(0)), Some(send));
         assert_eq!(send_again("hi", Some(&second), live, Some(0)), None);
         assert_eq!(send_again("hi", Some("gone"), live, Some(0)), None);
+    }
+
+    #[test]
+    fn every_shortcut_in_a_hint_does_that_action() {
+        // The words, as a key press.
+        let press = |words: &str| {
+            let (mods, key) = words.rsplit_once('+').unwrap_or(("", words));
+            let vk = match key {
+                "," => 0xBC,
+                "Left" => 0x25,
+                "F2" => 0x71,
+                "Delete" => 0x2E,
+                c => u16::from(c.as_bytes()[0]),
+            };
+            (vk, mods == "Ctrl", mods == "Alt")
+        };
+        for key in Shortcut::ALL {
+            let (vk, ctrl, alt) = press(key.words());
+            assert_eq!(Shortcut::of(vk, ctrl, alt), Some(key), "{}", key.words());
+        }
+        // Every hint that names one of them.
+        for page in Page::ALL {
+            assert_eq!(nav_hint(page, false).keys, Shortcut::Go(page).words());
+        }
+        let m = crate::review_samples::main_model();
+        assert!(field_desc(Page::Timeline, &m).keys.starts_with("Ctrl+F;"));
+        assert!(field_desc(Page::Settings, &m).keys.starts_with("Ctrl+F;"));
+        let area = rectf(0.0, 0.0, 900.0, 3000.0);
+        let keys_of = |page, name: &str| {
+            pages::layout(page, area, area, 1.0, &m)
+                .iter()
+                .filter_map(|h| pages::describe(page, h, &m))
+                .find(|d| d.name.starts_with(name))
+                .unwrap_or_else(|| panic!("{name}"))
+                .keys
+        };
+        assert_eq!(keys_of(Page::Home, "Send files"), "Ctrl+O");
+        assert_eq!(keys_of(Page::Devices, "Rename"), "F2");
     }
 
     #[test]

@@ -32,7 +32,8 @@ use windows::{
                 SW_HIDE, SW_SHOWNA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, WINDOW_EX_STYLE,
                 WINDOW_STYLE, WM_CHAR, WM_CLEAR, WM_COMMAND, WM_CONTEXTMENU, WM_COPY, WM_CUT,
                 WM_KEYDOWN, WM_KILLFOCUS, WM_NCDESTROY, WM_PASTE, WM_SETFOCUS, WM_SETFONT,
-                WM_SETTEXT, WM_TIMER, WM_UNDO, WS_CHILD, WS_CLIPCHILDREN, WS_TABSTOP, WS_VISIBLE,
+                WM_SETTEXT, WM_SYSKEYDOWN, WM_TIMER, WM_UNDO, WS_CHILD, WS_CLIPCHILDREN,
+                WS_TABSTOP, WS_VISIBLE,
             },
         },
     },
@@ -235,6 +236,21 @@ unsafe extern "system" fn subclass(
     unsafe {
         let field = &*(data as *const Field);
         match msg {
+            // Ctrl+F, Ctrl+O, Ctrl+1 to 4, Ctrl+comma and Alt+Left are the window's, also from here.
+            WM_KEYDOWN | WM_SYSKEYDOWN
+                if crate::main_window::is_window_shortcut(
+                    wparam.0 as u16,
+                    GetKeyState(0x11) < 0,
+                    msg == WM_SYSKEYDOWN,
+                ) =>
+            {
+                if let Ok(parent) = GetParent(hwnd) {
+                    SendMessageW(parent, msg, Some(wparam), Some(lparam));
+                }
+                LRESULT(0)
+            }
+            // Ctrl+F and Ctrl+O as characters: the edit would beep.
+            WM_CHAR if matches!(wparam.0, 0x06 | 0x0f) => LRESULT(0),
             WM_KEYDOWN if wparam.0 == VK_TAB.0 as usize => {
                 if let Ok(parent) = GetParent(hwnd) {
                     SendMessageW(parent, WM_KEYDOWN, Some(wparam), Some(lparam));

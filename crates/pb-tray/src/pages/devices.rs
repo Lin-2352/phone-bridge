@@ -417,6 +417,7 @@ fn control(id: u32, m: &DevicesModel) -> Option<(super::Desc, Action)> {
             d(format!("Rename {}", name(at(RENAME))?))
                 .title("Rename")
                 .hint("Edit this phone's name")
+                .keys("F2")
                 .icon_only(),
             Action::StartRename(at(RENAME)),
         ),
