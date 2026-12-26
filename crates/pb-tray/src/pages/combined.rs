@@ -1023,7 +1023,8 @@ pub fn side_draw(c: &Canvas, r: RectF, m: &super::Model, home: bool) {
         r.right - 8.0 * s,
         r.bottom,
     );
-    round_rect(c, &rule, Some((pal.stroke, 1.0)), None, 0.0, false);
+    let fill = (crate::widgets::line_of(pal.outline_strong), 1.0);
+    round_rect(c, &rule, Some(fill), None, 0.0, false);
 }
 
 fn pane(c: &Canvas, r: RectF) {

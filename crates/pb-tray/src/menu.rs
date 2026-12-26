@@ -257,7 +257,14 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>, down: bool) {
                 r.right - 8.0 * s,
                 r.top + (4.0 * s).round() + 1.0,
             );
-            round_rect(c, &line, Some((p.stroke, 1.0)), None, 0.0, false);
+            round_rect(
+                c,
+                &line,
+                Some((crate::widgets::line_of(p.outline_strong), 1.0)),
+                None,
+                0.0,
+                false,
+            );
             continue;
         }
         if hover == Some(i) && item.clickable() {

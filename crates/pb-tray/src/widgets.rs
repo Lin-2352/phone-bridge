@@ -354,14 +354,19 @@ pub fn title_line(r: RectF, view: RectF, s: f32, relay: bool) -> RectF {
     rectf(left, top, right.max(left), top + h * s)
 }
 
-/// The hairline between two rows of one card, Relay look only. `y`: where the rows meet.
+/// The colour of a line that separates rows or groups: the 3:1 edge, so it is seen (owner, 26 December).
+pub const fn line_of(strong: u32) -> u32 {
+    strong
+}
+
+/// The line between two rows of one card, Relay look only. `y`: where the rows meet.
 pub fn row_divider(c: &Canvas, card: RectF, y: f32) {
     if !c.p.relay {
         return;
     }
     let inset = grid(true).end * c.s;
     let line = rectf(card.left + inset, y, card.right - inset, y + 1.0);
-    let fill = c.p.frost.map_or((c.p.stroke, 1.0), crate::frost::hairline);
+    let fill = (line_of(c.p.outline_strong), 1.0);
     round_rect(c, &line, Some(fill), None, 0.0, false);
 }
 
@@ -1017,6 +1022,33 @@ mod tests {
         // SAFETY: our own test window, made above on this thread.
         unsafe {
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
+        }
+    }
+}
+
+#[cfg(test)]
+mod line_tests {
+    #[test]
+    fn a_separating_line_reaches_three_to_one_on_its_card() {
+        fn lum(c: u32) -> f64 {
+            let ch = |v: u32| {
+                let v = f64::from(v & 0xff) / 255.0;
+                if v <= 0.04045 {
+                    v / 12.92
+                } else {
+                    ((v + 0.055) / 1.055).powf(2.4)
+                }
+            };
+            0.2126 * ch(c >> 16) + 0.7152 * ch(c >> 8) + 0.0722 * ch(c)
+        }
+        use crate::tokens::{DARK, LIGHT, RELAY_DARK_COLORS, RELAY_LIGHT_COLORS};
+        for t in [LIGHT, DARK, RELAY_LIGHT_COLORS, RELAY_DARK_COLORS] {
+            let (a, b) = (
+                lum(super::line_of(t.outline_strong)),
+                lum(t.surface_variant),
+            );
+            let ratio = (a.max(b) + 0.05) / (a.min(b) + 0.05);
+            assert!(ratio >= 3.0, "{ratio:.2}");
         }
     }
 }
