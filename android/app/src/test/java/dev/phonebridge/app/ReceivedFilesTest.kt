@@ -146,4 +146,14 @@ class ReceivedFilesTest {
         assertEquals("Studio wants to send 12 files", x.getCharSequence("android.title").toString())
         assertEquals("${sizeText(48_000_000)}. Swipe down for Accept or Decline", x.getCharSequence("android.text").toString())
     }
+
+    @Test fun a_folder_to_send_is_walked_with_its_subfolders() {
+        File(root, "Trip/Day 1").mkdirs()
+        File(root, "Trip/a.txt").writeText("a")
+        File(root, "Trip/Day 1/b.txt").writeText("b")
+        val tree = Prefs(app).saveTree!!
+        val found = filesUnder(app.contentResolver, tree, max = 10, top = "Chosen")
+        assertEquals(listOf("Chosen/Trip", "Chosen/Trip/Day 1"), found.map { it.second }.sorted())
+        assertEquals("no more than asked for", 1, filesUnder(app.contentResolver, tree, max = 1, top = "Chosen").size)
+    }
 }

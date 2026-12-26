@@ -64,6 +64,9 @@ internal fun sheetChoice(saved: String?, default: String?): String? = saved ?: d
 internal const val OWN_PICK = "own_pick"
 internal val ownPick: String = java.util.UUID.randomUUID().toString()
 
+/** On the same intent: a folder picked there, sent whole. Counts only beside [OWN_PICK]. */
+internal const val FOLDER_TREE = "folder_tree"
+
 /**
  * Whether a shared URI may be read for sending: never Relay's own files or raw paths, and never the save folder, which
  * Relay can read and the sharing app perhaps not. A file the person chose in Relay's own picker ([own]) may lie there.
@@ -122,10 +125,11 @@ class ShareActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         AppLog.init(this)
         wakeForTap(this)?.let { return leave(it) }
-        val uris = sharedUris(intent) ?: return leave("Couldn't read the shared files")
+        val shared = sharedUris(intent) ?: return leave("Couldn't read the shared files")
         // Styled text (Gmail, Docs, browsers) is a Spanned CharSequence: getStringExtra would return null for it.
         val toSend = textToSend(sharedText(intent?.getCharSequenceExtra(Intent.EXTRA_TEXT)))
-        if (uris.isEmpty() && toSend == null) return leave(shareToast(null, 0, false, 0))
+        val tree = intent?.getStringExtra(FOLDER_TREE)?.takeIf { intent?.getStringExtra(OWN_PICK) == ownPick }?.let(Uri::parse)
+        if (shared.isEmpty() && toSend == null && tree == null) return leave(shareToast(null, 0, false, 0))
         // Covered taps are dropped, so other apps' overlays are hidden first (Android 12+), as on the consent screens.
         SecureWindow.apply(this)
         picking = savedInstanceState?.getBoolean(KEY_PICKING) ?: false
@@ -147,35 +151,42 @@ class ShareActivity : FragmentActivity() {
                 savedInstanceState?.getString(KEY_CHOSEN_PC),
                 shareInitialPc(sharedPcFromShortcutId(intent?.getStringExtra(Intent.EXTRA_SHORTCUT_ID), paired), prefs.lastSharePc, pcs.defaultId, paired),
             )
+            // A picked folder is read now: what is in it is what is sent.
+            val items = if (tree == null) shared.map { it to "" } else withContext(Dispatchers.IO) {
+                runCatching { filesUnder(contentResolver, tree, MAX_BATCH + 1) }.getOrNull()
+            } ?: return@launch leave("Couldn't read that folder")
+            if (tree != null && items.isEmpty()) return@launch leave("That folder has no files")
+            if (tree != null && items.size > MAX_BATCH) return@launch leave("That folder has more than 5,000 files. Send it in parts")
+            val uris = items.map { it.first }
             // "Send without confirming": no question when it is on, the phone is unlocked and the target is a paired PC,
             // and nothing shared comes from the media store.
             val ask = savedInstanceState != null || uris.any { isMediaAuthority(it.authority) } ||
                 shareNeedsConfirm(prefs.sendWithoutConfirm, phoneLocked(this@ShareActivity), chosenId in paired)
             if (!ask) decide(chosenId)
             // A sheet that says "Starting" gives way at once.
-            if (ask || starting) showSheet(uris.size, toSend)
+            if (ask || starting) showSheet(items.size, toSend)
             // Not asked and not quick: the sheet, so it is plain that nothing has gone yet, and there is a Cancel.
-            val slow = if (ask || starting) null else launch { delay(SLOW_OPEN_MS); showSheet(uris.size, toSend) }
+            val slow = if (ask || starting) null else launch { delay(SLOW_OPEN_MS); showSheet(items.size, toSend) }
             // While this activity still holds the sender's permission (it ends with finish()); a slow provider must not
             // hold up the sheet.
-            val opened = open(uris)
+            val opened = open(items)
             slow?.cancel()
-            if (uris.isNotEmpty() && opened.isEmpty()) return@launch leave("Couldn't read the shared files")
+            if (items.isNotEmpty() && opened.isEmpty()) return@launch leave("Couldn't read the shared files")
             files = opened
-            if (sendTo != null) go(uris.size - opened.size, toSend)
+            if (sendTo != null) go(items.size - opened.size, toSend)
         }
     }
 
-    private suspend fun open(uris: List<Uri>): List<OutgoingShare.Out> {
+    private suspend fun open(items: List<Pair<Uri, String>>): List<OutgoingShare.Out> {
         val got = ArrayList<OutgoingShare.Out>()
         val own = intent?.getStringExtra(OWN_PICK) == ownPick
         val types = ArrayList<Pair<Uri, String>>()
         try {
             withContext(Dispatchers.IO) {
                 val trees = contentResolver.persistedUriPermissions.map { it.uri.toString() }
-                for (uri in uris) {
+                for ((uri, folder) in items) {
                     ensureActive()
-                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir) { isActive }?.let { got.add(it); types.add(uri to it.mime) }
+                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir, folder) { isActive }?.let { got.add(it); types.add(uri to it.mime) }
                     else Log.e(TAG, "SHARE refused scheme=${uri.scheme}")
                 }
             }

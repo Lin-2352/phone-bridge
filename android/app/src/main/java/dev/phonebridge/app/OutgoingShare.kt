@@ -10,6 +10,8 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import android.provider.OpenableColumns
 import android.util.Log
 import android.widget.Toast
@@ -36,7 +38,7 @@ private const val MAX_COPY = 4L shl 30
 private const val SPACE_LEFT = 256L shl 20
 
 /** The most files one batch holds (pb-transport's limit): more go as several, each asked about. */
-private const val MAX_BATCH = 5_000
+internal const val MAX_BATCH = 5_000
 
 /**
  * Opens a file another app shared or dropped, while its permission still holds. Reads its provider: never call it on the
@@ -54,6 +56,32 @@ internal fun openForSending(resolver: ContentResolver, uri: Uri, cache: File, fo
 } catch (t: Throwable) {
     Log.e(TAG, "SHARE could not open a file: ${t.javaClass.simpleName}")
     null
+}
+
+/** Names of folders deeper than this are cut by the receiver, so there is no use walking on. */
+private const val MAX_DEPTH = 8
+
+/**
+ * The files of a picked folder, each with the folder it sat in (the picked one's own name first). At most [max]:
+ * ask for one more than is wanted to learn that there are too many. Reads the provider: never on the main thread.
+ */
+internal fun filesUnder(resolver: ContentResolver, tree: Uri, max: Int, top: String? = null): List<Pair<Uri, String>> {
+    val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE)
+    val root = DocumentsContract.getTreeDocumentId(tree)
+    val name = top ?: resolver.query(DocumentsContract.buildDocumentUriUsingTree(tree, root), arrayOf(Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Folder"
+    val found = ArrayList<Pair<Uri, String>>()
+    val open = ArrayDeque(listOf(Triple(root, name, 1)))
+    while (open.isNotEmpty() && found.size < max) {
+        val (id, path, depth) = open.removeFirst()
+        resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree, id), columns, null, null, null)?.use { c ->
+            while (c.moveToNext() && found.size < max) {
+                if (c.getString(2) != Document.MIME_TYPE_DIR) found += DocumentsContract.buildDocumentUriUsingTree(tree, c.getString(0)) to path
+                else if (depth < MAX_DEPTH) open.add(Triple(c.getString(0), "$path/${c.getString(1)}", depth + 1))
+            }
+        }
+    }
+    return found
 }
 
 /**

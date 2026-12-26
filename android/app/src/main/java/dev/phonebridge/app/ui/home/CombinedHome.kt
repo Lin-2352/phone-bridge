@@ -142,6 +142,7 @@ import dev.phonebridge.app.ui.timeline.entryActions
 import dev.phonebridge.app.ui.timeline.groupByDay
 import dev.phonebridge.app.ui.timeline.tapAction
 import dev.phonebridge.app.widget.sendPickedFiles
+import dev.phonebridge.app.widget.sendPickedFolder
 import java.time.ZoneId
 import java.util.IdentityHashMap
 
@@ -278,6 +279,7 @@ fun HomeDock() {
     val to = Bridge.pcs.value.defaultId
     androidx.compose.runtime.LaunchedEffect(Unit) { Drafts.load(ctx.applicationContext); Outbox.load(ctx.applicationContext) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
+    val folder = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { if (it != null) sendPickedFolder(ctx, it) }
     // Until the node has read its pairings nobody knows whether there is a PC.
     // The button that was tapped stays, disabled, until it is known whether there is a PC.
     val starting = running && !ready && pc == null
@@ -294,6 +296,7 @@ fun HomeDock() {
                 canSend = linked != null,
                 sendPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                 sendFiles = { pick.launch(arrayOf("*/*")) },
+                sendFolder = { folder.launch(null) },
                 sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
                 send = { to?.let { Drafts.send(ctx, it) } },
             )
@@ -484,6 +487,7 @@ private fun Composer(
     canSend: Boolean,
     sendPhotos: () -> Unit,
     sendFiles: () -> Unit,
+    sendFolder: () -> Unit,
     sendClipboard: () -> Unit,
     send: () -> Unit,
 ) {
@@ -495,7 +499,7 @@ private fun Composer(
             var adding by remember { mutableStateOf(false) }
             IconButton(onClick = { adding = true }, enabled = canSend, modifier = button) { Icon(Icons.Filled.Add, "Add") }
             RelayMenu(expanded = adding, onDismiss = { adding = false }) {
-                listOf("Photos" to sendPhotos, "Files" to sendFiles, "Clipboard" to sendClipboard).forEach { (label, run) ->
+                listOf("Photos" to sendPhotos, "Files" to sendFiles, "Folder" to sendFolder, "Clipboard" to sendClipboard).forEach { (label, run) ->
                     DropdownMenuItem(text = { Text(label) }, onClick = { adding = false; run() })
                 }
             }
