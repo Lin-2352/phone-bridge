@@ -26,6 +26,9 @@ import org.robolectric.annotation.ConscryptMode
 class SurfaceBasicsTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<android.app.Application>()
 
+    /** The list is the process's: what is left in it would be another test's rows. */
+    @org.junit.After fun forget() = dev.phonebridge.app.ui.Transfers.items.clear()
+
     @Test
     fun ten_files_on_their_way_share_one_progress_notice_with_cancel() {
         val nm = ctx.getSystemService(NotificationManager::class.java)

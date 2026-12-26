@@ -79,6 +79,9 @@ private fun View.shot(path: String) {
 class SurfaceShotsTest {
     private val ctx get() = ApplicationProvider.getApplicationContext<android.app.Application>()
 
+    /** The list is the process's: what is left in it would be another test's rows. */
+    @org.junit.After fun forget() = dev.phonebridge.app.ui.Transfers.items.clear()
+
     @Test
     fun widget() {
         val dir = System.getenv("RELAY_SHOTS")
