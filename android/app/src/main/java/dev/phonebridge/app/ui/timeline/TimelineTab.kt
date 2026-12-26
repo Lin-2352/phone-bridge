@@ -340,10 +340,17 @@ private fun SearchAndFilters(query: String, onQuery: (String) -> Unit, filter: H
 /** A swipe either way takes the row out of the history; the snackbar's Undo brings it back. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun Swiped(key: String, onGone: () -> Unit, modifier: Modifier, row: @Composable () -> Unit) {
+internal fun Swiped(key: String, onGone: () -> Unit, modifier: Modifier, row: @Composable () -> Unit) {
     androidx.compose.runtime.key(key) {
         val state = rememberSwipeToDismissBoxState()
-        LaunchedEffect(state.currentValue) { if (state.currentValue != SwipeToDismissBoxValue.Settled) onGone() }
+        LaunchedEffect(state) {
+            androidx.compose.runtime.snapshotFlow { state.currentValue }.collect {
+                if (it == SwipeToDismissBoxValue.Settled) return@collect
+                // Settled before it goes: the list keeps this state by key, and Undo would bring the row back swiped.
+                state.snapTo(SwipeToDismissBoxValue.Settled)
+                onGone()
+            }
+        }
         SwipeToDismissBox(state, backgroundContent = {}, modifier = modifier) { row() }
     }
 }
