@@ -431,14 +431,15 @@ object AudioShare {
     }
 
     /** While the capture waits for the PC: says so, and Stop releases it. */
-    private fun holdNotice(ctx: Context) {
+    internal fun holdNotice(ctx: Context) {
         val stop = PendingIntent.getBroadcast(
             ctx, 60 + AudioDirection.PHONE_TO_PC.wire,
             Intent(ctx, AudioReceiver::class.java).putExtra("dir", AudioDirection.PHONE_TO_PC.wire),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val text = "The connection to the PC was lost. Relay waits about 2 and a half minutes for it to come back; nothing is sent meanwhile."
-        val n = Notification.Builder(ctx, "control")
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val n = Notification.Builder(ctx, askChannel(nm))
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("Waiting for the PC")
             .setContentText(text)
@@ -786,7 +787,7 @@ object AudioShare {
     }
 
     /** The persistent indicator with Stop, for every active session. */
-    private fun notifySession(ctx: Context, d: AudioDirection, source: AudioSource, peer: String, noSound: Boolean = false) {
+    internal fun notifySession(ctx: Context, d: AudioDirection, source: AudioSource, peer: String, noSound: Boolean = false) {
         shownLinked = linkedNow()
         val stop = PendingIntent.getBroadcast(
             ctx, 60 + d.wire, Intent(ctx, AudioReceiver::class.java).putExtra("dir", d.wire),
@@ -794,7 +795,8 @@ object AudioShare {
         )
         val quiet = if (d == AudioDirection.PHONE_TO_PC) micSilenced.value else playingPaused.value
         val detail = sessionDetail(d, peer, noSound, shownLinked, quiet)
-        val n = Notification.Builder(ctx, "control")
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val n = Notification.Builder(ctx, askChannel(nm))
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle(sessionNoticeText(d, source, quiet))
             .setContentText(detail)

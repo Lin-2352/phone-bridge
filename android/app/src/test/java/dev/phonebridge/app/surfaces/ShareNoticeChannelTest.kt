@@ -2,6 +2,11 @@ package dev.phonebridge.app.surfaces
 
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import dev.phonebridge.app.AUDIO_PLAY_ID
+import dev.phonebridge.app.AUDIO_SHARE_ID
+import dev.phonebridge.app.AudioShare
+import dev.phonebridge.app.audio.AudioDirection
+import dev.phonebridge.app.audio.AudioSource
 import androidx.test.core.app.ApplicationProvider
 import dev.phonebridge.app.CH_CONTROL
 import dev.phonebridge.app.CH_EVENTS
@@ -29,5 +34,16 @@ class ShareNoticeChannelTest {
         notifyCamera(ctx, "Desk PC")
         notifySharing(ctx, "Desk PC")
         assertEquals(listOf(CH_EVENTS, CH_EVENTS), nm.activeNotifications.map { it.notification.channelId })
+    }
+
+    @Test
+    fun audio_notices_show_with_control_requests_off() {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_EVENTS, "Files and clipboard", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_CONTROL, "Control requests", NotificationManager.IMPORTANCE_NONE))
+        AudioShare.notifySession(ctx, AudioDirection.PC_TO_PHONE, AudioSource.PLAYBACK, "Desk PC")
+        AudioShare.holdNotice(ctx)
+        val posted = nm.activeNotifications.associate { it.id to it.notification.channelId }
+        assertEquals(mapOf(AUDIO_PLAY_ID to CH_EVENTS, AUDIO_SHARE_ID to CH_EVENTS), posted)
     }
 }
