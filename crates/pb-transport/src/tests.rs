@@ -1453,6 +1453,16 @@ mod transfers {
         assert_eq!(batch_path(&"a/".repeat(20)).components().count(), 8);
     }
 
+    /// Windows shows `name.{CLSID}` as a system folder and hides what is in it.
+    #[test]
+    fn a_folder_cannot_pose_as_a_system_folder() {
+        use crate::files::batch_path;
+        assert_eq!(
+            batch_path("Photos.{20D04FE0-3AEA-1069-A2D8-08002B30309D}/a{b"),
+            PathBuf::from("Photos._20D04FE0-3AEA-1069-A2D8-08002B30309D_").join("a_b")
+        );
+    }
+
     #[cfg(windows)]
     #[test]
     fn a_link_in_the_way_is_not_followed() {

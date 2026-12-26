@@ -12,4 +12,5 @@ fuzz_target!(|folder: &str| {
         path.components().all(|c| matches!(c, Component::Normal(_))),
         "{path:?}"
     );
+    assert!(!path.to_string_lossy().contains(['{', '}']), "{path:?}");
 });

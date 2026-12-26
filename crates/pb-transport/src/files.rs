@@ -472,7 +472,8 @@ pub fn batch_path(folder: &str) -> PathBuf {
         .split(['/', '\\'])
         .filter(|p| !matches!(p.trim(), "" | "." | ".."))
         .take(MAX_FOLDER_DEPTH)
-        .map(sanitize_file_name)
+        // `name.{CLSID}` is a system folder to Explorer, which then hides what is in it.
+        .map(|p| sanitize_file_name(p).replace(['{', '}'], "_"))
         .collect()
 }
 
