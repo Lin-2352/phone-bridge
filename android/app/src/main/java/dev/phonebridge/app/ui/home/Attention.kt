@@ -92,8 +92,7 @@ internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean, pc
                     val list = readNeeds(ctx, paired, connected, pcPaired, relayOn)
                     val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
                     val why = if (Need.IdentityLost in list) null else whyNotConnected(relayOn, pcName != null, link, LanRoute.fact, saver)
-                    // The VPN is said once: by the card that answers the question.
-                    HomeNeeds(if (why == WhyNot.Vpn) list - Need.VpnOn else list, why)
+                    HomeNeeds(list, why)
                 }
                 delay(NOW_TICK_MS)
             }

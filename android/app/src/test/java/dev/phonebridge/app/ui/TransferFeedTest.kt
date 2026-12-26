@@ -162,4 +162,10 @@ class TransferFeedTest {
         val rows = after(TransferSignal.Progress(1, "p", "Pixel", "a.bin", 1, 10, true, 0, part = 3, of = 12))
         assertEquals("Receiving 3 of 12 \u00b7 a.bin", progressNote(rows, incoming = true, now = 0)!!.title)
     }
+
+    @Test
+    fun a_batch_has_one_bar_that_does_not_start_over() {
+        val rows = after(TransferSignal.Progress(1, "p", "Pixel", "a.bin", 5, 10, true, 0, part = 3, of = 4))
+        assertEquals(62, progressNote(rows, incoming = true, now = 0)!!.percent)
+    }
 }

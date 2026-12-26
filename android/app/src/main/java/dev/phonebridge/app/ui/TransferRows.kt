@@ -103,7 +103,10 @@ fun progressNote(items: List<TransferItem>, incoming: Boolean, now: Long): Progr
     }
     val running = live.filter { it.state == TransferState.Running }
     if (running.isEmpty()) return ProgressNote(title, statusText(first, now), null)
-    val pct = percent(running.sumOf { it.done }, running.sumOf { it.size })
+    // One bar for a batch: the files before this one and its own part, so it does not start over at every file.
+    val alone = running.singleOrNull()?.takeIf { it.of > 1 && it.size > 0 }
+    val pct = if (alone != null) ((alone.part - 1 + alone.done.toDouble() / alone.size) * 100 / alone.of).toInt()
+    else percent(running.sumOf { it.done }, running.sumOf { it.size })
     val who = running.map { it.peerName }.distinct().singleOrNull()?.let { "${if (incoming) "From" else "To"} $it" }
     return ProgressNote(title, listOfNotNull(who, "$pct%", running.singleOrNull()?.let { speed(it, now) }).joinToString(" \u00b7 "), pct)
 }

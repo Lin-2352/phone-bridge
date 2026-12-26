@@ -313,4 +313,20 @@ class OutgoingShareTest {
             assertTrue("$reason", batches.singleOrNull()?.id != first)
         }
     }
+
+    @Test fun one_file_keeps_its_folder() {
+        val f = File(app.cacheDir, "a").apply { writeText("x") }
+        val out = OutgoingShare.Out("a", 1, "", ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), folder = "Trip")
+        runBlocking { OutgoingShare.send(app, node, pc, listOf(out)) }
+        assertEquals("Trip" to 1u, batches.single()!!.let { it.folder to it.count })
+    }
+
+    @Test fun every_file_of_a_large_folder_that_failed_can_be_retried() {
+        answer = { "the other device declined" }
+        val files = send(*Array(250) { "f$it" })
+        answer = { null }
+        asked.clear()
+        OutgoingShare.retry(app, files.map { it.id }.toLongArray())
+        waitFor { asked.size == 250 }
+    }
 }

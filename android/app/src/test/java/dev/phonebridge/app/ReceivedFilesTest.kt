@@ -156,4 +156,11 @@ class ReceivedFilesTest {
         assertEquals(listOf("Chosen/Trip", "Chosen/Trip/Day 1"), found.map { it.second }.sorted())
         assertEquals("no more than asked for", 1, filesUnder(app.contentResolver, tree, max = 1, top = "Chosen").size)
     }
+
+    @Test fun a_folder_that_differs_only_in_capitals_is_the_same_one() {
+        File(root, "Trip").mkdirs()
+        save(received("a.txt", "trip"))
+        assertEquals(listOf("Trip"), root.list()!!.toList())
+        assertTrue(File(root, "Trip/a.txt").exists())
+    }
 }

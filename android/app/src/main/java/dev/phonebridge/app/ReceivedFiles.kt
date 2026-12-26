@@ -60,7 +60,7 @@ internal class ReceivedFiles(private val ctx: Context, private val notes: EventN
             // A created folder that exists already would become "Name (1)".
             val found = ctx.contentResolver.query(children, columns, null, null, null)?.use { c ->
                 var id: String? = null
-                while (id == null && c.moveToNext()) if (c.getString(1) == name && c.getString(2) == Document.MIME_TYPE_DIR) id = c.getString(0)
+                while (id == null && c.moveToNext()) if (c.getString(1).equals(name, ignoreCase = true) && c.getString(2) == Document.MIME_TYPE_DIR) id = c.getString(0)
                 id
             }
             dir = found?.let { DocumentsContract.buildDocumentUriUsingTree(tree, it) }

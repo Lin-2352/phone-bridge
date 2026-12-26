@@ -30,15 +30,15 @@ import uniffi.pb_ffi.PbPeer
 
 private const val TAG = "PhoneBridge"
 
-/** Failed files kept open for Retry; more than the Transfers screen lists. */
-private const val MAX_KEPT = 200
-
 /** The largest file a PC takes, and the free space a copied stream leaves on the phone. */
 private const val MAX_COPY = 4L shl 30
 private const val SPACE_LEFT = 256L shl 20
 
 /** The most files one batch holds (pb-transport's limit): more go as several, each asked about. */
 internal const val MAX_BATCH = 5_000
+
+/** Failed files kept open for Retry: a whole batch, so "Retry all" drops none of it. */
+private const val MAX_KEPT = MAX_BATCH
 
 /**
  * Opens a file another app shared or dropped, while its permission still holds. Reads its provider: never call it on the
@@ -184,7 +184,7 @@ object OutgoingShare {
         if (files.isEmpty()) return
         val pc = Bridge.pcs.value.name(peer.id) ?: peer.name
         files.forEach { cancelled.remove(it.id) }
-        files.filter { it.batch == null }.chunked(MAX_BATCH).filter { it.size > 1 }.forEach { group ->
+        files.filter { it.batch == null }.chunked(MAX_BATCH).filter { it.size > 1 || it[0].folder.isNotEmpty() }.forEach { group ->
             val id = java.security.SecureRandom().nextLong().toULong()
             val total = group.sumOf { it.size }.toULong()
             group.forEachIndexed { i, f -> f.batch = PbBatch(id, i.toUInt(), group.size.toUInt(), total, f.folder) }

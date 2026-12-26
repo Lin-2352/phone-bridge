@@ -214,7 +214,7 @@ fun CombinedHome(
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }
-        FollowNewest(list, listOf(keyed.firstOrNull()?.first, Outbox.items.lastOrNull()?.id) + sessions.map { it.kind })
+        FollowNewest(list, listOf(keyed.firstOrNull()?.first, Outbox.items.lastOrNull()?.id, why != null) + sessions.map { it.kind })
         Box(Modifier.fillMaxWidth().weight(1f)) {
         LazyColumn(
             Modifier.fillMaxSize().pageRows { list.canScrollForward },
