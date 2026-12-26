@@ -395,74 +395,65 @@ internal fun NeedsCard(needs: List<Need>, modifier: Modifier, onFix: (Need) -> U
             // In the Relay look each row says it with its mark.
             if (!dev.phonebridge.app.ui.components.LocalLit.current) Text("Needs attention", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(horizontal = Spacing.lg))
             needs.forEach { need ->
-                val (title, body, fix) = needText(need)
-                NeedRow(title, body, fix) { onFix(need) }
+                val (title, body) = needText(need)
+                NeedRow(title, body) { onFix(need) }
             }
         }
     }
 }
 
-/** Heading, explanation and fix button for one [Need]. */
-private fun needText(need: Need): Triple<String, String, String> = when (need) {
-    Need.IdentityLost -> Triple(
+/** Heading and explanation for one [Need]. */
+private fun needText(need: Need): Pair<String, String> = when (need) {
+    Need.IdentityLost -> Pair(
         "$APP_NAME can't open its keys",
         "This phone's identity can't be read any more, usually after a change of screen lock. Reset it, then pair again with your PC.",
-        "Reset and pair again",
     )
-    Need.NotificationAccess -> Triple(
+    Need.NotificationAccess -> Pair(
         "Phone notifications are not reaching your PC",
         "$APP_NAME needs notification access. Tap Fix, then turn on $APP_NAME.",
-        "Fix",
     )
-    Need.PhotosPermission -> Triple(
+    Need.PhotosPermission -> Pair(
         "Screenshots are not reaching your PC",
         "$APP_NAME needs access to your photos to see new screenshots.",
-        "Allow",
     )
-    Need.ControlOff -> Triple(
+    Need.ControlOff -> Pair(
         "Your PC cannot control this phone",
         "To use your PC's mouse and keyboard here, turn on “$APP_NAME control” in Accessibility settings. " +
             "It switches itself off after each session, because banking apps refuse to open while it is on.",
-        "Turn on",
     )
-    Need.PcForgotPhone -> Triple(
+    Need.PcForgotPhone -> Pair(
         "Your PC no longer recognises this phone",
         "Something answering as your PC has a different identity. This happens if $APP_NAME on the PC was reset or reinstalled " +
             "— or if another device on this network is interfering. If you recognise the reset, remove the old pairing here and pair again.",
-        "Remove and pair again",
     )
-    Need.AppNotificationsOff -> Triple(
+    Need.AppNotificationsOff -> Pair(
         "Notifications are off",
         "You will not see files, links or clips arriving from your PC.",
-        "Turn on",
     )
-    Need.VpnOn -> Triple(
+    Need.VpnOn -> Pair(
         "A VPN is blocking Relay",
         vpnHint(blocked = true, paired = true, connected = false).orEmpty(),
-        "VPN settings",
     )
 }
 
+/** One problem, one row: what is wrong, and "Fix" beside it. */
 @Composable
-private fun NeedRow(title: String, body: String, fix: String, onFix: () -> Unit) {
-    if (dev.phonebridge.app.ui.components.LocalLit.current) {
-        Row(Modifier.fillMaxWidth().padding(start = Spacing.md, end = Spacing.xs), Arrangement.spacedBy(Spacing.md), Alignment.CenterVertically) {
-            dev.phonebridge.app.ui.components.Mark(Icons.Filled.PriorityHigh)
-            Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
-                // Balanced, so a long title never leaves one word alone on its second line.
-                Text(title, style = MaterialTheme.typography.titleSmall.copy(lineBreak = LineBreak.Heading))
-                Text(body, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.8f))
-            }
-            RelayTextButton(onClick = onFix, modifier = Modifier.semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+private fun NeedRow(title: String, body: String, onFix: () -> Unit) {
+    val lit = dev.phonebridge.app.ui.components.LocalLit.current
+    val fix = Modifier.semantics { contentDescription = "Fix. $title" }
+    Row(
+        Modifier.fillMaxWidth().padding(start = if (lit) Spacing.md else Spacing.lg, end = if (lit) Spacing.xs else Spacing.lg, top = if (lit) 0.dp else Spacing.sm),
+        Arrangement.spacedBy(Spacing.md),
+        Alignment.CenterVertically,
+    ) {
+        if (lit) dev.phonebridge.app.ui.components.Mark(Icons.Filled.PriorityHigh)
+        Column(Modifier.weight(1f).padding(vertical = Spacing.xs)) {
+            // Balanced, so a long title never leaves one word alone on its second line.
+            Text(title, style = (if (lit) MaterialTheme.typography.titleSmall else MaterialTheme.typography.bodyLarge).copy(lineBreak = LineBreak.Heading))
+            Text(body, style = if (lit) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
         }
-        return
-    }
-    // No space of its own below: the card's and the button's touch area already leave as much as there is beside it.
-    Column(Modifier.fillMaxWidth().padding(start = Spacing.lg, end = Spacing.lg, top = Spacing.sm), verticalArrangement = Arrangement.spacedBy(Spacing.xs)) {
-        Text(title, style = MaterialTheme.typography.bodyLarge.copy(lineBreak = LineBreak.Heading))
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = LocalContentColor.current.copy(alpha = 0.8f))
-        // Filled: a tonal button is the card's own colour and could not be seen.
-        RelayButton(onClick = onFix, modifier = Modifier.align(Alignment.End).semantics { contentDescription = "$fix. $title" }) { Text(fix) }
+        // Native keeps it filled: a tonal button is the card's own colour and could not be seen.
+        if (lit) RelayTextButton(onClick = onFix, modifier = fix) { Text("Fix") } else RelayButton(onClick = onFix, modifier = fix) { Text("Fix") }
     }
 }
 
