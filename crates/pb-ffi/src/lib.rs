@@ -11,6 +11,7 @@ use pb_transport::{Joining, Node, NodeConfig, Session, SharedStore};
 
 mod applog;
 mod clip_echo;
+mod incoming;
 
 uniffi::setup_scaffolding!();
 
@@ -384,6 +385,12 @@ pub enum PbEvent {
         done: u64,
         total: u64,
         incoming: bool,
+        /// Its place in the batch the PC sends (`batch_index` from 0); `batch_count` 0: it came alone, or this
+        /// phone sends it.
+        #[uniffi(default = 0)]
+        batch_index: u32,
+        #[uniffi(default = 0)]
+        batch_count: u32,
     },
     /// The question `id` (`IncomingOffer`, `ControlRequest`, `ScreenRequest`
     /// or `CameraRequest`) is over without an answer from the app: the PC
@@ -463,6 +470,7 @@ fn progress_events(
     peer_id: String,
     name: String,
     incoming: bool,
+    (batch_index, batch_count): (u32, u32),
 ) -> pb_transport::files::Progress {
     let last = Mutex::new(None::<std::time::Instant>);
     Arc::new(move |done, total| {
@@ -487,6 +495,8 @@ fn progress_events(
                     done,
                     total,
                     incoming,
+                    batch_index,
+                    batch_count,
                 },
             );
         }
@@ -1849,12 +1859,31 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 let is_image = offer.kind == pb_protocol::control::OfferKind::ClipboardImage as i32;
                 let refusal =
                     pb_transport::files::refusal(&sh.incoming_dir, offer.size, DEFAULT_MAX_FILE);
+                // The same file again while its old receive still waits on a dead link: that one ends first (it
+                // holds the reservation and the partial), and nobody is asked about this file twice.
+                let again =
+                    match incoming::supersede(&pid, &offer.resume_token, &offer.name, offer.size) {
+                        Some(gone) => {
+                            let _ =
+                                tokio::time::timeout(std::time::Duration::from_secs(2), gone).await;
+                            true
+                        }
+                        None => false,
+                    };
                 // A PC over its quota is refused before anything asks the person; the reservation is held
                 // until the file is done.
                 let permit = (offer.kind == pb_protocol::control::OfferKind::File as i32)
                     .then(|| s.admit(&offer, pb_transport::files::free_bytes(&sh.incoming_dir)));
                 let over_quota = permit.as_ref().and_then(|r| r.as_ref().err().copied());
                 let permit = permit.and_then(|r| r.ok());
+                let batch_id = offer.batch.as_ref().map(|b| b.id);
+                if let Some(id) = batch_id {
+                    incoming::batch_seen(&pid, id, std::time::Instant::now());
+                    // Cancelled here: the batch's answer is now no.
+                    if incoming::batch_refused(&pid, id) {
+                        s.answer_batch(id, false);
+                    }
+                }
                 // What the batch already says about this file.
                 let verdict = permit
                     .as_ref()
@@ -1891,6 +1920,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 } else if verdict == Verdict::Decline {
                     false
                 } else if verdict == Verdict::Accept
+                    || again
                     || sh.auto_accept_peers.allows(&sh.auto_accept, &pid)
                 {
                     // Taken without asking is the batch's yes: its other files are then not counted one by one.
@@ -1942,7 +1972,23 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 let guard = CancelGuard::new(transfer, true);
                 // Text, links and pictures for the clipboard are no transfers: the app lists none for them.
                 let is_file = offer.kind == pb_protocol::control::OfferKind::File as i32;
-                let received = receive_offer_with(
+                let running = (accept && is_file).then(|| {
+                    incoming::Running::start(
+                        &pid,
+                        &offer.resume_token,
+                        &offer.name,
+                        offer.size,
+                        batch_id,
+                    )
+                });
+                let superseded = async {
+                    match &running {
+                        Some(r) => r.superseded().await,
+                        None => std::future::pending().await,
+                    }
+                };
+                let part = offer.batch.as_ref().map_or((0, 0), |b| (b.index, b.count));
+                let receiving = receive_offer_with(
                     &mut s,
                     offer,
                     accept,
@@ -1958,6 +2004,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                                     pid.clone(),
                                     file_name.clone(),
                                     true,
+                                    part,
                                 )
                             }),
                             Some(guard.cancel.clone()),
@@ -1971,9 +2018,19 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                             None => o,
                         }
                     },
-                )
-                .await;
+                );
+                // Dropped without a cancel, so that the partial stays for the new offer to continue.
+                let received = tokio::select! {
+                    r = receiving => r,
+                    () = superseded => Err(pb_transport::Error::Cancelled),
+                };
                 drop(guard);
+                // The reservation first: the new offer waits for `running` to go.
+                drop(permit);
+                drop(running);
+                if let Some(id) = batch_id {
+                    incoming::batch_seen(&pid, id, std::time::Instant::now());
+                }
                 if is_file {
                     push(
                         &sh.events,
@@ -2834,6 +2891,7 @@ impl PbNode {
                             peer.to_string(),
                             name.clone(),
                             false,
+                            (0, 0),
                         )),
                         Some(guard.cancel.clone()),
                     )
@@ -3267,6 +3325,9 @@ impl PbNode {
     /// Stop the file transfers running in one direction (`incoming` true: files from the PC,
     /// false: files this phone sends). Partial files are deleted; the PC is told.
     pub fn cancel_transfers(&self, incoming: bool) {
+        if incoming {
+            incoming::refuse_batches(std::time::Instant::now());
+        }
         cancel_where(|_, inc| inc == incoming);
     }
 
