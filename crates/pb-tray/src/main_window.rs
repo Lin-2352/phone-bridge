@@ -55,7 +55,7 @@ use windows::{
                 PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
                 SIZE_RESTORED, SM_CXDRAG, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYDRAG,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-                SW_SHOW, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+                GetWindowPlacement, SW_SHOW, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
                 WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
@@ -841,6 +841,33 @@ pub fn restore_rect(saved: Option<SavedRect>, monitors: &[RECT]) -> Option<Saved
     visible.then_some((x, y, w, h))
 }
 
+/// How the window opens again: where it was, if its monitor is still there, and what it showed.
+struct Comeback {
+    rect: Option<SavedRect>,
+    maximized: bool,
+    page: Page,
+    sub: settings::Page,
+    open: bool,
+}
+
+/// The names in the settings file are the pages' own; one this build does not know is Home, or the first Settings page.
+fn comes_back(s: &crate::settings::Settings, monitors: &[RECT]) -> Comeback {
+    Comeback {
+        rect: restore_rect(s.main_window_rect, monitors),
+        maximized: s.window_maximized,
+        page: Page::ALL
+            .into_iter()
+            .find(|p| format!("{p:?}") == s.last_page)
+            .unwrap_or(Page::Home),
+        sub: crate::settings_groups::pages()
+            .into_iter()
+            .map(|(p, _)| p)
+            .find(|p| format!("{p:?}") == s.last_settings)
+            .unwrap_or(settings::Page::Devices),
+        open: s.settings_open,
+    }
+}
+
 /// Ctrl+V sends the clipboard from the two pages whose job is sending (Home, Transfers); never from a page with
 /// a text field, never while the search box has the keyboard, and once per press.
 fn paste_sends(page: Page, ctrl: bool, vk: u16, search_focused: bool, repeat: bool) -> bool {
@@ -1220,6 +1247,8 @@ fn note_page(hwnd: HWND) {
     };
     crate::hint::close(hwnd);
     fit_scroll(hwnd);
+    // Kept at once: a Relay that is stopped from outside still comes back here.
+    save_rect(hwnd);
     // The new page is on its way in: ask for its frames.
     sync_timer(hwnd);
     // Someone looks at a phone's state: check it (at most every 30 s; ruling P3).
@@ -4123,15 +4152,40 @@ fn note_normal(hwnd: HWND) {
     }
 }
 
-/// Writes the remembered rect to the settings file if it changed.
+/// Whether the window is maximised, or goes back to it from the taskbar.
+fn is_maximized(hwnd: HWND) -> bool {
+    let mut place = WINDOWPLACEMENT {
+        length: std::mem::size_of::<WINDOWPLACEMENT>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: queries on our own window; `place` carries its size.
+    unsafe {
+        IsZoomed(hwnd).as_bool()
+            || (IsIconic(hwnd).as_bool()
+                && GetWindowPlacement(hwnd, &mut place).is_ok()
+                && place.flags.0 & WPF_RESTORETOMAXIMIZED.0 != 0)
+    }
+}
+
+/// Writes what the window comes back with to the settings file, if any of it changed.
 fn save_rect(hwnd: HWND) {
-    let (Some(Some(rect)), Some(host)) = (with(hwnd, |st| st.normal), HOST.get()) else {
+    let (Some((rect, page, sub, open)), Some(host)) = (
+        with(hwnd, |st| {
+            (st.normal, st.page, st.sub, st.model.settings.open)
+        }),
+        HOST.get(),
+    ) else {
         return;
     };
+    let maximized = is_maximized(hwnd);
     let moved = host.settings.lock().is_ok_and(|mut s| {
-        let moved = s.main_window_rect != Some(rect);
-        s.main_window_rect = Some(rect);
-        moved
+        let before = s.clone();
+        s.main_window_rect = rect.or(s.main_window_rect);
+        s.window_maximized = maximized;
+        s.last_page = format!("{page:?}");
+        s.last_settings = format!("{sub:?}");
+        s.settings_open = open;
+        *s != before
     });
     if moved {
         crate::ui::save_or_tell(&host.settings, &host.settings_path, &host.log);
@@ -5232,7 +5286,8 @@ fn make_window(rect: SavedRect, for_mica: bool) -> Result<(HWND, Surface, Timing
     ))
 }
 
-fn create(page: Page, opened: Instant) {
+/// Opens the main window where the person left it: `None` for the page is the one it showed last.
+fn create(page: Option<Page>, opened: Instant) {
     let Some(host) = HOST.get() else {
         return;
     };
@@ -5252,8 +5307,13 @@ fn create(page: Page, opened: Instant) {
         let exp = pages::timeline_view::Expansion::decode(&days);
         model.timeline = Arc::new(tl_base.with_expansion(&exp));
     }
-    let saved = host.settings.lock().ok().and_then(|s| s.main_window_rect);
-    let rect = restore_rect(saved, &monitors()).unwrap_or_else(default_rect);
+    let back = {
+        let monitors = monitors();
+        let s = host.settings.lock().map(|s| s.clone()).unwrap_or_default();
+        comes_back(&s, &monitors)
+    };
+    let page = page.unwrap_or(back.page);
+    let rect = back.rect.unwrap_or_else(default_rect);
     let glass = open_backdrop(fluent::transparency_on()) == Backdrop::Mica;
     let (hwnd, surface, timing) = match make_window(rect, glass) {
         Ok(v) => v,
@@ -5265,7 +5325,11 @@ fn create(page: Page, opened: Instant) {
     };
     fluent::frame(hwnd, false);
     SURFACE.with(|cell| *cell.borrow_mut() = Some((hwnd.0 as isize, surface)));
-    let state = State::new(hwnd, page, model, tl_base, rect, opened, timing);
+    let mut state = State::new(hwnd, page, model, tl_base, rect, opened, timing);
+    state.sub = back.sub;
+    state.model.settings.sub = back.sub;
+    // Asked for Settings by name, its list comes first; coming back to it, the page that was open.
+    state.model.settings.open = back.open && back.page == page;
     STATE.with(|cell| *cell.borrow_mut() = Some(state));
     match SearchBox::new(hwnd, ID_SEARCH) {
         Ok(sb) => {
@@ -5286,8 +5350,31 @@ fn create(page: Page, opened: Instant) {
     fluent::register_window(hwnd);
     // SAFETY: show and raise our own window.
     unsafe {
-        let _ = ShowWindow(hwnd, SW_SHOW);
+        let show = if back.maximized { SW_SHOWMAXIMIZED } else { SW_SHOW };
+        let _ = ShowWindow(hwnd, show);
         let _ = SetForegroundWindow(hwnd);
+    }
+}
+
+/// The tray's "Open Relay": the open window as it is, or a new one where it was left.
+pub fn open_last() {
+    match current() {
+        Some(hwnd) => {
+            let page = with(hwnd, |st| st.page).unwrap_or(Page::Home);
+            // Settings stays on its open page; `open` would go back to its list.
+            if page == Page::Settings {
+                // SAFETY: restore and raise our own window.
+                unsafe {
+                    if IsIconic(hwnd).as_bool() {
+                        let _ = ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    let _ = SetForegroundWindow(hwnd);
+                }
+            } else {
+                open(page);
+            }
+        }
+        None => create(None, Instant::now()),
     }
 }
 
@@ -5296,7 +5383,7 @@ fn create(page: Page, opened: Instant) {
 pub fn open(page: Page) {
     let opened = Instant::now();
     let Some(hwnd) = current() else {
-        create(page, opened);
+        create(Some(page), opened);
         return;
     };
     with(hwnd, |st| switch(st, page));
@@ -5425,6 +5512,52 @@ mod tests {
             top,
             right,
             bottom,
+        }
+    }
+
+    #[test]
+    fn the_window_comes_back_as_it_was() {
+        let monitors = [rect(0, 0, 1920, 1040), rect(1920, 0, 3840, 1040)];
+        let saved = crate::settings::Settings {
+            main_window_rect: Some((2000, 100, 1000, 700)),
+            window_maximized: true,
+            last_page: "Timeline".into(),
+            last_settings: "Camera".into(),
+            settings_open: true,
+            ..Default::default()
+        };
+        // Through the file and back, as after a restart.
+        let dir = std::env::temp_dir().join(format!("pb-comeback-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let file = dir.join("settings.txt");
+        saved.save(&file).expect("saved");
+        let read = crate::settings::Settings::load(&file);
+        let _ = std::fs::remove_dir_all(&dir);
+        let c = comes_back(&read, &monitors);
+        assert_eq!(c.rect, Some((2000, 100, 1000, 700)));
+        assert!(c.maximized);
+        assert_eq!(c.page, Page::Timeline);
+        assert_eq!(c.sub, settings::Page::Camera);
+        assert!(c.open);
+        // Its monitor is gone: the default place, and everything else as it was.
+        let c = comes_back(&read, &monitors[..1]);
+        assert_eq!(c.rect, None);
+        assert!(c.maximized);
+        assert_eq!((c.page, c.sub), (Page::Timeline, settings::Page::Camera));
+        // Nothing saved, or a name a newer Relay wrote: Home and the first Settings page.
+        for last in ["", "Nowhere"] {
+            let c = comes_back(
+                &crate::settings::Settings {
+                    last_page: last.into(),
+                    last_settings: last.into(),
+                    ..Default::default()
+                },
+                &monitors,
+            );
+            assert_eq!(
+                (c.rect, c.maximized, c.page, c.sub, c.open),
+                (None, false, Page::Home, settings::Page::Devices, false)
+            );
         }
     }
 

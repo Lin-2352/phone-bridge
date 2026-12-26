@@ -4206,7 +4206,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
             save_settings(st);
         }
         ID_OPEN_FLYOUT => open_flyout(hwnd, st),
-        ID_OPEN_MAIN => crate::main_window::open(crate::main_window::Page::Home),
+        ID_OPEN_MAIN => crate::main_window::open_last(),
         ID_SETTINGS => {
             // Which devices still answer as the paired one (the page updates
             // when it ends); the window asks too, under the same debounce.

@@ -97,6 +97,12 @@ pub struct Settings {
     /// Where the main window was last (x, y, width, height in screen
     /// pixels); None until it has been closed once.
     pub main_window_rect: Option<(i32, i32, i32, i32)>,
+    /// The main window was maximised when last seen.
+    pub window_maximized: bool,
+    /// The page the main window showed last, and the Settings page with whether it was open (a narrow window).
+    pub last_page: String,
+    pub last_settings: String,
+    pub settings_open: bool,
     /// The Timeline days the user opened or closed ("day:1,day:0").
     pub timeline_days: String,
     /// The main window's side bar is folded to icons.
@@ -168,6 +174,10 @@ impl Default for Settings {
             pause_until: 0,
             log_dir: PathBuf::new(),
             main_window_rect: None,
+            window_maximized: false,
+            last_page: String::new(),
+            last_settings: String::new(),
+            settings_open: false,
             timeline_days: String::new(),
             side_folded: false,
             side_width: *SIDE_WIDTHS.start(),
@@ -423,6 +433,10 @@ impl Settings {
                     }
                 }
                 "hints" => s.hints = parse_bool(v).unwrap_or(s.hints),
+                "window_maximized" => s.window_maximized = v == "on",
+                "last_page" => s.last_page = v.chars().take(32).collect(),
+                "last_settings" => s.last_settings = v.chars().take(32).collect(),
+                "settings_open" => s.settings_open = v == "on",
                 "timeline_days" => s.timeline_days = v.chars().take(4096).collect(),
                 "log_dir" => {
                     if !v.is_empty() {
@@ -549,6 +563,18 @@ gate_control={}
         }
         if !self.hints {
             text += "hints=off\n";
+        }
+        if self.window_maximized {
+            text += "window_maximized=on\n";
+        }
+        if !self.last_page.is_empty() {
+            text += &format!("last_page={}\n", self.last_page);
+        }
+        if !self.last_settings.is_empty() {
+            text += &format!("last_settings={}\n", self.last_settings);
+        }
+        if self.settings_open {
+            text += "settings_open=on\n";
         }
         if !self.timeline_days.is_empty() {
             text += &format!("timeline_days={}\n", self.timeline_days);
@@ -1142,6 +1168,10 @@ pause_until=soon
             "version",
             "main_window_rect",
             "timeline_days",
+            "window_maximized",
+            "last_page",
+            "last_settings",
+            "settings_open",
             "side_folded",
             "log_dir",
             "paused",
@@ -1288,6 +1318,10 @@ pause_until=soon
             pause_until: 1_800_003_600,
             log_dir: PathBuf::from(r"E:\Logs"),
             main_window_rect: Some((-1200, 40, 1000, 700)),
+            window_maximized: true,
+            last_page: "Timeline".into(),
+            last_settings: "Camera".into(),
+            settings_open: true,
             timeline_days: "20000:1,19999:0".into(),
             version: SETTINGS_VERSION,
             extra: vec![("future_key".into(), "7".into())],
