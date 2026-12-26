@@ -448,7 +448,7 @@ fn receive_failure(
     use pb_transport::{files::Refusal, Error};
     match (e, refusal) {
         (Error::TooLarge, Some(Refusal::OverCap)) => format!("{file} is over the 4 GB limit"),
-        (Error::TooLarge, Some(Refusal::NoSpace)) => {
+        (Error::NoSpace, _) | (Error::TooLarge, Some(Refusal::NoSpace)) => {
             format!("Not enough space on this phone for {file}")
         }
         _ => e.to_string(),
@@ -4364,5 +4364,14 @@ mod log_tests {
         assert_eq!(folder_of(&dir, &day.join("a.jpg")), "Holiday/Day 1");
         assert_eq!(folder_of(&dir, &dir.join("c.jpg")), "");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// C5: a disk that fills while the file arrives is named.
+    #[test]
+    fn a_full_disk_on_the_phone_is_named() {
+        assert_eq!(
+            receive_failure("a.zip", None, &pb_transport::Error::NoSpace),
+            "Not enough space on this phone for a.zip"
+        );
     }
 }
