@@ -4416,10 +4416,7 @@ mod session_end_tests {
         let (pc_id, phone_id) = (pc.peer_id().to_string(), phone.node.peer_id());
         *phone.shared.camera_user_stop.lock().unwrap() =
             Some(Grace::new(pc.peer_id(), std::time::Instant::now()));
-        let (sent, ()) = tokio::join!(
-            phone.start_here(pc_id, PbStart::Camera),
-            taken(&mut pc_ev)
-        );
+        let (sent, ()) = tokio::join!(phone.start_here(pc_id, PbStart::Camera), taken(&mut pc_ev));
         sent.unwrap();
         let start = pb_protocol::control::CameraStart {
             id: 0,

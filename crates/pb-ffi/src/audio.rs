@@ -1070,8 +1070,7 @@ mod tests {
             let pump = r.phone_pump();
             let (pcs, pc) = (r.phone.peer_id(), r.pc.clone());
             let is_retry = req.resume;
-            let asking =
-                tokio::spawn(async move { pc.open_audio(&pcs, req, || {}).await.is_ok() });
+            let asking = tokio::spawn(async move { pc.open_audio(&pcs, req, || {}).await.is_ok() });
             // A retry with nothing kept is declined without a question.
             if is_retry {
                 assert!(!asking.await.unwrap());

@@ -80,8 +80,8 @@ pub fn needs_network(c: &Cmd) -> bool {
         | Cmd::PullClipboard { .. }
         | Cmd::ControlPhone
         | Cmd::ShowScreen(_)
-        | Cmd::StartCamera
-        | Cmd::StartAudio(_)
+        | Cmd::StartCamera(_)
+        | Cmd::StartAudio(..)
         | Cmd::SendText { .. }
         | Cmd::NotifyAction { .. } => true,
         // Pausing and resuming tell the transport: never refused for being paused.
@@ -315,10 +315,11 @@ mod tests {
     fn sending_is_refused_but_stopping_and_unpairing_are_not() {
         assert!(needs_network(&Cmd::SendFiles(None, vec![])));
         assert!(needs_network(&Cmd::ShowScreen(None)));
-        assert!(needs_network(&Cmd::StartCamera));
+        assert!(needs_network(&Cmd::StartCamera(None)));
         assert!(needs_network(&Cmd::ControlPhone));
         assert!(needs_network(&Cmd::StartAudio(
-            crate::audio_state::Dir::PcToPhone
+            crate::audio_state::Dir::PcToPhone,
+            None
         )));
         assert!(!needs_network(&Cmd::StopAudio(
             crate::audio_state::Dir::PcToPhone

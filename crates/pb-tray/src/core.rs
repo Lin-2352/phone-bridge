@@ -1034,11 +1034,13 @@ pub enum Cmd {
     /// Give up on a phone-screen request the phone has not answered yet.
     CancelScreen,
     /// Use the phone's camera as a webcam on this PC.
-    StartCamera,
+    /// The camera of this phone (`None`: the default one).
+    StartCamera(Option<String>),
     /// Stop the phone camera (and remove the virtual camera).
     StopCamera,
     /// Start audio sharing in this direction (the PC dials).
-    StartAudio(crate::audio_state::Dir),
+    /// Audio with this phone (`None`: the default one).
+    StartAudio(crate::audio_state::Dir, Option<String>),
     /// Stop or cancel audio sharing in this direction.
     StopAudio(crate::audio_state::Dir),
     /// Switch the phone camera's lens (front or back).
@@ -1083,6 +1085,8 @@ pub enum Cmd {
 }
 
 pub enum UiEvent {
+    /// A phone asked for a start: send this, as the PC's own button does.
+    PhoneAsks(Cmd),
     /// A phone just paired while Share clipboard is on: share with it too?
     AskShareClipboard {
         id: PeerId,
@@ -2856,11 +2860,13 @@ pub async fn run(
                         ui(UiEvent::Info("You cancelled the screen request".into()));
                     }
                 }
-                Some(Cmd::StartCamera) => {
-                    let target = default_target(&peers, &settings);
-                    let Some((id, name)) = target else {
-                        ui(UiEvent::Info("Pair a phone first".into()));
-                        continue;
+                Some(Cmd::StartCamera(to)) => {
+                    let (id, name) = match send_target(&peers, &settings, to.as_deref()) {
+                        Ok(t) => t,
+                        Err(why) => {
+                            ui(UiEvent::Info(why.into()));
+                            continue;
+                        }
                     };
                     let mut request = CAMERA_REQUEST.lock().unwrap_or_else(|p| p.into_inner());
                     if crate::camera::is_running() || request.as_ref().is_some_and(|h| !h.is_finished()) {
@@ -2890,11 +2896,13 @@ pub async fn run(
                     }
                     tokio::task::spawn_blocking(crate::camera::stop);
                 }
-                Some(Cmd::StartAudio(d)) => {
-                    let target = default_target(&peers, &settings);
-                    let Some((id, name)) = target else {
-                        ui(UiEvent::Info("Pair a phone first".into()));
-                        continue;
+                Some(Cmd::StartAudio(d, to)) => {
+                    let (id, name) = match send_target(&peers, &settings, to.as_deref()) {
+                        Ok(t) => t,
+                        Err(why) => {
+                            ui(UiEvent::Info(why.into()));
+                            continue;
+                        }
                     };
                     let ui: Arc<dyn Fn(UiEvent) + Send + Sync> = ui.clone();
                     if let Some(other) = crate::audio::busy_other(d) {
@@ -3553,6 +3561,46 @@ fn retry_tokens() -> &'static RetryTokens {
 }
 
 /// The phone asked to lock this PC: `lock` runs only with the switch on. True when the PC is locked.
+/// The command a phone's `StartHere` runs: the one the PC's own button sends, at the phone that asked. `None`
+/// for an unknown kind, or when `running` says that share is already asking or on (the button would then stop it
+/// or do nothing, and a phone only ever starts).
+fn phone_start(
+    kind: i32,
+    peer: &str,
+    running: impl Fn(pb_protocol::control::StartKind) -> bool,
+) -> Option<Cmd> {
+    use crate::audio_state::Dir;
+    use pb_protocol::control::StartKind as K;
+    let kind = K::try_from(kind).ok()?;
+    let to = Some(peer.to_string());
+    let cmd = match kind {
+        K::Unspecified => return None,
+        K::Screen => Cmd::ShowScreen(to),
+        K::Camera => Cmd::StartCamera(to),
+        K::PhoneAudio => Cmd::StartAudio(Dir::PhoneToPc, to),
+        K::PcAudio => Cmd::StartAudio(Dir::PcToPhone, to),
+    };
+    (!running(kind)).then_some(cmd)
+}
+
+/// Whether the share `kind` asks for cannot be started now, read from what is really running.
+fn start_running(kind: pb_protocol::control::StartKind) -> bool {
+    use crate::audio_state::{Dir, Phase};
+    use pb_protocol::control::StartKind as K;
+    let audio = |d| crate::audio::phase(d) != Phase::Idle || crate::audio::busy_other(d).is_some();
+    match kind {
+        K::Unspecified => true,
+        K::Screen => crate::screen_window::is_open() || screen_pending(),
+        K::Camera => {
+            crate::camera::is_running()
+                || crate::camera::pending()
+                || request_pending(&CAMERA_REQUEST)
+        }
+        K::PhoneAudio => audio(Dir::PhoneToPc),
+        K::PcAudio => audio(Dir::PcToPhone),
+    }
+}
+
 fn answer_lock(allowed: bool, lock: impl FnOnce() -> bool) -> bool {
     allowed && lock()
 }
@@ -4800,6 +4848,20 @@ async fn pump_session(
                 }
                 break;
             }
+            Ok(Some(ControlMsg::StartHere(m))) => {
+                match phone_start(m.kind, &s.peer.to_string(), start_running) {
+                    Some(cmd) => {
+                        lines.why = "asked for a start, taken up".into();
+                        ui(UiEvent::PhoneAsks(cmd));
+                        s.close_taken();
+                    }
+                    None => {
+                        lines.why = "asked for a start, not possible now".into();
+                        s.close_declined();
+                    }
+                }
+                break;
+            }
             Ok(Some(ControlMsg::LockPc(_))) => {
                 let allowed = settings.lock().map(|x| x.allow_lock).unwrap_or(false);
                 let from = s.peer_name.clone();
@@ -5841,7 +5903,61 @@ mod tests {
             }
             reading.await.unwrap();
         }
+        // A phone's start reaches the window as the command for that phone, and the phone hears it was taken.
+        let asked: Arc<Mutex<Vec<String>>> = Arc::default();
+        for (kind, taken) in [
+            (pb_protocol::control::StartKind::Screen, true),
+            (pb_protocol::control::StartKind::Unspecified, false),
+        ] {
+            let answer = async { phone.start_here(&pc.peer_id(), kind).await };
+            let read = async {
+                let inc = pc_ev.sessions.recv().await.unwrap();
+                let asked = asked.clone();
+                pump_session(
+                    inc,
+                    Log::open(dir.join("tray.log")),
+                    Arc::new(move |e: UiEvent| {
+                        if let UiEvent::PhoneAsks(Cmd::ShowScreen(Some(p))) = e {
+                            asked.lock().unwrap().push(p);
+                        }
+                    }),
+                    SharedSettings::default(),
+                    Arc::default(),
+                    Arc::new(ToastImages::new(dir.join("toasts"))),
+                )
+                .await;
+            };
+            let (answer, ()) = tokio::join!(answer, read);
+            assert_eq!(answer.is_ok(), taken, "{kind:?}: {answer:?}");
+        }
+        assert_eq!(*asked.lock().unwrap(), [phone.peer_id().to_string()]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a phone's start runs: the command the PC's own button sends, at the phone that asked, and never a
+    /// stop. Nothing for a share already asking or running, or for a kind this build does not know.
+    #[test]
+    fn a_phone_start_is_the_buttons_command_for_that_phone() {
+        use crate::audio_state::Dir;
+        use pb_protocol::control::StartKind as K;
+        let idle = |_: K| false;
+        let got = |kind: K| phone_start(kind as i32, "abc", idle);
+        assert!(matches!(got(K::Screen), Some(Cmd::ShowScreen(Some(p))) if p == "abc"));
+        assert!(matches!(got(K::Camera), Some(Cmd::StartCamera(Some(p))) if p == "abc"));
+        assert!(matches!(
+            got(K::PhoneAudio),
+            Some(Cmd::StartAudio(Dir::PhoneToPc, Some(p))) if p == "abc"
+        ));
+        assert!(matches!(
+            got(K::PcAudio),
+            Some(Cmd::StartAudio(Dir::PcToPhone, Some(p))) if p == "abc"
+        ));
+        for kind in [0, 5, -1] {
+            assert!(phone_start(kind, "abc", idle).is_none(), "{kind}");
+        }
+        for k in [K::Screen, K::Camera, K::PhoneAudio, K::PcAudio] {
+            assert!(phone_start(k as i32, "abc", |r| r == k).is_none(), "{k:?}");
+        }
     }
 
     #[test]

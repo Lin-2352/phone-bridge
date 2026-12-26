@@ -2415,6 +2415,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             }
         }
         // The menu, Home and the flyout read the state when they draw.
+        UiEvent::PhoneAsks(cmd) => {
+            let _ = st.cmds.send(cmd);
+        }
         UiEvent::AudioChanged => {
             show_face(hwnd, st);
             refresh_flyout(st);
@@ -3185,7 +3188,7 @@ fn end_control(hwnd: HWND, why: &str, via: &str) {
 /// cancel the question.
 fn toggle_audio(st: &State, d: crate::audio_state::Dir) {
     let cmd = if crate::audio::phase(d) == crate::audio_state::Phase::Idle {
-        Cmd::StartAudio(d)
+        Cmd::StartAudio(d, None)
     } else {
         Cmd::StopAudio(d)
     };
@@ -4240,7 +4243,7 @@ fn camera_toggle() -> Cmd {
     if crate::camera::is_running() || crate::camera::pending() {
         Cmd::StopCamera
     } else {
-        Cmd::StartCamera
+        Cmd::StartCamera(None)
     }
 }
 
@@ -4369,7 +4372,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         }
         ID_SCREEN_HIDE => crate::screen_window::close(),
         ID_CAMERA_START => {
-            let _ = st.cmds.send(Cmd::StartCamera);
+            let _ = st.cmds.send(Cmd::StartCamera(None));
         }
         ID_CAMERA_STOP => {
             let _ = st.cmds.send(Cmd::StopCamera);
