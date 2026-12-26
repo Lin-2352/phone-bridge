@@ -376,6 +376,12 @@ pub fn classify(name: &str) -> FileRisk {
     }
 }
 
+/// Whether one answer for a batch never covers `name`: what runs code (an Android package too) and shortcuts.
+pub fn asked_alone(name: &str) -> bool {
+    let name = sanitize_file_name(name);
+    classify(&name) != FileRisk::Normal || name.to_ascii_lowercase().ends_with(".apk")
+}
+
 /// Make a sender-supplied name safe for any file system: no directories, no
 /// `..`, no control or reserved characters, no Windows device names, no
 /// trailing dots/spaces, bounded length. Never returns an empty name.
@@ -1169,6 +1175,11 @@ pub async fn receive_offer_with(
             Ok(Received::Again)
         }
         Ok(Some((dest, sha))) => {
+            if let Some(b) = &offer.batch {
+                session
+                    .quotas
+                    .batch_saved(session.peer, b.id, b.index, &offer.resume_token);
+            }
             // Before the answer: it is exactly the answer that may get lost.
             if let Some((r, token)) = &retry {
                 let mut store = r.store.lock().unwrap_or_else(|p| p.into_inner());

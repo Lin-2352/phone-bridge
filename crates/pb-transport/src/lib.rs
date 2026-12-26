@@ -1792,6 +1792,22 @@ impl Session {
         self.quotas.offer(self.peer, size, free, Instant::now())
     }
 
+    /// [`Session::offer_permit`] for a file offer, batches included (see [`quota::PeerQuotas::offer_file`]): ask
+    /// [`quota::OfferPermit::verdict`] what to do with it.
+    pub fn admit(
+        &self,
+        offer: &pb_protocol::control::Offer,
+        free: u64,
+    ) -> Result<quota::OfferPermit, quota::QuotaRefusal> {
+        self.quotas
+            .offer_file(self.peer, offer, free, Instant::now())
+    }
+
+    /// The person's answer about a whole batch (`Ask::Batch`).
+    pub fn answer_batch(&self, id: u64, accept: bool) {
+        self.quotas.answer_batch(self.peer, id, accept);
+    }
+
     async fn start(
         conn: Connection,
         peer: PeerId,

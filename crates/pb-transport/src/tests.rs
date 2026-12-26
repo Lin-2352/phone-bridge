@@ -1471,6 +1471,39 @@ mod transfers {
     }
 
     #[tokio::test(flavor = "multi_thread")]
+    async fn a_saved_file_is_not_taken_again_under_the_same_yes() {
+        use crate::quota::{Ask, Verdict};
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("batch-again");
+        let data = pattern(10);
+        let mut verdicts = Vec::new();
+        for _ in 0..2 {
+            let send =
+                phone.send_file_with(&pcid, "a.bin", 10, "", &data[..], in_batch("", 0));
+            let receive = async {
+                let mut s = pc_ev.sessions.recv().await.unwrap();
+                loop {
+                    if let Some(ControlMsg::Offer(o)) = s.recv().await.unwrap() {
+                        let permit = s.admit(&o, 1 << 40).unwrap();
+                        verdicts.push(permit.verdict(&o.name));
+                        s.answer_batch(77, true);
+                        return receive_offer(&mut s, o, true, &dir, DEFAULT_MAX_FILE, None)
+                            .await;
+                    }
+                }
+            };
+            let (a, b) = tokio::join!(send, receive);
+            a.unwrap();
+            b.unwrap();
+        }
+        assert_eq!(
+            verdicts,
+            [Verdict::Ask(Ask::Batch), Verdict::Ask(Ask::File)]
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
         let (pc, mut pc_ev, phone, _pev) = paired().await;
         for older in [true, false] {
