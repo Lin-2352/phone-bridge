@@ -2744,8 +2744,25 @@ impl PbNode {
     /// supplies a fresh descriptor whenever the file must be read again. `transfer` is the app's own number for it, in
     /// its events and for `cancel_transfer`; it holds from the call on, so a send can be cancelled before its first byte.
     #[allow(clippy::too_many_arguments)]
-    #[uniffi::method(default(batch = None, modified = 0))]
     pub async fn send_file_resumable(
+        &self,
+        transfer: u64,
+        peer_id: String,
+        opener: Arc<dyn FileOpener>,
+        name: String,
+        size: u64,
+        mime: String,
+        token: Vec<u8>,
+    ) -> Result<(), PbError> {
+        self.send_file_in_batch(transfer, peer_id, opener, name, size, mime, token, None, 0)
+            .await
+    }
+
+    /// [`PbNode::send_file_resumable`] for one file of a batch (`batch` null for a single file) that keeps the date it
+    /// was last changed (`modified`, Unix seconds, 0 unknown). Send the first file of a batch alone until it is
+    /// answered; on "declined" stop the batch. A PC without `batch` gets a plain offer.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_file_in_batch(
         &self,
         transfer: u64,
         peer_id: String,
