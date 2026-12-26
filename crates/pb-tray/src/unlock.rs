@@ -3,20 +3,11 @@
 //! everywhere. The verification call itself lives in pb-platform-win (a worker thread only).
 #![cfg_attr(not(windows), allow(dead_code))]
 
+pub use pb_platform_win::hello::HelloState;
+use pb_platform_win::hello::Verdict;
+
 /// Windows 11's build (22000) is the first with the Hello consent verifier interop.
 pub const MIN_BUILD: u32 = 22000;
-
-/// What Windows reports about Hello (`UserConsentVerifierAvailability`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HelloState {
-    Available,
-    NotConfigured,
-    DisabledByPolicy,
-    DeviceBusy,
-    /// Windows did not answer the question at all.
-    CallFailed,
-    Unavailable,
-}
 
 /// Whether the gate can run on this PC, and the reason when it cannot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -213,11 +204,14 @@ fn decide(
     grace: &std::sync::Mutex<Grace>,
     a: GateAvailability,
     what: Guarded,
-    verify: impl FnOnce() -> std::io::Result<bool>,
+    verify: impl FnOnce() -> std::io::Result<Verdict>,
 ) -> (bool, Option<GateAvailability>) {
     let (ok, why) = match step_for(a, what) {
         GateStep::Prompt => match verify() {
-            Ok(verified) => (verified, None),
+            Ok(Verdict::Yes) => (true, None),
+            Ok(Verdict::Canceled) => (false, None),
+            // Windows answered and said no: not a broken Hello, so turning the gate off is refused too.
+            Ok(Verdict::Refused(why)) => (false, Some(GateAvailability::NoHello(why))),
             // The prompt itself failed: the rule for a failed availability check, so a broken Hello cannot lock the
             // person in, and anything else is refused with its reason, never silently.
             Err(_) => {
@@ -252,25 +246,12 @@ pub fn would_prompt(enabled: bool) -> bool {
 }
 
 #[cfg(windows)]
-fn hello_to_state(s: pb_platform_win::hello::HelloState) -> HelloState {
-    use pb_platform_win::hello::HelloState as H;
-    match s {
-        H::Available => HelloState::Available,
-        H::NotConfigured => HelloState::NotConfigured,
-        H::DisabledByPolicy => HelloState::DisabledByPolicy,
-        H::DeviceBusy => HelloState::DeviceBusy,
-        H::CallFailed => HelloState::CallFailed,
-        H::Unavailable => HelloState::Unavailable,
-    }
-}
-
-#[cfg(windows)]
 /// Whether the gate can run on this PC right now (asks Windows: call it off the window thread).
 pub fn current_availability() -> GateAvailability {
     availability(
         crate::fluent::os_build(),
         crate::fluent::remote_session(),
-        hello_to_state(pb_platform_win::hello::hello_state()),
+        pb_platform_win::hello::hello_state(),
     )
 }
 
@@ -530,7 +511,7 @@ mod tests {
         all
     }
 
-    fn no_answer() -> std::io::Result<bool> {
+    fn no_answer() -> std::io::Result<Verdict> {
         Err(std::io::Error::other("Hello did not answer"))
     }
 
@@ -543,14 +524,33 @@ mod tests {
                 for answer in 0..3 {
                     let g = std::sync::Mutex::new(Grace::new());
                     let (ok, _) = decide(&g, a, what, || match answer {
-                        0 => Ok(true),
-                        1 => Ok(false),
+                        0 => Ok(Verdict::Yes),
+                        1 => Ok(Verdict::Canceled),
                         _ => no_answer(),
                     });
                     let open = !g.lock().unwrap().needs_unlock(std::time::Instant::now());
                     assert_eq!(ok, open, "{a:?} {what:?} answer {answer}");
                 }
             }
+        }
+    }
+
+    /// Windows answered and said no (too many tries, busy, unplugged): that is not a broken Hello, so nothing goes
+    /// through, turning the gate off included, and the person is told.
+    #[test]
+    fn a_refused_prompt_lets_nothing_through_and_says_why() {
+        for what in EVERY_GUARDED {
+            let g = std::sync::Mutex::new(Grace::new());
+            assert_eq!(
+                decide(&g, GateAvailability::Available, what, || Ok(
+                    Verdict::Refused(HelloState::DeviceBusy)
+                )),
+                (
+                    false,
+                    Some(GateAvailability::NoHello(HelloState::DeviceBusy))
+                ),
+                "{what:?}"
+            );
         }
     }
 
@@ -574,11 +574,11 @@ mod tests {
         }
         // A cancelled prompt is a plain no: nothing to explain.
         assert_eq!(
-            decide(&fresh(), a, Guarded::Unpair, || Ok(false)),
+            decide(&fresh(), a, Guarded::Unpair, || Ok(Verdict::Canceled)),
             (false, None)
         );
         assert_eq!(
-            decide(&fresh(), a, Guarded::Unpair, || Ok(true)),
+            decide(&fresh(), a, Guarded::Unpair, || Ok(Verdict::Yes)),
             (true, None)
         );
     }
