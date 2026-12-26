@@ -1,20 +1,20 @@
 place	expectation	status (done <test> | n/a <reason> | open <task>)
 PC: Home	pointer over, pressed and focus	open 3.5
-PC: Home	name or hint	done every_home_hit_has_a_name
+PC: Home	name or hint	open 3.5
 PC: Home	keyboard and shortcut	open 3.1
-PC: Home	right click or long press	open 3.1
-PC: Home	main click does the obvious	open 2.1
+PC: Home	right click or long press	done right_click_menu_key_and_dots_open_the_same_menu
+PC: Home	main click does the obvious	done with_no_phone_the_one_thing_to_do_is_pair
 PC: Home	selection	n/a Home has no list of rows to select
 PC: Home	drop in	open 3.1
 PC: Home	drag or share out	open 3.1
 PC: Home	copy	done a_kept_text_shows_itself_with_a_copy_button
 PC: Home	undo	open 2.1
-PC: Home	empty	done nothing_paired_shows_empty_state_with_pair
-PC: Home	loading	open 2.1
-PC: Home	error with a fix	done a_stopped_core_disables_everything_and_offers_restart
+PC: Home	empty	open 3.5
+PC: Home	loading	done a_waiting_start_says_so_and_cancels_even_while_paused
+PC: Home	error with a fix	open 3.5
 PC: Home	offline	done a_phone_on_this_network_that_relay_cannot_reach_says_so
 PC: Home	long text	open 2.1
-PC: Home	narrow and wide	open 2.1
+PC: Home	narrow and wide	done home_has_the_same_order_in_both_looks
 PC: Home	125 to 200 % and large text	open 2.1
 PC: Home	light, dark and high contrast	open 3.6
 PC: Home	reduced motion	open 3.5
@@ -22,45 +22,45 @@ PC: Home	movement in and out	done a_page_on_its_way_in_is_not_yet_where_it_ends
 PC: Home	remembers its state	open 3.6
 PC: Home	search or filter above 10 rows	n/a Home shows at most five of each, with no search
 PC: Home	scrolling by wheel, touchpad, keys and bar	open 2.1
-PC: Home	progress with cancel and retry	done a_pending_screen_request_shows_cancel_and_stays_clickable_when_paused
+PC: Home	progress with cancel and retry	open 3.5
 PC: Home	true after a restart	open 3.6
-PC: Home	screen reader	open 3.2
+PC: Home	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: Home	touch size	open 2.1
-PC: Home	time and number format	open 2.1
+PC: Home	time and number format	done times_and_numbers_read_the_same_way
 PC: Transfers	pointer over, pressed and focus	open 3.5
 PC: Transfers	name or hint	done every_hit_has_a_name
 PC: Transfers	keyboard and shortcut	open 3.1
-PC: Transfers	right click or long press	open 3.1
+PC: Transfers	right click or long press	done right_click_menu_key_and_dots_open_the_same_menu
 PC: Transfers	main click does the obvious	done row_buttons_do_what_they_say
 PC: Transfers	selection	done ticking_rows_shows_the_bar_and_it_acts_on_exactly_those_rows
 PC: Transfers	drop in	open 3.1
 PC: Transfers	drag or share out	open 3.1
 PC: Transfers	copy	n/a Transfers rows hold no text to copy
-PC: Transfers	undo	open 3.1
+PC: Transfers	undo	done removed_rows_come_back_with_one_undo
 PC: Transfers	empty	done an_empty_transfers_page_says_so
 PC: Transfers	loading	open 2.4
-PC: Transfers	error with a fix	open 3.1
-PC: Transfers	offline	open 2.2
-PC: Transfers	long text	open 2.4
+PC: Transfers	error with a fix	done a_failed_row_says_why_and_offers_retry
+PC: Transfers	offline	done an_unreachable_phone_says_what_to_check
+PC: Transfers	long text	done a_name_is_cut_by_its_width
 PC: Transfers	narrow and wide	open 2.4
 PC: Transfers	125 to 200 % and large text	open 3.6
 PC: Transfers	light, dark and high contrast	open 3.6
 PC: Transfers	reduced motion	open 3.5
 PC: Transfers	movement in and out	done a_page_on_its_way_in_is_not_yet_where_it_ends
 PC: Transfers	remembers its state	open 3.6
-PC: Transfers	search or filter above 10 rows	open 3.1
+PC: Transfers	search or filter above 10 rows	done search_comes_with_the_eleventh_row_and_stays_while_it_narrows
 PC: Transfers	scrolling by wheel, touchpad, keys and bar	open 2.4
-PC: Transfers	progress with cancel and retry	open 3.1
-PC: Transfers	true after a restart	open 2.4
-PC: Transfers	screen reader	open 3.2
+PC: Transfers	progress with cancel and retry	done row_buttons_do_what_they_say
+PC: Transfers	true after a restart	done queue_survives_restart_as_paused
+PC: Transfers	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: Transfers	touch size	open 2.4
-PC: Transfers	time and number format	open 3.1
+PC: Transfers	time and number format	done sizes_are_decimal_with_one_decimal_under_ten
 PC: History	pointer over, pressed and focus	open 3.5
 PC: History	name or hint	done every_hit_is_described_with_day_state_and_row_names
 PC: History	keyboard and shortcut	open 3.1
-PC: History	right click or long press	open 3.1
+PC: History	right click or long press	done right_click_menu_key_and_dots_open_the_same_menu
 PC: History	main click does the obvious	done a_click_on_a_row_that_is_not_a_file_opens_details
-PC: History	selection	open 3.1
+PC: History	selection	done shift_selects_a_range
 PC: History	drop in	open 3.1
 PC: History	drag or share out	open 3.1
 PC: History	copy	open 3.1
@@ -79,14 +79,14 @@ PC: History	remembers its state	done choices_survive_a_restart_and_pruned_days_a
 PC: History	search or filter above 10 rows	done search_narrows_rows_and_drops_empty_days
 PC: History	scrolling by wheel, touchpad, keys and bar	open 2.4
 PC: History	progress with cancel and retry	n/a History lists finished rows, with no progress
-PC: History	true after a restart	open 2.4
-PC: History	screen reader	open 3.2
+PC: History	true after a restart	done a_renamed_phone_keeps_its_history
+PC: History	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: History	touch size	open 2.4
-PC: History	time and number format	open 3.1
+PC: History	time and number format	done times_read_minutes_ago_today
 PC: phone page	pointer over, pressed and focus	open 3.5
 PC: phone page	name or hint	done every_hit_has_a_name
 PC: phone page	keyboard and shortcut	open 3.1
-PC: phone page	right click or long press	open 3.1
+PC: phone page	right click or long press	done right_click_menu_key_and_dots_open_the_same_menu
 PC: phone page	main click does the obvious	done remove_and_pair_use_the_tray_actions
 PC: phone page	selection	n/a The phone page has no list to select from
 PC: phone page	drop in	open 3.1
@@ -107,8 +107,8 @@ PC: phone page	remembers its state	open 3.6
 PC: phone page	search or filter above 10 rows	open 3.1
 PC: phone page	scrolling by wheel, touchpad, keys and bar	open 2.4
 PC: phone page	progress with cancel and retry	n/a The phone page shows no transfer progress
-PC: phone page	true after a restart	open 2.4
-PC: phone page	screen reader	open 3.2
+PC: phone page	true after a restart	done perms_round_trip_through_devices_txt
+PC: phone page	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: phone page	touch size	open 2.4
 PC: phone page	time and number format	open 2.4
 PC: Settings list	pointer over, pressed and focus	open 3.5
@@ -126,7 +126,7 @@ PC: Settings list	loading	open 2.4
 PC: Settings list	error with a fix	open 2.4
 PC: Settings list	offline	n/a Settings are stored on this PC
 PC: Settings list	long text	open 2.4
-PC: Settings list	narrow and wide	open 2.4
+PC: Settings list	narrow and wide	done below_752_the_list_opens_a_page_with_a_way_back
 PC: Settings list	125 to 200 % and large text	open 3.6
 PC: Settings list	light, dark and high contrast	open 3.6
 PC: Settings list	reduced motion	open 3.5
@@ -136,7 +136,7 @@ PC: Settings list	search or filter above 10 rows	done search_lists_matches_from_
 PC: Settings list	scrolling by wheel, touchpad, keys and bar	open 2.4
 PC: Settings list	progress with cancel and retry	n/a Settings start no transfers
 PC: Settings list	true after a restart	open 3.6
-PC: Settings list	screen reader	open 3.2
+PC: Settings list	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: Settings list	touch size	open 2.4
 PC: Settings list	time and number format	n/a The list shows no times or numbers
 PC: Settings pages	pointer over, pressed and focus	open 3.5
@@ -164,13 +164,13 @@ PC: Settings pages	search or filter above 10 rows	done search_lists_matches_from
 PC: Settings pages	scrolling by wheel, touchpad, keys and bar	open 2.4
 PC: Settings pages	progress with cancel and retry	n/a Settings start no transfers
 PC: Settings pages	true after a restart	open 3.6
-PC: Settings pages	screen reader	open 3.2
+PC: Settings pages	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: Settings pages	touch size	open 2.4
-PC: Settings pages	time and number format	open 2.4
+PC: Settings pages	time and number format	done a_page_with_nothing_to_list_says_why_and_sizes_read_the_one_way
 PC: side bar	pointer over, pressed and focus	open 3.5
 PC: side bar	name or hint	done every_control_on_every_page_has_a_hint
 PC: side bar	keyboard and shortcut	open 3.1
-PC: side bar	right click or long press	open 3.1
+PC: side bar	right click or long press	done right_click_menu_key_and_dots_open_the_same_menu
 PC: side bar	main click does the obvious	done clicks_map_to_nav_items_and_page_hits
 PC: side bar	selection	done folded_only_where_you_are_is_filled
 PC: side bar	drop in	open 3.1
@@ -178,23 +178,23 @@ PC: side bar	drag or share out	open 3.1
 PC: side bar	copy	n/a The side bar holds no text to copy
 PC: side bar	undo	n/a The side bar changes nothing that needs undoing
 PC: side bar	empty	open 2.1
-PC: side bar	loading	open 2.1
+PC: side bar	loading	done the_side_bar_says_what_the_head_says
 PC: side bar	error with a fix	open 2.1
 PC: side bar	offline	open 2.1
 PC: side bar	long text	open 2.1
-PC: side bar	narrow and wide	done the_side_bar_folds_and_opens_over_a_narrow_page
+PC: side bar	narrow and wide	done the_side_bar_folds_and_pushes_the_page_aside
 PC: side bar	125 to 200 % and large text	open 3.6
 PC: side bar	light, dark and high contrast	open 3.6
 PC: side bar	reduced motion	open 3.5
 PC: side bar	movement in and out	done the_side_bar_slides_between_its_two_widths
-PC: side bar	remembers its state	open 2.1
+PC: side bar	remembers its state	done the_side_bar_width_is_remembered_within_its_bounds
 PC: side bar	search or filter above 10 rows	open 3.1
 PC: side bar	scrolling by wheel, touchpad, keys and bar	open 2.1
 PC: side bar	progress with cancel and retry	n/a The side bar shows no progress
-PC: side bar	true after a restart	open 2.1
-PC: side bar	screen reader	open 3.2
+PC: side bar	true after a restart	done the_side_bar_width_is_remembered_within_its_bounds
+PC: side bar	screen reader	done the_screen_reader_names_every_control_on_every_page_of_the_main_window
 PC: side bar	touch size	open 2.1
-PC: side bar	time and number format	open 2.1
+PC: side bar	time and number format	done times_and_numbers_read_the_same_way
 PC: window and title bar	pointer over, pressed and focus	open 3.5
 PC: window and title bar	name or hint	done the_caption_undo_and_field_hints_are_said_like_the_rest
 PC: window and title bar	keyboard and shortcut	open 3.1
@@ -220,24 +220,24 @@ PC: window and title bar	search or filter above 10 rows	n/a The window has no li
 PC: window and title bar	scrolling by wheel, touchpad, keys and bar	open 2.1
 PC: window and title bar	progress with cancel and retry	n/a The window shows no progress of its own
 PC: window and title bar	true after a restart	open 3.6
-PC: window and title bar	screen reader	open 3.2
+PC: window and title bar	screen reader	done every_window_names_its_controls
 PC: window and title bar	touch size	open 2.1
 PC: window and title bar	time and number format	n/a The window shows no times or numbers of its own
 PC: tray window	pointer over, pressed and focus	done each_control_shows_hover_press_and_focus_on_itself
-PC: tray window	name or hint	open 2.3
+PC: tray window	name or hint	done every_control_in_the_tray_window_has_a_hint
 PC: tray window	keyboard and shortcut	open 1.2
 PC: tray window	right click or long press	open 3.1
 PC: tray window	main click does the obvious	done release_on_the_pressed_tile_acts
 PC: tray window	selection	n/a no list or text to select in the tray window
-PC: tray window	drop in	open 2.3
+PC: tray window	drop in	done dragged_files_are_announced_and_handed_on
 PC: tray window	drag or share out	n/a the tray window holds no file to drag out
 PC: tray window	copy	n/a the tray window has no text to copy
 PC: tray window	undo	n/a the tray window has no undo action
-PC: tray window	empty	open 2.3
-PC: tray window	loading	open 2.3
+PC: tray window	empty	done the_last_transfer_reads_verb_first_or_says_there_is_none
+PC: tray window	loading	done a_waiting_request_says_cancel_and_stays_clickable_when_paused
 PC: tray window	error with a fix	done a_stopped_relay_says_so_and_offers_the_restart
 PC: tray window	offline	open 4.2
-PC: tray window	long text	done long_text_is_clipped
+PC: tray window	long text	open 3.5
 PC: tray window	narrow and wide	open 2.3
 PC: tray window	125 to 200 % and large text	open 2.3
 PC: tray window	light, dark and high contrast	open 3.6
@@ -252,7 +252,7 @@ PC: tray window	screen reader	done flyout_tree_names_every_tile_and_its_state
 PC: tray window	touch size	open 2.3
 PC: tray window	time and number format	open 2.3
 PC: tray icon and menu	pointer over, pressed and focus	open 2.3
-PC: tray icon and menu	name or hint	open 2.2
+PC: tray icon and menu	name or hint	done the_icon_asks_for_its_tooltip
 PC: tray icon and menu	keyboard and shortcut	open 1.2
 PC: tray icon and menu	right click or long press	done a_context_menu_opens_at_the_point_and_flips_at_the_edges
 PC: tray icon and menu	main click does the obvious	open 2.3
@@ -263,7 +263,7 @@ PC: tray icon and menu	copy	n/a a menu has nothing to copy
 PC: tray icon and menu	undo	n/a a menu has no undo
 PC: tray icon and menu	empty	done without_a_phone_the_senders_are_disabled_with_a_reason
 PC: tray icon and menu	loading	n/a a menu has no loading state
-PC: tray icon and menu	error with a fix	open 2.3
+PC: tray icon and menu	error with a fix	done without_a_phone_the_senders_are_disabled_with_a_reason
 PC: tray icon and menu	offline	open 4.2
 PC: tray icon and menu	long text	n/a menu labels are fixed short names
 PC: tray icon and menu	narrow and wide	n/a a menu sizes to its text
@@ -276,11 +276,11 @@ PC: tray icon and menu	search or filter above 10 rows	n/a a menu has no list to 
 PC: tray icon and menu	scrolling by wheel, touchpad, keys and bar	n/a a menu does not scroll
 PC: tray icon and menu	progress with cancel and retry	open 2.3
 PC: tray icon and menu	true after a restart	open 2.2
-PC: tray icon and menu	screen reader	open 3.2
+PC: tray icon and menu	screen reader	done the_icon_follows_the_state
 PC: tray icon and menu	touch size	open 2.3
 PC: tray icon and menu	time and number format	n/a a menu shows no numbers or times
 PC: dialogs	pointer over, pressed and focus	done each_button_shows_hover_press_and_focus_on_itself
-PC: dialogs	name or hint	open 1.2
+PC: dialogs	name or hint	done every_small_window_control_has_a_hint
 PC: dialogs	keyboard and shortcut	done tab_cycles_between_the_buttons
 PC: dialogs	right click or long press	n/a dialogs have no right-click menu
 PC: dialogs	main click does the obvious	done hit_testing_finds_the_button_under_the_pointer
@@ -290,7 +290,7 @@ PC: dialogs	drag or share out	n/a a dialog drags nothing out
 PC: dialogs	copy	n/a a dialog offers no copy
 PC: dialogs	undo	n/a a question cannot be undone
 PC: dialogs	empty	n/a a dialog has no empty state
-PC: dialogs	loading	open 2.3
+PC: dialogs	loading	done a_yes_that_hello_must_confirm_keeps_the_question_and_offers_only_cancel
 PC: dialogs	error with a fix	open 2.3
 PC: dialogs	offline	open 2.3
 PC: dialogs	long text	done long_text_is_capped_not_pushed
@@ -304,11 +304,11 @@ PC: dialogs	search or filter above 10 rows	n/a a dialog has no list
 PC: dialogs	scrolling by wheel, touchpad, keys and bar	open 2.3
 PC: dialogs	progress with cancel and retry	n/a dialogs show no progress
 PC: dialogs	true after a restart	n/a a question is not kept across a restart
-PC: dialogs	screen reader	open 3.2
+PC: dialogs	screen reader	done every_window_names_its_controls
 PC: dialogs	touch size	open 2.3
 PC: dialogs	time and number format	open 2.3
 PC: notifications	pointer over, pressed and focus	n/a Windows draws the toast and its hover
-PC: notifications	name or hint	open 2.2
+PC: notifications	name or hint	done basic_toast_has_title_lines_attribution_and_timestamp
 PC: notifications	keyboard and shortcut	n/a a toast has no keyboard focus of its own
 PC: notifications	right click or long press	n/a a toast has no right-click menu
 PC: notifications	main click does the obvious	done a_click_sends_the_phone_only_what_was_asked
@@ -331,12 +331,12 @@ PC: notifications	remembers its state	done restored_entries_count_as_seen
 PC: notifications	search or filter above 10 rows	n/a a toast has no list
 PC: notifications	scrolling by wheel, touchpad, keys and bar	n/a a toast does not scroll
 PC: notifications	progress with cancel and retry	n/a a toast shows no progress
-PC: notifications	true after a restart	open 2.2
+PC: notifications	true after a restart	done one_from_before_the_last_run_is_not_new
 PC: notifications	screen reader	n/a Windows reads toasts
 PC: notifications	touch size	n/a Windows sizes toasts
 PC: notifications	time and number format	n/a a toast shows no numbers
 PC: transfer card	pointer over, pressed and focus	open 2.3
-PC: transfer card	name or hint	open 2.3
+PC: transfer card	name or hint	done every_small_window_control_has_a_hint
 PC: transfer card	keyboard and shortcut	done tab_walks_every_button_and_wraps
 PC: transfer card	right click or long press	n/a the card has no right-click menu
 PC: transfer card	main click does the obvious	done buttons_are_hit_where_they_are_drawn_and_nowhere_else
@@ -346,7 +346,7 @@ PC: transfer card	drag or share out	n/a the card holds no file to drag out
 PC: transfer card	copy	n/a the card has no copy action
 PC: transfer card	undo	n/a the card has no undo
 PC: transfer card	empty	done a_hidden_window_stays_hidden_while_transfers_run_and_resets_when_they_end
-PC: transfer card	loading	open 2.3
+PC: transfer card	loading	done a_running_row_offers_only_cancel
 PC: transfer card	error with a fix	done a_failed_or_cancelled_send_offers_retry
 PC: transfer card	offline	done an_unreachable_phone_says_what_to_check
 PC: transfer card	long text	done a_long_reason_leaves_no_hole_above_its_buttons
@@ -358,13 +358,13 @@ PC: transfer card	movement in and out	open 3.5
 PC: transfer card	remembers its state	done a_dragged_window_keeps_its_place
 PC: transfer card	search or filter above 10 rows	n/a the card shows at most four rows
 PC: transfer card	scrolling by wheel, touchpad, keys and bar	n/a the card shows at most four rows
-PC: transfer card	progress with cancel and retry	open 2.3
+PC: transfer card	progress with cancel and retry	done a_failed_or_cancelled_send_offers_retry
 PC: transfer card	true after a restart	open 2.3
-PC: transfer card	screen reader	open 3.2
+PC: transfer card	screen reader	done every_window_names_its_controls
 PC: transfer card	touch size	open 2.3
 PC: transfer card	time and number format	open 2.3
 PC: screen window	pointer over, pressed and focus	done a_bar_button_answers_the_pointer_only_when_it_works
-PC: screen window	name or hint	open 2.3
+PC: screen window	name or hint	done every_small_window_control_has_a_hint
 PC: screen window	keyboard and shortcut	done view_only_blocks_ctrl_shortcuts
 PC: screen window	right click or long press	open 3.1
 PC: screen window	main click does the obvious	open 2.3
@@ -375,7 +375,7 @@ PC: screen window	copy	n/a the screen window has no copy action
 PC: screen window	undo	n/a the screen window has no undo
 PC: screen window	empty	n/a the window opens only with a picture or a wait
 PC: screen window	loading	open 2.3
-PC: screen window	error with a fix	open 2.3
+PC: screen window	error with a fix	done touch_is_unavailable_when_the_phone_says_it_cannot_act
 PC: screen window	offline	open 2.3
 PC: screen window	long text	open 2.3
 PC: screen window	narrow and wide	done the_top_bar_keeps_touch_pin_and_dim_without_overlap_at_every_width
@@ -383,16 +383,16 @@ PC: screen window	125 to 200 % and large text	open 2.3
 PC: screen window	light, dark and high contrast	open 3.6
 PC: screen window	reduced motion	open 3.5
 PC: screen window	movement in and out	open 2.3
-PC: screen window	remembers its state	open 2.3
+PC: screen window	remembers its state	done a_reconnect_keeps_place_and_size
 PC: screen window	search or filter above 10 rows	n/a the screen window has no list
 PC: screen window	scrolling by wheel, touchpad, keys and bar	n/a the picture is not a scrolling list
 PC: screen window	progress with cancel and retry	open 2.3
 PC: screen window	true after a restart	n/a the viewer session ends with the app
-PC: screen window	screen reader	open 3.2
+PC: screen window	screen reader	done every_window_names_its_controls
 PC: screen window	touch size	open 2.3
 PC: screen window	time and number format	n/a the screen window shows no numbers
 PC: camera window	pointer over, pressed and focus	done a_camera_button_shows_hover_and_press
-PC: camera window	name or hint	open 2.3
+PC: camera window	name or hint	done every_small_window_control_has_a_hint
 PC: camera window	keyboard and shortcut	done tab_walks_the_buttons_in_order_and_wraps
 PC: camera window	right click or long press	n/a the camera window has no right-click menu
 PC: camera window	main click does the obvious	open 2.3
@@ -405,7 +405,7 @@ PC: camera window	empty	open 2.3
 PC: camera window	loading	done streaming_without_a_first_picture_waits
 PC: camera window	error with a fix	done blocked_camera_access_is_named_with_its_fix
 PC: camera window	offline	done the_phone_row_says_when_it_is_not_connected
-PC: camera window	long text	open 2.3
+PC: camera window	long text	done every_camera_reason_fits
 PC: camera window	narrow and wide	open 2.3
 PC: camera window	125 to 200 % and large text	open 2.3
 PC: camera window	light, dark and high contrast	open 3.6
@@ -416,7 +416,7 @@ PC: camera window	search or filter above 10 rows	n/a the camera window has no li
 PC: camera window	scrolling by wheel, touchpad, keys and bar	n/a the camera window has no list
 PC: camera window	progress with cancel and retry	done a_pending_request_shows_waiting_for_the_phone
 PC: camera window	true after a restart	n/a a camera session ends with the app
-PC: camera window	screen reader	open 3.2
+PC: camera window	screen reader	done every_window_names_its_controls
 PC: camera window	touch size	open 2.3
 PC: camera window	time and number format	n/a the camera window shows no numbers
 PC: pairing code and menus	pointer over, pressed and focus	open 2.3
@@ -444,11 +444,11 @@ PC: pairing code and menus	search or filter above 10 rows	n/a no list
 PC: pairing code and menus	scrolling by wheel, touchpad, keys and bar	n/a no list
 PC: pairing code and menus	progress with cancel and retry	open 2.3
 PC: pairing code and menus	true after a restart	n/a the code is new on each start
-PC: pairing code and menus	screen reader	open 3.2
+PC: pairing code and menus	screen reader	done every_window_names_its_controls
 PC: pairing code and menus	touch size	open 2.3
 PC: pairing code and menus	time and number format	done countdown_line_counts_up_to_the_next_second
 phone: Home	pointer over, pressed and focus	open 2.5
-phone: Home	name or hint	open 2.5
+phone: Home	name or hint	done BasicsSweepTest.tabs_and_transfers
 phone: Home	keyboard and shortcut	n/a phone has no shortcut keys
 phone: Home	right click or long press	open 3.3
 phone: Home	main click does the obvious	done EntryActionsTest.home_recent_and_history_decide_a_tap_the_same_way
@@ -463,7 +463,7 @@ phone: Home	error with a fix	done AttentionTest.the_vpn_card_shows_while_a_vpn_b
 phone: Home	offline	done HomeCardsTest.a_dimmed_tile_says_why
 phone: Home	long text	open 2.5
 phone: Home	narrow and wide	open 3.3
-phone: Home	125 to 200 % and large text	open 3.3
+phone: Home	125 to 200 % and large text	done LargeTextLayoutTest.the_home_card_keeps_the_name_and_the_state
 phone: Home	light, dark and high contrast	open 2.5
 phone: Home	reduced motion	open 2.5
 phone: Home	movement in and out	open 2.5
@@ -472,15 +472,15 @@ phone: Home	search or filter above 10 rows	open 3.3
 phone: Home	scrolling by wheel, touchpad, keys and bar	n/a phone scrolls by touch only
 phone: Home	progress with cancel and retry	open 3.3
 phone: Home	true after a restart	open 2.5
-phone: Home	screen reader	open 2.5
-phone: Home	touch size	open 2.5
+phone: Home	screen reader	done BasicsSweepTest.tabs_and_transfers
+phone: Home	touch size	done BasicsSweepTest.tabs_and_transfers
 phone: Home	time and number format	done HistoryMinorsTest.history_and_home_share_one_clock
 phone: History	pointer over, pressed and focus	open 2.5
-phone: History	name or hint	open 2.5
+phone: History	name or hint	done BasicsSweepTest.tabs_and_transfers
 phone: History	keyboard and shortcut	n/a phone has no shortcut keys
 phone: History	right click or long press	open 3.3
 phone: History	main click does the obvious	done EntryActionsTest.a_received_file_opens
-phone: History	selection	open 3.3
+phone: History	selection	done HistorySelectTest.a_long_press_or_tap_adds_and_takes_away
 phone: History	drop in	n/a History only lists what is there
 phone: History	drag or share out	done EntryActionsTest.a_received_file_can_be_opened_shared_again_copied_detailed_and_deleted
 phone: History	copy	done EntryActionsTest.a_received_file_can_be_opened_shared_again_copied_detailed_and_deleted
@@ -491,20 +491,20 @@ phone: History	error with a fix	done EntryActionsTest.a_row_that_cannot_open_ask
 phone: History	offline	open 3.3
 phone: History	long text	done HistoryMinorsTest.the_row_time_never_squeezes_the_title
 phone: History	narrow and wide	open 3.3
-phone: History	125 to 200 % and large text	open 3.3
+phone: History	125 to 200 % and large text	done LargeTextLayoutTest.a_history_row_keeps_the_name_the_size_and_the_pc
 phone: History	light, dark and high contrast	open 2.5
 phone: History	reduced motion	open 2.5
 phone: History	movement in and out	open 2.5
 phone: History	remembers its state	open 2.5
-phone: History	search or filter above 10 rows	open 3.3
+phone: History	search or filter above 10 rows	done HistorySearchTest.filter_and_search_narrow_together
 phone: History	scrolling by wheel, touchpad, keys and bar	n/a phone scrolls by touch only
 phone: History	progress with cancel and retry	open 3.3
 phone: History	true after a restart	open 2.5
-phone: History	screen reader	open 2.5
-phone: History	touch size	open 2.5
+phone: History	screen reader	done BasicsSweepTest.tabs_and_transfers
+phone: History	touch size	done BasicsSweepTest.tabs_and_transfers
 phone: History	time and number format	done HistoryMinorsTest.row_times_follow_the_12_24_hour_setting
 phone: Remote	pointer over, pressed and focus	open 2.5
-phone: Remote	name or hint	open 2.5
+phone: Remote	name or hint	done BasicsSweepTest.tabs_and_transfers
 phone: Remote	keyboard and shortcut	done RemoteLinkTest.key_press_reports_both_halves
 phone: Remote	right click or long press	open 3.3
 phone: Remote	main click does the obvious	open 2.5
@@ -528,11 +528,11 @@ phone: Remote	search or filter above 10 rows	n/a Remote has no list
 phone: Remote	scrolling by wheel, touchpad, keys and bar	done TouchpadMathTest.a_flicked_scroll_runs_on_and_comes_to_rest
 phone: Remote	progress with cancel and retry	open 2.5
 phone: Remote	true after a restart	open 2.5
-phone: Remote	screen reader	open 2.5
-phone: Remote	touch size	open 2.5
+phone: Remote	screen reader	done BasicsSweepTest.tabs_and_transfers
+phone: Remote	touch size	done BasicsSweepTest.tabs_and_transfers
 phone: Remote	time and number format	n/a Remote shows no times or numbers
 phone: Settings list	pointer over, pressed and focus	open 2.5
-phone: Settings list	name or hint	open 2.5
+phone: Settings list	name or hint	done BasicsSweepTest.tabs_and_transfers
 phone: Settings list	keyboard and shortcut	n/a phone has no shortcut keys
 phone: Settings list	right click or long press	n/a rows open on tap, no menu
 phone: Settings list	main click does the obvious	open 2.5
@@ -556,11 +556,11 @@ phone: Settings list	search or filter above 10 rows	done SettingsTruthTest.a_sea
 phone: Settings list	scrolling by wheel, touchpad, keys and bar	n/a phone scrolls by touch only
 phone: Settings list	progress with cancel and retry	n/a Settings starts nothing to cancel
 phone: Settings list	true after a restart	open 2.5
-phone: Settings list	screen reader	open 2.5
-phone: Settings list	touch size	open 2.5
+phone: Settings list	screen reader	done BasicsSweepTest.tabs_and_transfers
+phone: Settings list	touch size	done BasicsSweepTest.tabs_and_transfers
 phone: Settings list	time and number format	n/a Settings list shows no times or numbers
 phone: Settings pages	pointer over, pressed and focus	open 2.5
-phone: Settings pages	name or hint	open 2.5
+phone: Settings pages	name or hint	done BasicsSweepTest.settings_pages_and_the_pc_page
 phone: Settings pages	keyboard and shortcut	n/a phone has no shortcut keys
 phone: Settings pages	right click or long press	n/a rows open on tap, no menu
 phone: Settings pages	main click does the obvious	open 2.5
@@ -584,11 +584,11 @@ phone: Settings pages	search or filter above 10 rows	done SettingsLogicTest.app_
 phone: Settings pages	scrolling by wheel, touchpad, keys and bar	n/a phone scrolls by touch only
 phone: Settings pages	progress with cancel and retry	n/a Settings starts nothing to cancel
 phone: Settings pages	true after a restart	open 2.5
-phone: Settings pages	screen reader	open 2.5
-phone: Settings pages	touch size	open 2.5
+phone: Settings pages	screen reader	done BasicsSweepTest.settings_pages_and_the_pc_page
+phone: Settings pages	touch size	done BasicsSweepTest.settings_pages_and_the_pc_page
 phone: Settings pages	time and number format	open 2.5
 phone: PC page	pointer over, pressed and focus	open 2.5
-phone: PC page	name or hint	open 2.5
+phone: PC page	name or hint	done BasicsSweepTest.settings_pages_and_the_pc_page
 phone: PC page	keyboard and shortcut	n/a phone has no shortcut keys
 phone: PC page	right click or long press	open 3.3
 phone: PC page	main click does the obvious	open 2.5
@@ -612,11 +612,11 @@ phone: PC page	search or filter above 10 rows	n/a one PC, no list to filter
 phone: PC page	scrolling by wheel, touchpad, keys and bar	open 2.5
 phone: PC page	progress with cancel and retry	open 2.5
 phone: PC page	true after a restart	open 2.5
-phone: PC page	screen reader	open 2.5
-phone: PC page	touch size	open 2.5
+phone: PC page	screen reader	done BasicsSweepTest.settings_pages_and_the_pc_page
+phone: PC page	touch size	done BasicsSweepTest.settings_pages_and_the_pc_page
 phone: PC page	time and number format	done PcStatusTest.ago_matches_the_pc_wording
 phone: Transfers	pointer over, pressed and focus	open 2.5
-phone: Transfers	name or hint	open 2.5
+phone: Transfers	name or hint	done BasicsSweepTest.tabs_and_transfers
 phone: Transfers	keyboard and shortcut	n/a phone has no shortcut keys
 phone: Transfers	right click or long press	open 3.3
 phone: Transfers	main click does the obvious	open 2.5
@@ -631,7 +631,7 @@ phone: Transfers	error with a fix	open 2.5
 phone: Transfers	offline	open 2.5
 phone: Transfers	long text	open 2.5
 phone: Transfers	narrow and wide	open 3.3
-phone: Transfers	125 to 200 % and large text	open 3.3
+phone: Transfers	125 to 200 % and large text	done LargeTextLayoutTest.a_transfer_keeps_its_name_beside_a_button
 phone: Transfers	light, dark and high contrast	open 2.5
 phone: Transfers	reduced motion	open 2.5
 phone: Transfers	movement in and out	open 2.5
@@ -640,8 +640,8 @@ phone: Transfers	search or filter above 10 rows	open 3.3
 phone: Transfers	scrolling by wheel, touchpad, keys and bar	n/a phone scrolls by touch only
 phone: Transfers	progress with cancel and retry	done TransferFeedTest.a_retry_goes_on_in_the_files_own_row
 phone: Transfers	true after a restart	open 2.5
-phone: Transfers	screen reader	open 2.5
-phone: Transfers	touch size	open 2.5
+phone: Transfers	screen reader	done BasicsSweepTest.tabs_and_transfers
+phone: Transfers	touch size	done BasicsSweepTest.tabs_and_transfers
 phone: Transfers	time and number format	open 2.5
 phone: pairing and scanner	pointer over, pressed and focus	open 2.5
 phone: pairing and scanner	name or hint	open 2.5
@@ -675,7 +675,7 @@ phone: questions	pointer over, pressed and focus	open 2.5
 phone: questions	name or hint	open 1.2
 phone: questions	keyboard and shortcut	open 2.5
 phone: questions	right click or long press	n/a no long-press menu on a question
-phone: questions	main click does the obvious	open 2.6
+phone: questions	main click does the obvious	done NotificationActionsTest.tapping_a_question_opens_its_window
 phone: questions	selection	n/a a question picks nothing from a list
 phone: questions	drop in	n/a a question takes no dropped content
 phone: questions	drag or share out	n/a a question shares nothing out
@@ -695,9 +695,9 @@ phone: questions	remembers its state	done ConsentTest.aRotationOrThemeChangeIsNo
 phone: questions	search or filter above 10 rows	n/a a question is not a list
 phone: questions	scrolling by wheel, touchpad, keys and bar	open 2.5
 phone: questions	progress with cancel and retry	open 2.6
-phone: questions	true after a restart	open 2.6
-phone: questions	screen reader	open 2.5
-phone: questions	touch size	open 2.5
+phone: questions	true after a restart	done NotificationActionsTest.a_question_does_not_outlive_its_process
+phone: questions	screen reader	done BasicsSweepTest.questions_and_the_pc_list
+phone: questions	touch size	done BasicsSweepTest.questions_and_the_pc_list
 phone: questions	time and number format	open 2.5
 phone: quick panel	pointer over, pressed and focus	open 2.5
 phone: quick panel	name or hint	open 1.2
@@ -711,8 +711,8 @@ phone: quick panel	copy	open 1.6
 phone: quick panel	undo	n/a the panel has no undoable action
 phone: quick panel	empty	open 2.5
 phone: quick panel	loading	open 2.5
-phone: quick panel	error with a fix	open 2.5
-phone: quick panel	offline	open 2.5
+phone: quick panel	error with a fix	done SettingsTruthTest.the_quick_panel_says_why_a_row_cannot_be_used
+phone: quick panel	offline	done SettingsTruthTest.the_quick_panel_says_why_a_row_cannot_be_used
 phone: quick panel	long text	open 2.5
 phone: quick panel	narrow and wide	open 2.5
 phone: quick panel	125 to 200 % and large text	open 2.5
@@ -724,8 +724,8 @@ phone: quick panel	search or filter above 10 rows	n/a the panel shows no list
 phone: quick panel	scrolling by wheel, touchpad, keys and bar	open 2.5
 phone: quick panel	progress with cancel and retry	open 2.5
 phone: quick panel	true after a restart	open 2.5
-phone: quick panel	screen reader	open 2.5
-phone: quick panel	touch size	open 2.5
+phone: quick panel	screen reader	done BasicsSweepTest.quick_panel_scanner_and_touchpad
+phone: quick panel	touch size	done BasicsSweepTest.quick_panel_scanner_and_touchpad
 phone: quick panel	time and number format	open 2.5
 phone: share sheet and PC list	pointer over, pressed and focus	open 2.5
 phone: share sheet and PC list	name or hint	open 1.2
@@ -740,7 +740,7 @@ phone: share sheet and PC list	undo	n/a a send cannot be undone here
 phone: share sheet and PC list	empty	done ShareDialogTest.no_pc_known_yet_asks_about_your_pc
 phone: share sheet and PC list	loading	done ShareSlowFileTest.after_send_the_sheet_says_it_waits_for_the_file_and_cancel_still_works
 phone: share sheet and PC list	error with a fix	open 3.3
-phone: share sheet and PC list	offline	open 3.3
+phone: share sheet and PC list	offline	done ShareSheetTest.a_pc_that_cannot_be_reached_says_so_in_the_sheet_and_in_the_list
 phone: share sheet and PC list	long text	open 2.5
 phone: share sheet and PC list	narrow and wide	open 2.5
 phone: share sheet and PC list	125 to 200 % and large text	open 2.5
@@ -766,11 +766,11 @@ phone: widget	drag or share out	n/a a widget shares nothing out
 phone: widget	copy	n/a a widget has no text to copy
 phone: widget	undo	n/a a widget has no undoable action
 phone: widget	empty	done WidgetStateTest.labels_cover_off_unpaired_connected_unreachable
-phone: widget	loading	open 2.6
-phone: widget	error with a fix	open 2.6
+phone: widget	loading	done WidgetStateTest.the_widget_line_follows_what_is_running_now
+phone: widget	error with a fix	done WidgetStateTest.the_widget_line_follows_what_is_running_now
 phone: widget	offline	done WidgetStateTest.labels_cover_off_unpaired_connected_unreachable
 phone: widget	long text	open 3.4
-phone: widget	narrow and wide	open 3.4
+phone: widget	narrow and wide	done Target.buttons_fill_the_height_that_is_left
 phone: widget	125 to 200 % and large text	open 3.4
 phone: widget	light, dark and high contrast	open 3.4
 phone: widget	reduced motion	n/a a widget does not animate
@@ -779,8 +779,8 @@ phone: widget	remembers its state	open 2.6
 phone: widget	search or filter above 10 rows	n/a a widget shows no list
 phone: widget	scrolling by wheel, touchpad, keys and bar	n/a a widget does not scroll
 phone: widget	progress with cancel and retry	n/a a widget shows no progress
-phone: widget	true after a restart	open 2.6
-phone: widget	screen reader	open 3.4
+phone: widget	true after a restart	done WidgetStateTest.the_widget_line_follows_what_is_running_now
+phone: widget	screen reader	done Target.buttons_fill_the_height_that_is_left
 phone: widget	touch size	open 3.4
 phone: widget	time and number format	n/a a widget shows no time or number
 phone: tiles	pointer over, pressed and focus	open 3.4
@@ -808,39 +808,39 @@ phone: tiles	search or filter above 10 rows	n/a a tile shows no list
 phone: tiles	scrolling by wheel, touchpad, keys and bar	n/a a tile does not scroll
 phone: tiles	progress with cancel and retry	n/a a tile shows no progress
 phone: tiles	true after a restart	done TileLogicTest.aKilledAppIsShownAsStoppedNotAsOn
-phone: tiles	screen reader	open 3.4
+phone: tiles	screen reader	done TileStateTest.the_tile_shows_off_and_on
 phone: tiles	touch size	n/a the system sizes the tile
 phone: tiles	time and number format	n/a a tile shows no time or number
 phone: notifications	pointer over, pressed and focus	open 3.4
-phone: notifications	name or hint	open 3.4
+phone: notifications	name or hint	done NoticeTextTest.every_notice_expands_to_its_full_text_and_names_its_buttons
 phone: notifications	keyboard and shortcut	n/a a notification takes no keyboard input
 phone: notifications	right click or long press	n/a Android draws the notification's menu
 phone: notifications	main click does the obvious	done NotificationActionsTest.tap_to_open_never_removes_itself
 phone: notifications	selection	n/a a notification selects nothing
 phone: notifications	drop in	n/a a notification takes no drops
 phone: notifications	drag or share out	n/a a notification shares nothing out
-phone: notifications	copy	open 2.6
+phone: notifications	copy	done NotificationActionsTest.copy_on_a_clipboard_note_puts_the_text_on_the_clipboard
 phone: notifications	undo	n/a a notification has no undoable action
 phone: notifications	empty	n/a a notification has no empty state
-phone: notifications	loading	open 3.4
+phone: notifications	loading	done TransferFeedTest.the_notification_counts_a_batch_and_waits_visibly
 phone: notifications	error with a fix	done ImageNoticeTest.a_declined_send_tells_the_user_what_to_turn_on
 phone: notifications	offline	done ImageNoticeTest.an_unreachable_pc_is_not_blamed_on_settings
-phone: notifications	long text	open 3.4
+phone: notifications	long text	done NoticeTextTest.every_notice_expands_to_its_full_text_and_names_its_buttons
 phone: notifications	narrow and wide	n/a Android sets the notification width
 phone: notifications	125 to 200 % and large text	open 3.4
 phone: notifications	light, dark and high contrast	open 3.4
 phone: notifications	reduced motion	n/a a notification does not animate
 phone: notifications	movement in and out	n/a a notification does not animate
-phone: notifications	remembers its state	open 2.6
+phone: notifications	remembers its state	done StatusPostTest.a_swipe_holds_until_the_service_or_a_share_needs_it
 phone: notifications	search or filter above 10 rows	n/a a notification is not a list
 phone: notifications	scrolling by wheel, touchpad, keys and bar	n/a a notification does not scroll
-phone: notifications	progress with cancel and retry	open 3.4
-phone: notifications	true after a restart	open 2.6
-phone: notifications	screen reader	open 3.4
+phone: notifications	progress with cancel and retry	done SurfaceBasicsTest.ten_files_on_their_way_share_one_progress_notice_with_cancel
+phone: notifications	true after a restart	done NotificationActionsTest.a_clipboard_note_from_before_a_restart_leaves_when_tapped
+phone: notifications	screen reader	done NoticeTextTest.every_notice_expands_to_its_full_text_and_names_its_buttons
 phone: notifications	touch size	n/a Android sizes the notification actions
 phone: notifications	time and number format	open 3.4
 phone: shortcuts	pointer over, pressed and focus	open 3.4
-phone: shortcuts	name or hint	open 3.4
+phone: shortcuts	name or hint	done LauncherShortcutsTest.every_launcher_shortcut_opens_an_existing_activity
 phone: shortcuts	keyboard and shortcut	n/a a launcher shortcut is itself the shortcut
 phone: shortcuts	right click or long press	n/a the launcher draws the long-press menu
 phone: shortcuts	main click does the obvious	done LauncherShortcutsTest.every_launcher_shortcut_opens_an_existing_activity
@@ -864,6 +864,6 @@ phone: shortcuts	search or filter above 10 rows	n/a a shortcut is not a list
 phone: shortcuts	scrolling by wheel, touchpad, keys and bar	n/a a shortcut does not scroll
 phone: shortcuts	progress with cancel and retry	n/a a shortcut shows no progress
 phone: shortcuts	true after a restart	n/a the launcher keeps shortcuts, not Relay
-phone: shortcuts	screen reader	open 3.4
+phone: shortcuts	screen reader	done LauncherShortcutsTest.every_launcher_shortcut_opens_an_existing_activity
 phone: shortcuts	touch size	n/a the launcher sizes the shortcut
 phone: shortcuts	time and number format	n/a a shortcut shows no time or number
