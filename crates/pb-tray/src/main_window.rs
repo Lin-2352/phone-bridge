@@ -922,6 +922,11 @@ struct State {
     tquery: String,
     /// The kind of row History is narrowed to.
     tfilter: pages::timeline::Filter,
+    /// The ticked History rows, and where a Shift+click starts in each list.
+    sel: Vec<u32>,
+    anchor: Option<u32>,
+    anchor_transfer: Option<pages::transfers::SelKey>,
+    undo_transfers: bool,
     hidden: std::collections::HashSet<u32>,
     undo: Option<Undo>,
     /// The last restored (not maximized or minimized) window rect.
@@ -947,8 +952,10 @@ struct State {
 /// Rows removed from the list that can still come back: the host deletes
 /// them for good at `due`, or when the window closes.
 struct Undo {
-    /// How many rows the bar stands for (they are already out of History).
+    /// How many rows the bar stands for (they are already out of their list).
     count: usize,
+    /// The rows came off Transfers, not out of History.
+    transfers: bool,
 }
 
 /// How long a Timeline delete can be undone.
@@ -1028,6 +1035,10 @@ impl State {
             tl_base,
             tquery: String::new(),
             tfilter: Default::default(),
+            sel: Vec::new(),
+            anchor: None,
+            anchor_transfer: None,
+            undo_transfers: false,
             hidden: Default::default(),
             undo: None,
             normal: Some(rect),
@@ -1750,8 +1761,11 @@ fn undo_rects(f: &Frame, s: f32) -> (RectF, RectF) {
 
 /// Brings the rows removed from the list back.
 fn undo_delete(hwnd: HWND) {
-    let held = with(hwnd, |st| st.undo.take().is_some()).unwrap_or(false);
-    if held {
+    let held = with(hwnd, |st| st.undo.take().map(|u| u.transfers)).flatten();
+    if held == Some(true) {
+        crate::transfers::restore();
+        refresh();
+    } else if held == Some(false) {
         let before = with(hwnd, |st| history_now(st));
         crate::timeline::with(|t| t.restore_removed());
         with(hwnd, |st| {
@@ -1769,8 +1783,10 @@ fn undo_delete(hwnd: HWND) {
 
 /// The undo time passed (or the window is closing): the removed rows are gone for good.
 fn commit_delete(hwnd: HWND) {
-    if with(hwnd, |st| st.undo.take().is_some()).unwrap_or(false) {
-        crate::timeline::with(|t| t.forget_removed());
+    match with(hwnd, |st| st.undo.take().map(|u| u.transfers)).flatten() {
+        Some(true) => crate::transfers::forget_removed(),
+        Some(false) => crate::timeline::with(|t| t.forget_removed()),
+        None => {}
     }
 }
 
@@ -2145,10 +2161,13 @@ fn menu_of(
             }
         }
         if x.said.is_some() {
-            let there = send_again("", x.peer_id.as_deref(), &m.devices.live, m.devices.default).is_some();
+            let there =
+                send_again("", x.peer_id.as_deref(), &m.devices.live, m.devices.default).is_some();
             for item in &mut items {
                 if !there && item.id == ROW_SEND {
-                    *item = item.clone().disabled("Only the default phone can be sent to");
+                    *item = item
+                        .clone()
+                        .disabled("Only the default phone can be sent to");
                 }
             }
         }
@@ -2374,27 +2393,201 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
             }
         }
         RowAct::Details => show_details(hwnd, key),
-        RowAct::Delete => {
-            // Out of History at once, so quitting during the undo time cannot bring it back.
-            crate::timeline::with(|t| {
-                t.remove_where(|e| pages::timeline::entry_key(e) == key);
+        RowAct::Delete => delete_rows(hwnd, &[key]),
+    }
+}
+
+/// Deletes History rows as one step: out at once, so quitting during the undo time cannot bring them back.
+fn delete_rows(hwnd: HWND, keys: &[u32]) {
+    if keys.is_empty() {
+        return;
+    }
+    // An Undo still up for Transfers ends here: the bar stands for one list.
+    if with(hwnd, |st| st.undo.as_ref().is_some_and(|u| u.transfers)) == Some(true) {
+        commit_delete(hwnd);
+    }
+    let before = with(hwnd, |st| history_now(st));
+    let mut hidden = with(hwnd, |st| std::mem::take(&mut st.hidden)).unwrap_or_default();
+    let mut count = with(hwnd, |st| st.undo.as_ref().map_or(0, |u| u.count)).unwrap_or(0);
+    crate::timeline::with(|t| delete_rows_in(t, &mut hidden, &mut count, keys));
+    with(hwnd, |st| {
+        st.hidden = hidden;
+        st.sel.clear();
+        st.undo_transfers = false;
+        st.undo = Some(Undo {
+            count,
+            transfers: false,
+        });
+        let exp = st.model.timeline.exp.clone();
+        rebuild_timeline(st, &exp);
+    });
+    fit_scroll(hwnd);
+    cross_history(hwnd, before);
+    start_undo_time(hwnd);
+}
+
+fn start_undo_time(hwnd: HWND) {
+    // SAFETY: our own window's timer; restarted by a second delete.
+    unsafe { SetTimer(Some(hwnd), UNDO_TIMER, UNDO_FOR.as_millis() as u32, None) };
+    sync_timer(hwnd);
+    repaint(hwnd);
+}
+
+/// Delete on Transfers: finished rows go with one Undo, queued files are cancelled, moving ones stay.
+fn delete_transfers(hwnd: HWND, ids: Vec<u64>, queued: Vec<pages::Action>) {
+    for a in queued {
+        perform(hwnd, Some(a));
+    }
+    pages::transfers::clear_selection();
+    if !ids.is_empty() {
+        if with(hwnd, |st| st.undo.as_ref().is_some_and(|u| !u.transfers)) == Some(true) {
+            commit_delete(hwnd);
+        }
+        let n = crate::transfers::remove(&ids);
+        with(hwnd, |st| {
+            let count = st.undo.take().map_or(0, |u| u.count) + n;
+            st.undo_transfers = true;
+            st.undo = Some(Undo {
+                count,
+                transfers: true,
             });
-            let before = with(hwnd, |st| history_now(st));
-            with(hwnd, |st| {
-                st.hidden.insert(key);
-                let count = st.undo.take().map_or(0, |u| u.count) + 1;
-                st.undo = Some(Undo { count });
+        });
+        start_undo_time(hwnd);
+    }
+    refresh();
+    fit_scroll(hwnd);
+    repaint(hwnd);
+}
+
+/// Ctrl or Shift held on a row ticks it; a plain click drops the History ticks. True when the click
+/// was a tick and must do nothing else.
+fn tick_row(hwnd: HWND, id: u32) -> bool {
+    // SAFETY: plain keyboard state queries.
+    let (ctrl, shift) = unsafe {
+        (
+            GetKeyState(0x11) < 0,
+            GetKeyState(i32::from(VK_SHIFT.0)) < 0,
+        )
+    };
+    let ticked = with(hwnd, |st| match st.page {
+        Page::Timeline => {
+            let key = timeline::row_key_of(id, &st.model.timeline)?;
+            if !ctrl && !shift {
+                return None;
+            }
+            let order = st.model.timeline.row_keys();
+            timeline::pick(&mut st.sel, &mut st.anchor, &order, &key, shift);
+            let exp = st.model.timeline.exp.clone();
+            rebuild_timeline(st, &exp);
+            Some(())
+        }
+        Page::Transfers if ctrl || shift => {
+            let p = pages::transfers::row_of_hit(id)?;
+            let order = st.model.transfers.keys();
+            let key = order.get(p)?.clone();
+            let mut keys = pages::transfers::selection();
+            timeline::pick(&mut keys, &mut st.anchor_transfer, &order, &key, shift);
+            pages::transfers::set_selection(keys.clone());
+            st.model.transfers.selected = keys;
+            Some(())
+        }
+        _ => None,
+    })
+    .flatten()
+    .is_some();
+    if ticked {
+        fit_scroll(hwnd);
+        repaint(hwnd);
+    }
+    ticked
+}
+
+/// Ctrl+A, Esc and Delete on History and Transfers. The search and name fields keep these keys: they
+/// have the keyboard themselves, so none of them arrives here.
+fn list_key(hwnd: HWND, vk: u16, ctrl: bool) -> bool {
+    let done = with(hwnd, |st| {
+        let focused = st.focus.and_then(target_of).and_then(|t| match t {
+            Target::Hit(id) => Some(id),
+            _ => None,
+        });
+        match st.page {
+            Page::Timeline => {
+                if vk == 0x41 && ctrl {
+                    st.sel = st.model.timeline.row_keys();
+                } else if vk == 0x1B && !st.sel.is_empty() {
+                    st.sel.clear();
+                } else if vk == 0x2E {
+                    let mut keys = st.sel.clone();
+                    if keys.is_empty() {
+                        let row = |id| {
+                            st.model
+                                .timeline
+                                .row_keys()
+                                .into_iter()
+                                .find(|&k| timeline::hit_ids(k).contains(&id))
+                        };
+                        keys.extend(focused.and_then(row));
+                    }
+                    return (!keys.is_empty()).then_some(Some((keys, Vec::new(), Vec::new())));
+                } else {
+                    return None;
+                }
                 let exp = st.model.timeline.exp.clone();
                 rebuild_timeline(st, &exp);
-            });
+                Some(None)
+            }
+            Page::Transfers => {
+                let mut m = st.model.transfers.clone();
+                if vk == 0x41 && ctrl {
+                    pages::transfers::set_selection(m.keys());
+                    st.model.transfers.selected = m.keys();
+                } else if vk == 0x1B && !m.selected.is_empty() {
+                    pages::transfers::clear_selection();
+                    st.model.transfers.selected.clear();
+                } else if vk == 0x2E {
+                    if m.selected.is_empty() {
+                        let p = focused.and_then(pages::transfers::row_of_hit)?;
+                        m.selected.extend(m.keys().get(p).cloned());
+                    }
+                    let (ids, queued) = pages::transfers::delete_of(&m);
+                    let any = !ids.is_empty() || !queued.is_empty();
+                    return any.then_some(Some((Vec::new(), ids, queued)));
+                } else {
+                    return None;
+                }
+                Some(None)
+            }
+            _ => None,
+        }
+    })
+    .flatten();
+    match done {
+        None => false,
+        Some(None) => {
             fit_scroll(hwnd);
-            cross_history(hwnd, before);
-            // SAFETY: our own window's timer; restarted by a second delete.
-            unsafe { SetTimer(Some(hwnd), UNDO_TIMER, UNDO_FOR.as_millis() as u32, None) };
-            sync_timer(hwnd);
             repaint(hwnd);
+            true
+        }
+        Some(Some((rows, ids, queued))) => {
+            if rows.is_empty() {
+                delete_transfers(hwnd, ids, queued);
+            } else {
+                delete_rows(hwnd, &rows);
+            }
+            true
         }
     }
+}
+
+/// Takes the rows `keys` out of History at once, as one step that one Undo brings back.
+pub(crate) fn delete_rows_in(
+    t: &mut crate::timeline::Store,
+    hidden: &mut std::collections::HashSet<u32>,
+    count: &mut usize,
+    keys: &[u32],
+) {
+    *count += t.remove_where(|e| keys.contains(&pages::timeline::entry_key(e)));
+    hidden.extend(keys);
 }
 
 /// Keys that act on the focus ring; false when nothing is focused (the key
@@ -2542,7 +2735,12 @@ fn switch(st: &mut State, page: Page) {
 fn rebuild_timeline(st: &mut State, exp: &pages::timeline_view::Expansion) {
     let mut base = st.tl_base.with_expansion(exp);
     base.filter = st.tfilter;
-    st.model.timeline = Arc::new(base.filtered(&st.tquery, &st.hidden));
+    let mut shown = base.filtered(&st.tquery, &st.hidden);
+    // A row that is not on screen is never ticked, so Delete cannot take what is not seen.
+    let keys = shown.row_keys();
+    st.sel.retain(|k| keys.contains(k));
+    shown.selected = st.sel.clone();
+    st.model.timeline = Arc::new(shown);
     // A popup whose row went away goes too (review focus 2): Details when the row is deleted, the
     // row menu when its row is no longer drawn. Closing is posted: this runs inside a borrow.
     let (all, hidden) = (st.tl_base.clone(), &st.hidden);
@@ -2657,6 +2855,19 @@ fn activate(hwnd: HWND, t: Target) {
         undo_delete(hwnd);
         return;
     }
+    if let Target::Hit(id) = t {
+        if tick_row(hwnd, id) {
+            return;
+        }
+        let delete = with(hwnd, |st| {
+            (st.page == Page::Transfers && pages::transfers::is_delete(id))
+                .then(|| pages::transfers::delete_of(&st.model.transfers))
+        });
+        if let Some((ids, queued)) = delete.flatten() {
+            delete_transfers(hwnd, ids, queued);
+            return;
+        }
+    }
     // Home's "..." opens the shown phone's menu.
     if let Target::Hit(id) = t {
         let dots = with(hwnd, |st| {
@@ -2707,6 +2918,18 @@ fn activate(hwnd: HWND, t: Target) {
 /// and the search box sends notifications back here.
 fn perform(hwnd: HWND, action: Option<pages::Action>) {
     match action {
+        Some(pages::Action::TimelineDay(timeline::DELETE_DAY)) => {
+            let keys = with(hwnd, |st| st.sel.clone()).unwrap_or_default();
+            delete_rows(hwnd, &keys);
+        }
+        Some(pages::Action::TimelineDay(timeline::SHOW_DAY)) => {
+            let path = with(hwnd, |st| {
+                st.model.timeline.selected_file().map(str::to_owned)
+            });
+            if let (Some(p), Some(host)) = (path.flatten(), HOST.get()) {
+                (host.act)(pages::Action::ShowInFolder(p));
+            }
+        }
         Some(pages::Action::TimelineDay(day)) => match timeline::filter_of_day(day) {
             Some(f) => {
                 with(hwnd, |st| {
@@ -3024,6 +3247,8 @@ struct Snapshot {
     pressed: Option<Target>,
     /// Rows waiting for their delete (the undo bar shows).
     undo: usize,
+    /// The Undo bar is for rows of Transfers (kept while it goes down).
+    from_transfers: bool,
     /// The search field as this frame draws it, if the page shows one.
     search: Option<search_box::FieldSnap>,
     /// What is on its way, and how far (0 to 1).
@@ -3088,6 +3313,7 @@ fn paint(hwnd: HWND) {
         },
         pressed: st.pressed,
         undo: st.undo.as_ref().map_or(0, |u| u.count),
+        from_transfers: st.undo_transfers,
         search: None,
         moving: st.moving.iter().map(|(m, a)| (*m, a.value(now))).collect(),
         mark,
@@ -3441,10 +3667,22 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             fluent::row_radius(c)
         };
         round_rect(c, &bar, Some((p.card, 1.0)), Some(p.stroke), radius, false);
+        let from_transfers = snap.from_transfers;
         let msg = if count == 1 {
-            "Removed from history".to_owned()
+            if from_transfers {
+                "Removed from the list".to_owned()
+            } else {
+                "Removed from history".to_owned()
+            }
         } else {
-            format!("{count} items removed from history")
+            format!(
+                "{count} items removed from {}",
+                if from_transfers {
+                    "the list"
+                } else {
+                    "history"
+                }
+            )
         };
         let t = rectf(bar.left + SPACE[3] * s, bar.top, button.left, bar.bottom);
         text(c, Font::Body, &msg, t, p.text, Align::Left);
@@ -4208,6 +4446,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 undo_delete(hwnd);
                 return LRESULT(0);
             }
+            // Ctrl or Shift on a transfer row's words, which are no control.
+            let words = with(hwnd, |st| {
+                let (f, hits) = layout_now(hwnd, st);
+                let bare = st.page == Page::Transfers
+                    && f.on_page(x, y)
+                    && target_at(&f, &hits, search_now(st, &f), x, y).is_none();
+                bare.then(|| {
+                    let sc = &st.scroll[st.page.index()];
+                    let r = scrolled(f.content, st.scale, sc);
+                    let view = view_of(st.page, &f);
+                    let m = &st.model.transfers;
+                    pages::transfers::row_at_point(r, view, st.scale, m, (x, y))
+                })?
+            });
+            if let Some(k) = words.flatten() {
+                if tick_row(hwnd, pages::transfers::check_id(k)) {
+                    return LRESULT(0);
+                }
+            }
             let t = with(hwnd, |st| {
                 let (f, hits) = layout_now(hwnd, st);
                 let up = target_at(&f, &hits, search_now(st, &f), x, y);
@@ -4274,6 +4531,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // With the focus ring on something: arrows, Home and End move it
         // inside its group (the nav rail, or the page); Left / Right fold a
         // Timeline day; Esc drops the ring.
+        // SAFETY: a plain keyboard state query.
+        WM_KEYDOWN if list_key(hwnd, wparam.0 as u16, unsafe { GetKeyState(0x11) } < 0) => {
+            LRESULT(0)
+        }
         WM_KEYDOWN if arrow_key(hwnd, wparam.0 as u16) => LRESULT(0),
         WM_KEYDOWN if scroll_key(wparam.0 as u16) => {
             let key = wparam.0 as u16;
@@ -5475,6 +5736,7 @@ mod tests {
             bar_look: Look::Idle,
             pressed: None,
             undo: 0,
+            from_transfers: false,
             search,
             moving: Vec::new(),
             mark: None,
@@ -6478,6 +6740,7 @@ mod tests {
             bar_look: Look::Idle,
             pressed: None,
             undo: 0,
+            from_transfers: false,
             search: None,
             moving: Vec::new(),
             mark: None,
@@ -6786,6 +7049,7 @@ mod tests {
                         bar_look: Look::Idle,
                         pressed: None,
                         undo: 0,
+                        from_transfers: false,
                         search: None,
                         moving: Vec::new(),
                         mark: None,
@@ -6935,6 +7199,7 @@ mod tests {
                                 bar_look: Look::Idle,
                                 pressed: None,
                                 undo: 0,
+                                from_transfers: false,
                                 search: None,
                                 moving: Vec::new(),
                                 mark: None,
@@ -7403,6 +7668,7 @@ mod tests {
                 bar_look: Look::Idle,
                 pressed: None,
                 undo: 0,
+                from_transfers: false,
                 search: None,
                 moving: Vec::new(),
                 mark: None,
@@ -7475,6 +7741,7 @@ mod tests {
 
                 pressed: None,
                 undo: 0,
+                from_transfers: false,
                 search: None,
                 moving: Vec::new(),
                 mark: None,

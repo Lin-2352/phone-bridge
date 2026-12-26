@@ -126,6 +126,10 @@ pub fn set_selection(keys: Vec<SelKey>) {
     }
 }
 
+pub fn selection() -> Vec<SelKey> {
+    SELECTION.lock().map(|s| s.clone()).unwrap_or_default()
+}
+
 pub fn clear_selection() {
     set_selection(Vec::new());
 }
@@ -369,10 +373,17 @@ pub enum Bulk {
     Pause,
     Resume,
     Cancel,
+    Show,
     Remove,
 }
 
-const BULK: [Bulk; 4] = [Bulk::Pause, Bulk::Resume, Bulk::Cancel, Bulk::Remove];
+const BULK: [Bulk; 5] = [
+    Bulk::Pause,
+    Bulk::Resume,
+    Bulk::Cancel,
+    Bulk::Show,
+    Bulk::Remove,
+];
 
 impl Bulk {
     fn label(self) -> &'static str {
@@ -380,7 +391,8 @@ impl Bulk {
             Bulk::Pause => "Pause",
             Bulk::Resume => "Resume",
             Bulk::Cancel => "Cancel",
-            Bulk::Remove => "Remove",
+            Bulk::Show => "In folder",
+            Bulk::Remove => "Delete",
         }
     }
 
@@ -389,7 +401,8 @@ impl Bulk {
             Bulk::Pause => "Pause selected",
             Bulk::Resume => "Resume selected",
             Bulk::Cancel => "Cancel selected",
-            Bulk::Remove => "Remove selected",
+            Bulk::Show => "Show in folder",
+            Bulk::Remove => "Delete selected",
         }
     }
 
@@ -398,7 +411,8 @@ impl Bulk {
             Bulk::Pause => RowBtn::Pause,
             Bulk::Resume => RowBtn::Resume,
             Bulk::Cancel => RowBtn::Cancel,
-            Bulk::Remove => RowBtn::Remove,
+            // No row button: `bulk_actions` answers it first.
+            Bulk::Show | Bulk::Remove => RowBtn::Remove,
         }
     }
 }
@@ -406,6 +420,12 @@ impl Bulk {
 /// The actions of one bulk button over the ticked rows: each row only when it offers that button
 /// (a queued file's Cancel is its Remove).
 pub fn bulk_actions(m: &TransfersModel, b: Bulk) -> Vec<Action> {
+    if b == Bulk::Show {
+        let ticked = |t: &&TransferRow| m.selected.contains(&SelKey::Transfer(t.id));
+        let path = m.rows.iter().filter(ticked).find_map(|t| t.path.as_ref());
+        let show = |p: &PathBuf| Action::ShowInFolder(p.to_string_lossy().into_owned());
+        return path.map(show).into_iter().collect();
+    }
     let mut out = Vec::new();
     for (p, k) in m.keys().iter().enumerate() {
         if !m.selected.contains(k) {
@@ -428,6 +448,24 @@ pub fn bulk_actions(m: &TransfersModel, b: Bulk) -> Vec<Action> {
         }
     }
     out
+}
+
+/// The Delete button of the bar: the window runs it, so that one Undo brings the rows back.
+pub fn is_delete(id: u32) -> bool {
+    id >= BULK_BASE && BULK.get((id - BULK_BASE) as usize) == Some(&Bulk::Remove)
+}
+
+/// The ticked rows that have ended (Delete takes them off the list) and the ticked queued files (it
+/// cancels those). A moving file is left alone.
+pub fn delete_of(m: &TransfersModel) -> (Vec<u64>, Vec<Action>) {
+    let ended = m.rows.iter().filter(|t| {
+        m.selected.contains(&SelKey::Transfer(t.id))
+            && !matches!(t.kind, Kind::Running | Kind::Waiting)
+    });
+    let ticked = |q: &&QueuedRow| m.selected.contains(&SelKey::Queued(q.peer.clone(), q.id));
+    let queued = m.queued.iter().filter(ticked);
+    let queued = queued.map(|q| Action::QueueRemove(q.peer.clone(), q.id));
+    (ended.map(|t| t.id).collect(), queued.collect())
 }
 
 /// Hit ids.
@@ -958,8 +996,12 @@ fn control(id: u32, m: &TransfersModel) -> Option<(Desc, Action)> {
                 Bulk::Pause => ("Pause", "Holds the ticked files"),
                 Bulk::Resume => ("Resume", "Releases the ticked held files"),
                 Bulk::Cancel => ("Cancel", "Cancels the ticked files"),
+                Bulk::Show => (
+                    "Show in folder",
+                    "Opens the folder of the first ticked file",
+                ),
                 Bulk::Remove => (
-                    "Remove",
+                    "Delete",
                     "Takes ticked files off the list; nothing is deleted",
                 ),
             };

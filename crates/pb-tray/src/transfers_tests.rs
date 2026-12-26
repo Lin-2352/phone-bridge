@@ -770,3 +770,19 @@ fn reading_rows_keeps_the_speed_alive() {
     }
     assert!(speed.is_some_and(|v| v > 0.0), "{speed:?}");
 }
+
+#[test]
+fn removed_rows_come_back_with_one_undo() {
+    let now = Instant::now();
+    let mut r = Registry::new();
+    let (a, _) = r.add(nt(Dir::Receive, "a", None), now);
+    let (b, _) = r.add(nt(Dir::Receive, "b", None), now);
+    let (live, _) = r.add(nt(Dir::Receive, "c", None), now);
+    r.finish(a, None, now);
+    r.finish(b, None, now);
+    assert_eq!(r.remove(&[a, b, live]), 2, "a moving file is not removed");
+    assert_eq!(r.rows(now).len(), 1);
+    r.restore();
+    let names: Vec<String> = r.rows(now).into_iter().map(|x| x.name).collect();
+    assert_eq!(names, ["a", "b", "c"]);
+}

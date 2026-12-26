@@ -186,6 +186,51 @@ impl Filter {
 
 /// The filter buttons' ids, just under the collapse / expand all one.
 const FILTER_BASE: u32 = ALL_ID - 16;
+/// With rows ticked, the filter line holds these two instead.
+const SEL_SHOW: u32 = FILTER_BASE + 8;
+const SEL_DELETE: u32 = FILTER_BASE + 9;
+/// What they click as: days before 1970, like the filters.
+pub const SHOW_DAY: i64 = -101;
+pub const DELETE_DAY: i64 = -102;
+
+/// "3 selected", Show in folder, Delete.
+fn selection_rects(r: RectF, s: f32, relay: bool) -> [RectF; 3] {
+    let [a, ..] = chip_rects(r, s, relay);
+    let at = |x: f32, w: f32| rectf(x, a.top, x + w * s, a.bottom);
+    let label = at(a.left, 104.0);
+    let show = at(label.right, 136.0);
+    [label, show, at(show.right + 8.0 * s, 88.0)]
+}
+
+/// The row a whole-row hit stands for.
+pub fn row_key_of(id: u32, m: &TimelineModel) -> Option<u32> {
+    match control(id, m)? {
+        Control::Row(x) => Some(x.key),
+        _ => None,
+    }
+}
+
+impl TimelineModel {
+    /// The rows on screen, top to bottom.
+    pub fn row_keys(&self) -> Vec<u32> {
+        self.items
+            .iter()
+            .filter_map(|i| match i {
+                Item::Row(x) => Some(x.key),
+                Item::Day(_) => None,
+            })
+            .collect()
+    }
+
+    /// The first ticked row that has a file.
+    pub fn selected_file(&self) -> Option<&str> {
+        self.items.iter().find_map(|i| match i {
+            Item::Row(x) if self.selected.contains(&x.key) => x.file.as_deref(),
+            _ => None,
+        })
+    }
+}
+
 /// The line of filter buttons above the list, logical px; each button's width there.
 const CHIPS_H: f32 = 40.0;
 const CHIP_W: [f32; 5] = [56.0, 64.0, 64.0, 64.0, 112.0];
@@ -229,6 +274,8 @@ fn chip_rects(r: RectF, s: f32, relay: bool) -> [RectF; 5] {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TimelineModel {
     pub filter: Filter,
+    /// The rows ticked with Ctrl or Shift, all of them shown.
+    pub selected: Vec<u32>,
     pub history_on: bool,
     /// Every day with all its rows; `items` shows the open ones.
     pub groups: Arc<Vec<Group>>,
@@ -419,6 +466,30 @@ pub fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
         peer_id: e.peer_id.clone(),
         key: entry_key(e),
     }
+}
+
+/// Ctrl+click or Shift+click on `key`, one of the rows `order` shows. Ctrl ticks or unticks it; Shift
+/// takes every row from the last Ctrl+clicked one to it.
+pub fn pick<K: Clone + PartialEq>(
+    keys: &mut Vec<K>,
+    anchor: &mut Option<K>,
+    order: &[K],
+    key: &K,
+    shift: bool,
+) {
+    let at = |k: &K| order.iter().position(|x| x == k);
+    let from = anchor.as_ref().filter(|_| shift).and_then(at);
+    if let (Some(a), Some(b)) = (from, at(key)) {
+        *keys = order[a.min(b)..=a.max(b)].to_vec();
+        return;
+    }
+    match keys.iter().position(|x| x == key) {
+        Some(i) => {
+            keys.remove(i);
+        }
+        None => keys.push(key.clone()),
+    }
+    *anchor = Some(key.clone());
 }
 
 /// A text that is one web address.
@@ -720,7 +791,17 @@ pub fn layout_with(
     if !m.items.is_empty() && (m.relay || (all.bottom > view.top && all.top < view.bottom)) {
         hits.push(Hit { id: ALL_ID, r: all });
     }
-    if m.has_chips() {
+    if !m.selected.is_empty() {
+        let [_, show, delete] = selection_rects(r, s, m.relay);
+        hits.push(Hit {
+            id: SEL_SHOW,
+            r: show,
+        });
+        hits.push(Hit {
+            id: SEL_DELETE,
+            r: delete,
+        });
+    } else if m.has_chips() {
         for (k, r) in chip_rects(r, s, m.relay).into_iter().enumerate() {
             hits.push(Hit {
                 id: FILTER_BASE + k as u32,
@@ -934,7 +1015,25 @@ pub fn draw(
     if !m.relay && (!m.items.is_empty() || m.has_chips()) {
         draw_head(c, widgets::title_line(r, view, s, false), m);
     }
-    if m.has_chips() {
+    if !m.selected.is_empty() {
+        let [label, show, delete] = selection_rects(r, s, m.relay);
+        let n = format!("{} selected", m.selected.len());
+        fluent::text(
+            c,
+            fluent::Font::Body,
+            &n,
+            label,
+            c.p.text,
+            fluent::Align::Left,
+        );
+        let kind = if m.selected_file().is_some() {
+            fluent::ButtonKind::Plain
+        } else {
+            fluent::ButtonKind::Off
+        };
+        fluent::button_of(c, show, None, "Show in folder", kind);
+        fluent::button(c, delete, "Delete", false);
+    } else if m.has_chips() {
         for (f, b) in Filter::ALL.into_iter().zip(chip_rects(r, s, m.relay)) {
             let kind = if f == m.filter {
                 fluent::ButtonKind::Accent
@@ -1050,6 +1149,10 @@ pub fn draw(
             _ => 0.0,
         };
         draw_item(c, ir, &m.items[k], m.relay, turn, &present);
+        if matches!(&m.items[k], Item::Row(x) if m.selected.contains(&x.key)) {
+            let radius = fluent::row_radius(c);
+            fluent::round_rect(c, &ir, None, Some(c.p.primary), radius, false);
+        }
     }
     // Rows on their way out stay where their day takes them until the rows after have closed over them.
     let Some((o, w)) = old else { return };
@@ -1095,6 +1198,8 @@ pub fn draw(
 enum Control<'a> {
     AllDays,
     Filter(Filter),
+    SelShow,
+    SelDelete,
     Day(&'a Group),
     Row(&'a RowModel),
     Open(&'a RowModel),
@@ -1105,6 +1210,14 @@ enum Control<'a> {
 fn control(id: u32, m: &TimelineModel) -> Option<Control<'_>> {
     if id == ALL_ID {
         return Some(Control::AllDays);
+    }
+    if !m.selected.is_empty() {
+        if id == SEL_SHOW {
+            return Some(Control::SelShow);
+        }
+        if id == SEL_DELETE {
+            return Some(Control::SelDelete);
+        }
     }
     if let Some(f) = filter_of(id) {
         return Some(Control::Filter(f));
@@ -1137,6 +1250,17 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
             d.selected = m.filter == f;
             d
         }
+        Control::SelShow => {
+            let d =
+                button("Show in folder".into()).hint("Opens the folder of the first selected file");
+            match m.selected_file() {
+                Some(_) => d,
+                None => d.off("None of the selected rows has a file"),
+            }
+        }
+        Control::SelDelete => button("Delete".into())
+            .hint("Takes the selected rows out of History; files stay")
+            .keys("Delete"),
         Control::Day(g) => {
             let open = m
                 .items
@@ -1148,9 +1272,13 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
             d.expanded = Some(open);
             d
         }
-        Control::Row(x) => Desc::new(format!("{}, {}", x.title, x.meta), Role::Item)
-            .hint("Opens the file, or shows details if it cannot open")
-            .keys("Enter"),
+        Control::Row(x) => {
+            let mut d = Desc::new(format!("{}, {}", x.title, x.meta), Role::Item)
+                .hint("Opens the file, or shows details if it cannot open")
+                .keys("Enter");
+            d.selected = m.selected.contains(&x.key);
+            d
+        }
         Control::Open(x) => button(format!("Open {}", x.title))
             .title("Open")
             .hint("Opens the file"),
@@ -1205,6 +1333,8 @@ pub fn click_with(
 ) -> Option<Action> {
     Some(match control(hit.id, m)? {
         Control::Filter(f) => Action::TimelineDay(-1 - f as i64),
+        Control::SelShow => Action::TimelineDay(SHOW_DAY),
+        Control::SelDelete => Action::TimelineDay(DELETE_DAY),
         Control::AllDays => Action::TimelineAll(!m.all_open()),
         Control::Day(g) => Action::TimelineDay(g.day),
         // A kept file opens (the tray re-checks it is there); anything else shows its Details.
@@ -1541,6 +1671,23 @@ mod tests {
             click_with(body, &m, &|_| FileState::Present),
             Some(Action::OpenFile(_))
         ));
+    }
+
+    #[test]
+    fn shift_selects_a_range() {
+        let order = [10, 11, 12, 13, 14];
+        let (mut keys, mut anchor) = (Vec::new(), None);
+        pick(&mut keys, &mut anchor, &order, &11, false);
+        assert_eq!(keys, [11]);
+        pick(&mut keys, &mut anchor, &order, &13, true);
+        assert_eq!(keys, [11, 12, 13]);
+        // Shift again, the other way: the range starts at the same row.
+        pick(&mut keys, &mut anchor, &order, &10, true);
+        assert_eq!(keys, [10, 11]);
+        pick(&mut keys, &mut anchor, &order, &14, false);
+        assert_eq!(keys, [10, 11, 14]);
+        pick(&mut keys, &mut anchor, &order, &11, false);
+        assert_eq!(keys, [10, 14]);
     }
 
     #[test]

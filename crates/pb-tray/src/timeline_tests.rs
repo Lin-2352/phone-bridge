@@ -561,3 +561,21 @@ fn two_notifications_in_one_second_have_their_own_keys() {
     let key = crate::pages::timeline::entry_key;
     assert_ne!(key(&one), key(&two));
 }
+
+#[test]
+fn delete_removes_the_selection_with_one_undo() {
+    let d = tmpdir("selection");
+    let mut s = Store::open(&d, Box::new(Plain));
+    for n in 0..4 {
+        s.add(file_entry("Pixel 8", Dir::ToPc, &format!("f{n}"), 1, None));
+    }
+    let keys: Vec<u32> = s.entries()[..3]
+        .iter()
+        .map(crate::pages::timeline::entry_key)
+        .collect();
+    let (mut hidden, mut count) = (std::collections::HashSet::new(), 0);
+    crate::main_window::delete_rows_in(&mut s, &mut hidden, &mut count, &keys);
+    assert_eq!((s.entries().len(), count, hidden.len()), (1, 3, 3));
+    s.restore_removed();
+    assert_eq!(s.entries().len(), 4, "one undo brings all of them back");
+}

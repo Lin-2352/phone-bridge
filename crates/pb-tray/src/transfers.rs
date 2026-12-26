@@ -492,6 +492,8 @@ pub struct Registry {
     next: u64,
     rows: Vec<Entry>,
     stopped_batches: Vec<u64>,
+    /// What the last removals took off the list, until the Undo time passes.
+    removed: Vec<Entry>,
 }
 
 impl Registry {
@@ -677,6 +679,26 @@ impl Registry {
 
     pub fn dismiss(&mut self, id: u64) {
         self.rows.retain(|e| e.id != id || e.life.is_live());
+    }
+
+    /// Takes ended rows off the list, kept aside for one Undo.
+    pub fn remove(&mut self, ids: &[u64]) -> usize {
+        let (gone, kept): (Vec<Entry>, Vec<Entry>) = std::mem::take(&mut self.rows)
+            .into_iter()
+            .partition(|e| !e.life.is_live() && ids.contains(&e.id));
+        self.rows = kept;
+        let n = gone.len();
+        self.removed.extend(gone);
+        n
+    }
+
+    pub fn restore(&mut self) {
+        self.rows.append(&mut self.removed);
+        self.rows.sort_by_key(|e| e.id);
+    }
+
+    pub fn forget_removed(&mut self) {
+        self.removed.clear();
     }
 
     /// The card was closed: what has ended does not come back onto it.
@@ -872,6 +894,21 @@ pub fn active_count() -> usize {
 
 pub fn rows() -> Vec<Row> {
     with(|r| r.rows(Instant::now()))
+}
+
+pub fn remove(ids: &[u64]) -> usize {
+    let n = with(|r| r.remove(ids));
+    changed();
+    n
+}
+
+pub fn restore() {
+    with(Registry::restore);
+    changed();
+}
+
+pub fn forget_removed() {
+    with(Registry::forget_removed);
 }
 
 pub fn card_rows() -> Vec<Row> {

@@ -535,7 +535,10 @@ fn timeline_run() {
     let key = with(hwnd, |st| st.model.timeline.groups[0].rows[0].key).unwrap();
     with(hwnd, |st| {
         st.hidden.insert(key);
-        st.undo = Some(Undo { count: 1 });
+        st.undo = Some(Undo {
+            count: 1,
+            transfers: false,
+        });
         let exp = st.model.timeline.exp.clone();
         rebuild_timeline(st, &exp);
     });
