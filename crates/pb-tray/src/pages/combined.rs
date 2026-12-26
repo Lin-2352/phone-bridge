@@ -17,6 +17,7 @@ const REMOVE: u32 = 3;
 const PANEL: u32 = 4;
 const SEE_ALL: u32 = 5;
 const CHOOSE: u32 = 6;
+const WHY: u32 = 7;
 /// Cancel on a waiting start's row, by its place in the dock: two can wait at once.
 const ASK_CANCEL: u32 = 60;
 const SEND: u32 = 10;
@@ -73,6 +74,7 @@ enum Row {
     Asking(Quick),
     Declined(SessionKind),
     Warning(String),
+    Why(crate::diagnose::Cause),
 }
 
 /// One row of the conversation and its buttons (id, place, word).
@@ -313,8 +315,14 @@ fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
     list.extend((0..m.queued.len()).map(|k| (56.0, Row::Queued(k))));
     list.extend((0..m.moving.len()).map(|k| (56.0, Row::Moving(k))));
     list.extend((0..m.failed.len()).map(|k| (56.0, Row::Failed(k))));
-    if let Some(w) = m.phone.as_ref().and_then(reason) {
-        list.push((48.0, Row::Warning(w)));
+    // One explanation: the cause, else (a reset phone) its own note. Paused is said by the head.
+    match m.why {
+        Some(c) if c != crate::diagnose::Cause::Paused => list.push((72.0, Row::Why(c))),
+        _ => {
+            if let Some(w) = m.phone.as_ref().and_then(reason) {
+                list.push((48.0, Row::Warning(w)));
+            }
+        }
     }
     for q in DOCKED.iter().filter(|q| q.waiting(m)) {
         list.push((48.0, Row::Asking(*q)));
@@ -430,6 +438,7 @@ fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
             Row::Failed(k) if m.failed[*k].can_retry => {
                 buttons.push((RETRY | m.failed[*k].id as u32 & KEY, end(72.0), "Retry"));
             }
+            Row::Why(c) => buttons.push((WHY, end(136.0), crate::diagnose::say(*c).1)),
             Row::Asking(q) => {
                 let k = DOCKED.iter().position(|d| d == q).unwrap_or(0) as u32;
                 buttons.push((ASK_CANCEL + k, end(72.0), "Cancel"));
@@ -657,6 +666,16 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             d(crate::strings::PAIR_DEVICE).hint("Shows a code to scan with the phone"),
             Action::Flyout(flyout::Action::Pair),
         ),
+        WHY => {
+            let cause = m.why?;
+            let (sentence, button) = crate::diagnose::say(cause);
+            (
+                d(&format!("{sentence}. {button}"))
+                    .title(button)
+                    .hint("Why am I not connected?"),
+                Action::Fix(cause),
+            )
+        }
         RESUME => {
             let (name, title, action) = if m.error.is_some() {
                 ("Restart Relay", "Restart", Action::Restart)
@@ -941,6 +960,30 @@ pub type PhoneEntry = (char, &'static str, Option<&'static str>, Vec<Action>);
 /// A phone's menu, from its side bar row or Home's "...". Every entry is about this phone; only
 /// "Send here first" makes it the default.
 pub fn phone_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
+    let id = m.devices.live.get(i).map(|d| d.id.to_string());
+    let mut menu = plain_menu(m, i);
+    // Only a phone that can be rung has the entry.
+    if let Some(id) = id {
+        if let Some((words, on)) = ring_entry(crate::core::ring_state(&id)) {
+            let ring = vec![Action::OnPhone(id, super::PhoneDo::Ring(on))];
+            menu.insert(3.min(menu.len()), ('\u{EA8F}', words, None, ring));
+        }
+    }
+    menu
+}
+
+/// The menu's ring entry: its words and what it asks for. `ringing` is `None` for a phone that cannot be rung.
+fn ring_entry(ringing: Option<bool>) -> Option<(&'static str, bool)> {
+    ringing.map(|on| {
+        if on {
+            ("Stop ringing", false)
+        } else {
+            ("Ring", true)
+        }
+    })
+}
+
+fn plain_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
     use super::PhoneDo;
     let shown = m.devices.default.unwrap_or(0) == i;
     let off = |q: Quick| if shown { q.why_off(&m.home) } else { None };
@@ -953,6 +996,12 @@ pub fn phone_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
             "Send files",
             off(Quick::SendFile),
             on(PhoneDo::SendFiles),
+        ),
+        (
+            '\u{E8B7}',
+            "Send a folder",
+            off(Quick::SendFile),
+            on(PhoneDo::SendFolder),
         ),
         (
             '\u{E77F}',
@@ -1478,19 +1527,26 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
             transfer(c, &f.name, &state);
         }
         Row::Failed(k) => transfer(c, &m.failed[*k].name, &m.failed[*k].reason),
-        Row::Asking(_) | Row::Declined(_) | Row::Warning(_) => {
+        Row::Asking(_) | Row::Declined(_) | Row::Warning(_) | Row::Why(_) => {
             let words = match &x.row {
                 Row::Asking(_) => "Asking your phone\u{2026}",
                 Row::Warning(w) => w,
+                Row::Why(c) => crate::diagnose::say(*c).0,
                 _ => "Declined on the phone",
             };
             round_rect(c, &r, None, Some(pal.stroke), fluent::row_radius(c), false);
-            let t = rectf(
+            let mut t = rectf(
                 r.left + SPACE[2] * s,
                 r.top + 4.0 * s,
                 end,
                 r.bottom - 4.0 * s,
             );
+            if matches!(x.row, Row::Why(_)) {
+                let head = rectf(t.left, t.top, t.right, t.top + 20.0 * s);
+                let asked = "Why am I not connected?";
+                text(c, Font::Caption, asked, head, pal.text2, Align::Left);
+                t.top = head.bottom;
+            }
             let fits = fluent::line_layout(Font::Body, s, words)
                 .is_some_and(|l| l.width() <= t.right - t.left);
             // One line stands in the middle of its row; a long one takes two from the top.
@@ -2045,5 +2101,36 @@ mod tests {
             .filter_map(|h| click(h, &m))
             .collect();
         assert_eq!(done, [Action::CopyText("meet at five".into())]);
+    }
+}
+
+#[cfg(test)]
+mod why_tests {
+    use super::*;
+    use crate::diagnose::Cause;
+
+    #[test]
+    fn home_says_why_the_phone_is_not_connected_with_one_button() {
+        let mut m = crate::review_samples::main_model().home;
+        m.why = Some(Cause::PublicNetwork);
+        let shown = rows(&m);
+        assert_eq!(
+            shown
+                .iter()
+                .filter(|r| matches!(r.1, Row::Why(_) | Row::Warning(_)))
+                .count(),
+            1,
+            "one explanation, not two"
+        );
+        // Paused: the head already says so, with Resume.
+        m.why = Some(Cause::Paused);
+        assert!(!rows(&m).iter().any(|r| matches!(r.1, Row::Why(_))));
+    }
+
+    #[test]
+    fn ring_reads_stop_while_it_rings_and_is_absent_for_an_older_phone() {
+        assert_eq!(ring_entry(None), None);
+        assert_eq!(ring_entry(Some(false)), Some(("Ring", true)));
+        assert_eq!(ring_entry(Some(true)), Some(("Stop ringing", false)));
     }
 }

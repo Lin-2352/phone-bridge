@@ -122,6 +122,8 @@ pub enum Action {
     Restart,
     /// Resume Relay after a pause (the tray menu's Resume).
     Resume,
+    /// The button beside why the phone is not connected.
+    Fix(crate::diagnose::Cause),
     /// Pause Relay (the tray menu's Pause).
     /// End a running session the way the tray menu does.
     Stop(home::SessionKind),
@@ -192,6 +194,10 @@ pub enum Action {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PhoneDo {
     SendFiles,
+    /// The folder picker (the file picker cannot take folders).
+    SendFolder,
+    /// Ring the phone, or stop it ringing.
+    Ring(bool),
     SendClipboard,
     /// Show its screen, or close it if it is the one showing.
     Screen,

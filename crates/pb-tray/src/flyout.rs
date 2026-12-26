@@ -2345,3 +2345,26 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod offline_tests {
+    /// basics: the tray window, offline. Its header is `home::status_text`.
+    #[test]
+    fn the_tray_window_says_when_the_phone_is_not_connected() {
+        let card = crate::pages::home::PhoneCard {
+            name: "Galaxy".into(),
+            fingerprint: "abcd 1234".into(),
+            connected: false,
+            last_seen: None,
+            path: Default::default(),
+            changed: false,
+            link: Some(pb_transport::presence::Link::CantReach),
+            here: false,
+            own_vpn: false,
+            id: None,
+            battery: None,
+        };
+        let said = crate::pages::home::status_text(&card, 0, false);
+        assert!(said.starts_with("Not connected"), "{said}");
+    }
+}

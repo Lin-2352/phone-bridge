@@ -102,7 +102,6 @@ pub struct Incoming {
     pub count: u32,
     pub saved: u32,
     pub bytes: u64,
-    pub total: u64,
     /// Moves on with every file, so a late "it went quiet" is told apart.
     seq: u64,
 }
@@ -132,13 +131,12 @@ impl Sets {
         self.open.get(key).copied()
     }
 
-    pub fn open(&mut self, key: SetKey, row: u64, count: u32, total: u64) {
+    pub fn open(&mut self, key: SetKey, row: u64, count: u32) {
         let set = Incoming {
             row,
             count,
             saved: 0,
             bytes: 0,
-            total,
             seq: 0,
         };
         self.open.insert(key, set);
@@ -349,7 +347,7 @@ mod set_tests {
         let mut s = Sets::default();
         let key = ("pixel".to_owned(), 7);
         assert!(s.get(&key).is_none());
-        s.open(key.clone(), 5, 3, 30);
+        s.open(key.clone(), 5, 3);
         assert_eq!(s.get(&key).map(|i| (i.row, i.index())), Some((5, 1)));
         assert!(!s.saved(&key, 10), "one of three");
         assert!(!s.saved(&key, 10));
@@ -369,7 +367,7 @@ mod set_tests {
     fn a_quiet_set_ends_once() {
         let mut s = Sets::default();
         let key = ("pixel".to_owned(), 7);
-        s.open(key.clone(), 5, 3, 30);
+        s.open(key.clone(), 5, 3);
         let first = s.touch(&key);
         let second = s.touch(&key);
         assert!(s.stale(&key, first).is_none(), "a later file moved it on");

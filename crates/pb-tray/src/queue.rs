@@ -205,7 +205,7 @@ impl SendQueue {
                 token: token(),
                 state: QueueState::Waiting,
                 modified: f.modified,
-                batch: (!alone).then(|| SetPlace {
+                batch: (!alone).then_some(SetPlace {
                     id: set,
                     index: index as u32,
                     count,
@@ -1069,7 +1069,11 @@ mod set_tests {
         let folders: Vec<_> = found.files.iter().map(|f| (&*f.name, &*f.folder)).collect();
         assert_eq!(
             folders,
-            [("a.txt", "Holiday"), ("b.txt", "Holiday/Day 1"), ("note.txt", "")]
+            [
+                ("a.txt", "Holiday"),
+                ("b.txt", "Holiday/Day 1"),
+                ("note.txt", "")
+            ]
         );
         assert!(found.files.iter().all(|f| f.modified > 0), "dates are kept");
         let mut q = Queues::default();
@@ -1103,8 +1107,17 @@ mod set_tests {
         );
         assert_eq!(q.get("p").unwrap().pending(), MAX_SET);
         // A whole set takes one of the places.
-        assert_eq!(Queues::load(&q.save(), |_| true).get("p").unwrap().pending(), MAX_SET);
-        assert!(q.of("p").enqueue(PathBuf::from("C:/x"), "x".into(), 1, token()).is_ok());
+        assert_eq!(
+            Queues::load(&q.save(), |_| true)
+                .get("p")
+                .unwrap()
+                .pending(),
+            MAX_SET
+        );
+        assert!(q
+            .of("p")
+            .enqueue(PathBuf::from("C:/x"), "x".into(), 1, token())
+            .is_ok());
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -1129,19 +1142,33 @@ mod set_tests {
         q.fail(a.id);
         let b = q.next().unwrap();
         q.finish(b.id);
-        assert_eq!(q.set_left(5), SetLeft { waiting: 1, failed: 1, bytes: 20 });
+        assert_eq!(
+            q.set_left(5),
+            SetLeft {
+                waiting: 1,
+                failed: 1,
+                bytes: 20
+            }
+        );
         let c = q.next().unwrap();
         q.fail(c.id);
         q.retry_set(5, None);
         let again = q.next().unwrap();
         let set = again.batch.unwrap();
-        assert_eq!((set.id, set.index, set.count), (5, 0, 3), "the same answer covers it");
+        assert_eq!(
+            (set.id, set.index, set.count),
+            (5, 0, 3),
+            "the same answer covers it"
+        );
         // Declined: nothing more goes, and sending again is a new set.
         q.fail_set(5);
         assert_eq!(q.set_left(5).failed, 2);
         q.retry_set(5, Some(6));
         let first = q.next().unwrap().batch.unwrap();
-        assert_eq!((first.id, first.index, first.count, first.total), (6, 0, 2, 20));
+        assert_eq!(
+            (first.id, first.index, first.count, first.total),
+            (6, 0, 2, 20)
+        );
     }
 
     #[test]

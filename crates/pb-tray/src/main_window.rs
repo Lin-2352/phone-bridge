@@ -7931,6 +7931,7 @@ mod tests {
             labels(&phone.0),
             [
                 "Send files",
+                "Send a folder",
                 "Send clipboard",
                 "Screen",
                 "Rename",
@@ -7955,7 +7956,7 @@ mod tests {
         assert_eq!(home.items.len(), 5);
         let row_of_phone = pages::devices::layout(area, area, 1.0, &m.devices)[0].id;
         let devices = menu_of(Page::Devices, row_of_phone, &m, &present).expect("a phone's menu");
-        assert_eq!(devices.items.len(), 6);
+        assert_eq!(devices.items.len(), 7);
         m.timeline = kept;
         // A transfer row: a moving file can be cancelled.
         let moving = pages::transfers::menu_of(&m.transfers, 0);

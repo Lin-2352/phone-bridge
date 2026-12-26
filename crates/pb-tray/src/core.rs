@@ -198,6 +198,10 @@ pub struct Contact {
     pub here: bool,
     /// The last failed check found this PC's route to `addr` leaving through a VPN tunnel.
     pub own_vpn: bool,
+    /// What the last failed check read about this PC's network.
+    pub net: crate::diagnose::Net,
+    /// It lists the `ring` capability, as far as the last exchange said.
+    pub can_ring: bool,
 }
 
 /// A link change: "on this network" and "through this PC's VPN" are answers of a failed check, over once it is up.
@@ -485,6 +489,26 @@ fn seen(node: &Node, id: &PeerId) {
         .and_then(|p| p.addrs.into_iter().next())
         .and_then(|a| a.parse().ok());
     seen_at(id, addr);
+    let rings = node.peer_supports(id, pb_protocol::CAP_RING);
+    with_contact(id, |c| c.can_ring = rings);
+}
+
+/// The phone asked to ring, and until when it does (its own limit is 60 s).
+static RINGING: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+
+/// Whether the phone `id` (hex) is ringing for this PC; `None` for one that cannot be rung.
+pub fn ring_state(id: &str) -> Option<bool> {
+    let can = CONTACT
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .iter()
+        .any(|(p, c)| c.can_ring && p.to_string() == id);
+    let ringing = RINGING.lock().unwrap_or_else(|p| p.into_inner());
+    can.then(|| {
+        ringing
+            .as_ref()
+            .is_some_and(|(p, until)| p == id && Instant::now() < *until)
+    })
 }
 
 /// What the PC does after a pairing: asks once about sharing the clipboard, or only says what happened.
@@ -947,6 +971,8 @@ pub enum Cmd {
     Away(Option<&'static [u8]>),
     /// This PC's own network changed (P15): look for the phones again.
     NetworkChanged,
+    /// Ring the phone (hex id), or stop it.
+    Ring(String, bool),
     Pair,
     /// Try each paired device once, to learn which ones answer as someone else now.
     CheckPeers,
@@ -2263,6 +2289,27 @@ pub async fn run(
                         });
                     }
                 }
+                Some(Cmd::Ring(to, on)) => {
+                    let known = peers.lock().map(|g| g.clone()).unwrap_or_default();
+                    let Some((id, name)) = known.into_iter().find(|(i, _)| i.to_string() == to) else {
+                        continue;
+                    };
+                    let (node, ui) = (node.clone(), ui.clone());
+                    tokio::spawn(async move {
+                        match node.ring(&id, on).await {
+                            Ok(()) => {
+                                let until = Instant::now() + std::time::Duration::from_secs(60);
+                                *RINGING.lock().unwrap_or_else(|p| p.into_inner()) =
+                                    on.then(|| (id.to_string(), until));
+                                ui(UiEvent::PeersChecked);
+                            }
+                            Err(pb_transport::Error::Declined) => ui(UiEvent::Info(format!(
+                                "{name} doesn't let this PC ring it. Turn on Ring my phone on the phone"
+                            ))),
+                            Err(_) => ui(UiEvent::Info(format!("Couldn't reach {name} to ring it"))),
+                        }
+                    });
+                }
                 Some(Cmd::NetworkChanged) => {
                     log.line("NETWORK this PC's network changed: looking for the phones");
                     let node = node.clone();
@@ -2291,7 +2338,12 @@ pub async fn run(
                             } else {
                                 // Ruling P18: is the phone on this network although Relay there did not answer?
                                 let c = contact(&id);
-                                let (here, own_vpn) = tokio::task::spawn_blocking(move || neighbor_answer(&c)).await.unwrap_or((false, false));
+                                let (here, own_vpn, net) = tokio::task::spawn_blocking(move || {
+                                    let (here, own_vpn) = neighbor_answer(&c);
+                                    (here, own_vpn, crate::diagnose::read(c.addr))
+                                })
+                                .await
+                                .unwrap_or_default();
                                 let before = contact(&id);
                                 if (before.here, before.own_vpn) != (here, own_vpn) {
                                     log.line(&format!("CHECK phone on this network={here} via this PC's VPN={own_vpn}"));
@@ -2299,6 +2351,7 @@ pub async fn run(
                                 with_contact(&id, |c| {
                                     c.here = here;
                                     c.own_vpn = own_vpn;
+                                    c.net = net;
                                 });
                             }
                         }
@@ -3301,7 +3354,9 @@ async fn drain_queue(
         let mut ended = true;
         if let Some(b) = set.as_ref().filter(|_| !drop_row) {
             if !matches!(outcome, SendOutcome::Cancelled(_)) {
-                ended = end_of_set(&key, name, id, b, row, outcome, why, &item.path, ui, settings);
+                ended = end_of_set(
+                    &key, name, id, b, row, outcome, why, &item.path, ui, settings,
+                );
             }
         }
         // Writing 5,000 waiting files after each of them would be most of the work: once a second inside a
@@ -3368,7 +3423,9 @@ fn send_set_row(
     let index = (b.count as usize).saturating_sub(left.waiting + left.failed) + 1;
     let base = b.total.saturating_sub(left.bytes);
     let mut sets = send_sets();
-    let known = sets.get(&b.id).and_then(|row| Some((*row, tr::handle(*row)?)));
+    let known = sets
+        .get(&b.id)
+        .and_then(|row| Some((*row, tr::handle(*row)?)));
     let (row, cancel) = match known {
         Some((_, (tr::State::Cancelled(tr::CancelBy::User | tr::CancelBy::Peer), _))) => {
             return None;
@@ -3418,8 +3475,7 @@ fn end_of_set(
     let (left, goes_on) = queues().lock().ok().map_or_else(Default::default, |mut q| {
         let s = q.of(key);
         let goes_on = s.items().iter().any(|i| {
-            i.set_id() == Some(b.id)
-                && matches!(i.state, QueueState::Waiting | QueueState::Sending)
+            i.set_id() == Some(b.id) && matches!(i.state, QueueState::Waiting | QueueState::Sending)
         });
         (s.set_left(b.id), goes_on)
     });
@@ -3454,7 +3510,10 @@ fn end_of_set(
             ),
             hint: why.map(|f| f.hint).unwrap_or_default(),
         };
-        ui(UiEvent::Info(format!("{}. {}", failure.title, failure.hint)));
+        ui(UiEvent::Info(format!(
+            "{}. {}",
+            failure.title, failure.hint
+        )));
         let retry = tr::SetRetry {
             set: b.id,
             files: left.failed,
@@ -3543,7 +3602,7 @@ fn set_row(
             }),
         });
         if known.is_none() {
-            all.open(key.clone(), row, b.count, b.total);
+            all.open(key.clone(), row, b.count);
         }
         all.resume(key, row, b.index);
         (row, cancel)
@@ -3563,7 +3622,10 @@ fn quiet_set(key: crate::receive_batch::SetKey, from: String) {
             tr::fail(
                 set.row,
                 tr::Failure {
-                    title: format!("{} of {} files from {from} were saved", set.saved, set.count),
+                    title: format!(
+                        "{} of {} files from {from} were saved",
+                        set.saved, set.count
+                    ),
                     hint: "Send the rest again from the phone.".into(),
                 },
             );
@@ -4342,7 +4404,10 @@ async fn pump_session(
                     let row = sets().get(k).and_then(|set| tr::handle(set.row));
                     matches!(
                         row,
-                        Some((tr::State::Cancelled(tr::CancelBy::User | tr::CancelBy::Peer), _))
+                        Some((
+                            tr::State::Cancelled(tr::CancelBy::User | tr::CancelBy::Peer),
+                            _
+                        ))
                     )
                 });
                 if let (Some(b), true) = (&set, cancelled) {
@@ -4350,8 +4415,8 @@ async fn pump_session(
                 }
                 // A phone over its quota is refused before anything asks the person; the reservation is held
                 // until the file is done.
-                let permit = is_file
-                    .then(|| s.admit(&offer, pb_transport::files::free_bytes(&dir)));
+                let permit =
+                    is_file.then(|| s.admit(&offer, pb_transport::files::free_bytes(&dir)));
                 let over_quota = permit.as_ref().and_then(|r| r.as_ref().err().copied());
                 let permit = permit.and_then(|r| r.ok());
                 let verdict = permit.as_ref().map(|p| p.verdict(&file_label));
@@ -4450,17 +4515,19 @@ async fn pump_session(
                 let base = set_row.as_ref().map_or(0, |r| r.2);
                 let set_row = set_row.map(|(row, cancel, _)| (row, cancel));
                 let in_set = set_row.is_some();
-                let tracked = set_row.or_else(|| (is_file && (accept || refusal.is_some())).then(|| {
-                    tr::start(tr::NewTransfer {
-                        dir: tr::Dir::Receive,
-                        peer_id: s.peer.to_string(),
-                        peer: from.clone(),
-                        name: file_label.clone(),
-                        size: offer.size,
-                        path: None,
-                        batch: None,
+                let tracked = set_row.or_else(|| {
+                    (is_file && (accept || refusal.is_some())).then(|| {
+                        tr::start(tr::NewTransfer {
+                            dir: tr::Dir::Receive,
+                            peer_id: s.peer.to_string(),
+                            peer: from.clone(),
+                            name: file_label.clone(),
+                            size: offer.size,
+                            path: None,
+                            batch: None,
+                        })
                     })
-                }));
+                });
                 if let (Some((row, _)), true) = (&tracked, accept) {
                     log.line(&format!(
                         "FILE receive start \"{file_label}\" {} bytes from \"{from}\"",
@@ -5898,7 +5965,10 @@ mod left_out_tests {
         };
         let said = super::left_out_notices(&found);
         assert_eq!(said.len(), 1);
-        assert!(said[0].contains("37") && said[0].contains("z.jpg"), "{said:?}");
+        assert!(
+            said[0].contains("37") && said[0].contains("z.jpg"),
+            "{said:?}"
+        );
     }
 }
 
@@ -5917,7 +5987,10 @@ mod lock_tests {
             locked += 1;
             true
         }));
-        assert!(!super::answer_lock(true, || false), "Windows said no: not done");
+        assert!(
+            !super::answer_lock(true, || false),
+            "Windows said no: not done"
+        );
         assert_eq!(locked, 1);
         let off = crate::settings::Settings::default();
         assert!(!off.allow_lock, "off until allowed");

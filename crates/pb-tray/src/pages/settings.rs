@@ -800,6 +800,7 @@ fn short_title(k: Key) -> Option<&'static str> {
         Key::Auto => "Accept files",
         Key::SendTo => "Explorer \u{201c}Send to\u{201d}",
         Key::Control => "Let phone control PC",
+        Key::Lock => "Let phone lock PC",
         Key::UnlockGate => "Ask for Windows Hello",
         Key::AudioSkipConfirm => "Play PC audio unasked",
         _ => return None,

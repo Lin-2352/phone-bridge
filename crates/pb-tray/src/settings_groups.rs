@@ -56,6 +56,7 @@ pub const OPTIONS: &[&str] = &[
     "Hello before sharing sound",
     "Hello before a phone controls this PC",
     "Let my phone control this PC",
+    "Let my phone lock this PC",
     "Play PC audio without asking",
     "Keep history",
     "Clear history",

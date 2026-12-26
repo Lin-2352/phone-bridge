@@ -150,7 +150,10 @@ fn firewall_blocks() -> Option<bool> {
     };
     use windows::Win32::System::Ole::IEnumVARIANT;
     use windows::Win32::System::Variant::{VARIANT, VT_DISPATCH};
-    let me = std::env::current_exe().ok()?.to_string_lossy().to_lowercase();
+    let me = std::env::current_exe()
+        .ok()?
+        .to_string_lossy()
+        .to_lowercase();
     // A thread of its own: COM is initialised and released around the read.
     std::thread::spawn(move || {
         // SAFETY: COM is initialised on this thread first and every interface is released before it is
@@ -229,15 +232,79 @@ mod tests {
         };
         // In the order they are checked: each row also has the facts of the rows below it.
         let table = [
-            (Facts { paused: true, vpn: true, net: everything, ..down }, Cause::Paused),
-            (Facts { vpn: true, net: everything, ..down }, Cause::NoNetwork),
-            (Facts { vpn: true, net: Net { no_network: false, ..everything }, ..down }, Cause::Vpn),
-            (net(Net { no_network: false, ..everything }), Cause::Firewall),
-            (net(Net { public: true, ..Net::default() }), Cause::PublicNetwork),
-            (net(Net { same_net: Some(false), ..Net::default() }), Cause::OtherNetwork),
-            (net(Net { same_net: Some(true), ..Net::default() }), Cause::KeepsApart),
-            (Facts { here: true, ..net(Net { same_net: Some(true), ..Net::default() }) }, Cause::RelayOff),
-            (Facts { link: Some(Link::Away), ..Facts::default() }, Cause::RelayOff),
+            (
+                Facts {
+                    paused: true,
+                    vpn: true,
+                    net: everything,
+                    ..down
+                },
+                Cause::Paused,
+            ),
+            (
+                Facts {
+                    vpn: true,
+                    net: everything,
+                    ..down
+                },
+                Cause::NoNetwork,
+            ),
+            (
+                Facts {
+                    vpn: true,
+                    net: Net {
+                        no_network: false,
+                        ..everything
+                    },
+                    ..down
+                },
+                Cause::Vpn,
+            ),
+            (
+                net(Net {
+                    no_network: false,
+                    ..everything
+                }),
+                Cause::Firewall,
+            ),
+            (
+                net(Net {
+                    public: true,
+                    ..Net::default()
+                }),
+                Cause::PublicNetwork,
+            ),
+            (
+                net(Net {
+                    same_net: Some(false),
+                    ..Net::default()
+                }),
+                Cause::OtherNetwork,
+            ),
+            (
+                net(Net {
+                    same_net: Some(true),
+                    ..Net::default()
+                }),
+                Cause::KeepsApart,
+            ),
+            (
+                Facts {
+                    here: true,
+                    ..net(Net {
+                        same_net: Some(true),
+                        ..Net::default()
+                    })
+                },
+                Cause::RelayOff,
+            ),
+            (
+                Facts {
+                    link: Some(Link::Away),
+                    ..Facts::default()
+                },
+                Cause::RelayOff,
+            ),
             (down, Cause::OtherNetwork),
         ];
         let mut sentences = std::collections::HashSet::new();
@@ -251,8 +318,19 @@ mod tests {
         }
         assert_eq!(sentences.len(), 8, "one sentence per cause");
         // Connected, connecting or not tried yet: nothing to explain.
-        for link in [None, Some(Link::Connected), Some(Link::Connecting), Some(Link::Ready)] {
-            assert_eq!(cause(&Facts { link, ..Facts::default() }), None);
+        for link in [
+            None,
+            Some(Link::Connected),
+            Some(Link::Connecting),
+            Some(Link::Ready),
+        ] {
+            assert_eq!(
+                cause(&Facts {
+                    link,
+                    ..Facts::default()
+                }),
+                None
+            );
         }
     }
 

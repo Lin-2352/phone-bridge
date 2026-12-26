@@ -70,6 +70,7 @@ pub fn needs_network(c: &Cmd) -> bool {
         Cmd::Pair
         | Cmd::CheckPeers
         | Cmd::NetworkChanged
+        | Cmd::Ring(_, true)
         | Cmd::SendClipboard(..)
         | Cmd::SendFiles(..)
         | Cmd::QueueResume
@@ -86,6 +87,7 @@ pub fn needs_network(c: &Cmd) -> bool {
         // Pausing and resuming tell the transport: never refused for being paused.
         Cmd::Away(_)
         | Cmd::CancelPair
+        | Cmd::Ring(_, false)
         | Cmd::QueuePause
         | Cmd::QueueRemove { .. }
         | Cmd::QueueHold { .. }

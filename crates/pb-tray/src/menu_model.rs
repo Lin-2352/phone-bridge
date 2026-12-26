@@ -26,6 +26,10 @@ const INFO: char = '\u{E946}';
 const PAUSE: char = '\u{E769}';
 const MOUSE: char = '\u{E962}';
 const DISCONNECT: char = '\u{E8CD}';
+const WHY: char = '\u{E783}';
+
+/// Opens Home, which says why and has the button that helps.
+pub const NOT_CONNECTED: &str = "Why is the phone not connected?";
 
 /// The ids the actions already had in the tray's command table.
 pub struct Ids {
@@ -54,6 +58,8 @@ pub enum Camera {
 pub struct Inputs<'a> {
     pub settings: &'a Settings,
     pub has_peer: bool,
+    /// The phone shown on Home is not connected.
+    pub offline: bool,
     pub screen_open: bool,
     /// This PC is driving the phone.
     pub control_on: bool,
@@ -157,6 +163,9 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
     if !items.is_empty() {
         items.push(Item::separator());
     }
+    if i.has_peer && i.offline && !s.paused {
+        items.push(Item::new(WHY, NOT_CONNECTED, ids.open));
+    }
     items.extend([
         Item::new(OPEN, "Open Relay", ids.open),
         send(glyph::SEND, "Send files\u{2026}", ids.send_files),
@@ -205,6 +214,7 @@ pub fn toggle_labels() -> Vec<String> {
     let inputs = Inputs {
         settings: &settings,
         has_peer: true,
+        offline: false,
         screen_open: false,
         control_on: false,
         camera: Camera::Idle,
@@ -241,6 +251,7 @@ mod tests {
         Inputs {
             settings: s,
             has_peer: true,
+            offline: false,
             screen_open: false,
             control_on: false,
             camera: Camera::Idle,
@@ -497,5 +508,44 @@ mod tests {
         assert!(!find(&items, "Send files\u{2026}").clickable());
         assert!(find(&items, "Open Relay").clickable());
         assert!(!Item::separator().clickable());
+    }
+}
+
+#[cfg(test)]
+mod offline_tests {
+    use super::*;
+
+    /// basics: the tray menu, offline.
+    #[test]
+    fn the_menu_says_when_the_phone_is_not_connected() {
+        let s = Settings::default();
+        let reach = crate::clip_access::Reach::On;
+        let mut i = Inputs {
+            settings: &s,
+            has_peer: true,
+            offline: true,
+            screen_open: false,
+            control_on: false,
+            camera: Camera::Idle,
+            audio: Default::default(),
+            hidden_transfers: 0,
+            clipboard: &reach,
+        };
+        let ids = Ids {
+            open: 1,
+            send_files: 2,
+            send_clipboard: 3,
+            pair: 4,
+            open_folder: 5,
+            screen: 6,
+            camera: 7,
+            control_stop: 8,
+            settings: 9,
+            quit: 10,
+        };
+        let said = build(&i, &ids);
+        assert!(said.iter().any(|x| x.label == NOT_CONNECTED && x.id == 1));
+        i.offline = false;
+        assert!(!build(&i, &ids).iter().any(|x| x.label == NOT_CONNECTED));
     }
 }

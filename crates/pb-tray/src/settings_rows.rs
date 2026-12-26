@@ -43,6 +43,8 @@ pub enum Key {
     AudioSkipConfirm,
     /// Ask for Windows Hello before sensitive actions (M7.2).
     UnlockGate,
+    /// "Let my phone lock this PC".
+    Lock,
     /// Which areas ask for Hello while the gate is on.
     GateFiles,
     GateAudio,
@@ -53,7 +55,7 @@ pub enum Key {
 
 impl Key {
     /// Every setting a switch shows.
-    pub const SWITCHES: [Key; 30] = [
+    pub const SWITCHES: [Key; 31] = [
         Key::Share,
         Key::ShareImages,
         Key::Passwords,
@@ -70,6 +72,7 @@ impl Key {
         Key::Startup,
         Key::Pause,
         Key::Control,
+        Key::Lock,
         Key::Notify,
         Key::NotifyLock,
         Key::NotifyClear,
@@ -112,6 +115,7 @@ impl Key {
             Key::GateFiles => &mut s.gate_files,
             Key::GateAudio => &mut s.gate_audio,
             Key::GateControl => &mut s.gate_control,
+            Key::Lock => &mut s.allow_lock,
             Key::Share
             | Key::Passwords
             | Key::Auto
@@ -153,6 +157,9 @@ pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
         }
         Action::Toggle(Key::Control) if !s.allow_control => {
             Some((Guarded::AlwaysAllow, "Let my phone control this PC"))
+        }
+        Action::Toggle(Key::Lock) if !s.allow_lock => {
+            Some((Guarded::AlwaysAllow, "Let my phone lock this PC"))
         }
         Action::Toggle(Key::OpenLinks) if !s.open_links_now => {
             Some((Guarded::AlwaysAllow, "Open links from my phone right away"))
@@ -220,6 +227,7 @@ pub struct Model {
     pub startup: bool,
     pub paused: bool,
     pub control: bool,
+    pub lock: bool,
     pub keep_history: bool,
     pub keep_logs: bool,
     pub hints: bool,
@@ -295,6 +303,7 @@ impl Model {
             auto: s.auto_accept,
             save_dir: s.save_dir.display().to_string(),
             control: s.allow_control,
+            lock: s.allow_lock,
             keep_history: s.keep_history,
             keep_logs: s.keep_logs,
             hints: s.hints,
@@ -334,6 +343,7 @@ impl Model {
             Key::Startup => self.startup,
             Key::Pause => self.paused,
             Key::Control => self.control,
+            Key::Lock => self.lock,
             Key::Notify => self.notify,
             Key::NotifyLock => self.notify_lock,
             Key::NotifyClear => self.notify_clear,
@@ -591,6 +601,11 @@ pub fn rows(m: &Model) -> Vec<Row> {
             Key::Control,
             "Let my phone control this PC",
             "Use the phone as a touchpad and keyboard",
+        ),
+        Row::Toggle(
+            Key::Lock,
+            "Let my phone lock this PC",
+            "Lock PC on the phone locks this PC\u{2019}s screen",
         ),
         Row::Toggle(
             Key::UnlockGate,
@@ -876,7 +891,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(flipped, 22);
+        assert_eq!(flipped, 23);
     }
 
     /// Each of these lets a phone do more, or makes Relay ask less. The way back never asks.
@@ -885,6 +900,7 @@ mod tests {
         let tight = Settings {
             universal_clipboard: false,
             allow_control: false,
+            allow_lock: false,
             open_links_now: false,
             auto_accept: false,
             audio_skip_confirm_pc_to_phone: false,
@@ -897,6 +913,7 @@ mod tests {
         let loose = Settings {
             universal_clipboard: true,
             allow_control: true,
+            allow_lock: true,
             open_links_now: true,
             auto_accept: true,
             audio_skip_confirm_pc_to_phone: true,
@@ -923,6 +940,7 @@ mod tests {
                 (Key::GateAudio, Guarded::GateOff),
                 (Key::GateControl, Guarded::GateOff),
                 (Key::GateFiles, Guarded::GateOff),
+                (Key::Lock, Guarded::AlwaysAllow),
                 (Key::OpenLinks, Guarded::AlwaysAllow),
                 (Key::Share, Guarded::AlwaysAllow),
                 (Key::UnlockGate, Guarded::GateOff),

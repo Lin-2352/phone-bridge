@@ -911,6 +911,18 @@ fn page_action(a: crate::pages::Action) {
             match what {
                 PhoneDo::SendFiles => send(hwnd, st, ID_SEND_FILES, Some(id)),
                 PhoneDo::SendClipboard => send(hwnd, st, ID_SEND_CLIPBOARD, Some(id)),
+                PhoneDo::SendFolder => {
+                    let cmds = st.cmds.clone();
+                    std::thread::spawn(move || {
+                        let folders = pick(true);
+                        if !folders.is_empty() {
+                            let _ = cmds.send(Cmd::SendFiles(Some(id), folders));
+                        }
+                    });
+                }
+                PhoneDo::Ring(on) => {
+                    let _ = st.cmds.send(Cmd::Ring(id, on));
+                }
                 PhoneDo::Screen => screen_on(st, id),
                 PhoneDo::Text(text) => {
                     let _ = st.cmds.send(Cmd::SendText {
@@ -932,6 +944,15 @@ fn page_action(a: crate::pages::Action) {
         // The page only offers Resume while paused, so the menu's toggle resumes.
         // Set, not toggled: a page drawn before the state changed cannot flip it back.
         Action::Resume => post_command(raw, ID_RESUME_SET),
+        Action::Fix(cause) => match crate::diagnose::page(cause) {
+            Some(page) => {
+                shell_open(page, None);
+            }
+            None if cause == crate::diagnose::Cause::Paused => post_command(raw, ID_RESUME_SET),
+            None => {
+                let _ = st.cmds.send(Cmd::NetworkChanged);
+            }
+        },
         Action::Stop(SessionKind::Screen) => post_command(raw, ID_SCREEN_HIDE),
         Action::Stop(SessionKind::Camera) => post_command(raw, ID_CAMERA_STOP),
         Action::Stop(SessionKind::Control) => post_command(raw, ID_CONTROL_STOP),
@@ -1307,6 +1328,19 @@ fn page_model(st: &State) -> crate::pages::Model {
     let (timeline, recent) = timeline_model(settings.keep_history, now);
     let elsewhere = elsewhere(st, shown);
     let phone = phone.map(phone_in);
+    let why = phone.as_ref().zip(shown).and_then(|(p, id)| {
+        let up = p.open || p.link == Some(pb_transport::presence::Link::Connected);
+        let facts = crate::diagnose::Facts {
+            paused: settings.paused,
+            link: p.link,
+            vpn: p.own_vpn,
+            here: p.here,
+            net: crate::core::contact(&id).net,
+        };
+        (!up && !p.changed)
+            .then(|| crate::diagnose::cause(&facts))
+            .flatten()
+    });
     let mut home_model = home::build(home::Inputs {
         phone,
         screen,
@@ -1332,6 +1366,7 @@ fn page_model(st: &State) -> crate::pages::Model {
         // model is not repainted.
         now: now / 60 * 60,
     });
+    home_model.why = why;
     home_model.error = core_error();
     let transfers = crate::pages::transfers::TransfersModel::from_registry();
     let running = transfers
@@ -1531,6 +1566,11 @@ fn reveal(path: &std::path::Path) {
 
 /// Multi-select file picker; runs on its own thread (COM STA).
 pub(crate) fn pick_files() -> Vec<std::path::PathBuf> {
+    pick(false)
+}
+
+/// The file picker, or the folder picker: Windows' dialog takes one kind at a time.
+fn pick(folders: bool) -> Vec<std::path::PathBuf> {
     use windows::Win32::{
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
@@ -1538,7 +1578,7 @@ pub(crate) fn pick_files() -> Vec<std::path::PathBuf> {
         },
         UI::Shell::{
             FileOpenDialog, IFileOpenDialog, FOS_ALLOWMULTISELECT, FOS_FORCEFILESYSTEM,
-            SIGDN_FILESYSPATH,
+            FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
         },
     };
     let mut out = Vec::new();
@@ -1552,9 +1592,18 @@ pub(crate) fn pick_files() -> Vec<std::path::PathBuf> {
             return out;
         };
         if let Ok(opts) = dlg.GetOptions() {
-            let _ = dlg.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM);
+            let kind = if folders {
+                FOS_PICKFOLDERS
+            } else {
+                Default::default()
+            };
+            let _ = dlg.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FORCEFILESYSTEM | kind);
         }
-        let _ = dlg.SetTitle(w!("Send files with Relay"));
+        let _ = dlg.SetTitle(if folders {
+            w!("Send folders with Relay")
+        } else {
+            w!("Send files with Relay")
+        });
         if dlg.Show(None).is_err() {
             return out; // cancelled
         }
@@ -3139,6 +3188,7 @@ fn show_menu(hwnd: HWND) {
         &Inputs {
             settings: &settings,
             has_peer,
+            offline: flyout_phone(st).1.is_some_and(|c| !c.connected),
             screen_open: crate::screen_window::is_open(),
             control_on: crate::control::is_active(),
             camera,
@@ -4085,6 +4135,34 @@ fn screen_on(st: &State, id: String) {
     }
 }
 
+/// The files and folders on the clipboard; empty when it holds something else.
+fn copied_files(hwnd: HWND) -> Vec<std::path::PathBuf> {
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
+    const CF_HDROP: u32 = 15;
+    // SAFETY: the handle Windows returns is read only between open and close, and is not freed here.
+    unsafe {
+        if OpenClipboard(Some(hwnd)).is_err() {
+            return Vec::new();
+        }
+        let files = GetClipboardData(CF_HDROP).map_or_else(
+            |_| Vec::new(),
+            |data| {
+                let drop = HDROP(data.0);
+                (0..DragQueryFileW(drop, u32::MAX, None))
+                    .map(|i| {
+                        let mut name = vec![0u16; DragQueryFileW(drop, i, None) as usize + 1];
+                        let n = DragQueryFileW(drop, i, Some(&mut name)) as usize;
+                        std::path::PathBuf::from(String::from_utf16_lossy(&name[..n]))
+                    })
+                    .collect()
+            },
+        );
+        let _ = CloseClipboard();
+        files
+    }
+}
+
 /// Runs one of the three sends, to the phone `to` (hex) or the default one. The phone travels with the command: a
 /// file dialog can stay open for as long as it likes.
 fn send(hwnd: HWND, st: &State, what: usize, to: Option<String>) {
@@ -4104,6 +4182,10 @@ fn send(hwnd: HWND, st: &State, what: usize, to: Option<String>) {
                     let _ = cmds.send(Cmd::SendFiles(to, files));
                 }
             });
+        }
+        // Files or folders copied in Explorer (Ctrl+V): they are sent, as a drop is.
+        _ if !copied_files(hwnd).is_empty() => {
+            let _ = st.cmds.send(Cmd::SendFiles(to, copied_files(hwnd)));
         }
         _ => match clipboard::get_text(Some(hwnd)) {
             Ok(ClipText::Text(t)) => {

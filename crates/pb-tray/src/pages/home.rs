@@ -127,6 +127,8 @@ pub fn transfers_of(rows: &[TransferRow], peer_id: &str) -> (Vec<Moving>, Vec<Fa
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HomeModel {
+    /// Why the phone shown is not connected.
+    pub why: Option<crate::diagnose::Cause>,
     /// The Relay look is drawn (not in high contrast).
     pub relay: bool,
     /// The window is wide enough for the panel beside the page; the window says.
@@ -395,6 +397,7 @@ pub fn build(i: Inputs) -> HomeModel {
     let audio_pending = [(0, SessionKind::PhoneAudio), (1, SessionKind::PcAudio)]
         .map(|(d, kind)| audio(d, kind) == crate::audio_state::Phase::Asking);
     HomeModel {
+        why: None,
         relay: false,
         beside: false,
         panel_open: false,
