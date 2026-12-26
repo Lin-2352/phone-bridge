@@ -920,6 +920,8 @@ struct State {
     /// The Timeline search text, rows deleted but still undoable, and that
     /// undo window.
     tquery: String,
+    /// The kind of row History is narrowed to.
+    tfilter: pages::timeline::Filter,
     hidden: std::collections::HashSet<u32>,
     undo: Option<Undo>,
     /// The last restored (not maximized or minimized) window rect.
@@ -1025,6 +1027,7 @@ impl State {
             drag: None,
             tl_base,
             tquery: String::new(),
+            tfilter: Default::default(),
             hidden: Default::default(),
             undo: None,
             normal: Some(rect),
@@ -2496,7 +2499,8 @@ fn switch(st: &mut State, page: Page) {
 /// The Timeline list for the host's entries, the user's open days, the
 /// search and the rows waiting to be deleted.
 fn rebuild_timeline(st: &mut State, exp: &pages::timeline_view::Expansion) {
-    let base = st.tl_base.with_expansion(exp);
+    let mut base = st.tl_base.with_expansion(exp);
+    base.filter = st.tfilter;
     st.model.timeline = Arc::new(base.filtered(&st.tquery, &st.hidden));
     // A popup whose row went away goes too (review focus 2): Details when the row is deleted, the
     // row menu when its row is no longer drawn. Closing is posted: this runs inside a borrow.
@@ -2655,9 +2659,19 @@ fn activate(hwnd: HWND, t: Target) {
 /// and the search box sends notifications back here.
 fn perform(hwnd: HWND, action: Option<pages::Action>) {
     match action {
-        Some(pages::Action::TimelineDay(day)) => retimeline(hwnd, |exp, m| {
-            exp.toggle(&m.days(), day);
-        }),
+        Some(pages::Action::TimelineDay(day)) => match timeline::filter_of_day(day) {
+            Some(f) => {
+                with(hwnd, |st| {
+                    st.tfilter = f;
+                    let exp = st.model.timeline.exp.clone();
+                    rebuild_timeline(st, &exp);
+                });
+                fit_scroll(hwnd);
+            }
+            None => retimeline(hwnd, |exp, m| {
+                exp.toggle(&m.days(), day);
+            }),
+        },
         Some(pages::Action::TimelineAll(open)) => retimeline(hwnd, |exp, m| {
             exp.set_all(&m.days(), open);
         }),

@@ -139,8 +139,94 @@ pub enum Item {
     Row(RowModel),
 }
 
+/// Which kind of row History shows; the search narrows within it. A sound session is under All only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Filter {
+    #[default]
+    All,
+    Files,
+    Texts,
+    Links,
+    Notifications,
+}
+
+impl Filter {
+    pub const ALL: [Filter; 5] = [
+        Filter::All,
+        Filter::Files,
+        Filter::Texts,
+        Filter::Links,
+        Filter::Notifications,
+    ];
+
+    fn label(self) -> &'static str {
+        match self {
+            Filter::All => "All",
+            Filter::Files => "Files",
+            Filter::Texts => "Texts",
+            Filter::Links => "Links",
+            Filter::Notifications => "Notifications",
+        }
+    }
+
+    /// A picture from the clipboard is a file to the person.
+    fn keeps(self, x: &RowModel) -> bool {
+        let link = x.said.as_deref().is_some_and(is_link);
+        match self {
+            Filter::All => true,
+            Filter::Files => matches!(x.kind, Kind::File | Kind::ClipImage),
+            Filter::Texts => x.kind == Kind::ClipText && !link,
+            Filter::Links => x.kind == Kind::ClipText && link,
+            Filter::Notifications => x.kind == Kind::Notification,
+        }
+    }
+}
+
+/// The filter buttons' ids, just under the collapse / expand all one.
+const FILTER_BASE: u32 = ALL_ID - 16;
+/// The line of filter buttons above the list, logical px; each button's width there.
+const CHIPS_H: f32 = 40.0;
+const CHIP_W: [f32; 5] = [56.0, 64.0, 64.0, 64.0, 112.0];
+
+/// A filter button clicks as `Action::TimelineDay` with a day before 1970, which no real day is: the
+/// window keeps the filter itself and reads it back here.
+pub fn filter_of_day(day: i64) -> Option<Filter> {
+    Filter::ALL.get(usize::try_from(-1 - day).ok()?).copied()
+}
+
+fn filter_of(id: u32) -> Option<Filter> {
+    Filter::ALL
+        .get(id.checked_sub(FILTER_BASE)? as usize)
+        .copied()
+}
+
+impl TimelineModel {
+    /// The filter buttons show whenever there is a history to narrow.
+    fn has_chips(&self) -> bool {
+        self.history_on
+            && (!self.groups.is_empty() || self.filter != Filter::All || !self.query.is_empty())
+    }
+}
+
+/// The filter buttons, on the line between the head and the first day; narrower than they like if they must be.
+fn chip_rects(r: RectF, s: f32, relay: bool) -> [RectF; 5] {
+    let side = widgets::grid(relay).side * s;
+    let gap = 8.0 * s;
+    let want: f32 = CHIP_W.iter().sum::<f32>() * s;
+    let room = (r.right - r.left - 2.0 * side - 4.0 * gap).max(0.0);
+    let k = (room / want).min(1.0) * s;
+    let top = r.top + list_off(relay) * s - CHIPS_H * s;
+    let mut x = r.left + side;
+    CHIP_W.map(|w| {
+        let b = rectf(x, top, x + w * k, top + BUTTON_H * s);
+        x += w * k + gap;
+        b
+    })
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TimelineModel {
+    pub filter: Filter,
     pub history_on: bool,
     /// Every day with all its rows; `items` shows the open ones.
     pub groups: Arc<Vec<Group>>,
@@ -169,7 +255,7 @@ const BUTTON_H: f32 = 32.0;
 const SEARCH_W: f32 = 320.0;
 /// Top of the list in the page, logical px.
 const fn list_off(relay: bool) -> f32 {
-    widgets::grid(relay).first
+    widgets::grid(relay).first + CHIPS_H
 }
 
 /// A day header's height, and the gap above every day but the first. In the Relay look a day is one card that starts
@@ -400,7 +486,8 @@ impl TimelineModel {
                 let rows: Vec<RowModel> = g
                     .rows
                     .iter()
-                    .filter(|r| !hidden.contains(&r.key) && (q.is_empty() || matches(r, q)))
+                    .filter(|r| !hidden.contains(&r.key) && self.filter.keeps(r))
+                    .filter(|r| q.is_empty() || matches(r, q))
                     .cloned()
                     .collect();
                 (!rows.is_empty()).then(|| Group {
@@ -414,6 +501,7 @@ impl TimelineModel {
             history_on: self.history_on,
             groups: Arc::new(groups),
             query: q.to_owned(),
+            filter: self.filter,
             relay: self.relay,
             ..Default::default()
         }
@@ -426,6 +514,7 @@ impl TimelineModel {
             groups: self.groups.clone(),
             exp: exp.clone(),
             query: self.query.clone(),
+            filter: self.filter,
             relay: self.relay,
             ..Default::default()
         };
@@ -627,6 +716,14 @@ pub fn layout_with(
     if !m.items.is_empty() && (m.relay || (all.bottom > view.top && all.top < view.bottom)) {
         hits.push(Hit { id: ALL_ID, r: all });
     }
+    if m.has_chips() {
+        for (k, r) in chip_rects(r, s, m.relay).into_iter().enumerate() {
+            hits.push(Hit {
+                id: FILTER_BASE + k as u32,
+                r,
+            });
+        }
+    }
     // Every item has hits, in view or not: Tab can walk the whole list (the
     // window scrolls the focused one into view) and so can a screen reader.
     // The Open / Show buttons exist only for rows near the view: each needs
@@ -683,7 +780,9 @@ pub fn content_height(width: f32, s: f32, m: &TimelineModel) -> f32 {
 
 /// Title and body of the empty state: history off, or nothing yet.
 pub fn empty_text(m: &TimelineModel) -> (&'static str, &'static str) {
-    if m.history_on && !m.query.is_empty() {
+    if m.history_on && m.query.is_empty() && m.filter != Filter::All {
+        ("No matches", "Nothing of this kind in the history.")
+    } else if m.history_on && !m.query.is_empty() {
         ("No matches", "Nothing in the history matches that search.")
     } else if m.history_on {
         (
@@ -828,13 +927,23 @@ pub fn draw(
 ) {
     let (s, g) = (c.s, widgets::grid(m.relay));
     // Relay's stands on the head, where the window draws it.
-    if !m.relay && (!m.items.is_empty() || (m.history_on && !m.query.is_empty())) {
+    if !m.relay && (!m.items.is_empty() || m.has_chips()) {
         draw_head(c, widgets::title_line(r, view, s, false), m);
+    }
+    if m.has_chips() {
+        for (f, b) in Filter::ALL.into_iter().zip(chip_rects(r, s, m.relay)) {
+            let kind = if f == m.filter {
+                fluent::ButtonKind::Accent
+            } else {
+                fluent::ButtonKind::Plain
+            };
+            fluent::button_of(c, b, None, f.label(), kind);
+        }
     }
     if m.items.is_empty() {
         let (title, body) = empty_text(m);
         let mut area = r;
-        if m.relay || (m.history_on && !m.query.is_empty()) {
+        if m.relay || m.has_chips() {
             area.top = list_top(r, s, m.relay);
             let foot = if m.relay { g.foot * s } else { 0.0 };
             area.bottom = (r.bottom - foot).max(area.top);
@@ -981,6 +1090,7 @@ pub fn draw(
 /// What a hit id stands for. Rows are found by key, so a click that spans an insert still acts on the pressed row.
 enum Control<'a> {
     AllDays,
+    Filter(Filter),
     Day(&'a Group),
     Row(&'a RowModel),
     Open(&'a RowModel),
@@ -991,6 +1101,9 @@ enum Control<'a> {
 fn control(id: u32, m: &TimelineModel) -> Option<Control<'_>> {
     if id == ALL_ID {
         return Some(Control::AllDays);
+    }
+    if let Some(f) = filter_of(id) {
+        return Some(Control::Filter(f));
     }
     if id >= DAY_BASE {
         let day = m.groups.iter().find(|g| day_id(g.day) == id);
@@ -1015,6 +1128,11 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
         Control::AllDays => button("Expand all days".into())
             .title("Expand all")
             .hint("Closes or opens all days at once"),
+        Control::Filter(f) => {
+            let mut d = Desc::new(f.label(), Role::Radio).hint("Shows only this kind in History");
+            d.selected = m.filter == f;
+            d
+        }
         Control::Day(g) => {
             let open = m
                 .items
@@ -1082,6 +1200,7 @@ pub fn click_with(
     state: &dyn Fn(&str) -> FileState,
 ) -> Option<Action> {
     Some(match control(hit.id, m)? {
+        Control::Filter(f) => Action::TimelineDay(-1 - f as i64),
         Control::AllDays => Action::TimelineAll(!m.all_open()),
         Control::Day(g) => Action::TimelineDay(g.day),
         // A kept file opens (the tray re-checks it is there); anything else shows its Details.
@@ -1418,6 +1537,43 @@ mod tests {
             click_with(body, &m, &|_| FileState::Present),
             Some(Action::OpenFile(_))
         ));
+    }
+
+    #[test]
+    fn filter_and_search_narrow_together() {
+        let now = DAY + 8 * H;
+        let said = |t: &str| {
+            let mut e = text(now - 60).saying(t);
+            e.id = crate::timeline::next_id();
+            e
+        };
+        let entries = [
+            file(now - 60, r"C:/x/notes.pdf"),
+            said("notes for monday"),
+            said("https://example.com/notes"),
+            said("https://example.com/menu"),
+            crate::timeline::notification_entry("Pixel 8", "Notes"),
+        ];
+        let all = build(&entries, true, now, 0);
+        let shown = |filter, query: &str| {
+            let mut base = all.clone();
+            base.filter = filter;
+            let m = base.filtered(query, &Default::default());
+            let rows = m.groups.iter().map(|g| g.rows.len()).sum::<usize>();
+            (rows, m.filter)
+        };
+        assert_eq!(shown(Filter::All, ""), (5, Filter::All));
+        assert_eq!(shown(Filter::Files, ""), (1, Filter::Files));
+        assert_eq!(shown(Filter::Texts, ""), (1, Filter::Texts));
+        assert_eq!(shown(Filter::Links, ""), (2, Filter::Links));
+        assert_eq!(shown(Filter::Notifications, ""), (1, Filter::Notifications));
+        // The search reads a row's words: what a text said is not among them.
+        assert_eq!(shown(Filter::Files, "report"), (1, Filter::Files));
+        assert_eq!(shown(Filter::Links, "text"), (2, Filter::Links));
+        assert_eq!(
+            shown(Filter::Notifications, "monday"),
+            (0, Filter::Notifications)
+        );
     }
 
     #[test]
