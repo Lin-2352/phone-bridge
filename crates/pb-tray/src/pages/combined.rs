@@ -716,8 +716,9 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
         ),
         MORE => (
             d("Phone details")
-                .hint("Opens the Devices page")
+                .hint("Opens the phone's menu")
                 .icon_only(),
+            // The window opens the menu instead (`menu_phone`); this keeps the control live.
             Action::Go(Page::Devices),
         ),
         MESSAGE => (
@@ -896,6 +897,61 @@ fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
         .hint("Opens its conversation and makes it the default phone");
     d.selected = m.default == Some(i);
     Some((d, Action::OpenPhone(i)))
+}
+
+/// The phone whose menu this control opens: its side bar row, or Home's "..." for the phone shown there.
+pub fn menu_phone(page: Page, id: u32, m: &DevicesModel) -> Option<usize> {
+    let i = if page == Page::Home && id == MORE {
+        m.default.unwrap_or(0)
+    } else {
+        id.checked_sub(SIDE)? as usize
+    };
+    (i < m.devices.len()).then_some(i)
+}
+
+/// An entry of a phone's menu: its icon, its words, why it is off now, and what it does.
+pub type PhoneEntry = (char, &'static str, Option<&'static str>, Vec<Action>);
+
+/// A phone's menu, from its side bar row or Home's "...". Sends go to the default phone, so the
+/// entries that send make this one the default first.
+pub fn phone_menu(m: &super::Model, i: usize) -> Vec<PhoneEntry> {
+    let shown = m.devices.default.unwrap_or(0) == i;
+    let off = |q: Quick| if shown { q.why_off(&m.home) } else { None };
+    let first = |a: Action| vec![Action::MakeDefault(i), a];
+    let page = Action::Go(Page::Devices);
+    vec![
+        (
+            '\u{E724}',
+            "Send files",
+            off(Quick::SendFile),
+            first(Action::Flyout(flyout::Action::SendFiles)),
+        ),
+        (
+            '\u{E77F}',
+            "Send clipboard",
+            off(Quick::Clipboard),
+            first(Action::SendClipboard),
+        ),
+        (
+            '\u{E7F4}',
+            "Screen",
+            None,
+            first(Action::Flyout(flyout::Action::ShowScreen)),
+        ),
+        (
+            '\u{E8AC}',
+            "Rename",
+            None,
+            vec![page.clone(), Action::StartRename(i)],
+        ),
+        (
+            '\u{E73E}',
+            "Send here first",
+            None,
+            vec![Action::MakeDefault(i)],
+        ),
+        ('\u{E8EA}', "Phone's page", None, vec![page]),
+    ]
 }
 
 pub fn side_click(hit: &Hit, m: &DevicesModel) -> Option<Action> {

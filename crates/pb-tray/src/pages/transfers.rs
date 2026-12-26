@@ -319,6 +319,50 @@ fn row_action(m: &TransfersModel, p: usize, b: RowBtn) -> Option<Action> {
     })
 }
 
+/// A row's menu: what can be done with that file, by its name in the menu.
+pub fn menu_of(m: &TransfersModel, p: usize) -> Vec<(&'static str, Action)> {
+    let queued = p >= m.rows.len();
+    let entry = |b| {
+        let label = match b {
+            RowBtn::Cancel => "Cancel",
+            RowBtn::Remove if queued => "Cancel",
+            RowBtn::Retry => "Retry",
+            RowBtn::Remove => "Remove from the list",
+            RowBtn::Pause | RowBtn::Resume => return None,
+        };
+        Some((label, row_action(m, p, b)?))
+    };
+    buttons_at(m, p).into_iter().filter_map(entry).collect()
+}
+
+/// The row a checkbox or row button id belongs to.
+pub fn row_of_hit(id: u32) -> Option<usize> {
+    if id >= ROW_BASE {
+        Some(((id - ROW_BASE) / SLOTS) as usize)
+    } else {
+        id.checked_sub(CHECK_BASE).map(|p| p as usize)
+    }
+}
+
+/// The id of a row's checkbox, which stands for the row where no control was hit.
+pub fn check_id(p: usize) -> u32 {
+    CHECK_BASE + p as u32
+}
+
+/// The row under a point: its checkbox, its words or its buttons.
+pub fn row_at_point(
+    r: RectF,
+    view: RectF,
+    s: f32,
+    m: &TransfersModel,
+    (x, y): (f32, f32),
+) -> Option<usize> {
+    parts(r, view, s, m).rows.iter().position(|row| {
+        let top = row.check.top - (ROW_H / 2.0 - CHECK / 2.0) * s;
+        x >= r.left && x <= r.right && y >= top && y < top + ROW_H * s
+    })
+}
+
 /// What the bar under the title does to the ticked rows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Bulk {

@@ -932,6 +932,8 @@ struct State {
     search_focused: bool,
     /// The History row whose menu is open: its choice acts on this row, if it is still there.
     menu_row: Option<u32>,
+    /// What the entries of the open phone or transfer menu do.
+    menu_acts: Vec<Vec<pages::Action>>,
     /// The search field had the focus when the window last went inactive.
     field_focus_saved: bool,
     /// The last press in the search field (when and where), to tell a double click.
@@ -1032,6 +1034,7 @@ impl State {
             query: String::new(),
             search_focused: false,
             menu_row: None,
+            menu_acts: Vec::new(),
             field_focus_saved: false,
             box_click: None,
             entered: None,
@@ -2005,10 +2008,23 @@ fn sync_hint(hwnd: HWND) {
 const ROW_COPY: usize = 0x5201;
 const ROW_DETAILS: usize = 0x5202;
 const ROW_DELETE: usize = 0x5203;
+const ROW_OPEN: usize = 0x5210;
+const ROW_SHOW: usize = 0x5211;
+const ROW_COPY_TEXT: usize = 0x5212;
+const ROW_SEND: usize = 0x5213;
+const ROW_LINK: usize = 0x5214;
+/// The entries of a phone's or a transfer's menu, by their place in `State::menu_acts`.
+const MENU_BASE: usize = 0x5240;
+const MENU_MAX: usize = 16;
 
 fn row_act_id(a: pages::timeline::RowAct) -> usize {
     use pages::timeline::RowAct;
     match a {
+        RowAct::Open => ROW_OPEN,
+        RowAct::Show => ROW_SHOW,
+        RowAct::Copy => ROW_COPY_TEXT,
+        RowAct::SendAgain => ROW_SEND,
+        RowAct::OpenLink => ROW_LINK,
         RowAct::CopyPath => ROW_COPY,
         RowAct::Details => ROW_DETAILS,
         RowAct::Delete => ROW_DELETE,
@@ -2019,6 +2035,11 @@ fn row_act_id(a: pages::timeline::RowAct) -> usize {
 fn row_act_of(id: usize) -> Option<pages::timeline::RowAct> {
     use pages::timeline::RowAct;
     match id {
+        ROW_OPEN => Some(RowAct::Open),
+        ROW_SHOW => Some(RowAct::Show),
+        ROW_COPY_TEXT => Some(RowAct::Copy),
+        ROW_SEND => Some(RowAct::SendAgain),
+        ROW_LINK => Some(RowAct::OpenLink),
         ROW_COPY => Some(RowAct::CopyPath),
         ROW_DETAILS => Some(RowAct::Details),
         ROW_DELETE => Some(RowAct::Delete),
@@ -2032,6 +2053,11 @@ fn row_menu_items(acts: &[pages::timeline::RowAct]) -> Vec<crate::menu::Item> {
     acts.iter()
         .map(|&a| {
             let glyph = match a {
+                RowAct::Open => '\u{E8E5}',
+                RowAct::Show => '\u{E838}',
+                RowAct::Copy => '\u{E8C8}',
+                RowAct::SendAgain => '\u{E724}',
+                RowAct::OpenLink => '\u{E71B}',
                 RowAct::CopyPath => '\u{E8C8}',
                 RowAct::Details => '\u{E946}',
                 RowAct::Delete => '\u{E74D}',
@@ -2049,18 +2075,120 @@ fn row_by_key(m: &timeline::TimelineModel, key: u32) -> Option<timeline::RowMode
     })
 }
 
-/// The History row's "..." / context menu at screen point `at`: Relay's own menu on that monitor.
-/// The choice comes back as WM_COMMAND and acts on the row only if it is still there.
-fn row_menu(hwnd: HWND, key: u32, at: POINT, from_keys: bool) {
-    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
-    let Some(row) = row else { return };
-    with(hwnd, |st| st.menu_row = Some(key));
-    crate::menu::show_at(
-        hwnd,
-        row_menu_items(&timeline::row_actions(&row)),
-        crate::menu::Anchor::At(at),
-        from_keys,
-    );
+/// A row's or a phone's menu, the same one however it is asked for.
+struct RowMenu {
+    items: Vec<crate::menu::Item>,
+    /// The History row the entries act on.
+    row: Option<u32>,
+    /// What each entry of a phone's or a transfer's menu does.
+    acts: Vec<Vec<pages::Action>>,
+}
+
+/// The menu of the control `id` on `page`; `missing` says whether a row's file is gone.
+fn menu_of(
+    page: Page,
+    id: u32,
+    m: &pages::Model,
+    missing: &dyn Fn(&str) -> bool,
+) -> Option<RowMenu> {
+    let entry =
+        |k: usize, glyph: char, label: &str| crate::menu::Item::new(glyph, label, MENU_BASE + k);
+    if let Some(i) = pages::combined::menu_phone(page, id, &m.devices) {
+        let (mut items, mut acts) = (Vec::new(), Vec::new());
+        for (glyph, label, off, does) in pages::combined::phone_menu(m, i) {
+            let item = entry(acts.len(), glyph, label);
+            items.push(match off {
+                Some(why) => item.disabled(why),
+                None => item,
+            });
+            acts.push(does);
+        }
+        return Some(RowMenu {
+            items,
+            row: None,
+            acts,
+        });
+    }
+    match page {
+        Page::Timeline => {
+            let x = m.timeline.items.iter().find_map(|i| match i {
+                timeline::Item::Row(x) if timeline::hit_ids(x.key).contains(&id) => Some(x),
+                _ => None,
+            })?;
+            let gone = x.file.as_deref().is_some_and(missing);
+            let mut items = row_menu_items(&timeline::row_actions(x));
+            for item in &mut items {
+                if gone && matches!(item.id, ROW_OPEN | ROW_SHOW) {
+                    *item = item.clone().disabled("File moved or deleted");
+                }
+            }
+            Some(RowMenu {
+                items,
+                row: Some(x.key),
+                acts: Vec::new(),
+            })
+        }
+        Page::Transfers => {
+            let p = pages::transfers::row_of_hit(id)?;
+            let (mut items, mut acts) = (Vec::new(), Vec::new());
+            for (label, does) in pages::transfers::menu_of(&m.transfers, p) {
+                let glyph = match label {
+                    "Retry" => '\u{E72C}',
+                    "Cancel" => '\u{E711}',
+                    _ => '\u{E74D}',
+                };
+                items.push(entry(acts.len(), glyph, label));
+                acts.push(vec![does]);
+            }
+            (!items.is_empty()).then_some(RowMenu {
+                items,
+                row: None,
+                acts,
+            })
+        }
+        _ => None,
+    }
+}
+
+/// Shows the menu of the control `id` at screen point `at`: Relay's own menu on that monitor. The choice
+/// comes back as WM_COMMAND. False when that control has none.
+fn open_menu(hwnd: HWND, id: u32, at: POINT, from_keys: bool) -> bool {
+    let missing = |p: &str| timeline::files::lookup(p) == timeline::FileState::Missing;
+    let Some(menu) = with(hwnd, |st| menu_of(st.page, id, &st.model, &missing)).flatten() else {
+        return false;
+    };
+    with(hwnd, |st| {
+        st.menu_row = menu.row;
+        st.menu_acts = menu.acts;
+    });
+    crate::menu::show_at(hwnd, menu.items, crate::menu::Anchor::At(at), from_keys);
+    true
+}
+
+/// Opens the menu below the control `id`, as its "..." button does.
+fn menu_below(hwnd: HWND, id: u32) {
+    let at = with(hwnd, |st| {
+        let (_, hits) = layout_now(hwnd, st);
+        hits.iter()
+            .find(|h| h.id == id)
+            .map(|h| (h.r.left, h.r.bottom))
+    })
+    .flatten();
+    let (x, y) = at.unwrap_or((0.0, 0.0));
+    let from_keys = with(hwnd, |st| st.focus.is_some()).unwrap_or(false);
+    open_menu(hwnd, id, on_screen(hwnd, x, y), from_keys);
+}
+
+fn on_screen(hwnd: HWND, x: f32, y: f32) -> POINT {
+    let mut p = POINT {
+        x: x as i32,
+        y: y as i32,
+    };
+    // SAFETY: client to screen for our window.
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
+    }
+    p
 }
 
 /// Whether the History still holds the row with `key` (deleted rows are in `hidden`; a filtered or
@@ -2160,7 +2288,42 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
     use pages::timeline::RowAct;
     let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
     let Some(row) = row else { return };
+    let tell = |a: pages::Action| {
+        if let Some(host) = HOST.get() {
+            (host.act)(a);
+        }
+    };
+    let said = row.said.as_deref().map(str::to_owned);
     match act {
+        RowAct::Open => {
+            if let Some(p) = row.file.clone() {
+                tell(pages::Action::OpenFile(p));
+            }
+        }
+        RowAct::Show => {
+            if let Some(p) = row.file.clone() {
+                tell(pages::Action::ShowInFolder(p));
+            }
+        }
+        RowAct::Copy => {
+            if let Some(t) = said {
+                tell(pages::Action::CopyText(t));
+            }
+        }
+        RowAct::SendAgain => {
+            if let Some(t) = said {
+                tell(pages::Action::SendText(t));
+            }
+        }
+        RowAct::OpenLink => {
+            if let Some(t) = said.filter(|t| timeline::is_link(t)) {
+                std::thread::spawn(move || {
+                    if !crate::ui::shell_open(t.trim(), None) {
+                        crate::ui::pill("Windows couldn't open that link", 5);
+                    }
+                });
+            }
+        }
         RowAct::CopyPath => {
             if let (Some(p), Some(host)) = (row.file.clone(), HOST.get()) {
                 (host.act)(pages::Action::CopyText(p));
@@ -2188,17 +2351,6 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
             repaint(hwnd);
         }
     }
-}
-
-/// The row key of a Timeline hit id (a row, its buttons or its "...").
-fn row_key_of(hwnd: HWND, id: u32) -> Option<u32> {
-    with(hwnd, |st| {
-        st.model.timeline.items.iter().find_map(|i| match i {
-            timeline::Item::Row(x) if timeline::hit_ids(x.key).contains(&id) => Some(x.key),
-            _ => None,
-        })
-    })
-    .flatten()
 }
 
 /// Keys that act on the focus ring; false when nothing is focused (the key
@@ -2453,6 +2605,18 @@ fn activate(hwnd: HWND, t: Target) {
         undo_delete(hwnd);
         return;
     }
+    // Home's "..." opens the shown phone's menu.
+    if let Target::Hit(id) = t {
+        let dots = with(hwnd, |st| {
+            pages::combined::menu_phone(st.page, id, &st.model.devices).is_some()
+                && id < pages::transfers::check_id(0)
+        });
+        if dots == Some(true) {
+            menu_below(hwnd, id);
+            repaint(hwnd);
+            return;
+        }
+    }
     let action = with(hwnd, |st| match t {
         Target::Fold | Target::Undo => None,
         Target::Nav(p) => {
@@ -2484,8 +2648,12 @@ fn activate(hwnd: HWND, t: Target) {
         }
     })
     .flatten();
-    // Outside the state borrow: the host posts to the tray window, and the
-    // search box sends notifications back here.
+    perform(hwnd, action);
+}
+
+/// What a click or a menu entry asked for, outside the state borrow: the host posts to the tray window,
+/// and the search box sends notifications back here.
+fn perform(hwnd: HWND, action: Option<pages::Action>) {
     match action {
         Some(pages::Action::TimelineDay(day)) => retimeline(hwnd, |exp, m| {
             exp.toggle(&m.days(), day);
@@ -2493,27 +2661,8 @@ fn activate(hwnd: HWND, t: Target) {
         Some(pages::Action::TimelineAll(open)) => retimeline(hwnd, |exp, m| {
             exp.set_all(&m.days(), open);
         }),
-        Some(pages::Action::TimelineMenu(key)) => {
-            // Below the "..." button that asked.
-            let at = with(hwnd, |st| {
-                let (_, hits) = layout_now(hwnd, st);
-                hits.iter()
-                    .find(|h| h.id == timeline::more_id(key))
-                    .map(|h| (h.r.left, h.r.bottom))
-            })
-            .flatten();
-            let (x, y) = at.unwrap_or((0.0, 0.0));
-            let mut p = POINT {
-                x: x as i32,
-                y: y as i32,
-            };
-            // SAFETY: client to screen for our window.
-            unsafe {
-                let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
-            }
-            let from_keys = with(hwnd, |st| st.focus.is_some()).unwrap_or(false);
-            row_menu(hwnd, key, p, from_keys);
-        }
+        // Below the "..." button that asked.
+        Some(pages::Action::TimelineMenu(key)) => menu_below(hwnd, timeline::more_id(key)),
         Some(pages::Action::TimelineDetails(key)) => show_details(hwnd, key),
         Some(pages::Action::SettingsPage(p)) => {
             with(hwnd, |st| {
@@ -3453,9 +3602,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 return LRESULT(0);
             }
             let found = with(hwnd, |st| {
-                if st.page != Page::Timeline {
-                    return None;
-                }
                 let (f, hits) = layout_now(hwnd, st);
                 if from_key {
                     let id = st.focus.and_then(target_of).and_then(|t| match t {
@@ -3463,35 +3609,35 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         _ => None,
                     })?;
                     let h = hits.iter().find(|h| h.id == id)?;
-                    Some((id, h.r.left, h.r.bottom))
-                } else {
-                    let mut p = POINT { x: sx, y: sy };
-                    // SAFETY: screen to client for our window.
-                    unsafe {
-                        let _ = ScreenToClient(hwnd, &mut p);
+                    return Some((id, h.r.left, h.r.bottom));
+                }
+                let mut p = POINT { x: sx, y: sy };
+                // SAFETY: screen to client for our window.
+                unsafe {
+                    let _ = ScreenToClient(hwnd, &mut p);
+                }
+                let (x, y) = (p.x as f32, p.y as f32);
+                match target_at(&f, &hits, search_now(st, &f), x, y) {
+                    Some(Target::Hit(id)) => Some((id, x, y)),
+                    // A transfer row's words are no control, but the row has a menu.
+                    _ if st.page == Page::Transfers && f.on_page(x, y) => {
+                        let sc = &st.scroll[st.page.index()];
+                        let r = scrolled(f.content, st.scale, sc);
+                        let view = view_of(st.page, &f);
+                        let m = &st.model.transfers;
+                        pages::transfers::row_at_point(r, view, st.scale, m, (x, y))
+                            .map(|k| (pages::transfers::check_id(k), x, y))
                     }
-                    match target_at(&f, &hits, search_now(st, &f), p.x as f32, p.y as f32) {
-                        Some(Target::Hit(id)) => Some((id, p.x as f32, p.y as f32)),
-                        _ => None,
-                    }
+                    _ => None,
                 }
             })
             .flatten();
-            let Some((id, x, y)) = found else {
+            // Shift+F10 or the menu key: lparam is -1.
+            let shown = found
+                .is_some_and(|(id, x, y)| open_menu(hwnd, id, on_screen(hwnd, x, y), from_key));
+            if !shown {
                 // SAFETY: default handling.
                 return unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };
-            };
-            if let Some(key) = row_key_of(hwnd, id) {
-                let mut p = POINT {
-                    x: x as i32,
-                    y: y as i32,
-                };
-                // SAFETY: client to screen for our window.
-                unsafe {
-                    let _ = windows::Win32::Graphics::Gdi::ClientToScreen(hwnd, &mut p);
-                }
-                // Shift+F10 or the menu key: lparam is -1.
-                row_menu(hwnd, key, p, lparam.0 == -1);
             }
             LRESULT(0)
         }
@@ -4201,6 +4347,25 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_COMMAND if lparam.0 == 0 && search_box::field_cmd_of(wparam.0 & 0xFFFF).is_some() => {
             if let Some(c) = search_box::field_cmd_of(wparam.0 & 0xFFFF) {
                 with_search(|sb| sb.command(c));
+            }
+            LRESULT(0)
+        }
+        // A choice in a phone's or a transfer's menu (posted with lparam 0).
+        WM_COMMAND
+            if lparam.0 == 0
+                && (MENU_BASE..MENU_BASE + MENU_MAX).contains(&(wparam.0 & 0xFFFF)) =>
+        {
+            let k = (wparam.0 & 0xFFFF) - MENU_BASE;
+            let acts = with(hwnd, |st| std::mem::take(&mut st.menu_acts)).unwrap_or_default();
+            for a in acts.into_iter().nth(k).unwrap_or_default() {
+                let a = match a {
+                    pages::Action::Go(p) => {
+                        with(hwnd, |st| switch(st, p));
+                        None
+                    }
+                    a => Some(a),
+                };
+                perform(hwnd, a);
             }
             LRESULT(0)
         }
@@ -6735,12 +6900,89 @@ mod tests {
             [
                 ("Copy path".to_owned(), 0x5201),
                 ("Details".to_owned(), 0x5202),
-                ("Delete from history".to_owned(), 0x5203),
+                ("Delete from History".to_owned(), 0x5203),
             ]
         );
         assert_eq!(row_act_of(0x5202), Some(RowAct::Details));
         assert_eq!(row_act_of(0x5204), None);
         assert_eq!(row_act_of(24), None, "a tray id is not a row action");
+    }
+
+    #[test]
+    fn right_click_menu_key_and_dots_open_the_same_menu() {
+        let mut m = crate::review_samples::main_model();
+        let file = crate::timeline::file_entry(
+            "Pixel 8",
+            crate::timeline::Dir::ToPc,
+            "a.pdf",
+            10,
+            Some(std::path::Path::new(r"C:\x\a.pdf")),
+        );
+        let now = file.at;
+        m.timeline = std::sync::Arc::new(timeline::build(&[file], true, now, 0));
+        let present = |_: &str| false;
+        let of = |page, id| {
+            let menu = menu_of(page, id, &m, &present).expect("a menu");
+            let items = menu.items.iter();
+            let items: Vec<_> = items
+                .map(|i| (i.label.clone(), i.id, i.clickable()))
+                .collect();
+            (items, menu.row, menu.acts.len())
+        };
+        let labels = |v: &[(String, usize, bool)]| -> Vec<String> {
+            v.iter().map(|i| i.0.clone()).collect()
+        };
+        // A History row: right click and the Menu key land on the row, "..." on its button.
+        let key = m
+            .timeline
+            .items
+            .iter()
+            .find_map(|i| match i {
+                timeline::Item::Row(x) if x.file.is_some() => Some(x.key),
+                _ => None,
+            })
+            .expect("a file row");
+        let [row, .., more] = timeline::hit_ids(key);
+        let history = of(Page::Timeline, row);
+        assert_eq!(history, of(Page::Timeline, more));
+        assert_eq!(
+            labels(&history.0),
+            [
+                "Open",
+                "Show in folder",
+                "Copy path",
+                "Details",
+                "Delete from History"
+            ]
+        );
+        // A phone: its side bar row, and Home's "..." for the phone shown there.
+        let at = m.devices.default.unwrap_or(0);
+        let side = pages::combined::side_layout(rectf(0.0, 0.0, 200.0, 400.0), 1.0, &m.devices);
+        let dots = pages::combined::layout(
+            rectf(0.0, 0.0, 900.0, 700.0),
+            rectf(0.0, 0.0, 900.0, 700.0),
+            1.0,
+            &m.home,
+        )
+        .into_iter()
+        .find(|h| pages::combined::menu_phone(Page::Home, h.id, &m.devices).is_some())
+        .expect("Home's dots");
+        let phone = of(Page::Home, dots.id);
+        assert_eq!(phone, of(Page::Home, side[at].id));
+        assert_eq!(
+            labels(&phone.0),
+            [
+                "Send files",
+                "Send clipboard",
+                "Screen",
+                "Rename",
+                "Send here first",
+                "Phone's page"
+            ]
+        );
+        // A transfer row: a moving file can be cancelled.
+        let moving = pages::transfers::menu_of(&m.transfers, 0);
+        assert_eq!(moving.iter().map(|e| e.0).collect::<Vec<_>>(), ["Cancel"]);
     }
 
     #[test]

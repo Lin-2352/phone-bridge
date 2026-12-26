@@ -108,6 +108,8 @@ pub struct RowModel {
     pub meta: String,
     /// A file with a saved path; the buttons act on it.
     pub file: Option<String>,
+    /// The text itself, for one sent on purpose since Relay started.
+    pub said: Option<Arc<str>>,
     /// Stable across inserts (from the entry's own fields): the row's hit
     /// ids, so focus and a click in flight stay on this entry.
     pub key: u32,
@@ -205,11 +207,15 @@ pub fn hit_ids(key: u32) -> [u32; 4] {
     [row_id(key), open_id(key), open_id(key) + 1, more_id(key)]
 }
 
-/// What the row's "..." menu and its context menu offer. Open and Show in
-/// folder are the row's own buttons, so they are not repeated here, and
-/// clipboard text is not stored (by design), so there is no "copy text".
+/// What the row's "..." menu and its context menu offer. A text's own entries are there only while Relay
+/// still holds the text (it is never written down).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAct {
+    Open,
+    Show,
+    Copy,
+    SendAgain,
+    OpenLink,
     CopyPath,
     Details,
     Delete,
@@ -218,9 +224,14 @@ pub enum RowAct {
 impl RowAct {
     pub fn label(self) -> &'static str {
         match self {
+            RowAct::Open => "Open",
+            RowAct::Show => "Show in folder",
+            RowAct::Copy => "Copy",
+            RowAct::SendAgain => "Send again",
+            RowAct::OpenLink => "Open link",
             RowAct::CopyPath => "Copy path",
             RowAct::Details => "Details",
-            RowAct::Delete => "Delete from history",
+            RowAct::Delete => "Delete from History",
         }
     }
 }
@@ -229,7 +240,12 @@ impl RowAct {
 pub fn row_actions(x: &RowModel) -> Vec<RowAct> {
     let mut v = Vec::new();
     if x.file.is_some() {
-        v.push(RowAct::CopyPath);
+        v.extend([RowAct::Open, RowAct::Show, RowAct::CopyPath]);
+    } else if let Some(t) = &x.said {
+        v.extend([RowAct::Copy, RowAct::SendAgain]);
+        if is_link(t) {
+            v.push(RowAct::OpenLink);
+        }
     }
     v.push(RowAct::Details);
     v.push(RowAct::Delete);
@@ -310,8 +326,15 @@ fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
             (Kind::File, Some(p)) => Some(p.clone()),
             _ => None,
         },
+        said: e.said.clone(),
         key: entry_key(e),
     }
+}
+
+/// A text that is one web address.
+pub fn is_link(text: &str) -> bool {
+    let t = text.trim();
+    (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
 }
 
 /// Labels, rows and offsets; whether files are still there is asked when
@@ -1347,7 +1370,13 @@ mod tests {
         let text_row = rows.iter().find(|r| r.file.is_none()).unwrap();
         assert_eq!(
             row_actions(file_row),
-            [RowAct::CopyPath, RowAct::Details, RowAct::Delete]
+            [
+                RowAct::Open,
+                RowAct::Show,
+                RowAct::CopyPath,
+                RowAct::Details,
+                RowAct::Delete
+            ]
         );
         assert_eq!(row_actions(text_row), [RowAct::Details, RowAct::Delete]);
         assert!(details(file_row, true).contains("a.pdf"));
