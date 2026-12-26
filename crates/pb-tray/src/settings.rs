@@ -112,6 +112,10 @@ pub struct Settings {
     /// The file exists but could not be read (locked, access denied, damaged): this run uses defaults in memory and
     /// never writes them over the person's choices. Not saved.
     pub save_blocked: bool,
+    /// The save that keeps a migration failed: the UI tries again and says so.
+    pub unsaved: bool,
+    /// The old global switches have been copied to the phones paired before per-phone permissions.
+    pub perms_moved: bool,
 }
 
 impl Default for Settings {
@@ -171,6 +175,8 @@ impl Default for Settings {
             version: SETTINGS_VERSION,
             extra: Vec::new(),
             save_blocked: false,
+            unsaved: false,
+            perms_moved: false,
         }
     }
 }
@@ -269,17 +275,17 @@ impl Settings {
         let Some(text) = text else {
             if !cx.existing_install {
                 // A new install starts in the Relay look; one that was there before and never chose keeps Native.
-                let s = Self {
+                let mut s = Self {
                     look: 1,
                     ..Self::load(path)
                 };
-                let _ = s.save(path);
+                s.unsaved = s.save(path).is_err();
                 return s;
             }
             let (to, migrated) = migrate(0, Vec::new(), cx);
             let mut s = Self::from_pairs(&migrated, path);
             s.version = to;
-            let _ = s.save(path);
+            s.unsaved = s.save(path).is_err();
             return s;
         };
         let pairs = parse_pairs(&text);
@@ -294,7 +300,7 @@ impl Settings {
         }
         let mut s = Self::from_pairs(&migrated, path);
         s.version = to;
-        let _ = s.save(path);
+        s.unsaved = s.save(path).is_err();
         s
     }
 
@@ -341,6 +347,7 @@ impl Settings {
                 "gate_files" => s.gate_files = parse_bool(v).unwrap_or(s.gate_files),
                 "gate_audio" => s.gate_audio = parse_bool(v).unwrap_or(s.gate_audio),
                 "gate_control" => s.gate_control = parse_bool(v).unwrap_or(s.gate_control),
+                "perms_moved" => s.perms_moved = parse_bool(v).unwrap_or(s.perms_moved),
                 "allow_control" => s.allow_control = parse_bool(v).unwrap_or(s.allow_control),
                 "skip_private" => s.skip_private = parse_bool(v).unwrap_or(s.skip_private),
                 "keep_in_history" => s.keep_in_history = parse_bool(v).unwrap_or(s.keep_in_history),
@@ -483,6 +490,7 @@ impl Settings {
             self.allow_control,
             self.save_dir.display()
         );
+        text += &format!("perms_moved={}\n", self.perms_moved);
         text += &format!(
             "gate_files={}
 gate_audio={}
@@ -588,6 +596,19 @@ fn save_shared_with(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_migration_that_cannot_be_saved_says_so() {
+        let d = std::env::temp_dir().join(format!("pb-unsaved-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let file = d.join("in-the-way");
+        std::fs::write(&file, b"x").unwrap();
+        // A file where the folder should be: nothing can be written under it.
+        let s = super::Settings::load_and_migrate(&file.join("settings.txt"), &cx(false));
+        assert!(s.unsaved);
+        assert!(!super::Settings::load_and_migrate(&d.join("settings.txt"), &cx(false)).unsaved);
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
     #[test]
     fn the_settings_are_free_while_they_are_written() {
         let shared = std::sync::Mutex::new(Settings::default());
@@ -1269,6 +1290,8 @@ pause_until=soon
             version: SETTINGS_VERSION,
             extra: vec![("future_key".into(), "7".into())],
             save_blocked: false,
+            unsaved: false,
+            perms_moved: false,
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);

@@ -3123,7 +3123,7 @@ fn save_days(hwnd: HWND) {
         changed
     });
     if changed {
-        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
+        crate::ui::save_or_tell(&host.settings, &host.settings_path, &host.log);
     }
 }
 
@@ -3180,7 +3180,7 @@ fn toggle_side(hwnd: HWND) {
         if let Ok(mut s) = host.settings.lock() {
             s.side_folded = folded;
         }
-        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
+        crate::ui::save_or_tell(&host.settings, &host.settings_path, &host.log);
     }
     fit_scroll(hwnd);
     sync_search(hwnd);
@@ -4134,7 +4134,7 @@ fn save_rect(hwnd: HWND) {
         moved
     });
     if moved {
-        let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
+        crate::ui::save_or_tell(&host.settings, &host.settings_path, &host.log);
     }
 }
 
@@ -4733,7 +4733,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 if let Ok(mut s) = host.settings.lock() {
                     s.side_width = wide;
                 }
-                let _ = crate::settings::save_shared(&host.settings, &host.settings_path);
+                crate::ui::save_or_tell(&host.settings, &host.settings_path, &host.log);
             }
             if with(hwnd, |st| st.drag.is_some()).unwrap_or(false) {
                 // After the borrow: this sends WM_CAPTURECHANGED.
@@ -4870,6 +4870,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     _ => sc.target() + LINE,
                 };
                 sc.ease_to(to, now);
+                // What the keys slide under a resting pointer gets no card, as with the wheel.
+                st.wheeled = true;
             });
             sync_timer(hwnd);
             repaint(hwnd);
@@ -8264,6 +8266,11 @@ mod tests {
         assert_eq!(target(), None, "a move that goes nowhere");
         send(WM_MOUSEMOVE, 0, x + 1, y);
         assert!(target().is_some(), "a real move");
+        // Page Down and the arrows slide other controls under the pointer, like the wheel.
+        send(WM_KEYDOWN, usize::from(VK_NEXT.0), 0, 0);
+        assert_eq!(target(), None, "after a scroll key");
+        send(WM_MOUSEMOVE, 0, x + 2, y);
+        assert!(target().is_some(), "a real move after the keys");
         // The focus ring's card does not depend on the pointer.
         with(hwnd, |st| {
             st.focus = Some(focus_id(Target::Nav(Page::Devices)));

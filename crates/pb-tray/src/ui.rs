@@ -1505,15 +1505,21 @@ fn apply_note_expiry(st: &State) {
 }
 
 fn save_settings(st: &State) {
-    let res = crate::settings::save_shared(&st.settings, &st.settings_path);
+    save_or_tell(&st.settings, &st.settings_path, &st.log);
+}
+
+/// Saves the settings; a failure is logged, and said once until a save works again.
+pub(crate) fn save_or_tell(
+    settings: &crate::core::SharedSettings,
+    path: &std::path::Path,
+    log: &crate::core::Log,
+) {
+    let res = crate::settings::save_shared(settings, path);
     if let Err(e) = &res {
-        st.log.line(&format!("SETTINGS save failed: {e}"));
+        log.line(&format!("SETTINGS save failed: {e}"));
     }
     if tell_save_failure(res.is_ok(), &SAVE_FAILING) {
-        pill(
-            "Couldn't save settings. They apply now but will be lost when Relay restarts.",
-            8,
-        );
+        pill(crate::core::SETTINGS_NOT_SAVED, 8);
     }
 }
 
@@ -1995,6 +2001,9 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             }
             show_face(hwnd, st);
             network_note(hwnd);
+            if st.settings.lock().is_ok_and(|s| s.unsaved) {
+                save_settings(st);
+            }
             // Toasts restored from the notification centre whose phone is no
             // longer paired go now.
             let paired: Vec<pb_identity::PeerId> = st
@@ -3728,13 +3737,11 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         // Every other switch was flipped above.
         Action::Toggle(_) => {}
         Action::OpenFolder => command(hwnd, st, ID_OPEN_FOLDER),
-        Action::Remove(i) => command(hwnd, st, ID_UNPAIR_BASE + i),
         Action::Include(id) if id == crate::settings_rows::EVERY_PHONE => {
             include_every_phone(hwnd, st)
         }
         Action::Include(id) => set_phone_clipboard(hwnd, st, &id, true),
         Action::PhoneClipboard(id, on) => set_phone_clipboard(hwnd, st, &id, on),
-        Action::Pair => command(hwnd, st, ID_PAIR),
         // The same commands as the tray entry and the camera window.
         Action::Camera(CameraAct::Toggle) => command(hwnd, st, ID_CAMERA),
         Action::Camera(CameraAct::Repair) => {

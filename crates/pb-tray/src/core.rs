@@ -729,6 +729,24 @@ static CAMERA_RETRY: RetrySlot = Mutex::new(None);
 /// The pending reconnect and the phone it dials.
 type RetrySlot = Mutex<Option<(PeerId, tokio::task::AbortHandle)>>;
 
+/// A screen or camera session ended by itself: `retry` tries it again, `over` closes what it left.
+fn share_ended(
+    retries: bool,
+    why: String,
+    ui: &dyn Fn(UiEvent),
+    retry: impl FnOnce(),
+    over: impl FnOnce(),
+) {
+    if retries {
+        retry();
+        // Nothing else happens until the retry answers: the tray would read "Sharing" all that time.
+        ui(UiEvent::PeersChecked);
+    } else {
+        over();
+        ui(UiEvent::Info(why));
+    }
+}
+
 fn keep_retry(slot: &RetrySlot, peer: PeerId, h: tokio::task::AbortHandle) {
     if let Some((_, old)) = slot
         .lock()
@@ -1334,15 +1352,33 @@ fn globals_of(s: &crate::settings::Settings) -> crate::devices::Globals {
     }
 }
 
+pub(crate) const SETTINGS_NOT_SAVED: &str =
+    "Couldn't save settings. They apply now but will be lost when Relay restarts.";
+
+/// Copies the old global switches to phones with no permissions of their own, on an install that has not done it yet.
+fn migrate_globals(
+    d: &mut crate::devices::DeviceStore,
+    paired: &[String],
+    s: &mut crate::settings::Settings,
+) -> bool {
+    let changed = !s.perms_moved && d.migrate(paired, &globals_of(s));
+    // Not marked while nothing could be copied: no phone to copy to, or the device file is not writable.
+    s.perms_moved |= !paired.is_empty() && !d.save_blocked();
+    changed
+}
+
 /// Gives every phone paired before per-phone permissions existed the old global switches, once, as the core
 /// starts and before anything mirrors the globals (after that the globals mean "some phone has it", not the old
 /// value). A phone that is still unmarked after this reads as closed.
 pub fn migrate_paired_at_start(settings: &SharedSettings, paired: &[String]) {
-    let Ok(g) = settings.lock().map(|s| globals_of(&s)) else {
+    let Ok(on) = settings.lock().map(|s| globals_of(&s).clipboard) else {
         return;
     };
-    update_devices(|d| d.migrate(paired, &g));
-    let on = g.clipboard;
+    update_devices(|d| {
+        settings
+            .lock()
+            .is_ok_and(|mut s| migrate_globals(d, paired, &mut s))
+    });
     update_devices(|d| d.migrate_clipboard_grant(paired, on));
     sync_mirror(settings);
 }
@@ -1911,6 +1947,12 @@ pub async fn run(
     // Kept partial files live in the data folder (private to this account), never in the save folder.
     match pb_transport::files::Resume::open(&opts.dir.join("partials")) {
         Ok(resume) => {
+            // Received files stay in the save folder here, so one deleted since is not "already saved".
+            resume
+                .store
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .files_stay();
             let _ = RESUME.set(resume);
         }
         Err(e) => log.line(&format!("RESUME partial store unavailable: {e}")),
@@ -1981,7 +2023,16 @@ pub async fn run(
             .lock()
             .map(|g| g.iter().map(|(i, _)| i.to_string()).collect())
             .unwrap_or_default();
+        let marked = || settings.lock().is_ok_and(|s| s.perms_moved);
+        let before = marked();
         migrate_paired_at_start(&settings, &ids);
+        if marked() != before {
+            let path = opts.dir.join("settings.txt");
+            if let Err(e) = crate::settings::save_shared(&settings, &path) {
+                log.line(&format!("SETTINGS save failed: {e}"));
+                ui(UiEvent::Info(SETTINGS_NOT_SAVED.into()));
+            }
+        }
     }
     // Retry in the transfer window restarts a failed or cancelled send.
     {
@@ -2125,6 +2176,10 @@ pub async fn run(
                     }
                 }
                 Some(Cmd::Decide { id, accept }) => {
+                    if accept && !pending.contains_key(&id) {
+                        // Paused or asleep while the yes was on its way (Windows Hello can take a while).
+                        ui(UiEvent::Info("Pairing was cancelled".into()));
+                    }
                     if let Some(p) = pending.remove(&id) {
                         let accept = crate::pause::pairing_answer(accept, settings.lock().map(|s| s.paused).unwrap_or(true));
                         let (node, peers, log, ui, settings) = (node.clone(), peers.clone(), log.clone(), ui.clone(), settings.clone());
@@ -2289,6 +2344,7 @@ pub async fn run(
                                 let path = opts.dir.join("settings.txt");
                                 if let Err(e) = crate::settings::save_shared(&settings, &path) {
                                     log.line(&format!("SETTINGS default phone not saved: {e}"));
+                                    ui(UiEvent::Info(SETTINGS_NOT_SAVED.into()));
                                 }
                             }
                             // Its toasts go with it.
@@ -4264,7 +4320,7 @@ fn show_screen(
                         move |why: String| {
                             touch(&id);
                             log.line(&format!("SCREEN ended: {why}"));
-                            if crate::screen_end::retries(&why) {
+                            let retry = || {
                                 // Maybe only the link: try again for 30 s.
                                 let h = rt.spawn(show_screen(
                                     node.clone(),
@@ -4276,12 +4332,11 @@ fn show_screen(
                                     true,
                                 ));
                                 keep_retry(&SCREEN_RETRY, id, h.abort_handle());
-                            } else {
-                                // Over for good (the phone locked, the user stopped it there): the window goes, so
-                                // nothing reads "Reconnecting" for a share that will not come back (audit c4).
-                                crate::screen_window::close();
-                                ui(UiEvent::Info(why));
-                            }
+                            };
+                            // Over for good (the phone locked, the user stopped it there): the window goes, so
+                            // nothing reads "Reconnecting" for a share that will not come back (audit c4).
+                            let retries = crate::screen_end::retries(&why);
+                            share_ended(retries, why, &*ui, retry, crate::screen_window::close);
                         }
                     };
                     // Read now, not at the start: Pin, Dim or Touch changed while "Reconnecting…" wins (review I1).
@@ -4520,7 +4575,7 @@ fn show_camera(
                         move |why: String| {
                             touch(&id);
                             log.line(&format!("CAMERA ended: {why}"));
-                            if why.starts_with("Phone camera stopped") {
+                            let retry = || {
                                 // Maybe only the link: try again for 30 s.
                                 let h = rt.spawn(show_camera(
                                     node.clone(),
@@ -4531,10 +4586,9 @@ fn show_camera(
                                     true,
                                 ));
                                 keep_retry(&CAMERA_RETRY, id, h.abort_handle());
-                            } else {
-                                crate::camera::stop();
-                                ui(UiEvent::Info(why));
-                            }
+                            };
+                            let retries = why.starts_with("Phone camera stopped");
+                            share_ended(retries, why, &*ui, retry, crate::camera::stop);
                         }
                     };
                     let opts = crate::camera::CameraOpts {
@@ -4602,6 +4656,52 @@ fn pb_platform_win_wrapper() -> pb_platform_win::Dpapi {
 
 #[cfg(test)]
 mod tests {
+    /// The all-phones switches mirror "some phone has it" into settings.txt. A lost devices.txt must not turn that
+    /// into "every phone has it".
+    #[test]
+    fn a_lost_device_file_does_not_hand_every_phone_the_mirrored_switches() {
+        use crate::devices::{Allow, DeviceStore};
+        let id = "aa".repeat(32);
+        let paired = [id.clone()];
+        // A real old install: its globals are its own.
+        let mut s = crate::settings::Settings {
+            allow_control: true,
+            ..Default::default()
+        };
+        let mut d = DeviceStore::default();
+        assert!(super::migrate_globals(&mut d, &paired, &mut s));
+        assert_eq!(d.perms(&id).control, Allow::Always);
+        // The same settings after devices.txt went missing.
+        let mut lost = DeviceStore::default();
+        assert!(!super::migrate_globals(&mut lost, &paired, &mut s));
+        assert_eq!(lost.perms(&id).control, Allow::Ask);
+    }
+
+    /// The tray icon read "Sharing" until something else happened: a share that ended and is retried sends the UI
+    /// an event at once.
+    #[test]
+    fn a_share_that_ends_by_itself_tells_the_ui_at_once() {
+        for retries in [true, false] {
+            let events = std::cell::RefCell::new(Vec::new());
+            let (mut retried, mut closed) = (false, false);
+            super::share_ended(
+                retries,
+                "Phone camera stopped".into(),
+                &|e| events.borrow_mut().push(e),
+                || retried = true,
+                || closed = true,
+            );
+            assert_eq!((retried, closed), (retries, !retries));
+            let events = events.borrow();
+            assert_eq!(events.len(), 1, "{retries}");
+            match &events[0] {
+                super::UiEvent::PeersChecked => assert!(retries),
+                super::UiEvent::Info(_) => assert!(!retries),
+                _ => panic!("another event"),
+            }
+        }
+    }
+
     /// The sweep runs beside the start, so a file being received by then must be left alone.
     #[test]
     fn the_sweep_of_half_received_files_spares_the_ones_written_since_the_start() {

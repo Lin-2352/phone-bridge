@@ -214,7 +214,7 @@ fn item_height(i: &Item) -> f32 {
             Row::Choice(..) => 100.0,
             Row::App(_) | Row::Folder | Row::About => 68.0,
             Row::CameraStatus => 120.0,
-            Row::CameraWindow => 68.0,
+            Row::CameraWindow | Row::Note(..) => 68.0,
             Row::ClearHistory => 68.0,
             Row::LogFolder | Row::ClearLogs | Row::Updates | Row::Extra(_) => 68.0,
         },
@@ -523,6 +523,7 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
             v
         }
         Row::CameraWindow => button(SAction::Camera(CameraAct::OpenWindow), 100.0, 18.0),
+        Row::Note(..) => Vec::new(),
         Row::ClearHistory => button(SAction::ClearHistory, 100.0, 18.0),
         Row::LogFolder => button(SAction::OpenLogs, 100.0, 18.0),
         Row::ClearLogs => button(SAction::ClearLogs, 100.0, 18.0),
@@ -719,7 +720,7 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             }
         }
         (_, SAction::Toggle(_) | SAction::Choice(..)) => return None,
-        (_, SAction::PhoneClipboard(..) | SAction::Remove(_) | SAction::Pair) => return None,
+        (_, SAction::PhoneClipboard(..)) => return None,
         (_, SAction::Mute(i)) => {
             let (name, shown) = &rm.apps[*i];
             toggle(format!("Show notifications from {name}"), *shown)
@@ -1008,6 +1009,10 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
             let sub = "Preview and the full checklist";
             two_lines(c, card, il, right, "Camera window", sub, p.text);
             fluent::button(c, b, "Open", false);
+        }
+        Row::Note(title, sub) => {
+            let right = card.right - (il - card.left);
+            two_lines(c, card, il, right, title, sub, p.text);
         }
         Row::ClearHistory => {
             let b = right_button(card, s, 100.0, 18.0);
@@ -1604,12 +1609,9 @@ mod tests {
                 }
             }
             assert!(
-                !actions(&on(page, model())).iter().any(|a| matches!(
-                    a,
-                    Action::Settings(
-                        SAction::Remove(_) | SAction::Pair | SAction::PhoneClipboard(..)
-                    )
-                )),
+                !actions(&on(page, model()))
+                    .iter()
+                    .any(|a| matches!(a, Action::Settings(SAction::PhoneClipboard(..)))),
                 "{name}"
             );
         }

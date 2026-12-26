@@ -76,7 +76,7 @@ pub const OPTIONS: &[&str] = &[
 /// The option label of a row; section headers have none.
 pub fn label_of(row: &Row) -> Option<&'static str> {
     Some(match row {
-        Row::Toggle(_, t, _) | Row::Choice(_, t, _) => t,
+        Row::Toggle(_, t, _) | Row::Choice(_, t, _) | Row::Note(t, _) => t,
         Row::Theme => "Theme",
         Row::Look => "Look",
         Row::App(_) => "Phone app",
@@ -135,7 +135,9 @@ pub fn page_of(option: &str) -> Page {
         | "Remove them after" => Page::Notifications,
         "Theme" | "Look" | "Show hints" => Page::Appearance,
         // The phone's video on this PC: its camera, and how sharp its screen is.
-        "Camera status" | "Camera window" | "Sharp phone screen" => Page::Camera,
+        "Camera status" | "Camera window" | "Sharp phone screen" | "Control shortcut" => {
+            Page::Camera
+        }
         "Phone app" => Page::Apps,
         "Accept files automatically"
         | "Announce received files"
@@ -159,7 +161,7 @@ pub fn page_of(option: &str) -> Page {
 fn texts(row: &Row, m: &Model) -> Vec<String> {
     match row {
         Row::Header(_) => vec![],
-        Row::Toggle(_, t, sub) => vec![(*t).into(), (*sub).into()],
+        Row::Toggle(_, t, sub) | Row::Note(t, sub) => vec![(*t).into(), (*sub).into()],
         Row::Choice(_, t, labels) => {
             let mut v = vec![(*t).to_owned()];
             v.extend(labels.iter().map(|l| (*l).to_owned()));

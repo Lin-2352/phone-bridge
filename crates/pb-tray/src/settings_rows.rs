@@ -394,14 +394,8 @@ pub enum Action {
     Toggle(Key),
     ChangeFolder,
     OpenFolder,
-    /// The Devices page removes and pairs by its own actions; the tray still knows these two.
-    #[allow(dead_code)]
-    Remove(usize),
     Include(String),
     PhoneClipboard(String, bool),
-    /// See `Remove`.
-    #[allow(dead_code)]
-    Pair,
     Choice(ChoiceKey, u8),
     /// Flip the phone app at this index between shown and muted.
     Mute(usize),
@@ -424,6 +418,8 @@ pub enum Row {
     /// Native glass or Relay glass.
     Look,
     Toggle(Key, &'static str, &'static str),
+    /// Words with no control: a title and a line under it.
+    Note(&'static str, &'static str),
     Choice(ChoiceKey, &'static str, [&'static str; 3]),
     /// A phone app, by index into `Model::apps`.
     App(usize),
@@ -556,6 +552,12 @@ pub fn rows(m: &Model) -> Vec<Row> {
             "Full resolution; uses more Wi-Fi and the phone's battery",
         ),
     ]);
+    if m.control_taken {
+        v.push(Row::Note(
+            "Control shortcut",
+            "Ctrl+Alt+P is used by another app",
+        ));
+    }
     v.extend([Row::Header("Camera"), Row::CameraStatus, Row::CameraWindow]);
     if !m.apps.is_empty() {
         v.push(Row::Header("Apps"));
@@ -588,11 +590,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Toggle(
             Key::Control,
             "Let my phone control this PC",
-            if m.control_taken {
-                "Ctrl+Alt+P is used by another app"
-            } else {
-                "Use the phone as a touchpad and keyboard"
-            },
+            "Use the phone as a touchpad and keyboard",
         ),
         Row::Toggle(
             Key::UnlockGate,
@@ -1092,7 +1090,7 @@ mod tests {
             rows(m)
                 .iter()
                 .filter_map(|r| match r {
-                    Row::Toggle(_, _, about) => Some(*about),
+                    Row::Toggle(_, _, about) | Row::Note(_, about) => Some(*about),
                     _ => None,
                 })
                 .collect::<Vec<_>>()
@@ -1112,6 +1110,20 @@ mod tests {
         assert!(
             taken.contains("Ctrl+Alt+V is used by another app"),
             "{taken}"
+        );
+        // Ctrl+Alt+P drives the phone from this PC; "Let my phone control this PC" is the other way round.
+        let control_row = rows(&Model {
+            control_taken: true,
+            ..Model::default()
+        })
+        .into_iter()
+        .find_map(|r| match r {
+            Row::Toggle(Key::Control, _, about) => Some(about),
+            _ => None,
+        });
+        assert_eq!(
+            control_row,
+            Some("Use the phone as a touchpad and keyboard")
         );
     }
 }
