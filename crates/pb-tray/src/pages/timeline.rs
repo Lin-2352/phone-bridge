@@ -110,6 +110,9 @@ pub struct RowModel {
     pub file: Option<String>,
     /// The text itself, for one sent on purpose since Relay started.
     pub said: Option<Arc<str>>,
+    pub link: bool,
+    /// Which phone, as hex.
+    pub peer_id: Option<String>,
     /// Stable across inserts (from the entry's own fields): the row's hit
     /// ids, so focus and a click in flight stay on this entry.
     pub key: u32,
@@ -171,12 +174,11 @@ impl Filter {
 
     /// A picture from the clipboard is a file to the person.
     fn keeps(self, x: &RowModel) -> bool {
-        let link = x.said.as_deref().is_some_and(is_link);
         match self {
             Filter::All => true,
             Filter::Files => matches!(x.kind, Kind::File | Kind::ClipImage),
-            Filter::Texts => x.kind == Kind::ClipText && !link,
-            Filter::Links => x.kind == Kind::ClipText && link,
+            Filter::Texts => x.kind == Kind::ClipText && !x.link,
+            Filter::Links => x.kind == Kind::ClipText && x.link,
             Filter::Notifications => x.kind == Kind::Notification,
         }
     }
@@ -395,7 +397,7 @@ pub fn entry_key(e: &Entry) -> u32 {
     e.id & 0x3FFF_FFFF
 }
 
-fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
+pub fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
     let (arrow, way) = match e.dir {
         Dir::ToPhone => ('\u{2191}', "To"),
         Dir::ToPc => ('\u{2193}', "From"),
@@ -413,6 +415,8 @@ fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
             _ => None,
         },
         said: e.said.clone(),
+        link: timeline::was_link(e.id) || e.said.as_deref().is_some_and(is_link),
+        peer_id: e.peer_id.clone(),
         key: entry_key(e),
     }
 }
@@ -1567,6 +1571,21 @@ mod tests {
         assert_eq!(shown(Filter::Texts, ""), (1, Filter::Texts));
         assert_eq!(shown(Filter::Links, ""), (2, Filter::Links));
         assert_eq!(shown(Filter::Notifications, ""), (1, Filter::Notifications));
+        // A link that arrived by itself is not kept as text, but is still a link.
+        let synced = build(
+            &[crate::timeline::clip_text_entry(
+                "Pixel 8",
+                Dir::ToPc,
+                "https://example.com",
+                false,
+            )],
+            true,
+            now,
+            0,
+        );
+        let mut base = synced.clone();
+        base.filter = Filter::Links;
+        assert_eq!(base.filtered("", &Default::default()).groups.len(), 1);
         // The search reads a row's words: what a text said is not among them.
         assert_eq!(shown(Filter::Files, "report"), (1, Filter::Files));
         assert_eq!(shown(Filter::Links, "text"), (2, Filter::Links));

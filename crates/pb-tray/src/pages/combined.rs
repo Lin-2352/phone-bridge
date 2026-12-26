@@ -899,6 +899,26 @@ fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
     Some((d, Action::OpenPhone(i)))
 }
 
+/// The conversation entry this control belongs to.
+pub fn entry_of_hit(id: u32, m: &HomeModel) -> Option<&timeline::Entry> {
+    matches!(id & !KEY, OPEN | FOLDER | COPY)
+        .then(|| entry(m, id))
+        .flatten()
+}
+
+/// The entry whose bubble is under a point, as the id of one of its controls.
+pub fn bubble_at(r: RectF, view: RectF, s: f32, m: &HomeModel, (x, y): (f32, f32)) -> Option<u32> {
+    let p = parts(view, s, m);
+    if m.phone.is_none() || p.over || y < p.inner.top || y > p.inner.bottom {
+        return None;
+    }
+    place(&p, view.top - r.top, s, m).iter().find_map(|b| {
+        let Row::Entry(k) = b.row else { return None };
+        let in_it = x >= b.r.left && x <= b.r.right && y >= b.r.top && y <= b.r.bottom;
+        in_it.then(|| OPEN | (super::timeline::entry_key(&m.recent[k]) & KEY))
+    })
+}
+
 /// The phone whose menu this control opens: its side bar row, or Home's "..." for the phone shown there.
 pub fn menu_phone(page: Page, id: u32, m: &DevicesModel) -> Option<usize> {
     let i = if page == Page::Home && id == MORE {

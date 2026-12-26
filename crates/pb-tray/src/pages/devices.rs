@@ -283,6 +283,27 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &DevicesModel) -> Vec<Hit> {
     hits
 }
 
+/// The phone a row's control belongs to.
+pub fn phone_of_hit(id: u32) -> Option<usize> {
+    if id == PAIR || id == PAIR_HEAD {
+        return None;
+    }
+    let base = [REMOVE, RENAME, MAKE_DEFAULT, SHARE]
+        .into_iter()
+        .filter(|&b| id >= b)
+        .max()?;
+    Some((id - base) as usize)
+}
+
+/// A phone's row under a point, as the id of its Rename button.
+pub fn row_at(r: RectF, view: RectF, s: f32, m: &DevicesModel, (x, y): (f32, f32)) -> Option<u32> {
+    let p = parts(r, view, s, m);
+    let k = p.rows.iter().position(|row| {
+        x >= row.row.left && x <= row.row.right && y >= row.row.top && y < row.row.bottom
+    })?;
+    Some(RENAME + k as u32)
+}
+
 /// Where row `k`'s name is typed: over its two lines.
 pub fn field(r: RectF, s: f32, m: &DevicesModel, k: usize) -> Option<RectF> {
     let p = parts(r, r, s, m);

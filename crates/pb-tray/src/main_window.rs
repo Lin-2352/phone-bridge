@@ -2050,6 +2050,21 @@ fn row_act_of(id: usize) -> Option<pages::timeline::RowAct> {
     }
 }
 
+/// What "Send again" does: the text goes to the phone its row names, or nowhere if that one is gone.
+fn send_again(
+    said: &str,
+    peer_id: Option<&str>,
+    live: &[pages::devices::DeviceLive],
+) -> Option<Vec<pages::Action>> {
+    let i = live
+        .iter()
+        .position(|l| Some(l.id.to_string().as_str()) == peer_id)?;
+    Some(vec![
+        pages::Action::MakeDefault(i),
+        pages::Action::SendText(said.to_owned()),
+    ])
+}
+
 /// The row menu as Relay's own menu items, in `acts` order.
 fn row_menu_items(acts: &[pages::timeline::RowAct]) -> Vec<crate::menu::Item> {
     use pages::timeline::RowAct;
@@ -2068,6 +2083,12 @@ fn row_menu_items(acts: &[pages::timeline::RowAct]) -> Vec<crate::menu::Item> {
             crate::menu::Item::new(glyph, a.label(), row_act_id(a))
         })
         .collect()
+}
+
+/// The row with `key` anywhere in the history, shown or not.
+fn row_of_history(m: &timeline::TimelineModel, key: u32) -> Option<timeline::RowModel> {
+    let mut rows = m.groups.iter().flat_map(|g| g.rows.iter());
+    rows.find(|x| x.key == key).cloned()
 }
 
 /// The row with `key` in the model now, if it is still there.
@@ -2096,7 +2117,11 @@ fn menu_of(
 ) -> Option<RowMenu> {
     let entry =
         |k: usize, glyph: char, label: &str| crate::menu::Item::new(glyph, label, MENU_BASE + k);
-    if let Some(i) = pages::combined::menu_phone(page, id, &m.devices) {
+    let phone = pages::combined::menu_phone(page, id, &m.devices).or_else(|| {
+        let i = pages::devices::phone_of_hit(id).filter(|_| page == Page::Devices)?;
+        (i < m.devices.devices.len()).then_some(i)
+    });
+    if let Some(i) = phone {
         let (mut items, mut acts) = (Vec::new(), Vec::new());
         for (glyph, label, off, does) in pages::combined::phone_menu(m, i) {
             let item = entry(acts.len(), glyph, label);
@@ -2112,24 +2137,37 @@ fn menu_of(
             acts,
         });
     }
-    match page {
-        Page::Timeline => {
-            let x = m.timeline.items.iter().find_map(|i| match i {
-                timeline::Item::Row(x) if timeline::hit_ids(x.key).contains(&id) => Some(x),
-                _ => None,
-            })?;
-            let gone = x.file.as_deref().is_some_and(missing);
-            let mut items = row_menu_items(&timeline::row_actions(x));
+    // The menu of a History row, wherever that row is shown.
+    let of_row = |x: &timeline::RowModel| {
+        let gone = x.file.as_deref().is_some_and(missing);
+        let mut items = row_menu_items(&timeline::row_actions(x));
+        for item in &mut items {
+            if gone && matches!(item.id, ROW_OPEN | ROW_SHOW) {
+                *item = item.clone().disabled("File moved or deleted");
+            }
+        }
+        if x.said.is_some() {
+            let there = send_again("", x.peer_id.as_deref(), &m.devices.live).is_some();
             for item in &mut items {
-                if gone && matches!(item.id, ROW_OPEN | ROW_SHOW) {
-                    *item = item.clone().disabled("File moved or deleted");
+                if !there && item.id == ROW_SEND {
+                    *item = item.clone().disabled("That phone is no longer paired");
                 }
             }
-            Some(RowMenu {
-                items,
-                row: Some(x.key),
-                acts: Vec::new(),
-            })
+        }
+        Some(RowMenu {
+            items,
+            row: Some(x.key),
+            acts: Vec::new(),
+        })
+    };
+    match page {
+        Page::Timeline => m.timeline.items.iter().find_map(|i| match i {
+            timeline::Item::Row(x) if timeline::hit_ids(x.key).contains(&id) => of_row(x),
+            _ => None,
+        }),
+        Page::Home => {
+            let e = pages::combined::entry_of_hit(id, &m.home)?;
+            of_row(&timeline::row(e, 0))
         }
         Page::Transfers => {
             let p = pages::transfers::row_of_hit(id)?;
@@ -2267,7 +2305,7 @@ fn focus_on_activate(field_had_focus: bool) -> bool {
 /// The Details dialog for the row with `key`: why it cannot open (when it cannot), then its facts.
 /// One at a time; it closes itself when its row is deleted or the window closes.
 fn show_details(hwnd: HWND, key: u32) {
-    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
+    let row = with(hwnd, |st| row_of_history(&st.tl_base, key)).flatten();
     let Some(row) = row else { return };
     if !DETAILS.open(key) {
         return;
@@ -2289,7 +2327,7 @@ fn show_details(hwnd: HWND, key: u32) {
 /// A row menu choice `act` for the row with `key`; nothing if the row went away meanwhile.
 fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
     use pages::timeline::RowAct;
-    let row = with(hwnd, |st| row_by_key(&st.model.timeline, key)).flatten();
+    let row = with(hwnd, |st| row_of_history(&st.tl_base, key)).flatten();
     let Some(row) = row else { return };
     let tell = |a: pages::Action| {
         if let Some(host) = HOST.get() {
@@ -2314,8 +2352,10 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
             }
         }
         RowAct::SendAgain => {
-            if let Some(t) = said {
-                tell(pages::Action::SendText(t));
+            let live = with(hwnd, |st| st.model.devices.live.clone()).unwrap_or_default();
+            let does = said.and_then(|t| send_again(&t, row.peer_id.as_deref(), &live));
+            for a in does.unwrap_or_default() {
+                tell(a);
             }
         }
         RowAct::OpenLink => {
@@ -2507,7 +2547,14 @@ fn rebuild_timeline(st: &mut State, exp: &pages::timeline_view::Expansion) {
     let (all, hidden) = (st.tl_base.clone(), &st.hidden);
     DETAILS.drop_unless(|k| history_has(&all, hidden, k));
     let shown = st.model.timeline.clone();
-    if menu_row_gone(st.menu_row, |k| row_by_key(&shown, k).is_some()) {
+    let on_history = st.page == Page::Timeline;
+    if menu_row_gone(st.menu_row, |k| {
+        if on_history {
+            row_by_key(&shown, k).is_some()
+        } else {
+            history_has(&all, &st.hidden, k)
+        }
+    }) {
         st.menu_row = None;
         crate::menu::close_later(HWND(st.hwnd as *mut _));
     }
@@ -3633,14 +3680,22 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let (x, y) = (p.x as f32, p.y as f32);
                 match target_at(&f, &hits, search_now(st, &f), x, y) {
                     Some(Target::Hit(id)) => Some((id, x, y)),
-                    // A transfer row's words are no control, but the row has a menu.
-                    _ if st.page == Page::Transfers && f.on_page(x, y) => {
+                    // A row's words are no control, but the row has a menu.
+                    _ if f.on_page(x, y) => {
                         let sc = &st.scroll[st.page.index()];
                         let r = scrolled(f.content, st.scale, sc);
                         let view = view_of(st.page, &f);
-                        let m = &st.model.transfers;
-                        pages::transfers::row_at_point(r, view, st.scale, m, (x, y))
-                            .map(|k| (pages::transfers::check_id(k), x, y))
+                        let (s, m) = (st.scale, &st.model);
+                        match st.page {
+                            Page::Home => pages::combined::bubble_at(r, view, s, &m.home, (x, y)),
+                            Page::Devices => pages::devices::row_at(r, view, s, &m.devices, (x, y)),
+                            Page::Transfers => {
+                                pages::transfers::row_at_point(r, view, s, &m.transfers, (x, y))
+                                    .map(pages::transfers::check_id)
+                            }
+                            _ => None,
+                        }
+                        .map(|id| (id, x, y))
                     }
                     _ => None,
                 }
@@ -6933,10 +6988,11 @@ mod tests {
             Some(std::path::Path::new(r"C:\x\a.pdf")),
         );
         let now = file.at;
+        let sent_file = file.clone();
         m.timeline = std::sync::Arc::new(timeline::build(&[file], true, now, 0));
         let present = |_: &str| false;
-        let of = |page, id| {
-            let menu = menu_of(page, id, &m, &present).expect("a menu");
+        let of = |m: &pages::Model, page, id| {
+            let menu = menu_of(page, id, m, &present).expect("a menu");
             let items = menu.items.iter();
             let items: Vec<_> = items
                 .map(|i| (i.label.clone(), i.id, i.clickable()))
@@ -6957,8 +7013,8 @@ mod tests {
             })
             .expect("a file row");
         let [row, .., more] = timeline::hit_ids(key);
-        let history = of(Page::Timeline, row);
-        assert_eq!(history, of(Page::Timeline, more));
+        let history = of(&m, Page::Timeline, row);
+        assert_eq!(history, of(&m, Page::Timeline, more));
         assert_eq!(
             labels(&history.0),
             [
@@ -6981,8 +7037,8 @@ mod tests {
         .into_iter()
         .find(|h| pages::combined::menu_phone(Page::Home, h.id, &m.devices).is_some())
         .expect("Home's dots");
-        let phone = of(Page::Home, dots.id);
-        assert_eq!(phone, of(Page::Home, side[at].id));
+        let phone = of(&m, Page::Home, dots.id);
+        assert_eq!(phone, of(&m, Page::Home, side[at].id));
         assert_eq!(
             labels(&phone.0),
             [
@@ -6994,9 +7050,76 @@ mod tests {
                 "Phone's page"
             ]
         );
+        // A missing file cannot be opened or shown.
+        let gone = menu_of(Page::Timeline, row, &m, &|_| true).expect("a menu");
+        let can: Vec<bool> = gone.items.iter().map(|i| i.clickable()).collect();
+        assert_eq!(can, [false, false, true, true, true]);
+        // Home's conversation and the Devices page have the same menus.
+        let kept = m.timeline.clone();
+        m.home.recent = vec![sent_file];
+        let area = rectf(0.0, 0.0, 900.0, 700.0);
+        let bubble = pages::combined::layout(area, area, 1.0, &m.home)
+            .into_iter()
+            .find(|h| pages::combined::entry_of_hit(h.id, &m.home).is_some())
+            .expect("a bubble's button");
+        let home = menu_of(Page::Home, bubble.id, &m, &present).expect("Home's row menu");
+        assert_eq!(home.row, Some(key));
+        assert_eq!(home.items.len(), 5);
+        let row_of_phone = pages::devices::layout(area, area, 1.0, &m.devices)[0].id;
+        let devices = menu_of(Page::Devices, row_of_phone, &m, &present).expect("a phone's menu");
+        assert_eq!(devices.items.len(), 6);
+        m.timeline = kept;
         // A transfer row: a moving file can be cancelled.
         let moving = pages::transfers::menu_of(&m.transfers, 0);
         assert_eq!(moving.iter().map(|e| e.0).collect::<Vec<_>>(), ["Cancel"]);
+        // A link Relay still holds, and a failed file.
+        let link = crate::timeline::clip_text_entry(
+            "Pixel 8",
+            crate::timeline::Dir::ToPc,
+            "https://example.com",
+            false,
+        )
+        .saying("https://example.com");
+        let now = link.at;
+        m.timeline = std::sync::Arc::new(timeline::build(&[link], true, now, 0));
+        let k = m.timeline.groups[0].rows[0].key;
+        let text = of(&m, Page::Timeline, timeline::more_id(k));
+        assert_eq!(
+            labels(&text.0),
+            [
+                "Copy",
+                "Send again",
+                "Open link",
+                "Details",
+                "Delete from History"
+            ]
+        );
+        let failed = m.transfers.rows.first_mut().expect("a sample transfer");
+        failed.kind = pages::transfers::Kind::Failed;
+        failed.can_retry = true;
+        assert_eq!(
+            pages::transfers::menu_of(&m.transfers, 0)
+                .iter()
+                .map(|e| e.0)
+                .collect::<Vec<_>>(),
+            ["Retry", "Remove from the list"]
+        );
+    }
+
+    #[test]
+    fn send_again_goes_to_the_phone_the_row_names() {
+        let m = crate::review_samples::main_model();
+        let live = &m.devices.live;
+        assert!(live.len() >= 2, "two phones");
+        let second = live[1].id.to_string();
+        assert_eq!(
+            send_again("hi", Some(&second), live),
+            Some(vec![
+                pages::Action::MakeDefault(1),
+                pages::Action::SendText("hi".into())
+            ])
+        );
+        assert_eq!(send_again("hi", Some("gone"), live), None);
     }
 
     #[test]

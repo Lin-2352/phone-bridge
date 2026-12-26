@@ -136,13 +136,29 @@ pub fn file_entry(peer: &str, dir: Dir, name: &str, size: u64, path: Option<&Pat
     }
 }
 
+/// Which copied texts were one web address (by entry id): in memory only, like `said`. The text is not kept.
+static LINKS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
+
+pub fn was_link(id: u32) -> bool {
+    LINKS.lock().is_ok_and(|v| v.contains(&id))
+}
+
 /// Takes the text only to count its characters; the text itself is dropped.
 /// A sensitive clip (a password) keeps not even its length.
 pub fn clip_text_entry(peer: &str, dir: Dir, text: &str, sensitive: bool) -> Entry {
-    Entry {
+    let entry = Entry {
         chars: (!sensitive).then(|| text.chars().count().min(u32::MAX as usize) as u32),
         ..blank(Kind::ClipText, dir, peer)
+    };
+    if !sensitive && crate::pages::timeline::is_link(text) {
+        if let Ok(mut v) = LINKS.lock() {
+            if v.len() >= MAX_ENTRIES {
+                v.remove(0);
+            }
+            v.push(entry.id);
+        }
     }
+    entry
 }
 
 /// Keeps the PNG's size and dimensions (IHDR), never its bytes.

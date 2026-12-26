@@ -588,7 +588,22 @@ fn dismiss_removes_finished_rows_only_and_done_rows_expire() {
     r.prune_done(now + s(5), s(12));
     assert_eq!(r.rows(now).len(), 1);
     r.prune_done(now + s(13), s(12));
-    assert!(r.is_empty());
+    assert!(r.card_rows(now).is_empty(), "off the card");
+    assert_eq!(r.rows(now).len(), 1, "still on the Transfers page");
+}
+
+#[test]
+fn the_page_keeps_the_last_200_ended_transfers() {
+    let now = Instant::now();
+    let mut r = Registry::new();
+    for k in 0..=KEPT {
+        let (id, _) = r.add(nt(Dir::Receive, &format!("f{k}"), None), now);
+        r.finish(id, None, now);
+    }
+    r.add(nt(Dir::Receive, "live", None), now);
+    let rows = r.rows(now);
+    assert_eq!(rows.len(), KEPT + 1);
+    assert_eq!(rows[0].name, "f1", "the oldest went");
 }
 
 #[test]

@@ -693,13 +693,13 @@ impl Registry {
         unseen.map(|e| row_of(e, now)).collect()
     }
 
-    /// Drop successful rows that finished more than `keep` ago.
+    /// Successful rows that finished more than `keep` ago leave the card; the page keeps them.
     pub fn prune_done(&mut self, now: Instant, keep: Duration) {
-        self.rows.retain(|e| {
-            !(e.life.state() == &State::Done
+        for e in &mut self.rows {
+            e.seen |= e.life.state() == &State::Done
                 && e.ended
-                    .is_some_and(|t| now.saturating_duration_since(t) > keep))
-        });
+                    .is_some_and(|t| now.saturating_duration_since(t) > keep);
+        }
     }
 
     pub fn active_count(&self) -> usize {
