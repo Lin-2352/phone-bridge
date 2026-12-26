@@ -99,8 +99,8 @@ internal fun PcsPage(onPc: (String) -> Unit) {
     RelayCard {
         var follow by remember { mutableStateOf(prefs.followRemoval) }
         RelayRow(
-            title = "Remove on both devices",
-            supporting = "When a PC removes this phone, remove the PC here too",
+            title = "When a PC removes this phone",
+            supporting = "Remove the PC here too",
             checked = follow,
             onChecked = { on -> follow = on; prefs.followRemoval = on; Bridge.node?.setFollowRemoval(on) },
         )
