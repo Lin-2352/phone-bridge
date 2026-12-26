@@ -1312,8 +1312,13 @@ mod transfers {
     }
 
     async fn paired() -> (Node, NodeEvents, Node, NodeEvents) {
-        let (pc, mut pc_ev, _) = node(1, "PC").await;
-        let (phone, phone_ev, _) = node(2, "Phone").await;
+        paired_as(1).await
+    }
+
+    /// Keys of its own for a test that makes several offers: the outgoing offer slots are counted per device.
+    async fn paired_as(seed: u8) -> (Node, NodeEvents, Node, NodeEvents) {
+        let (pc, mut pc_ev, _) = node(seed, "PC").await;
+        let (phone, phone_ev, _) = node(seed + 1, "Phone").await;
         let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
         assert!(h.is_ok() && j.is_ok());
         (pc, pc_ev, phone, phone_ev)
@@ -1403,7 +1408,7 @@ mod transfers {
 
     #[tokio::test(flavor = "multi_thread")]
     async fn a_folder_cannot_leave_the_save_folder() {
-        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let (pc, mut pc_ev, phone, _pev) = paired_as(151).await;
         let pcid = pc.peer_id();
         let dir = tmp("folders").join("save");
         std::fs::create_dir_all(&dir).unwrap();
@@ -1473,7 +1478,7 @@ mod transfers {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_saved_file_is_not_taken_again_under_the_same_yes() {
         use crate::quota::{Ask, Verdict};
-        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let (pc, mut pc_ev, phone, _pev) = paired_as(155).await;
         let pcid = pc.peer_id();
         let dir = tmp("batch-again");
         let data = pattern(10);
@@ -1503,9 +1508,88 @@ mod transfers {
         );
     }
 
+    /// C5: a full disk ends the send for good, and an older sender hears what it did before.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_full_disk_is_said_as_no_space() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(157).await;
+        let pcid = pc.peer_id();
+        let data = pattern(100);
+        for older in [false, true] {
+            let send = phone.send_file(&pcid, "a.bin", 100, "", &data[..], None);
+            let full = async {
+                let mut inc = pc_ev.sessions.recv().await.unwrap();
+                if older {
+                    inc.remote_hello.capabilities.retain(|c| c != "batch");
+                }
+                loop {
+                    if let Some(ControlMsg::Offer(o)) = inc.recv().await.unwrap() {
+                        inc.send(ControlMsg::OfferReply(OfferReply {
+                            id: o.id,
+                            accept: true,
+                            ..Default::default()
+                        }))
+                        .await
+                        .unwrap();
+                        let e = std::io::Error::from(std::io::ErrorKind::StorageFull);
+                        let e = crate::files::fail_receive(&inc, crate::files::disk(e)).await;
+                        assert!(matches!(e, Error::NoSpace), "{e:?}");
+                        wait_for_close(&inc).await;
+                        break;
+                    }
+                }
+            };
+            let (sent, ()) = tokio::join!(send, full);
+            match sent {
+                Err(Error::NoSpace) if !older => {}
+                Err(Error::Io(_) | Error::Transport(_) | Error::Closed) if older => {}
+                other => panic!("older: {older}: {other:?}"),
+            }
+        }
+    }
+
+    /// C6: a file waits out a Wi-Fi gap as long as the link itself does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_survives_more_than_30_s_of_silence() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(159).await;
+        let dir = tmp("gap");
+        let data = pattern(1000);
+        let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+        let send = async {
+            s.send(ControlMsg::Offer(Offer {
+                id: 3,
+                name: "a.bin".into(),
+                size: 1000,
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+            while !matches!(s.recv().await.unwrap(), Some(ControlMsg::OfferReply(_))) {}
+            let mut out = s.conn.open_uni().await.unwrap();
+            crate::write_frame(&mut out, &FileHeader { id: 3, offset: 0 })
+                .await
+                .unwrap();
+            out.write_all(&data[..400]).await.unwrap();
+            tokio::time::sleep(Duration::from_secs(33)).await;
+            let _ = out.write_all(&data[400..]).await;
+            let _ = out.finish();
+            let _ = s
+                .send(ControlMsg::TransferDone(TransferDone {
+                    id: 3,
+                    sha256: Sha256::digest(&data).to_vec(),
+                }))
+                .await;
+            while let Ok(Some(_)) = s.recv().await {}
+        };
+        let (got, ()) = tokio::join!(
+            receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE),
+            send
+        );
+        assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
-        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let (pc, mut pc_ev, phone, _pev) = paired_as(153).await;
         for older in [true, false] {
             let mut s = phone.connect(&pc.peer_id()).await.unwrap();
             if older {

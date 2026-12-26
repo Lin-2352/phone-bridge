@@ -798,7 +798,9 @@ fn needs_check(l: pb_transport::presence::Link) -> bool {
 fn retry_after(e: &pb_transport::Error) -> bool {
     !matches!(
         e,
-        pb_transport::Error::Declined | pb_transport::Error::UnknownPeer
+        pb_transport::Error::Declined
+            | pb_transport::Error::UnknownPeer
+            | pb_transport::Error::NoSpace
     )
 }
 /// The "Get phone clipboard" request in flight (one at a time).

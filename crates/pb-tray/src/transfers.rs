@@ -308,6 +308,14 @@ pub fn describe(dir: Dir, e: &Error, c: &Ctx) -> Failure {
                 "Free some space or choose another folder in Settings, then send it again from the phone.",
             ),
         },
+        (Dir::Receive, Error::NoSpace) => f(
+            format!("Not enough space in {folder} for {file}"),
+            "Free some space or choose another folder in Settings, then send it again from the phone.",
+        ),
+        (Dir::Send, Error::NoSpace) => f(
+            format!("{peer} has no room for {file}"),
+            "Free some space on the phone, then send it again.",
+        ),
         (Dir::Receive, Error::HashMismatch) => f(
             format!("{file} arrived damaged"),
             "Nothing was saved. Send it again from the phone.",

@@ -126,6 +126,8 @@ pub enum Error {
     Declined,
     /// The offer exceeds the size limit.
     TooLarge,
+    /// The receiving device's disk is full. Trying again changes nothing.
+    NoSpace,
     /// Something answers at the saved address but is not the paired device:
     /// it was reinstalled or reset (its identity is new), or another device
     /// answers there.
@@ -161,6 +163,7 @@ impl fmt::Display for Error {
             Self::Pairing(e) => write!(f, "pairing failed: {e}"),
             Self::Rejected => f.write_str("pairing refused: the code expired or was already used, or the other device declined"),
             Self::Timeout => f.write_str("timed out"),
+            Self::NoSpace => f.write_str("there is no room for the file"),
             Self::Unreachable => f.write_str("could not be reached"),
             Self::Closed => f.write_str("connection closed"),
             Self::Declined => f.write_str("the other device declined"),

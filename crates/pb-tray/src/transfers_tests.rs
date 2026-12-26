@@ -804,3 +804,16 @@ fn a_failed_row_says_why_and_offers_retry() {
     assert_eq!(row.status_line(), "Pixel 8 declined a. Send it again");
     assert!(row.can_retry);
 }
+
+/// C5: a full disk is named, not blamed on the connection.
+#[test]
+fn a_full_disk_is_not_blamed_on_the_connection() {
+    let send = describe(Dir::Send, &Error::NoSpace, &ctx(None));
+    assert!(send.title.contains("no room"), "{}", send.title);
+    let receive = describe(Dir::Receive, &Error::NoSpace, &ctx(None));
+    assert!(
+        receive.title.starts_with("Not enough space"),
+        "{}",
+        receive.title
+    );
+}

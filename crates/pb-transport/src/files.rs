@@ -27,6 +27,10 @@ pub const DEFAULT_MAX_FILE: u64 = 4 << 30;
 pub const OFFER_TIMEOUT: Duration = Duration::from_secs(120);
 const CHUNK: usize = 256 * 1024;
 
+/// How long a receiver waits for the next bytes of a file: as long as the link itself is kept, so a Wi-Fi gap
+/// the link survives does not end the file.
+const STALL: Duration = crate::tuning::IDLE_TIMEOUT;
+
 /// The next read size: what is left, at most `chunk`. Compared as `u64`, so
 /// a remainder of 4 GiB or more is never cut to its low 32 bits on 32-bit.
 fn chunk_len(remaining: u64, chunk: usize) -> usize {
@@ -39,6 +43,9 @@ const BATCH: usize = 1024 * 1024;
 const MAX_NAME_BYTES: usize = 200;
 /// Receiver close code: the file did not arrive intact or could not be saved.
 pub(crate) const CLOSE_TRANSFER_FAILED: u32 = 400;
+/// Receiver close code: its disk is full. Sent only to a sender with `batch`; an older one gets
+/// [`CLOSE_TRANSFER_FAILED`], which it reports without trying again.
+pub const CLOSE_NO_SPACE: u32 = 507;
 /// The reason sent with [`CLOSE_TRANSFER_FAILED`] when the receiver could not write the file.
 const REASON_NOT_SAVED: &[u8] = b"not saved";
 /// Receiver close code: the file is saved under its final name. Not 0: the
@@ -236,6 +243,14 @@ pub fn refused_anyway(offer: &Offer, dir: &Path, max_size: u64) -> bool {
 async fn settle(conn: &iroh::endpoint::Connection) {
     if conn.close_reason().is_none() {
         let _ = tokio::time::timeout(Duration::from_secs(2), conn.closed()).await;
+    }
+}
+
+/// A failed write, with a full disk told apart.
+pub(crate) fn disk(e: std::io::Error) -> Error {
+    match e.kind() {
+        std::io::ErrorKind::StorageFull => Error::NoSpace,
+        _ => Error::Io(e.to_string()),
     }
 }
 
@@ -488,6 +503,52 @@ pub fn make_folder(root: &Path, folder: &str) -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
+/// How old a partial left in a save folder must be before it is removed: younger ones may still be written, or be
+/// the only full copy of a file being moved into place.
+const LEFTOVER_AGE: Duration = Duration::from_secs(24 * 60 * 60);
+
+/// `.name.partial-<16 hex>`, as this module names them.
+fn is_partial_name(name: &str) -> bool {
+    name.starts_with('.')
+        && name
+            .rsplit_once(".partial-")
+            .is_some_and(|(_, id)| id.len() == 16 && id.bytes().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// Removes the old partials a killed process, or a copy that could not remove its source, left in `dir`.
+fn sweep_leftovers(dir: &Path) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let old = || {
+            e.metadata().is_ok_and(|m| {
+                m.is_file()
+                    && m.modified()
+                        .ok()
+                        .and_then(|t| t.elapsed().ok())
+                        .is_some_and(|age| age >= LEFTOVER_AGE)
+            })
+        };
+        if is_partial_name(&e.file_name().to_string_lossy()) && old() {
+            // Still held by a scanner: the next sweep gets it.
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// [`sweep_leftovers`], at most once an hour for a folder: a batch of thousands must not list it for every file.
+fn sweep_now_and_then(dir: &Path) {
+    static SWEPT: std::sync::Mutex<Vec<(PathBuf, std::time::Instant)>> =
+        std::sync::Mutex::new(Vec::new());
+    {
+        let mut swept = SWEPT.lock().unwrap_or_else(|p| p.into_inner());
+        swept.retain(|(_, at)| at.elapsed() < Duration::from_secs(60 * 60));
+        if swept.iter().any(|(d, _)| d == dir) {
+            return;
+        }
+        swept.push((dir.to_owned(), std::time::Instant::now()));
+    }
+    sweep_leftovers(dir);
+}
+
 /// Claim a free name in `dir` by creating it empty (so two transfers of the
 /// same name at once cannot both pick it); the caller renames over it.
 fn reserve_unique(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
@@ -729,6 +790,11 @@ impl Node {
                 settle(&s.conn).await;
                 Err(match s.conn.close_reason() {
                     _ if peer_cancelled(&s.conn) => Error::PeerCancelled,
+                    Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+                        if c.error_code == CLOSE_NO_SPACE.into() =>
+                    {
+                        Error::NoSpace
+                    }
                     // It gave up while the bytes were still going out.
                     Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
                         if c.error_code == CLOSE_TRANSFER_FAILED.into()
@@ -915,7 +981,14 @@ pub(crate) async fn send_on<R: AsyncRead + Unpin>(
             Ok(sha)
         }
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
-            if c.error_code == CLOSE_TRANSFER_FAILED.into() =>
+            if c.error_code == CLOSE_NO_SPACE.into() =>
+        {
+            Err(Error::NoSpace)
+        }
+        // Only "not saved" is final: a receiver that gave up waiting may be sent the file again.
+        Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
+            if c.error_code == CLOSE_TRANSFER_FAILED.into()
+                && c.reason.as_ref() == REASON_NOT_SAVED =>
         {
             Err(not_saved())
         }
@@ -943,7 +1016,11 @@ pub fn free_bytes(dir: &Path) -> u64 {
     fs4::available_space(probe).unwrap_or(u64::MAX)
 }
 
-/// Twice the size: the app may copy the file once more (Android, into MediaStore). Plus room to stay usable.
+/// How many times a received file takes its size on the save folder's drive: Android copies it once more, into
+/// MediaStore, after "saved". The PC writes it once, or renames it there.
+const COPIES: u64 = if cfg!(target_os = "android") { 2 } else { 1 };
+
+/// The file, as often as it is written, plus room for the disk to stay usable.
 fn room_for(dir: &Path, size: u64) -> bool {
     // The directory may not exist yet; its parent is on the same volume.
     let probe = if dir.exists() {
@@ -952,7 +1029,7 @@ fn room_for(dir: &Path, size: u64) -> bool {
         dir.parent().unwrap_or(dir)
     };
     match fs4::available_space(probe) {
-        Ok(free) => free >= size.saturating_mul(2).saturating_add(KEEP_FREE),
+        Ok(free) => free >= size.saturating_mul(COPIES).saturating_add(KEEP_FREE),
         // Unknown: do not refuse on a failed query.
         Err(_) => true,
     }
@@ -1112,12 +1189,14 @@ pub async fn receive_offer_with(
     let root = dir.to_owned();
     let made = tokio::task::spawn_blocking(move || {
         std::fs::create_dir_all(&root)?;
-        make_folder(&root, folder.as_deref().unwrap_or(""))
+        let dir = make_folder(&root, folder.as_deref().unwrap_or(""))?;
+        sweep_now_and_then(&dir);
+        Ok::<_, std::io::Error>(dir)
     })
     .await;
     let dir = match made.map_err(|e| Error::Io(e.to_string())) {
         Ok(Ok(dir)) => dir,
-        Ok(Err(e)) => return Err(fail_receive(session, Error::Io(e.to_string())).await),
+        Ok(Err(e)) => return Err(fail_receive(session, disk(e)).await),
         Err(e) => return Err(fail_receive(session, e).await),
     };
     let modified = u64::try_from(offer.modified)
@@ -1165,7 +1244,7 @@ pub async fn receive_offer_with(
         })
         .await
         .map_err(|e| Error::Io(e.to_string()))?
-        .map_err(|e| Error::Io(e.to_string()))
+        .map_err(disk)
         .map(|dest| Some((dest, sha)))
     }
     .await;
@@ -1390,7 +1469,7 @@ async fn plan_resume(
 
 /// End a failed receive: tell the sender why (cancelled or failed) and
 /// return the error to report.
-async fn fail_receive(session: &Session, e: Error) -> Error {
+pub(crate) async fn fail_receive(session: &Session, e: Error) -> Error {
     if matches!(e, Error::Transport(_) | Error::Closed) {
         settle(&session.conn).await;
     }
@@ -1401,9 +1480,14 @@ async fn fail_receive(session: &Session, e: Error) -> Error {
         Error::Cancelled
     } else if theirs {
         Error::PeerCancelled
+    } else if matches!(e, Error::NoSpace)
+        && session.remote_hello.supports(pb_protocol::CAP_BATCH)
+    {
+        session.conn.close(CLOSE_NO_SPACE.into(), b"no space");
+        e
     } else {
         // Only its own disk or folder is "not saved"; anything else may be tried again.
-        let reason: &[u8] = if matches!(e, Error::Io(_)) {
+        let reason: &[u8] = if matches!(e, Error::Io(_) | Error::NoSpace) {
             REASON_NOT_SAVED
         } else {
             b"transfer failed"
@@ -1443,7 +1527,7 @@ async fn receive_bytes(
     .await?;
     let mut reader = FrameReader::new(stream);
     let header: FileHeader = or_cancel(cancel, async {
-        tokio::time::timeout(Duration::from_secs(30), reader.next())
+        tokio::time::timeout(STALL, reader.next())
             .await
             .map_err(|_| Error::Timeout)??
             .ok_or(Error::Closed)
@@ -1540,7 +1624,7 @@ async fn receive_bytes(
             }
             // A sender that stops sending must not hold the partial file forever.
             let chunk = or_cancel(cancel, async {
-                tokio::time::timeout(Duration::from_secs(30), reader.recv.read(&mut buf))
+                tokio::time::timeout(STALL, reader.recv.read(&mut buf))
                     .await
                     .map_err(|_| Error::Timeout)?
                     .map_err(tx)
@@ -1565,7 +1649,7 @@ async fn receive_bytes(
     // Always wait for the writer, so the file is closed before any cleanup.
     let written = writer.await.map_err(|e| Error::Io(e.to_string()))?;
     read?;
-    let (ours, mem) = written.map_err(|e| Error::Io(e.to_string()))?;
+    let (ours, mem) = written.map_err(disk)?;
     let ours = known.unwrap_or(ours);
     if done != size {
         // The stream ended before the whole file arrived: a break (the sender stopped, or the link dropped), not
@@ -1573,7 +1657,7 @@ async fn receive_bytes(
         return Err(Error::Closed);
     }
     let theirs = or_cancel(cancel, async {
-        tokio::time::timeout(Duration::from_secs(30), async {
+        tokio::time::timeout(STALL, async {
             loop {
                 match session.recv().await? {
                     Some(ControlMsg::TransferDone(d)) if d.id == id => return Ok(d.sha256),
@@ -1614,6 +1698,49 @@ mod tests {
         let picture = OfferKind::ClipboardImage as i32;
         assert!(!refused(picture, MAX_CLIPBOARD_IMAGE as u64));
         assert!(refused(picture, MAX_CLIPBOARD_IMAGE as u64 + 1));
+    }
+
+    /// C8: the file is written once, so its size is asked of the drive once.
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_file_that_fits_once_is_not_too_big() {
+        let dir = std::env::temp_dir();
+        let size = (free_bytes(&dir) - KEEP_FREE) / 4 * 3;
+        assert_eq!(refusal(&dir, size, u64::MAX), None);
+    }
+
+    #[test]
+    fn a_leftover_partial_goes_with_the_next_receive_once_it_is_old() {
+        let d = std::env::temp_dir().join(format!("pb-sweep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join(".dir.partial-0123456789abcdef")).unwrap();
+        let old = std::time::SystemTime::now() - Duration::from_secs(2 * 24 * 60 * 60);
+        let make = |name: &str, aged: bool| {
+            let f = std::fs::File::create(d.join(name)).unwrap();
+            if aged {
+                f.set_modified(old).unwrap();
+            }
+        };
+        make(".a.bin.partial-0123456789abcdef", true);
+        make(".new.bin.partial-0123456789abcdef", false);
+        make(".a.bin.partial-notes", true);
+        make("a.bin.partial-0123456789abcdef", true);
+        sweep_leftovers(&d);
+        let mut left: Vec<String> = std::fs::read_dir(&d)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(
+            left,
+            [
+                ".a.bin.partial-notes",
+                ".dir.partial-0123456789abcdef",
+                ".new.bin.partial-0123456789abcdef",
+                "a.bin.partial-0123456789abcdef",
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
