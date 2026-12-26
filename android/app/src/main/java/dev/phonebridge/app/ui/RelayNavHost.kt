@@ -368,8 +368,9 @@ fun RelayPage(content: @Composable () -> Unit) {
 /** A page whose rows run on under the floating bar. The Native look's pages are padded by the host already. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Under(lit: Boolean, lens: LensSource, tabs: Dp, dock: Dp = 0.dp, page: @Composable () -> Unit) {
-    if (!lit) return page()
+internal fun Under(lit: Boolean, lens: LensSource, tabs: Dp, dock: Dp = 0.dp, page: @Composable () -> Unit) {
+    // Both looks build the same tree and differ only in what they hand down: a page at another place in it would be
+    // built again and forget which of its pages was open.
     val density = LocalDensity.current
     val nav = WindowInsets.navigationBars
     val keyboard = WindowInsets.ime
@@ -378,8 +379,13 @@ private fun Under(lit: Boolean, lens: LensSource, tabs: Dp, dock: Dp = 0.dp, pag
         derivedStateOf { with(density) { underBar(nav.getBottom(this).toDp(), keyboard.getBottom(this).toDp(), tabs, dock) } }
     }
     val clear = remember(density, under) { with(density) { ClearOfBars(Fades.toPx()) { under.value.room.toPx() } } }
-    CompositionLocalProvider(LocalUnderBar provides under, LocalLens provides lens, LocalBringIntoViewSpec provides clear) {
-        Box(Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom))) { page() }
+    val barred = if (lit) Modifier.consumeWindowInsets(WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)) else Modifier
+    CompositionLocalProvider(
+        LocalUnderBar provides if (lit) under else LocalUnderBar.current,
+        LocalLens provides if (lit) lens else LocalLens.current,
+        LocalBringIntoViewSpec provides if (lit) clear else LocalBringIntoViewSpec.current,
+    ) {
+        Box(barred, propagateMinConstraints = true) { page() }
     }
 }
 
