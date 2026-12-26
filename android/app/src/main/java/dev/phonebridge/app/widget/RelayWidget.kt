@@ -61,11 +61,15 @@ class RelayWidget : GlanceAppWidget() {
         scheduleStale(context, widgetStaleAlarm(Bridge.running.value))
         // A process started for the widget has not loaded the look yet.
         ThemeChoice.look.intValue = Prefs(context).themeLook
-        provideContent {
-            // Observable, so a live session recolours when the look changes; light or dark follows the system.
-            val look = lookOf(ThemeChoice.look.intValue)
-            GlanceTheme(colors = ColorProviders(light = widgetScheme(look, false), dark = widgetScheme(look, true))) { Content(context) }
-        }
+        provideContent { Face(context) }
+    }
+
+    /** The themed widget, as the home screen and the review pictures draw it. */
+    @Composable
+    internal fun Face(ctx: Context) {
+        // Observable, so a live session recolours when the look changes; light or dark follows the system.
+        val look = lookOf(ThemeChoice.look.intValue)
+        GlanceTheme(colors = ColorProviders(light = widgetScheme(look, false), dark = widgetScheme(look, true))) { Content(ctx) }
     }
 
     @Composable

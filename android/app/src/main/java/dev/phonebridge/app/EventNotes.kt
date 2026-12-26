@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.os.SystemClock
 import android.util.Log
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
@@ -19,24 +21,54 @@ internal const val OFFER_EXTRA = "dev.phonebridge.app.offer"
 /** Under the file's path as tag, so it cannot meet the numbered notices. */
 private const val UNSAVED_ID = 1
 
+/** Under "files:<PC>" as tag, for the same reason. */
+private const val FILES_ID = 2
+private const val FILES_COUNT = "dev.phonebridge.app.files.count"
+private const val FILES_BYTES = "dev.phonebridge.app.files.bytes"
+private const val FILES_PHOTOS = "dev.phonebridge.app.files.photos"
+private const val POST_LAG_MS = 1_000L
+
+private data class Batch(val count: Int, val bytes: Long, val photos: Boolean, val at: Long)
+
+/** For the whole process: "Save again" posts through an [EventNotes] of its own. */
+private val batches = HashMap<String, Batch>()
+
 /** The notifications for what arrives: files, text, links, offers and a transfer's progress. */
 internal class EventNotes(private val ctx: Context) {
     private val count = AtomicInteger(0)
 
-    fun file(from: String, name: String, size: ULong, uri: Uri, mime: String, folder: String) {
-        val id = nextId()
-        val open = PendingIntent.getActivity(
-            ctx, id,
+    /** One notice for each PC: the first file opens from it; more are counted in it, and Open shows them all. */
+    fun file(from: String, name: String, size: ULong, uri: Uri, mime: String, folder: String) = synchronized(batches) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val tag = "files:$from"
+        val now = SystemClock.elapsedRealtime()
+        val last = batches[from]
+        val shown = nm.activeNotifications.firstOrNull { it.tag == tag }?.notification?.extras
+        // What is shown can lag behind what was just posted; with nothing shown and nothing recent, it was dismissed.
+        val before = when {
+            last != null && (shown != null || now - last.at < POST_LAG_MS) -> last
+            shown != null -> Batch(shown.getInt(FILES_COUNT), shown.getLong(FILES_BYTES), shown.getBoolean(FILES_PHOTOS), now)
+            else -> Batch(0, 0, true, now)
+        }
+        val batch = Batch(before.count + 1, before.bytes + size.toLong(), before.photos && mime.startsWith("image/"), now)
+        batches[from] = batch
+        val many = batch.count > 1
+        val open = if (many) TransferNotes.open(ctx) else PendingIntent.getActivity(
+            ctx, tag.hashCode(),
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
-            PendingIntent.FLAG_IMMUTABLE,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val saved = "${sizeText(batch.bytes)}, saved to $folder"
         val n = Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
-            .setContentTitle("$from sent $name")
-            .infoNote(ctx, "${sizeText(size.toLong())}, saved to $folder", "$name\n${sizeText(size.toLong())}, saved to $folder")
+            .setContentTitle(if (many) "${batch.count} ${if (batch.photos) "photos" else "files"} from $from" else "$from sent $name")
+            .infoNote(ctx, saved, if (many) saved else "$name\n$saved")
             .setContentIntent(open)
-            .build()
-        ctx.getSystemService(NotificationManager::class.java).notify(id, n)
+            .setGroup("files")
+            .setOnlyAlertOnce(true)
+            .addExtras(Bundle().apply { putInt(FILES_COUNT, batch.count); putLong(FILES_BYTES, batch.bytes); putBoolean(FILES_PHOTOS, batch.photos) })
+        if (many) n.addAction(Notification.Action.Builder(null, "Open", open).build())
+        nm.notify(tag, FILES_ID, n.build())
     }
 
     fun link(from: String, link: String) {
@@ -81,7 +113,7 @@ internal class EventNotes(private val ctx: Context) {
             .addAction(Notification.Action.Builder(null, "Accept", acceptAction).build())
             // The sender gives up after 2 minutes; so does the question.
             .setTimeoutAfter(120_000)
-            .addExtras(android.os.Bundle().apply { putBoolean(OFFER_EXTRA, true) })
+            .addExtras(Bundle().apply { putBoolean(OFFER_EXTRA, true) })
             .setAutoCancel(false)
             .build()
         ctx.getSystemService(NotificationManager::class.java).notify(id, n)
