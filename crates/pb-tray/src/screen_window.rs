@@ -677,6 +677,8 @@ fn decode_thread(
                         last_feedback = Instant::now();
                         if first_frame {
                             first_frame = false;
+                            // The share counts as running from here: the tray shows it, a resumed one too.
+                            crate::ui::session_changed();
                             (opts.log)(&format!(
                                 "SCREEN first frame shown after {} ms",
                                 opened.elapsed().as_millis()
