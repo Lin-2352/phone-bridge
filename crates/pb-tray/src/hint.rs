@@ -76,12 +76,8 @@ pub fn card(d: &Desc, on: bool, cut: Option<&str>) -> Option<Hint> {
     })
 }
 
-/// Before the first hint.
-const FIRST: Duration = Duration::from_millis(700);
-/// Before the next one, when a hint was open a moment ago.
-const NEXT: Duration = Duration::from_millis(100);
-/// How long ago still counts as a moment.
-const RECENT: Duration = Duration::from_millis(500);
+/// Before any hint, also right after another one (owner, 26 December).
+const DELAY: Duration = Duration::from_millis(700);
 /// Time to cross from the control to the card (WCAG 1.4.13).
 const GRACE: Duration = Duration::from_millis(150);
 
@@ -93,7 +89,6 @@ pub struct Timing {
     shown: Option<u64>,
     pending: Option<(u64, Instant)>,
     hide: Option<Instant>,
-    closed: Option<Instant>,
     /// Dismissed by a press or a key: no new card for it until the pointer or focus moves on.
     spent: Option<u64>,
     on_card: bool,
@@ -113,9 +108,7 @@ impl Timing {
             }
             Some(id) => {
                 if self.pending.is_none_or(|p| p.0 != id) {
-                    let recent = self.shown.is_some()
-                        || self.closed.is_some_and(|t| now.duration_since(t) <= RECENT);
-                    self.pending = Some((id, now + if recent { NEXT } else { FIRST }));
+                    self.pending = Some((id, now + DELAY));
                 }
                 self.leave(now);
             }
@@ -151,15 +144,11 @@ impl Timing {
         } else if self.hide.is_some_and(|t| now >= t) {
             self.shown = None;
             self.hide = None;
-            self.closed = Some(now);
         }
     }
 
     /// A press, a key, the wheel, a page change, a move: the card goes now.
-    pub fn close(&mut self, now: Instant) {
-        if self.shown.is_some() {
-            self.closed = Some(now);
-        }
+    pub fn close(&mut self) {
         self.spent = self.over;
         self.shown = None;
         self.pending = None;
@@ -291,7 +280,7 @@ pub fn close(owner: HWND) {
         s.try_borrow_mut()
             .ok()
             .filter(|s| s.owner == owner.0 as isize)
-            .map(|mut s| s.timing.close(Instant::now()))
+            .map(|mut s| s.timing.close())
             .is_some()
     });
     if mine {
@@ -611,7 +600,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_LBUTTONDOWN if mine() => {
-            STATE.with(|s| s.borrow_mut().timing.close(Instant::now()));
+            STATE.with(|s| s.borrow_mut().timing.close());
             apply();
             LRESULT(0)
         }
@@ -744,7 +733,7 @@ mod tests {
     }
 
     #[test]
-    fn the_first_hint_waits_and_the_next_comes_at_once() {
+    fn every_hint_waits_even_right_after_another() {
         let t0 = Instant::now();
         let mut t = Timing::default();
         t.over(Some(1), t0);
@@ -754,22 +743,12 @@ mod tests {
         t.over(Some(1), ms(t0, 699));
         t.tick(ms(t0, 700));
         assert_eq!(t.shown(), Some(1));
-        t.over(None, ms(t0, 1000));
-        t.tick(ms(t0, 1150));
-        assert_eq!(t.shown(), None);
-        t.over(Some(2), ms(t0, 1600));
+        // Straight to the neighbour: its card is no quicker.
+        t.over(Some(2), ms(t0, 1000));
         t.tick(ms(t0, 1699));
-        assert_eq!(t.shown(), None);
+        assert_ne!(t.shown(), Some(2));
         t.tick(ms(t0, 1700));
         assert_eq!(t.shown(), Some(2));
-        // Long after, it waits again.
-        t.over(None, ms(t0, 2000));
-        t.tick(ms(t0, 2150));
-        t.over(Some(3), ms(t0, 3000));
-        t.tick(ms(t0, 3699));
-        assert_eq!(t.shown(), None);
-        t.tick(ms(t0, 3700));
-        assert_eq!(t.shown(), Some(3));
     }
 
     #[test]
@@ -815,7 +794,7 @@ mod tests {
         let mut t = Timing::default();
         t.over(Some(1), t0);
         t.tick(ms(t0, 700));
-        t.close(ms(t0, 800));
+        t.close();
         assert_eq!((t.shown(), t.due()), (None, None));
         // The pointer has not moved: the card stays away.
         t.over(Some(1), ms(t0, 810));
