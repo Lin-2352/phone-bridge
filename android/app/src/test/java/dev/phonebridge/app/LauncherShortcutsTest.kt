@@ -29,6 +29,10 @@ class LauncherShortcutsTest {
             val tag = Regex("""<activity[^>]*?android:name="${Regex.escape(t.removePrefix("dev.phonebridge.app"))}"[^>]*>""").find(manifest)!!.value
             assertTrue(tag, tag.contains("""android:exported="false""""))
         }
+        // Each with an icon of its own, on a ground of its own: a bare glyph vanishes on some launchers.
+        val icons = Regex("""android:icon="@drawable/([a-z_]+)"""").findAll(xml).map { it.groupValues[1] }.toList()
+        assertEquals(icons.toString(), 4, icons.toSet().size)
+        for (i in icons) assertTrue(i, File(main, "res/drawable/$i.xml").readText().contains("<adaptive-icon"))
         assertTrue(manifest.contains("""android.app.shortcuts"""") && manifest.contains("@xml/shortcuts"))
     }
 }
