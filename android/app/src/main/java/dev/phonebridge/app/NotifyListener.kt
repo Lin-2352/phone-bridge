@@ -152,11 +152,7 @@ class NotifyListener : NotificationListenerService() {
         val quiet = (ranked && (r.importance < NotificationManager.IMPORTANCE_DEFAULT || !r.matchesInterruptionFilter())) ||
             (update && onlyOnce)
         // The CPU may sleep again as soon as this returns: held until the send has had its turn.
-        runCatching {
-            getSystemService(android.os.PowerManager::class.java)
-                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "relay:notify")
-                .acquire(3_000L)
-        }
+        holdForSend(this)
         bg.execute {
             try {
                 node.notifyPosted(toPb(sbn, quiet, withMedia = true))
@@ -511,5 +507,15 @@ object NotifyActions : NotifyHandler {
             .setAutoCancel(true)
             .build()
         nm.notify(260, n)
+    }
+}
+
+internal fun holdForSend(ctx: android.content.Context) {
+    // The node still keeps the notification for a later sync; with no PC nothing is owed to the radio now.
+    if (Bridge.pcs.value.peers.isEmpty()) return
+    runCatching {
+        ctx.getSystemService(android.os.PowerManager::class.java)
+            .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "relay:notify")
+            .acquire(3_000L)
     }
 }
