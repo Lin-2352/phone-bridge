@@ -91,6 +91,10 @@ import androidx.compose.ui.unit.dp
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.Drafts
+import dev.phonebridge.app.Outbox
+import dev.phonebridge.app.Outgoing
+import dev.phonebridge.app.Timeline
+import dev.phonebridge.app.deliverTo
 import dev.phonebridge.app.Prefs
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.ScanActivity
@@ -185,7 +189,7 @@ fun CombinedHome(
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }
-        FollowNewest(list, listOf(keyed.firstOrNull()?.first) + sessions.map { it.kind })
+        FollowNewest(list, listOf(keyed.firstOrNull()?.first, Outbox.items.lastOrNull()?.id) + sessions.map { it.kind })
         LazyColumn(
             Modifier.fillMaxWidth().weight(1f).pageRows { list.canScrollForward },
             state = list,
@@ -196,7 +200,8 @@ fun CombinedHome(
         ) {
             // Newest at the bottom: the list is laid out from the bottom up.
             items(sessions, key = { it.kind }, contentType = { "session" }) { Box(glides()) { SessionLine(it) } }
-            if (keyed.isEmpty()) {
+            items(Outbox.items.asReversed(), key = { "out-${it.id}" }, contentType = { "outgoing" }) { Box(glides()) { OutgoingMessage(it) } }
+            if (keyed.isEmpty() && Outbox.items.isEmpty()) {
                 item(key = "empty") {
                     val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
                     val hint = when {
@@ -235,7 +240,7 @@ fun HomeDock() {
     val linked = Bridge.linked.value
     val pc = heroPc(linked, Prefs(ctx).lastPcName, running, ready).name
     val to = Bridge.pcs.value.defaultId
-    androidx.compose.runtime.LaunchedEffect(Unit) { Drafts.load(ctx.applicationContext) }
+    androidx.compose.runtime.LaunchedEffect(Unit) { Drafts.load(ctx.applicationContext); Outbox.load(ctx.applicationContext) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
     // Until the node has read its pairings nobody knows whether there is a PC.
     // The button that was tapped stays, disabled, until it is known whether there is a PC.
@@ -386,6 +391,29 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
                         text = { Text(actionLabel(a), color = if (a == EntryAction.Delete) colors.error else Color.Unspecified) },
                         onClick = { menu = false; handler.act(key, e, a) },
                     )
+                }
+            }
+        }
+    }
+}
+
+/** A message History does not list: on its way, sent with history off, or not sent, with why. */
+@Composable
+private fun OutgoingMessage(m: Outgoing) {
+    val colors = MaterialTheme.colorScheme
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        Column(Modifier.widthIn(max = 300.dp).clip(RoundedCornerShape(Radius.banner)).background(colors.primary).padding(horizontal = Spacing.lg, vertical = Spacing.sm)) {
+            Text(m.text, color = colors.onPrimary, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (m.problem == null) Text(m.line, color = colors.onPrimary, style = MaterialTheme.typography.bodySmall)
+        }
+        // On a pane of its own, never on the wallpaper.
+        if (m.problem != null) {
+            Column(Modifier.widthIn(max = 300.dp).padding(top = Spacing.xs).pane(Radius.banner).padding(start = Spacing.lg, top = Spacing.sm, end = Spacing.sm)) {
+                Text(m.problem, color = colors.onSurface, style = MaterialTheme.typography.bodySmall)
+                Row(Modifier.align(Alignment.End)) {
+                    RelayTextButton(onClick = { Outbox.remove(ctx, m); Drafts.failed(ctx, m.peerId, m.text) }) { Text("Edit") }
+                    RelayTextButton(onClick = { Outbox.retry(ctx.applicationContext, m, Timeline.historyOn.value, deliver = deliverTo(ctx.applicationContext, m.peerId, m.text)) }) { Text("Try again") }
                 }
             }
         }
