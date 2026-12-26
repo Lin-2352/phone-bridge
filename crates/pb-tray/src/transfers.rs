@@ -399,7 +399,12 @@ struct Entry {
     total: u64,
     cancel: Cancel,
     ended: Option<Instant>,
+    /// The person closed the card over it: it stays on the Transfers page only.
+    seen: bool,
 }
+
+/// How many ended transfers the Transfers page keeps.
+pub const KEPT: usize = 200;
 
 /// What a Retry needs.
 #[derive(Clone, Debug)]
@@ -506,7 +511,15 @@ impl Registry {
             total: t.size,
             cancel: cancel.clone(),
             ended: None,
+            seen: false,
             t,
+        });
+        let ended = self.rows.iter().filter(|e| !e.life.is_live()).count();
+        let mut over = ended.saturating_sub(KEPT);
+        self.rows.retain(|e| {
+            let gone = over > 0 && !e.life.is_live();
+            over -= usize::from(gone);
+            !gone
         });
         (id, cancel)
     }
@@ -648,6 +661,7 @@ impl Registry {
         e.meter = Meter::new(now);
         e.done = 0;
         e.ended = None;
+        e.seen = false;
         // A retried file is a fresh single send.
         let batch = e.t.batch.take();
         let info = RetryInfo {
@@ -663,6 +677,20 @@ impl Registry {
 
     pub fn dismiss(&mut self, id: u64) {
         self.rows.retain(|e| e.id != id || e.life.is_live());
+    }
+
+    /// The card was closed: what has ended does not come back onto it.
+    pub fn mark_seen(&mut self) {
+        for e in self.rows.iter_mut().filter(|e| !e.life.is_live()) {
+            e.seen = true;
+        }
+    }
+
+    /// The transfers the small card lists.
+    pub fn card_rows(&mut self, now: Instant) -> Vec<Row> {
+        self.tick(now);
+        let unseen = self.rows.iter().filter(|e| !e.seen);
+        unseen.map(|e| row_of(e, now)).collect()
     }
 
     /// Drop successful rows that finished more than `keep` ago.
@@ -844,6 +872,15 @@ pub fn active_count() -> usize {
 
 pub fn rows() -> Vec<Row> {
     with(|r| r.rows(Instant::now()))
+}
+
+pub fn card_rows() -> Vec<Row> {
+    with(|r| r.card_rows(Instant::now()))
+}
+
+pub fn mark_seen() {
+    with(Registry::mark_seen);
+    changed();
 }
 
 pub fn dismiss(id: u64) {

@@ -5,7 +5,7 @@
 //!
 //! It draws from `transfers::rows()` on a 250 ms timer; the transport's
 //! progress callback only stores numbers, so a transfer never floods the
-//! message queue. Closing it dismisses finished rows; running transfers go
+//! message queue. Closing it takes finished rows off the card (the Transfers page keeps them); running transfers go
 //! on and the window comes back when the next one starts or ends.
 #![allow(unsafe_code)]
 
@@ -364,7 +364,7 @@ fn target(rows: &[Row], layouts: &[RowLayout], x: i32, y: i32) -> Option<(u64, A
 }
 
 fn shown_rows() -> Vec<Row> {
-    let mut rows = transfers::rows();
+    let mut rows = transfers::card_rows();
     let n = rows.len().saturating_sub(MAX_ROWS);
     rows.drain(..n);
     rows
@@ -414,7 +414,7 @@ pub fn poke() {
         let _ = unsafe { PostMessageW(Some(HWND(raw as *mut _)), WM_POKE, WPARAM(0), LPARAM(0)) };
         return;
     }
-    if transfers::rows().is_empty() || OPENING.swap(true, Ordering::SeqCst) {
+    if transfers::card_rows().is_empty() || OPENING.swap(true, Ordering::SeqCst) {
         return;
     }
     std::thread::spawn(|| {
@@ -422,7 +422,7 @@ pub fn poke() {
         HWND_RAW.store(0, Ordering::SeqCst);
         OPENING.store(false, Ordering::SeqCst);
         // Something may have started while we were closing. A window that could not be made would fail again at once.
-        if opened && !transfers::rows().is_empty() {
+        if opened && !transfers::card_rows().is_empty() {
             poke();
         }
     });
@@ -658,13 +658,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if msg == WM_TIMER {
                 transfers::tick();
             }
-            if transfers::rows().is_empty() {
+            if transfers::card_rows().is_empty() {
                 // SAFETY: our own window.
                 let _ = unsafe { DestroyWindow(hwnd) };
                 return LRESULT(0);
             }
             // A failed row stays until dismissed: no timer for a window that cannot change by itself.
-            let want = needs_timer(&transfers::rows());
+            let want = needs_timer(&transfers::card_rows());
             if UI.with(|u| std::mem::replace(&mut u.borrow_mut().ticking, want)) != want {
                 // SAFETY: our own window's timer.
                 unsafe {
@@ -828,12 +828,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if running_count() > 0 {
                 HIDDEN.store(true, Ordering::SeqCst);
             }
-            // Finished rows go; running transfers carry on.
-            for r in transfers::rows() {
-                if !matches!(r.state, State::Waiting | State::Active) {
-                    transfers::dismiss(r.id);
-                }
-            }
+            // Finished rows leave the card, not the Transfers page; running transfers carry on.
+            transfers::mark_seen();
             // SAFETY: our own window.
             let _ = unsafe { DestroyWindow(hwnd) };
             LRESULT(0)
@@ -1239,6 +1235,38 @@ mod tests {
         assert_eq!(
             window_rect(corner, Some((100, 900)), work),
             rect(100, 820, 500, 1040)
+        );
+    }
+
+    #[test]
+    fn closing_the_card_keeps_the_failed_file_on_the_page() {
+        // A made-up window handle: a failed transfer must not open a real card here.
+        HWND_RAW.store(1, Ordering::SeqCst);
+        let (id, _) = transfers::start(crate::transfers::NewTransfer {
+            dir: Dir::Send,
+            peer_id: "phone-1".into(),
+            peer: "Pixel 8".into(),
+            name: "a.zip".into(),
+            size: 100,
+            path: None,
+            batch: None,
+        });
+        transfers::fail(
+            id,
+            Failure {
+                title: "Pixel 8 declined a.zip".into(),
+                hint: String::new(),
+            },
+        );
+        let _ = wndproc(HWND::default(), WM_CLOSE, WPARAM(0), LPARAM(0));
+        HWND_RAW.store(0, Ordering::SeqCst);
+        assert!(
+            transfers::rows().iter().any(|r| r.id == id),
+            "the Transfers page still has it"
+        );
+        assert!(
+            shown_rows().iter().all(|r| r.id != id),
+            "the card does not bring it back"
         );
     }
 
