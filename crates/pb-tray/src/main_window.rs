@@ -106,6 +106,8 @@ const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + PAGE_BESIDE;
 const PAGE_BESIDE: f32 = 752.0;
 /// One-shot: the undo time of a History delete is over.
 const UNDO_TIMER: usize = 1;
+/// Says History's "10 min ago" again while that page is on screen.
+const AGO_TIMER: usize = 0x7101;
 /// Focus ids: nav items are 1..=5, the Settings search box `SEARCH_FOCUS`,
 /// page hits `HIT_BASE + id`.
 const HIT_BASE: u32 = 100;
@@ -1179,7 +1181,28 @@ pub fn shows_settings() -> bool {
 /// After the page may have changed: entering Settings or Devices asks for
 /// a peer check, and Settings rebuilds the model (its rows are built only
 /// while it shows). Call with no borrow of the state held.
+/// Runs the time-ago timer only while History can be seen.
+fn keep_time(hwnd: HWND) {
+    // SAFETY: a plain query and a timer on our own window.
+    let seen = with(hwnd, |st| st.page == Page::Timeline) == Some(true)
+        && !unsafe { IsIconic(hwnd) }.as_bool();
+    if !seen {
+        // SAFETY: our own window's timer.
+        let _ = unsafe { KillTimer(Some(hwnd), AGO_TIMER) };
+        return;
+    }
+    let changed = with(hwnd, |st| {
+        Arc::make_mut(&mut st.model.timeline).retime(crate::timeline::now_unix())
+    });
+    // SAFETY: our own window's timer.
+    unsafe { SetTimer(Some(hwnd), AGO_TIMER, 30_000, None) };
+    if changed == Some(true) {
+        repaint(hwnd);
+    }
+}
+
 fn note_page(hwnd: HWND) {
+    keep_time(hwnd);
     let Some(Some(page)) = with(hwnd, |st| {
         (st.entered != Some(st.page)).then(|| {
             st.entered = Some(st.page);
@@ -1800,8 +1823,12 @@ fn history_row_tip(
     relay: bool,
 ) -> Option<String> {
     let present = hits.iter().any(|x| x.id == timeline::open_id(row.key));
-    let meta = timeline::shown_meta(row, row.file.is_none() || present);
     let (title_room, meta_room) = timeline::row_text_rooms(h.r, s, row, relay);
+    // A row that says how long ago has its clock time in the hint.
+    if let Some(full) = &row.full {
+        return Some(format!("{}\n{full}", row.title));
+    }
+    let meta = timeline::shown_meta(row, row.file.is_none() || present);
     let width = |font, t: &str| fluent::line_layout(font, s, t).map_or(0.0, |l| l.width());
     timeline::row_tip(
         row,
@@ -4054,7 +4081,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_NCLBUTTONDBLCLK if caption_button(wparam.0 as u32) => LRESULT(0),
+        WM_TIMER if wparam.0 == AGO_TIMER => {
+            keep_time(hwnd);
+            LRESULT(0)
+        }
         WM_ACTIVATE => {
+            keep_time(hwnd);
             // SAFETY: default activation first (it focuses the window), then the field again if it
             // had the focus when a menu or dialog took the activation.
             let r = unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) };

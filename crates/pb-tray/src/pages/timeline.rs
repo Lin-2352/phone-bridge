@@ -113,6 +113,11 @@ pub struct RowModel {
     pub link: bool,
     /// Which phone, as hex.
     pub peer_id: Option<String>,
+    /// Today's rows say how long ago; this is the same line with the clock time.
+    pub full: Option<String>,
+    /// When (Unix seconds) and the local offset, to say it again later.
+    pub at: u64,
+    pub tz: i64,
     /// Stable across inserts (from the entry's own fields): the row's hit
     /// ids, so focus and a click in flight stay on this entry.
     pub key: u32,
@@ -211,6 +216,21 @@ pub fn row_key_of(id: u32, m: &TimelineModel) -> Option<u32> {
 }
 
 impl TimelineModel {
+    /// Says today's times as of `now`. True when a line changed.
+    pub fn retime(&mut self, now: u64) -> bool {
+        let mut changed = false;
+        let groups = Arc::make_mut(&mut self.groups);
+        for x in groups.iter_mut().flat_map(|g| g.rows.iter_mut()) {
+            changed |= retime_row(x, now);
+        }
+        for i in &mut self.items {
+            if let Item::Row(x) = i {
+                retime_row(x, now);
+            }
+        }
+        changed
+    }
+
     /// The rows on screen, top to bottom.
     pub fn row_keys(&self) -> Vec<u32> {
         self.items
@@ -411,7 +431,8 @@ pub fn why_not(x: &RowModel, present: bool) -> Option<String> {
 /// The text of the Details dialog for a row: why it cannot open (when it cannot), then its facts.
 pub fn details(x: &RowModel, present: bool) -> String {
     let mut s = why_not(x, present).map(|w| w + "\n").unwrap_or_default();
-    s.push_str(&format!("{}\n{}", x.title, x.meta));
+    let when = x.full.as_ref().unwrap_or(&x.meta);
+    s.push_str(&format!("{}\n{when}", x.title));
     if let Some(p) = &x.file {
         s.push_str(&format!("\nSaved to: {p}"));
     }
@@ -421,7 +442,8 @@ pub fn details(x: &RowModel, present: bool) -> String {
 /// Whether `row` matches a search: every word in the query appears in the
 /// title or the caption, ignoring case.
 pub fn matches(row: &RowModel, query: &str) -> bool {
-    let hay = format!("{} {}", row.title, row.meta).to_lowercase();
+    let full = row.full.as_deref().unwrap_or_default();
+    let hay = format!("{} {} {full}", row.title, row.meta).to_lowercase();
     query
         .to_lowercase()
         .split_whitespace()
@@ -444,6 +466,31 @@ pub fn entry_key(e: &Entry) -> u32 {
     e.id & 0x3FFF_FFFF
 }
 
+/// "just now", "10 min ago", "2 h ago" for a time today; None for another day, or one still to come.
+fn ago(at: u64, now: u64, tz_offset_s: i64) -> Option<String> {
+    let secs = now.checked_sub(at)?;
+    (local_day(at, tz_offset_s) == local_day(now, tz_offset_s)).then(|| match secs {
+        0..=59 => "just now".to_owned(),
+        60..=3599 => format!("{} min ago", secs / 60),
+        _ => format!("{} h ago", secs / 3600),
+    })
+}
+
+fn retime_row(x: &mut RowModel, now: u64) -> bool {
+    let full = x.full.as_ref().unwrap_or(&x.meta).clone();
+    let said = ago(x.at, now, x.tz).and_then(|a| {
+        let head = full.strip_suffix(&clock(x.at, x.tz))?;
+        Some(format!("{head}{a}"))
+    });
+    let (meta, full) = match said {
+        Some(short) => (short, Some(full)),
+        None => (full, None),
+    };
+    let changed = meta != x.meta;
+    (x.meta, x.full) = (meta, full);
+    changed
+}
+
 pub fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
     let (arrow, way) = match e.dir {
         Dir::ToPhone => ('\u{2191}', "To"),
@@ -464,6 +511,9 @@ pub fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
         said: e.said.clone(),
         link: timeline::was_link(e.id) || e.said.as_deref().is_some_and(is_link),
         peer_id: e.peer_id.clone(),
+        full: None,
+        at: e.at,
+        tz: tz_offset_s,
         key: entry_key(e),
     }
 }
@@ -519,11 +569,13 @@ pub fn build(entries: &[Entry], history_on: bool, now: u64, tz_offset_s: i64) ->
                 .collect(),
         })
         .collect();
-    TimelineModel {
+    let mut built = TimelineModel {
         groups: Arc::new(groups),
         ..m
     }
-    .with_expansion(&Expansion::default())
+    .with_expansion(&Expansion::default());
+    built.retime(now);
+    built
 }
 
 /// Where the user is looking, so a rebuilt list can put the same thing back
@@ -971,7 +1023,8 @@ fn draw_item(
         Item::Row(x) if x.file.is_none() => {
             let more = more_rect(ir, s, relay);
             let text_r = rectf(ir.left, ir.top, more.left, ir.bottom);
-            widgets::row(c, text_r, glyph(x.kind), &x.title, &x.meta, "", relay);
+            let meta = line(x, true, drawn_room(text_r, s, relay), s);
+            widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", relay);
             more_button(c, more);
         }
         Item::Row(x) => {
@@ -979,7 +1032,7 @@ fn draw_item(
             let (open, show) = buttons(ir, s, relay);
             more_button(c, more_rect(ir, s, relay));
             let text_r = rectf(ir.left, ir.top, open.left, ir.bottom);
-            let meta = shown_meta(x, present);
+            let meta = line(x, present, drawn_room(text_r, s, relay), s);
             widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", relay);
             if present {
                 fluent::button(c, open, "Open", false);
@@ -1310,6 +1363,25 @@ pub fn row_text_rooms(ir: RectF, s: f32, x: &RowModel, relay: bool) -> (f32, f32
     let (_, title, meta, _) =
         widgets::row_layout(rectf(ir.left, ir.top, right, ir.bottom), s, 0.0, relay);
     (title.right - title.left, meta.right - meta.left)
+}
+
+fn drawn_room(text_r: RectF, s: f32, relay: bool) -> f32 {
+    // As `widgets::row` lays it out, with its empty trailing column.
+    let meta = widgets::row_layout(text_r, s, 1.0, relay).2;
+    meta.right - meta.left
+}
+
+/// The row's second line as drawn: how long ago where that fits, else the shorter clock line.
+fn line(x: &RowModel, present: bool, room: f32, s: f32) -> String {
+    let short = shown_meta(x, present);
+    let Some(full) = &x.full else { return short };
+    let width = fluent::line_layout(fluent::Font::Caption, s, &short).map_or(0.0, |l| l.width());
+    if width <= room {
+        return short;
+    }
+    let mut clock = x.clone();
+    clock.meta = full.clone();
+    shown_meta(&clock, present)
 }
 
 /// The row under a row body hit (not its buttons), for the tooltip.
@@ -1674,6 +1746,28 @@ mod tests {
     }
 
     #[test]
+    fn times_read_minutes_ago_today() {
+        let now = DAY + 8 * H;
+        let meta = |at: u64, seen_at: u64| {
+            let m = build(&[text(at)], true, seen_at, 0);
+            m.groups[0].rows[0].clone()
+        };
+        let x = meta(now - 600, now);
+        assert!(x.meta.ends_with("10 min ago"), "{}", x.meta);
+        assert!(x.full.as_deref().is_some_and(|f| f.ends_with("07:50")));
+        assert!(matches(&x, "07:50"), "the clock time is still searched");
+        assert!(meta(now - 30, now).meta.ends_with("just now"));
+        assert!(meta(now - 2 * H, now).meta.ends_with("2 h ago"));
+        // Across midnight and with the PC's clock set back, the clock time is what is true.
+        assert!(meta(DAY - 60, now).meta.ends_with("23:59"));
+        assert!(meta(now + 600, now).meta.ends_with("08:10"));
+        // A minute later the same row says so.
+        let mut m = build(&[text(now - 600)], true, now, 0);
+        m.retime(now + 60);
+        assert!(m.groups[0].rows[0].meta.ends_with("11 min ago"));
+    }
+
+    #[test]
     fn shift_selects_a_range() {
         let order = [10, 11, 12, 13, 14];
         let (mut keys, mut anchor) = (Vec::new(), None);
@@ -2026,7 +2120,11 @@ mod tests {
         };
         assert_eq!(row.title, "Text, 5 characters");
         // 02:05 UTC is 07:35 in India.
-        assert_eq!(row.meta, "\u{2191} To Pixel 8 \u{b7} 07:35");
+        assert_eq!(
+            row.full.as_deref(),
+            Some("\u{2191} To Pixel 8 \u{b7} 07:35")
+        );
+        assert_eq!(row.meta, "\u{2191} To Pixel 8 \u{b7} 5 h ago");
         assert_eq!(row.file, None);
     }
 
