@@ -105,4 +105,11 @@ class WidgetStateTest {
         assertTrue(widgetStaleAlarm(running = true))
         assertFalse(widgetStaleAlarm(running = false))
     }
+
+    @Test
+    fun three_buttons_only_where_each_gets_a_finger() {
+        assertEquals(false, chooserIsButton(110f, several = true))
+        assertEquals(true, chooserIsButton(160f, several = true))
+        assertEquals(false, chooserIsButton(240f, several = false))
+    }
 }

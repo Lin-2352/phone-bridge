@@ -95,7 +95,9 @@ class RelayWidget : GlanceAppWidget() {
         // Words need about 160 dp for two buttons at the usual text size; narrower than that they are glyphs.
         // Glance has no long-press, so with several PCs paired a small button opens the list, and takes its width.
         val several = Bridge.node?.peers().orEmpty().size > 1
-        val words = LocalSize.current.width >= (WORDS_DP * font).dp + if (several) CHOOSER else 0.dp
+        val chooser = chooserIsButton(LocalSize.current.width.value, several)
+        val choose = actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val words = LocalSize.current.width >= (WORDS_DP * font).dp + if (chooser) CHOOSER else 0.dp
         // The line grows with large text up to 1.3 times: past that it would leave the buttons nothing.
         val line = (if (small) 11f else 13f) * minOf(font, 1.3f) / font
         val pad = if (small) 0.dp else Spacing.xs
@@ -104,9 +106,11 @@ class RelayWidget : GlanceAppWidget() {
                 .clickable(actionStartActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
                 .padding(horizontal = Spacing.xs, vertical = Spacing.xs),
         ) {
+            val line1 = if (asOf != null && !small) "$label \u00b7 $asOf" else label
+            val row = GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs)
             Text(
-                if (asOf != null && !small) "$label \u00b7 $asOf" else label,
-                GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs),
+                if (several && !chooser) "\u25be $line1" else line1,
+                if (several && !chooser) row.semantics { contentDescription = "Choose PC. $line1" }.clickable(choose) else row,
                 style = TextStyle(
                     color = if (connected) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,
                     fontSize = line.sp,
@@ -128,14 +132,12 @@ class RelayWidget : GlanceAppWidget() {
                     Intent(ctx, PickFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     GlanceModifier.defaultWeight(),
                 )
-                if (several) {
+                if (chooser) {
                     Spacer(GlanceModifier.width(Spacing.xs))
-                    // Narrower than two buttons of words need, the three share the width.
-                    val share = if (LocalSize.current.width < WORDS_DP.dp) GlanceModifier.defaultWeight() else GlanceModifier.width(48.dp)
                     Box(
-                        share.fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+                        GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
                             .semantics { contentDescription = "Choose PC" }
-                            .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
+                            .clickable(choose),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("PC \u25be", style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
