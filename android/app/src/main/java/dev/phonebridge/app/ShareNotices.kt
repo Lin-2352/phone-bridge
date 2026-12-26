@@ -22,6 +22,10 @@ fun openRelay(ctx: Context): PendingIntent = PendingIntent.getActivity(
     ctx, 48, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_IMMUTABLE,
 )
 
+/** A sentence that is cut on one line opens to show all of it. [expanded] adds what the title may cut. */
+fun Notification.Builder.expanding(text: CharSequence, expanded: CharSequence = text): Notification.Builder =
+    setContentText(text).setStyle(Notification.BigTextStyle().bigText(expanded))
+
 /** Shown while a PC uses this camera. */
 fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
     val nm = ctx.getSystemService(NotificationManager::class.java)
@@ -36,7 +40,7 @@ fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
     val n = Notification.Builder(ctx, askChannel(nm))
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle(cameraShareTitle(peer, reconnecting))
-        .setContentText(if (reconnecting) "The link dropped. Nothing is being sent" else "Your camera is a webcam on that PC")
+        .expanding(if (reconnecting) "The link dropped. Nothing is being sent" else "Your camera is a webcam on that PC")
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 52)).build())
         .addAction(Notification.Action.Builder(null, "Switch lens", action("lens", 53)).build())
@@ -64,7 +68,7 @@ fun notifySharing(ctx: Context, peer: String?) {
         .setSmallIcon(R.drawable.ic_stat_bridge)
         // During the grace after a dropped link nothing is sent: it says "Reconnecting", not "Sharing" (e8).
         .setContentTitle(screenShareTitle(peer, reconnecting = ScreenShare.waiting.value))
-        .setContentText(screenShareText(ScreenShare.touchUsable(), ScreenShare.inputWasIgnored()))
+        .expanding(screenShareText(ScreenShare.touchUsable(), ScreenShare.inputWasIgnored()))
         .setOngoing(true)
         .addAction(Notification.Action.Builder(null, "Stop", action("stop", 50)).build())
         .addAction(Notification.Action.Builder(null, "Restore brightness", action("bright", 51)).build())

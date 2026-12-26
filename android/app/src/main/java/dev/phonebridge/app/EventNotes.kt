@@ -106,7 +106,7 @@ internal class EventNotes(private val ctx: Context) {
         val n = Notification.Builder(ctx, CH_EVENTS)
             .setSmallIcon(R.drawable.ic_stat_bridge)
             .setContentTitle("${e.peerName} wants to send ${e.name}")
-            .setContentText(offerNotificationText(e.size))
+            .expanding(offerNotificationText(e.size), "${e.name}\n${offerNotificationText(e.size)}")
             // Tapping the body opens Relay but must not dismiss the question: the answer is the two buttons.
             .setContentIntent(PendingIntent.getActivity(ctx, id, Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE))
             .addAction(Notification.Action.Builder(null, "Decline", action(false)).build())
