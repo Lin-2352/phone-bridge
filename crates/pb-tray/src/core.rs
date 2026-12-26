@@ -2070,6 +2070,23 @@ pub async fn run(
                 )));
                 return;
             };
+            if let Some(retry) = info.set {
+                let again = retry.fresh.then(new_set_id);
+                if let Ok(mut q) = queues().lock() {
+                    q.of(&id.to_string()).retry_set(retry.set, again);
+                }
+                send_sets().insert(again.unwrap_or(retry.set), row);
+                if queue_paused() {
+                    tr::forget(row);
+                }
+                save_queues();
+                let (node, log, ui, settings) =
+                    (node.clone(), log.clone(), ui.clone(), settings.clone());
+                rt.spawn(async move {
+                    drain_queue(&node, &id, &name, &log, &*ui, &settings).await;
+                });
+                return;
+            }
             // Retried by hand: a place it still holds in the queue goes, so it is not sent twice.
             if let Ok(mut q) = queues().lock() {
                 q.of(&id.to_string()).drop_path(&info.path);
@@ -2091,6 +2108,8 @@ pub async fn run(
                         .ok()
                         .and_then(|t| t.get(&(info.peer_id, info.path.clone())).copied())
                         .unwrap_or_else(pb_transport::files::new_resume_token),
+                    0,
+                    None,
                     &log,
                     &*ui,
                     &settings,
@@ -3101,30 +3120,35 @@ async fn send_batch(
     settings: &SharedSettings,
 ) {
     let key = id.to_string();
+    // Folders are walked off the engine's threads and the UI's.
+    let Ok(found) = tokio::task::spawn_blocking(move || crate::queue::expand(&paths)).await else {
+        ui(UiEvent::Info("Relay couldn't read what you chose".into()));
+        return;
+    };
+    for text in left_out_notices(&found) {
+        ui(UiEvent::Info(text));
+    }
+    if found.files.is_empty() {
+        return;
+    }
+    let what = match found.files.as_slice() {
+        [one] => one.name.clone(),
+        more => format!("{} files", more.len()),
+    };
+    let added = queues().lock().ok().map(|mut q| {
+        let queue = q.of(&key);
+        let added = queue.enqueue_set(
+            found.files,
+            new_set_id(),
+            pb_transport::files::new_resume_token,
+        );
+        (added, queue.is_paused())
+    });
     let (mut waiting, mut full) = (Vec::new(), Vec::new());
-    for path in paths {
-        let file_name = file_name_of(&path);
-        let size = tokio::fs::metadata(&path)
-            .await
-            .map(|m| m.len())
-            .unwrap_or(0);
-        let added = queues().lock().ok().map(|mut q| {
-            q.of(&key).enqueue(
-                path,
-                file_name.clone(),
-                size,
-                pb_transport::files::new_resume_token(),
-            )
-        });
-        let paused = queues()
-            .lock()
-            .map(|mut q| q.of(&key).is_paused())
-            .unwrap_or(false);
-        if !matches!(added, Some(Ok(_))) {
-            full.push(file_name);
-        } else if paused {
-            waiting.push(file_name);
-        }
+    match added {
+        Some((Ok(()), true)) => waiting.push(what),
+        Some((Ok(()), false)) => {}
+        _ => full.push(what),
     }
     for text in queue_notices(name, &waiting, &full) {
         ui(UiEvent::Info(text));
@@ -3147,6 +3171,7 @@ async fn drain_queue(
     let key = id.to_string();
     let batch = tr::new_batch_id();
     let mut index = 0;
+    let mut saved_at = Instant::now();
     loop {
         if tr::batch_stopped(batch) {
             break;
@@ -3160,25 +3185,55 @@ async fn drain_queue(
             .lock()
             .map(|q| q.get(&key).map_or(1, |s| s.pending().max(1)))
             .unwrap_or(1);
-        let (row, cancel) = tr::start(tr::NewTransfer {
-            dir: tr::Dir::Send,
-            peer_id: key.clone(),
-            peer: name.to_owned(),
-            name: item.name.clone(),
-            size: item.size,
-            path: Some(item.path.clone()),
-            batch: Some(tr::Batch {
-                id: batch,
-                index,
-                total: index - 1 + left,
-            }),
-        });
+        let set = item.batch.clone();
+        let (row, cancel, base) = match &set {
+            Some(b) => {
+                let Some(found) = send_set_row(&key, name, b, batch) else {
+                    // Cancel on the set's row, pressed between two files.
+                    if let Ok(mut q) = queues().lock() {
+                        q.of(&key).drop_set(b.id);
+                    }
+                    save_queues();
+                    continue;
+                };
+                found
+            }
+            None => {
+                let (row, cancel) = tr::start(tr::NewTransfer {
+                    dir: tr::Dir::Send,
+                    peer_id: key.clone(),
+                    peer: name.to_owned(),
+                    name: item.name.clone(),
+                    size: item.size,
+                    path: Some(item.path.clone()),
+                    batch: Some(tr::Batch {
+                        id: batch,
+                        index,
+                        total: index - 1 + left,
+                    }),
+                });
+                (row, cancel, 0)
+            }
+        };
+        let part = set.clone().map(|place| Part { place, base });
         let token_key = (key.clone(), item.path.clone());
         if let Ok(mut t) = retry_tokens().lock() {
             t.insert(token_key.clone(), item.token);
         }
-        let outcome = send_one_file(
-            node, id, name, &item.path, row, cancel, item.token, log, ui, settings, true,
+        let (outcome, why) = send_one_file(
+            node,
+            id,
+            name,
+            &item.path,
+            row,
+            cancel,
+            item.token,
+            item.modified,
+            part.as_ref(),
+            log,
+            ui,
+            settings,
+            true,
         )
         .await;
         let mut stop = false;
@@ -3203,10 +3258,18 @@ async fn drain_queue(
                 }
                 // The person pressed Cancel on this file, or the other device cancelled it: only
                 // that file goes, the rest is still wanted ("Cancel all" clears the queue first).
-                SendOutcome::Cancelled(_) => {
-                    q.of(&key).cancel(item.id);
-                }
+                SendOutcome::Cancelled(_) => match &set {
+                    Some(b) => q.of(&key).drop_set(b.id),
+                    None => {
+                        q.of(&key).cancel(item.id);
+                    }
+                },
                 SendOutcome::Failed => q.of(&key).fail(item.id),
+                // A no, or no room, is about the whole set.
+                SendOutcome::Refused => match &set {
+                    Some(b) => q.of(&key).fail_set(b.id),
+                    None => q.of(&key).fail(item.id),
+                },
                 // The phone is not there: this file and the rest wait for it, until Resume queue.
                 SendOutcome::NotThere => {
                     // The queue lists the file: its failed row (and Retry) would list it twice.
@@ -3230,9 +3293,28 @@ async fn drain_queue(
             tr::unstop_batch(batch);
         }
         if drop_row {
-            tr::dismiss(row);
+            match set {
+                Some(_) => tr::forget(row),
+                None => tr::dismiss(row),
+            }
         }
-        save_queues();
+        let mut ended = true;
+        if let Some(b) = set.as_ref().filter(|_| !drop_row) {
+            if !matches!(outcome, SendOutcome::Cancelled(_)) {
+                ended = end_of_set(&key, name, id, b, row, outcome, why, &item.path, ui, settings);
+            }
+        }
+        // Writing 5,000 waiting files after each of them would be most of the work: once a second inside a
+        // set, and always when it stops or ends. A file saved twice over is answered "saved before".
+        if set.is_none()
+            || ended
+            || stop
+            || outcome != SendOutcome::Done
+            || saved_at.elapsed() >= std::time::Duration::from_secs(1)
+        {
+            save_queues();
+            saved_at = Instant::now();
+        }
         if stop {
             break;
         }
@@ -3247,6 +3329,140 @@ enum SendOutcome {
     Failed,
     /// The phone was not there ([`keeps_its_place`]): the file waits in the queue, which pauses.
     NotThere,
+    /// The phone said no, or has no room.
+    Refused,
+}
+
+/// One file of a set as it is sent: its place, and the bytes of the set already there.
+struct Part {
+    place: crate::queue::SetPlace,
+    base: u64,
+}
+
+fn new_set_id() -> u64 {
+    let t = pb_transport::files::new_resume_token();
+    u64::from_le_bytes([t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7]])
+}
+
+/// The row of each set being sent.
+fn send_sets() -> std::sync::MutexGuard<'static, std::collections::BTreeMap<u64, u64>> {
+    static S: Mutex<std::collections::BTreeMap<u64, u64>> =
+        Mutex::new(std::collections::BTreeMap::new());
+    S.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The set's one row, at the file about to go: the row, its cancel handle and the bytes already there.
+/// `None` when the person, or the phone, cancelled the set.
+fn send_set_row(
+    key: &str,
+    name: &str,
+    b: &crate::queue::SetPlace,
+    stop_id: u64,
+) -> Option<(u64, pb_transport::files::Cancel, u64)> {
+    use crate::transfers as tr;
+    let left = queues()
+        .lock()
+        .ok()
+        .and_then(|q| q.get(key).map(|s| s.set_left(b.id)))
+        .unwrap_or_default();
+    let index = (b.count as usize).saturating_sub(left.waiting + left.failed) + 1;
+    let base = b.total.saturating_sub(left.bytes);
+    let mut sets = send_sets();
+    let known = sets.get(&b.id).and_then(|row| Some((*row, tr::handle(*row)?)));
+    let (row, cancel) = match known {
+        Some((_, (tr::State::Cancelled(tr::CancelBy::User | tr::CancelBy::Peer), _))) => {
+            return None;
+        }
+        Some((row, (tr::State::Waiting | tr::State::Active, cancel))) => (row, cancel),
+        other => {
+            if let Some((row, _)) = other {
+                tr::forget(row);
+            }
+            let (row, cancel) = tr::start(tr::NewTransfer {
+                dir: tr::Dir::Send,
+                peer_id: key.to_owned(),
+                peer: name.to_owned(),
+                name: crate::receive_batch::set_label(&b.folder, b.count),
+                size: b.total,
+                path: None,
+                batch: Some(tr::Batch {
+                    id: stop_id,
+                    index,
+                    total: b.count as usize,
+                }),
+            });
+            sets.insert(b.id, row);
+            (row, cancel)
+        }
+    };
+    tr::step(row, index, base);
+    Some((row, cancel, base))
+}
+
+/// After a file of a set: ends the set's row when nothing more of it goes. False while it goes on.
+#[allow(clippy::too_many_arguments)]
+fn end_of_set(
+    key: &str,
+    name: &str,
+    id: &PeerId,
+    b: &crate::queue::SetPlace,
+    row: u64,
+    outcome: SendOutcome,
+    why: Option<crate::transfers::Failure>,
+    path: &std::path::Path,
+    ui: &(impl Fn(UiEvent) + ?Sized),
+    settings: &SharedSettings,
+) -> bool {
+    use crate::queue::QueueState;
+    use crate::transfers as tr;
+    let (left, goes_on) = queues().lock().ok().map_or_else(Default::default, |mut q| {
+        let s = q.of(key);
+        let goes_on = s.items().iter().any(|i| {
+            i.set_id() == Some(b.id)
+                && matches!(i.state, QueueState::Waiting | QueueState::Sending)
+        });
+        (s.set_left(b.id), goes_on)
+    });
+    if goes_on {
+        return false;
+    }
+    let label = crate::receive_batch::set_label(&b.folder, b.count);
+    if left.waiting > 0 {
+        // Held, or a file is missing: the queue lists what waits.
+        tr::forget(row);
+    } else if left.failed == 0 {
+        tr::finish(row, None);
+        let depth = pb_transport::files::batch_path(&b.folder).iter().count();
+        let top = path.ancestors().nth(depth).unwrap_or(path);
+        record(
+            settings,
+            id,
+            crate::timeline::file_entry(
+                name,
+                crate::timeline::Dir::ToPhone,
+                &label,
+                b.total,
+                Some(top),
+            ),
+        );
+        ui(UiEvent::Info(format!("Sent {label} to {name}")));
+    } else {
+        let failure = tr::Failure {
+            title: format!(
+                "{} of {} files weren't sent to {name}",
+                left.failed, b.count
+            ),
+            hint: why.map(|f| f.hint).unwrap_or_default(),
+        };
+        ui(UiEvent::Info(format!("{}. {}", failure.title, failure.hint)));
+        let retry = tr::SetRetry {
+            set: b.id,
+            files: left.failed,
+            fresh: outcome == SendOutcome::Refused,
+        };
+        tr::fail_set(row, failure, retry);
+    }
+    true
 }
 
 /// Bytes this attempt moved, from the row's progress before and after it. Progress carries over from an
@@ -3378,14 +3594,28 @@ pub fn queue_rows() -> Vec<crate::pages::transfers::QueuedRow> {
     let Ok(q) = queues().lock() else {
         return Vec::new();
     };
-    q.rows_all()
-        .into_iter()
+    let all = q.rows_all();
+    // A set is one line: hidden while its row in the list runs, else its first waiting file stands for it.
+    let mut listed: std::collections::HashSet<u64> = all
+        .iter()
+        .filter(|(_, i)| i.state == QueueState::Sending)
+        .filter_map(|(_, i)| i.set_id())
+        .collect();
+    listed.extend(send_sets().iter().filter_map(|(set, row)| {
+        matches!(
+            crate::transfers::handle(*row)?.0,
+            crate::transfers::State::Waiting | crate::transfers::State::Active
+        )
+        .then_some(*set)
+    }));
+    all.into_iter()
         .filter(|(_, i)| {
             !matches!(
                 i.state,
                 QueueState::Sending | QueueState::Done | QueueState::Failed
             )
         })
+        .filter(|(_, i)| i.set_id().is_none_or(|set| listed.insert(set)))
         .map(|(peer, i)| crate::pages::transfers::QueuedRow {
             held: q.get(&peer).is_some_and(|s| {
                 s.items()
@@ -3393,14 +3623,21 @@ pub fn queue_rows() -> Vec<crate::pages::transfers::QueuedRow> {
                     .any(|x| x.id == i.id && x.state == QueueState::Paused)
             }),
             needs_file: i.state == QueueState::NeedsFile,
-            peer,
+            peer: peer.clone(),
             id: i.id,
+            name: i.batch.as_ref().map_or_else(
+                || i.name.clone(),
+                |b| {
+                    let left = q.get(&peer).map_or(0, |s| s.set_left(b.id).waiting);
+                    let label = crate::receive_batch::set_label(&b.folder, b.count);
+                    format!("{label} \u{b7} {left} of {} files", b.count)
+                },
+            ),
             status: match i.state {
                 QueueState::Paused => "Paused".to_owned(),
                 QueueState::NeedsFile => "Needs the file again".to_owned(),
                 _ => "Waiting".to_owned(),
             },
-            name: i.name,
         })
         .collect()
 }
@@ -3505,11 +3742,13 @@ async fn send_one_file(
     row: u64,
     cancel: pb_transport::files::Cancel,
     token: [u8; 16],
+    modified: i64,
+    part: Option<&Part>,
     log: &Log,
     ui: &(impl Fn(UiEvent) + ?Sized),
     settings: &SharedSettings,
     queued: bool,
-) -> SendOutcome {
+) -> (SendOutcome, Option<crate::transfers::Failure>) {
     use crate::transfers as tr;
     let file_name = file_name_of(path);
     let started = Instant::now();
@@ -3518,12 +3757,21 @@ async fn send_one_file(
         let f = tokio::fs::File::open(path)
             .await
             .map_err(|e| pb_transport::Error::Io(e.to_string()))?;
-        let size = f
+        let meta = f
             .metadata()
             .await
-            .map_err(|e| pb_transport::Error::Io(e.to_string()))?
-            .len();
+            .map_err(|e| pb_transport::Error::Io(e.to_string()))?;
+        let size = meta.len();
         total = size;
+        // The queue keeps the date; a file sent again from its row is read now.
+        let modified = match modified {
+            0 => meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs() as i64),
+            kept => kept,
+        };
         log.line(&format!(
             "FILE send start \"{file_name}\" {size} bytes to \"{name}\""
         ));
@@ -3534,7 +3782,13 @@ async fn send_one_file(
         // receiver kept nothing or the file changed).
         let mut attempt = 0u32;
         loop {
-            let opts = TransferOpts::new(Some(tr::progress_cb(row)), Some(cancel.clone()));
+            let progress = match part {
+                Some(p) => tr::progress_from(row, p.base, p.place.total),
+                None => tr::progress_cb(row),
+            };
+            let mut opts = TransferOpts::new(Some(progress), Some(cancel.clone()));
+            opts.batch = part.map(|p| p.place.clone());
+            opts.modified = modified;
             // Progress is for the whole file across attempts; whether THIS attempt moved is what says the
             // other device accepted. A prompt left unanswered ends in a timeout with nothing moved.
             let before = tr::progress_of(row).map_or(0, |(d, _)| d);
@@ -3583,27 +3837,31 @@ async fn send_one_file(
     .await;
     let took = started.elapsed();
     let mut outcome = SendOutcome::Done;
+    let mut why = None;
     match result {
         Ok(size) => {
             seen(node, id);
-            tr::finish(row, None);
             let mbps = size as f64 / 1e6 / took.as_secs_f64().max(1e-3);
             log.line(&format!(
                 "FILE sent \"{file_name}\" {size} bytes to \"{name}\" in {:.2}s ({mbps:.1} MB/s)",
                 took.as_secs_f64()
             ));
-            record(
-                settings,
-                id,
-                crate::timeline::file_entry(
-                    name,
-                    crate::timeline::Dir::ToPhone,
-                    &file_name,
-                    size,
-                    Some(path),
-                ),
-            );
-            ui(UiEvent::Info(format!("Sent {file_name} to {name}")));
+            // A set is one row, one entry and one notice, when its last file is there.
+            if part.is_none() {
+                tr::finish(row, None);
+                record(
+                    settings,
+                    id,
+                    crate::timeline::file_entry(
+                        name,
+                        crate::timeline::Dir::ToPhone,
+                        &file_name,
+                        size,
+                        Some(path),
+                    ),
+                );
+                ui(UiEvent::Info(format!("Sent {file_name} to {name}")));
+            }
         }
         Err(e) => {
             let done = tr::progress_of(row).map_or(0, |(d, _)| d);
@@ -3635,6 +3893,11 @@ async fn send_one_file(
                 e => {
                     outcome = if keeps_its_place(&e) {
                         SendOutcome::NotThere
+                    } else if matches!(
+                        e,
+                        pb_transport::Error::Declined | pb_transport::Error::NoSpace
+                    ) {
+                        SendOutcome::Refused
                     } else {
                         SendOutcome::Failed
                     };
@@ -3649,16 +3912,21 @@ async fn send_one_file(
                             refusal: None,
                         },
                     );
-                    // A pause or cancel that raced the failure keeps its own wording.
-                    let live = tr::fail(row, f.clone());
-                    if live && !(queued && outcome == SendOutcome::NotThere) {
-                        ui(UiEvent::Info(format!("{}. {}", f.title, f.hint)));
+                    if part.is_some() {
+                        // The set says it once, at its end.
+                        why = Some(f);
+                    } else {
+                        // A pause or cancel that raced the failure keeps its own wording.
+                        let live = tr::fail(row, f.clone());
+                        if live && !(queued && outcome == SendOutcome::NotThere) {
+                            ui(UiEvent::Info(format!("{}. {}", f.title, f.hint)));
+                        }
                     }
                 }
             }
         }
     }
-    outcome
+    (outcome, why)
 }
 
 /// Runs a session with the "reinstalled or reset" note following the
@@ -3722,6 +3990,27 @@ fn ended_words(name: &str, what: &str, e: &pb_transport::Error) -> String {
 }
 
 /// What a batch of files says about those not started: `waiting` are behind a paused queue, `full` did not fit.
+/// What is said once about a choice that was not all taken.
+fn left_out_notices(found: &crate::queue::Expanded) -> Vec<String> {
+    let mut said = Vec::new();
+    if found.left_out > 0 {
+        said.push(format!(
+            "Relay sends at most 5,000 files at once: {} were left out, from {} on",
+            found.left_out, found.first_left_out
+        ));
+    }
+    if found.unreadable > 0 {
+        said.push(format!(
+            "Relay couldn't read {} of what you chose, so it is not sent",
+            found.unreadable
+        ));
+    }
+    if found.files.is_empty() && said.is_empty() {
+        said.push("There are no files in what you chose".into());
+    }
+    said
+}
+
 fn queue_notices(name: &str, waiting: &[String], full: &[String]) -> Vec<String> {
     let max = crate::queue::MAX_PER_DEVICE;
     let some = |files: &[String]| match files {
@@ -5577,5 +5866,21 @@ mod tests {
         );
         send(false, refused());
         assert_eq!(*pills.lock().unwrap(), 2, "text has its own notice");
+    }
+}
+
+#[cfg(test)]
+mod left_out_tests {
+    /// PC3: what did not fit is said once, with the first name, not one notice per file.
+    #[test]
+    fn files_beyond_the_limit_are_named_once() {
+        let found = crate::queue::Expanded {
+            left_out: 37,
+            first_left_out: "z.jpg".into(),
+            ..Default::default()
+        };
+        let said = super::left_out_notices(&found);
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("37") && said[0].contains("z.jpg"), "{said:?}");
     }
 }

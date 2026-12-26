@@ -89,6 +89,7 @@ fn transfer(
         status: status.into(),
         can_cancel: matches!(kind, Kind::Running | Kind::Waiting),
         can_retry: kind == Kind::Failed,
+        retry_files: 0,
         path: None,
     }
 }

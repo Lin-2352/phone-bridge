@@ -1126,7 +1126,10 @@ fn paint_rows(
             }
             round_rect(c, &r, Some((fill, 1.0)), stroke, radius, false);
             crate::fluent::wash(c, &r, radius, wash);
-            text(c, Font::Body, a.label(), r, ink, Align::Center);
+            let again = row.retry_files;
+            let counted = (*a == Action::Retry && again > 0).then(|| format!("Retry {again}"));
+            let label = counted.as_deref().unwrap_or(a.label());
+            text(c, Font::Body, label, r, ink, Align::Center);
         }
     }
 }

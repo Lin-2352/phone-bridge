@@ -970,6 +970,7 @@ mod tests {
             status: "The phone is away".into(),
             can_cancel: true,
             can_retry: true,
+            retry_files: 0,
             path: None,
         };
         let rows = [

@@ -48,6 +48,8 @@ pub struct TransferRow {
     pub status: String,
     pub can_cancel: bool,
     pub can_retry: bool,
+    /// Files a set's Retry would send again; 0 for a single file.
+    pub retry_files: usize,
     /// The file being sent (outgoing rows): what Pause finds its place in the queue by.
     pub path: Option<PathBuf>,
 }
@@ -73,6 +75,7 @@ impl From<&transfers::Row> for TransferRow {
             status: r.status_line(),
             can_cancel: r.can_cancel,
             can_retry: r.can_retry,
+            retry_files: r.retry_files,
             path: r.path.clone(),
         }
     }
@@ -558,6 +561,7 @@ pub(crate) fn sample_row(id: u64) -> TransferRow {
         status: "status".into(),
         can_cancel: false,
         can_retry: false,
+        retry_files: 0,
         path: None,
     }
 }
@@ -1011,7 +1015,11 @@ fn draw_row(c: &mut Canvas, k: usize, rp: &RowParts, m: &TransfersModel, selecte
         }
     }
     for (b, rect) in buttons_at(m, k).iter().zip(&rp.btns) {
-        fluent::button(c, *rect, b.label(), *b == RowBtn::Retry);
+        // A set says how many it would send again.
+        let again = m.rows.get(k).map_or(0, |r| r.retry_files);
+        let counted = (*b == RowBtn::Retry && again > 0).then(|| format!("Retry {again}"));
+        let label = counted.as_deref().unwrap_or(b.label());
+        fluent::button(c, *rect, label, *b == RowBtn::Retry);
     }
 }
 
@@ -1183,6 +1191,7 @@ mod tests {
             status: "status".into(),
             can_cancel: matches!(kind, Kind::Running | Kind::Waiting),
             can_retry: kind == Kind::Failed,
+            retry_files: 0,
             path: Some(PathBuf::from(format!(r"C:\file{id}.bin"))),
         }
     }

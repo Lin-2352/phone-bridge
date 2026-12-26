@@ -409,10 +409,20 @@ struct Entry {
     ended: Option<Instant>,
     /// The person closed the card over it: it stays on the Transfers page only.
     seen: bool,
+    set_retry: Option<SetRetry>,
 }
 
 /// How many ended transfers the Transfers page keeps.
 pub const KEPT: usize = 200;
+
+/// What Retry does on a set's row: its failed files go again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SetRetry {
+    pub set: u64,
+    pub files: usize,
+    /// The other device said no (or had no room): they go as a new set, or that answer would stand.
+    pub fresh: bool,
+}
 
 /// What a Retry needs.
 #[derive(Clone, Debug)]
@@ -420,8 +430,10 @@ pub struct RetryInfo {
     pub peer_id: String,
     pub peer: String,
     pub name: String,
+    /// Empty for a set, which `set` names.
     pub path: PathBuf,
     pub batch: Option<Batch>,
+    pub set: Option<SetRetry>,
 }
 
 /// A snapshot of one transfer for drawing.
@@ -442,6 +454,8 @@ pub struct Row {
     pub path: Option<PathBuf>,
     pub can_cancel: bool,
     pub can_retry: bool,
+    /// Files a Retry of a set would send again; 0 for a single file.
+    pub retry_files: usize,
     /// Done and the file location is known: Open and Show in folder apply.
     pub can_open: bool,
 }
@@ -522,6 +536,7 @@ impl Registry {
             cancel: cancel.clone(),
             ended: None,
             seen: false,
+            set_retry: None,
             t,
         });
         let ended = self.rows.iter().filter(|e| !e.life.is_live()).count();
@@ -663,7 +678,11 @@ impl Registry {
     /// Back to waiting with a fresh cancel handle; `None` if not retryable.
     pub fn retry(&mut self, id: u64, now: Instant) -> Option<(Cancel, RetryInfo)> {
         let e = self.get(id)?;
-        let path = e.t.path.clone()?;
+        let set = e.set_retry;
+        let path = match set {
+            Some(_) => PathBuf::new(),
+            None => e.t.path.clone()?,
+        };
         if !e.life.retry() {
             return None;
         }
@@ -672,16 +691,20 @@ impl Registry {
         e.done = 0;
         e.ended = None;
         e.seen = false;
-        // A retried file is a fresh single send.
-        let batch = e.t.batch.take();
+        e.set_retry = None;
+        // A retried file is a fresh single send; a set stays one.
+        let batch = match set {
+            Some(_) => e.t.batch,
+            None => e.t.batch.take(),
+        };
         let info = RetryInfo {
             peer_id: e.t.peer_id.clone(),
             peer: e.t.peer.clone(),
             name: e.t.name.clone(),
             path,
-            batch: None,
+            batch,
+            set,
         };
-        let _ = batch;
         Some((e.cancel.clone(), info))
     }
 
@@ -717,6 +740,21 @@ impl Registry {
             }
             e.done = done;
         }
+    }
+
+    /// A set that did not all go: failed, with a Retry for what is missing.
+    pub fn fail_set(&mut self, id: u64, f: Failure, retry: SetRetry, now: Instant) {
+        self.fail(id, f, now);
+        if let Some(e) = self.get(id) {
+            if matches!(e.life.state(), State::Failed(_)) {
+                e.set_retry = Some(retry);
+            }
+        }
+    }
+
+    /// Takes a row off the list, running or not (its files wait in the queue instead).
+    pub fn forget(&mut self, id: u64) {
+        self.rows.retain(|e| e.id != id);
     }
 
     pub fn handle(&mut self, id: u64) -> Option<(State, Cancel)> {
@@ -803,7 +841,8 @@ fn row_of(e: &Entry, now: Instant) -> Row {
         batch: e.t.batch,
         path: e.t.path.clone(),
         can_cancel: live,
-        can_retry: e.life.can_retry() && e.t.path.is_some(),
+        can_retry: e.life.can_retry() && (e.t.path.is_some() || e.set_retry.is_some()),
+        retry_files: e.set_retry.map_or(0, |r| r.files),
         can_open: e.life.state() == &State::Done && e.t.path.is_some(),
     }
 }
@@ -843,6 +882,16 @@ pub fn progress_cb(id: u64) -> pb_transport::files::Progress {
 /// Progress of one file of a set, on the set's row: `base` bytes of it were there before this file.
 pub fn progress_from(id: u64, base: u64, total: u64) -> pb_transport::files::Progress {
     std::sync::Arc::new(move |done, _| with(|r| r.set_progress(id, base + done, total)))
+}
+
+pub fn fail_set(id: u64, f: Failure, retry: SetRetry) {
+    with(|r| r.fail_set(id, f, retry, Instant::now()));
+    changed();
+}
+
+pub fn forget(id: u64) {
+    with(|r| r.forget(id));
+    changed();
 }
 
 pub fn step(id: u64, index: usize, done: u64) {
