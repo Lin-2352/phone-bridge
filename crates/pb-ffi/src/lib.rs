@@ -800,8 +800,13 @@ impl PbScreen {
         // Held until the sink is set: a frame sent meanwhile waits here and
         // goes out in order, never into a list nobody flushes again.
         let mut pending = self.pending.lock().unwrap_or_else(|p| p.into_inner());
-        let refused = flush_pending(std::mem::take(&mut *pending), |r| {
-            matches!(sink.send(r), pb_transport::screen::SendOutcome::Queued(_))
+        let waiting = std::mem::take(&mut *pending);
+        let stamps: Vec<i64> = waiting.iter().map(|r| r.pts_us).collect();
+        let mut queued = 0;
+        let refused = flush_pending(waiting, |r| {
+            let ok = matches!(sink.send(r), pb_transport::screen::SendOutcome::Queued(_));
+            queued += usize::from(ok);
+            ok
         });
         let _ = self.sink.set(sink);
         drop(pending);
@@ -813,10 +818,12 @@ impl PbScreen {
             }
         }
         if refused {
-            self.pacer
-                .lock()
-                .unwrap_or_else(|p| p.into_inner())
-                .queue_full(std::time::Instant::now());
+            let mut pacer = self.pacer.lock().unwrap_or_else(|p| p.into_inner());
+            for &pts in &stamps[queued..] {
+                pacer.unsent(pts);
+            }
+            pacer.queue_full(std::time::Instant::now());
+            drop(pacer);
             self.want_key
                 .store(true, std::sync::atomic::Ordering::Release);
         }
@@ -858,12 +865,9 @@ impl PbScreen {
             if refused {
                 // What follows would lack this frame as its reference:
                 // drop up to the next key frame instead.
-                return advice(
-                    self.pacer
-                        .lock()
-                        .unwrap_or_else(|p| p.into_inner())
-                        .queue_full(std::time::Instant::now()),
-                );
+                let mut pacer = self.pacer.lock().unwrap_or_else(|p| p.into_inner());
+                pacer.unsent(pts_us);
+                return advice(pacer.queue_full(std::time::Instant::now()));
             }
         }
         let mut a = advice(d);

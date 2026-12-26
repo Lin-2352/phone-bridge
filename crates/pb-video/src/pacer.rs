@@ -20,6 +20,9 @@ pub const QUEUE_CAP: usize = 1024 * 1024;
 /// Recovery only while the queue is below this.
 pub const RECOVER_QUEUE: usize = 256 * 1024;
 pub const FLOOR_BPS: u32 = 1_500_000;
+/// While frames stay unconfirmed, a key frame still goes this long after the newest one sent: a still screen makes
+/// no frames later, and a frame the PC never confirms must not freeze the picture.
+pub const KEY_WHILE_LATE: Duration = Duration::from_millis(500);
 /// While waiting for a key frame, ask the encoder again this often.
 pub const KEY_RETRY: Duration = Duration::from_millis(300);
 
@@ -68,8 +71,9 @@ impl Pacer {
         if self.dropping {
             return self.waiting(now);
         }
+        // What is on its way stays counted: forgetting it let the next key frame queue behind it, and the picture
+        // ran further behind with every drop.
         self.dropping = true;
-        self.in_flight.clear();
         self.last_key_request = Some(now);
         self.bitrate = (self.bitrate as u64 * 7 / 10).max(u64::from(FLOOR_BPS)) as u32;
         Decision {
@@ -92,6 +96,11 @@ impl Pacer {
             request_key: again,
             new_bitrate: None,
         }
+    }
+
+    /// A frame [`Pacer::on_frame`] let through never left this device, so the PC will not confirm it.
+    pub fn unsent(&mut self, pts_us: i64) {
+        self.in_flight.retain(|(pts, _)| *pts != pts_us);
     }
 
     /// The send queue refused a frame: what follows has no reference.
@@ -121,6 +130,18 @@ impl Pacer {
             now.saturating_duration_since(*sent)
         });
         if lag > MAX_LAG || queued_bytes >= QUEUE_CAP {
+            let due = self
+                .in_flight
+                .back()
+                .is_some_and(|(_, sent)| now.saturating_duration_since(*sent) >= KEY_WHILE_LATE);
+            if self.dropping && key && due && queued_bytes < RECOVER_QUEUE {
+                self.in_flight.push_back((pts_us, now));
+                return Decision {
+                    send: true,
+                    request_key: false,
+                    new_bitrate: None,
+                };
+            }
             return self.enter_drop(now);
         }
         if self.dropping {
@@ -341,5 +362,61 @@ mod tests {
             p.on_feedback(ms(t0, i * 100 + 1), (i * 100_000) as i64);
             assert!(d.send && !d.request_key, "{d:?}");
         }
+    }
+
+    /// A link slower than the encoder, as one queue the frames cross in order: a key frame takes 400 ms, any other
+    /// 60 ms, and the PC confirms each 20 ms after it arrived. What is shown must stay close to live however often
+    /// the pacer drops.
+    #[test]
+    fn a_slow_link_never_runs_seconds_behind() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(T);
+        let mut link: VecDeque<(i64, u64, u64)> = VecDeque::new(); // pts, sent ms, arrives ms
+        let (mut free_at, mut want_key, mut worst, mut shown) = (0, true, 0, 0);
+        for n in 0..600u64 {
+            let now = n * 33;
+            while link.front().is_some_and(|f| f.2 + 20 <= now) {
+                let (pts, sent, arrives) = link.pop_front().unwrap();
+                p.on_feedback(ms(t0, now), pts);
+                worst = worst.max(arrives - sent);
+                shown += 1;
+            }
+            let pts = (now * 1000) as i64;
+            let key = std::mem::take(&mut want_key);
+            let d = p.on_frame(ms(t0, now), pts, if key { FLAG_KEY } else { 0 }, 0);
+            want_key |= d.request_key;
+            if d.send {
+                free_at = free_at.max(now) + if key { 400 } else { 60 };
+                link.push_back((pts, now, free_at));
+            }
+        }
+        assert!(worst <= 1500, "a frame was {worst} ms old when it arrived");
+        assert!(shown > 30, "only {shown} frames in 20 s");
+    }
+
+    #[test]
+    fn a_frame_the_queue_refused_is_not_waited_for() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(T);
+        assert!(p.on_frame(t0, 7, FLAG_KEY, 0).send);
+        p.unsent(7);
+        p.queue_full(t0);
+        let d = p.on_frame(ms(t0, 2000), 2_000_000, FLAG_KEY, 0);
+        assert!(d.send, "{d:?}");
+        assert!(p.on_frame(ms(t0, 2033), 2_033_000, 0, 0).send);
+    }
+
+    /// A frame the PC never confirms must not leave the picture frozen: a key frame still goes now and then.
+    #[test]
+    fn a_key_frame_gets_through_while_a_frame_stays_unconfirmed() {
+        let t0 = Instant::now();
+        let mut p = Pacer::new(T);
+        assert!(p.on_frame(t0, 0, FLAG_KEY, 0).send);
+        assert!(!p.on_frame(ms(t0, 350), 350_000, 0, 0).send);
+        assert!(!p.on_frame(ms(t0, 400), 400_000, FLAG_KEY, 0).send);
+        assert!(p.on_frame(ms(t0, 600), 600_000, FLAG_KEY, 0).send);
+        // Only the key: what follows it still waits.
+        assert!(!p.on_frame(ms(t0, 633), 633_000, 0, 0).send);
+        assert!(!p.on_frame(ms(t0, 700), 700_000, FLAG_KEY, 0).send);
     }
 }
