@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.remote
 
+import dev.phonebridge.app.ui.components.bigText
 import dev.phonebridge.app.ui.components.RelayTonalButton
 import dev.phonebridge.app.ui.components.RelayButton
 import android.os.SystemClock
@@ -293,7 +294,7 @@ fun TouchpadPad(title: String, onBack: (() -> Unit)? = null) {
             // edge, in the gutter beside the card, still lands on the pad; the card is drawn inset inside it.
             Pad(session, SPEEDS[speed].second, Modifier.weight(1f).fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)))
             Column(Modifier.padding(horizontal = Spacing.lg)) {
-                Row(Modifier.fillMaxWidth().height(48.dp), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                Row(Modifier.fillMaxWidth().height(if (bigText()) 64.dp else 48.dp), horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
                     MouseButton(session, "Left", 0, Modifier.weight(1f))
                     MouseButton(session, "Right", 1, Modifier.weight(1f))
                 }

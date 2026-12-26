@@ -6,6 +6,8 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipeUp
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import androidx.test.core.app.ApplicationProvider
@@ -93,6 +95,7 @@ class LargeTextLayoutTest {
         val all = layouts(text)
         assertTrue("$text is not on the screen", all.isNotEmpty())
         for (l in all) assertTrue("$text is cut", (0 until l.lineCount).none { l.isLineEllipsized(it) } && !l.multiParagraph.didExceedMaxLines)
+        for (l in all) assertTrue("$text is taller than its place", l.multiParagraph.height <= l.size.height + 1)
     }
 
     @Test
@@ -146,6 +149,76 @@ class LargeTextLayoutTest {
         val state = compose.onNodeWithText("Not connected", substring = true, useUnmergedTree = true).fetchSemanticsNode()
         val words = state.config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text
         whole(words)
+    }
+
+    @Test
+    fun the_settings_list_says_the_whole_state() {
+        show(Tab.Settings)
+        whole("Control needs accessibility permission")
+    }
+
+    @Test
+    fun the_touchpad_buttons_hold_their_words() {
+        org.robolectric.Robolectric.buildActivity(dev.phonebridge.app.TouchpadActivity::class.java).setup()
+        repeat(2) { compose.mainClock.advanceTimeBy(2_000) }
+        whole("Left")
+        whole("Right")
+    }
+
+    @Test
+    fun the_picker_says_a_long_pc_name_in_full() {
+        org.robolectric.Shadows.shadowOf(app).grantPermissions("android.permission.HIDE_OVERLAY_WINDOWS")
+        val name = "Living room laptop with a long name"
+        compose.setContent { RelayTheme { DevicePickerSheet(listOf(PickerRow("a", name, "Not connected", false, false)), {}, {}) } }
+        compose.waitForIdle()
+        whole(name)
+    }
+
+    /** Three things wrong at once: the last "Fix" must still be within reach. */
+    private fun every_problem_can_be_reached() {
+        Prefs(app).apply { notifyToPc = true; shareScreenshots = true }
+        org.robolectric.Shadows.shadowOf(app.getSystemService(android.app.NotificationManager::class.java)).setNotificationsEnabled(false)
+        show(Tab.Home)
+        fun buttons() = compose.onAllNodes(androidx.compose.ui.test.hasText("Fix") and androidx.compose.ui.test.hasClickAction())
+        repeat(20) {
+            if (buttons().fetchSemanticsNodes().size < 3) {
+                Thread.sleep(100)
+                compose.mainClock.advanceTimeBy(2_000)
+            }
+        }
+        // A finger on the problems, as a person would scroll them (performScrollTo never returns with the clock held).
+        repeat(4) {
+            buttons()[0].performTouchInput { swipeUp(startY = centerY, endY = centerY - 600f) }
+            compose.mainClock.advanceTimeBy(2_000)
+        }
+        val last = buttons()[2]
+        repeat(2) { compose.mainClock.advanceTimeBy(2_000) }
+        val at = last.fetchSemanticsNode()
+        val box = compose.onNodeWithText("Message Studio PC", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        assertEquals("cut off", at.size.height.toFloat(), at.boundsInRoot.height, 1f)
+        assertTrue("under the message box: ${at.boundsInRoot} $box", at.boundsInRoot.bottom <= box.top)
+        Prefs(app).shareScreenshots = false
+    }
+
+    @Test
+    fun with_large_text_every_problem_can_be_reached() = every_problem_can_be_reached()
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w900dp-h412dp-land-xhdpi")
+    fun on_its_side_every_problem_can_be_reached() {
+        RuntimeEnvironment.setFontScale(1f)
+        every_problem_can_be_reached()
+    }
+
+    @Test
+    @Config(sdk = [34], qualifiers = "w412dp-h3200dp-xhdpi")
+    fun native_recent_rows_keep_the_pc_and_the_time() {
+        val at = java.time.LocalDate.now().minusDays(1).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        Timeline.add(TlEntry(TlKind.File, TlDir.ToPc, "Studio PC", at, "IMG_2041.jpg", 2_100_000))
+        show(Tab.Home, look = 0)
+        whole("Studio PC")
+        val time = compose.onNodeWithText("Yesterday", substring = true, useUnmergedTree = true).fetchSemanticsNode()
+        whole(time.config[androidx.compose.ui.semantics.SemanticsProperties.Text].single().text)
     }
 
     @Test

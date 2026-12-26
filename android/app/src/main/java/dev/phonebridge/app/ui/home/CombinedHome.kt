@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.home
 
+import androidx.compose.ui.layout.layout
 import dev.phonebridge.app.ui.components.bigText
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -189,14 +190,24 @@ fun CombinedHome(
     handler: EntryHandler,
     sessions: List<LiveSession>,
     onTransfers: () -> Unit,
-    needs: @Composable () -> Unit,
+    /** The problems, if any; [Modifier] keeps them on the screen, where they scroll. */
+    needs: @Composable (Modifier) -> Unit,
     onPc: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
         Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null }, onPc.takeIf { pc != null })
-        needs()
+        // Several problems with large text, or on a phone on its side, are more than the screen: above the dock, they scroll.
+        // Read while measuring, so the keyboard moving the dock composes nothing again.
+        val dock = underBarPadding { it.room }
+        needs(
+            Modifier.layout { card, room ->
+                val above = (room.maxHeight - dock.calculateBottomPadding().roundToPx()).coerceAtLeast(96.dp.roundToPx())
+                val drawn = card.measure(room.copy(minHeight = 0, maxHeight = above))
+                layout(drawn.width, drawn.height) { drawn.place(0, 0) }
+            }.verticalScroll(rememberScrollState()),
+        )
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }

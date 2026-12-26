@@ -326,8 +326,10 @@ fun EntryRow(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = Spacing.xs),
                 )
-                Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = Spacing.sm))
+                if (!bigText()) Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, softWrap = false, modifier = Modifier.padding(start = Spacing.sm))
             }
+            // With large text the time takes a line of its own: beside the PC's name neither fitted.
+            if (bigText()) Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {

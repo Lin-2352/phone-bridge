@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.ui.components.bigText
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Column
@@ -119,7 +120,7 @@ fun DevicePickerSheet(
                     title = row.label,
                     supporting = if (row.isDefault) "${row.status} \u00b7 default" else row.status,
                     onClick = { onPick(row.id) },
-                    titleMaxLines = 1,
+                    titleMaxLines = if (bigText()) 3 else 1,
                     leading = { Mark(Icons.Filled.Computer) },
                     modifier = Modifier.padding(horizontal = Spacing.sm),
                 )

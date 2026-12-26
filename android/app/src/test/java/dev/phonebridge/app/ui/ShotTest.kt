@@ -486,6 +486,46 @@ open class ShotTest {
         bridge.pcs.value = dev.phonebridge.app.Pcs()
     }
 
+    /** About's three texts, the share question and the six digits of a pairing. */
+    @Test
+    fun about_texts_share_and_pairing() {
+        val dir = dir()
+        assumeTrue(dir != null)
+        ThemeChoice.look.intValue = 1
+        val app = androidx.test.core.app.ApplicationProvider.getApplicationContext<android.app.Application>()
+        val bridge = dev.phonebridge.app.Bridge
+        val open = androidx.compose.runtime.mutableStateOf(0)
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            androidx.compose.runtime.key(open.value) { RelayTheme { Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) { dev.phonebridge.app.ui.settings.AboutPage { _, _, _ -> } } } }
+        }
+        fun settle() = repeat(2) { compose.mainClock.advanceTimeBy(2_000); org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle() }
+        for ((i, title) in listOf("What's new", "Help", "Licences").withIndex()) {
+            change { open.value = i + 1 }
+            settle()
+            compose.onAllNodesWithText(title)[0].performClick()
+            settle()
+            snapScreen("$dir/about-$i.png")
+            compose.onAllNodesWithText("Close")[0].performClick()
+            settle()
+        }
+        val peer = uniffi.pb_ffi.PbPeer("pc", "Studio PC", "4f2a 91c0")
+        dev.phonebridge.app.Prefs(app).knownPcs = listOf(peer)
+        bridge.pcs.value = dev.phonebridge.app.Pcs(listOf(peer), mapOf("pc" to "Studio PC"), "pc")
+        val send = android.content.Intent(app, dev.phonebridge.app.ShareActivity::class.java).setAction(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, "See you at eight, bring the long cable")
+        val share = org.robolectric.Robolectric.buildActivity(dev.phonebridge.app.ShareActivity::class.java, send).setup()
+        settle()
+        snapScreen("$dir/share-question.png")
+        share.pause().stop().destroy()
+        bridge.sas.value = "482913"
+        val pairing = org.robolectric.Robolectric.buildActivity(dev.phonebridge.app.MainActivity::class.java).setup()
+        settle()
+        snapScreen("$dir/pairing-digits.png")
+        pairing.pause().stop().destroy()
+        bridge.sas.value = null
+        bridge.pcs.value = dev.phonebridge.app.Pcs()
+    }
+
     /** With the clock driven by hand, a change is only seen once it is made on the UI thread and announced. */
     private fun change(block: () -> Unit) {
         compose.runOnUiThread {

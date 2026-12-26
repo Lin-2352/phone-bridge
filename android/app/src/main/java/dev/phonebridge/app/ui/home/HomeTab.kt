@@ -265,12 +265,12 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
                 sessions = sessions,
                 onTransfers = onTransfers,
                 onPc = { defaultId?.let(onPc) },
-                needs = {
+                needs = { fits ->
                     // What was last asked stays in the card while it closes.
                     val kept = remember { arrayOf(list) }
                     if (list.isNotEmpty()) kept[0] = list
                     dev.phonebridge.app.ui.Reveal(list.isNotEmpty()) {
-                        Box(Modifier.padding(horizontal = HOME_MARGIN)) { NeedsCard(kept[0], Modifier, fix) }
+                        Box(fits.padding(horizontal = HOME_MARGIN)) { NeedsCard(kept[0], Modifier, fix) }
                     }
                 },
             )

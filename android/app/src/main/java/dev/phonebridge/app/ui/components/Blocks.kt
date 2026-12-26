@@ -397,7 +397,7 @@ fun CategoryRow(icon: ImageVector, tint: Color, title: String, status: String, o
                 status,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 2,
+                maxLines = if (bigText()) 4 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
