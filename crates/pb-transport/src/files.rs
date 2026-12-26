@@ -1525,7 +1525,7 @@ async fn receive_bytes(
     saved: Option<[u8; 32]>,
 ) -> Result<(Vec<u8>, [u8; 32], bool), Error> {
     let stream = or_cancel(cancel, async {
-        tokio::time::timeout(stream_wait(start), session.conn.accept_uni())
+        tokio::time::timeout(stream_wait(start).max(STALL), session.conn.accept_uni())
             .await
             .map_err(|_| Error::Timeout)?
             .map_err(tx)
@@ -1662,6 +1662,10 @@ async fn receive_bytes(
         // a protocol violation. A kept partial can continue it.
         return Err(Error::Closed);
     }
+    // The hash follows the bytes: the session's own watchdog, shorter and last fed before the file began, would end
+    // a gap the link itself survives.
+    session.set_watchdog(STALL);
+    session.last_rx = std::time::Instant::now();
     let theirs = or_cancel(cancel, async {
         tokio::time::timeout(STALL, async {
             loop {

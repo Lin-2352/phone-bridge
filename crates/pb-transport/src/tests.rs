@@ -1664,6 +1664,46 @@ mod transfers {
         assert!(a.is_ok(), "{a:?}");
     }
 
+    /// C6 for a file that cannot resume: a gap before its first byte, or between its last byte and the hash, is
+    /// waited out too.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_without_resume_survives_gaps_around_its_bytes() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(171).await;
+        let dir = tmp("gaps");
+        let data = pattern(1000);
+        let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+        let send = async {
+            s.send(ControlMsg::Offer(Offer {
+                id: 4,
+                name: "a.bin".into(),
+                size: 1000,
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+            while !matches!(s.recv().await.unwrap(), Some(ControlMsg::OfferReply(_))) {}
+            s.heartbeat.abort();
+            tokio::time::sleep(Duration::from_secs(33)).await;
+            let mut out = s.conn.open_uni().await.unwrap();
+            let _ = crate::write_frame(&mut out, &FileHeader { id: 4, offset: 0 }).await;
+            let _ = out.write_all(&data).await;
+            let _ = out.finish();
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let _ = s
+                .send(ControlMsg::TransferDone(TransferDone {
+                    id: 4,
+                    sha256: Sha256::digest(&data).to_vec(),
+                }))
+                .await;
+            while let Ok(Some(_)) = s.recv().await {}
+        };
+        let (got, ()) = tokio::join!(
+            receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE),
+            send
+        );
+        assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
         let (pc, mut pc_ev, phone, _pev) = paired_as(153).await;
