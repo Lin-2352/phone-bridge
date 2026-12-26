@@ -65,6 +65,11 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS: PCWSTR = w!("PhoneBridgeCamera");
 const W: i32 = 520;
 const H: i32 = 662;
+
+/// Windows' text size grows this window while it still fits on its screen.
+fn own_scale(hwnd: HWND) -> f32 {
+    fluent::scale_on_screen(hwnd, (W, H))
+}
 const WM_STATUS: u32 = WM_APP + 1;
 const ROW_H: i32 = 36;
 
@@ -132,7 +137,7 @@ impl Spoken {
             streaming: st.streaming,
             pending: st.pending,
             repair: st.repair,
-            s: fluent::scale(hwnd),
+            s: own_scale(hwnd),
         })
     }
 }
@@ -206,7 +211,7 @@ pub(crate) fn sample_nodes() -> Vec<Node> {
 /// The hint of the button under the pointer (a dimmed one says why), else of the focused one.
 fn sync_hint(hwnd: HWND) {
     let under = crate::hint::pointer(hwnd);
-    let l = layout(fluent::scale(hwnd));
+    let l = layout(own_scale(hwnd));
     let at = CURRENT.lock().ok().and_then(|g| {
         let st = g.as_ref()?;
         let mut places = l
@@ -577,7 +582,7 @@ fn draw(c: &mut Canvas, v: &View) {
 }
 
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Button> {
-    let l = layout(fluent::scale(hwnd));
+    let l = layout(own_scale(hwnd));
     let (repair, streaming) = CURRENT
         .lock()
         .ok()
@@ -874,7 +879,7 @@ pub fn open(
                 collector_stop: stop.clone(),
             });
         }
-        let s = fluent::scale(hwnd);
+        let s = own_scale(hwnd);
         let mut r = RECT {
             left: 0,
             top: 0,

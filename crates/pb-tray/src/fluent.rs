@@ -401,9 +401,87 @@ pub const GROUP_GAP: i32 = 16;
 /// Padding inside a row, in logical px.
 pub const ROW_PAD: i32 = 12;
 
-pub fn scale(hwnd: HWND) -> f32 {
+/// The monitor's scaling alone: what window frames and smallest sizes are measured in.
+pub fn dpi_scale(hwnd: HWND) -> f32 {
     // SAFETY: plain query on our window.
     (unsafe { GetDpiForWindow(hwnd) }.max(96)) as f32 / 96.0
+}
+
+/// What a window lays itself out with: the monitor's scaling times Windows' text size, so words, rows and buttons
+/// grow together.
+pub fn scale(hwnd: HWND) -> f32 {
+    dpi_scale(hwnd) * text_scale()
+}
+
+/// `dpi` grown by the text size `text`, as far as `room` pixels still hold a window of `needs` logical px, and never
+/// less than `dpi`.
+// shortcut: a window with no room keeps smaller text; the pages need narrow layouts before it can grow there.
+pub fn zoomed(dpi: f32, text: f32, needs: (f32, f32), room: (f32, f32)) -> f32 {
+    (dpi * text)
+        .min(room.0 / needs.0)
+        .min(room.1 / needs.1)
+        .max(dpi)
+}
+
+/// `scale` for a window of a fixed size `needs`, which must stay on its monitor's work area.
+pub fn scale_on_screen(hwnd: HWND, needs: (i32, i32)) -> f32 {
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    };
+    let mut mi = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: plain queries; `mi` carries its size.
+    let known = unsafe {
+        GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool()
+    };
+    if !known {
+        return dpi_scale(hwnd);
+    }
+    let work = mi.rcWork;
+    zoomed(
+        dpi_scale(hwnd),
+        text_scale(),
+        (needs.0 as f32, needs.1 as f32),
+        (
+            (work.right - work.left) as f32,
+            (work.bottom - work.top) as f32,
+        ),
+    )
+}
+
+/// Windows' text size, 1.0 to 2.25 (bits of an `f32`). 1.0 until `watch_text_scale`, so tests never see this PC's.
+static TEXT_SCALE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0x3f80_0000);
+
+pub fn text_scale() -> f32 {
+    f32::from_bits(TEXT_SCALE.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Reads Windows' text size and keeps reading it; `changed` is called, on another thread, after each change. The
+/// returned object must be kept for the changes to arrive.
+pub fn watch_text_scale(
+    changed: impl Fn() + Send + 'static,
+) -> windows::core::Result<windows::UI::ViewManagement::UISettings> {
+    use windows::UI::ViewManagement::UISettings;
+    fn read(s: &UISettings) {
+        if let Ok(t) = s.TextScaleFactor() {
+            let t = (t as f32).clamp(1.0, 2.25);
+            TEXT_SCALE.store(t.to_bits(), std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let settings = UISettings::new()?;
+    read(&settings);
+    settings.TextScaleFactorChanged(&windows::Foundation::TypedEventHandler::new(
+        move |s: windows::core::Ref<'_, UISettings>, _| {
+            if let Some(s) = s.as_ref() {
+                read(s);
+                changed();
+            }
+            Ok(())
+        },
+    ))?;
+    Ok(settings)
 }
 
 pub fn px(s: f32, v: i32) -> i32 {

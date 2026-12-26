@@ -1379,7 +1379,8 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
         // Sized at the scale of the monitor it opens on (the tray icon's,
         // or where it was dragged), not the one Windows made it on.
         let anchor = last.map_or(pt, |(x, y)| POINT { x, y });
-        let s = monitor_scale(anchor).unwrap_or_else(|| fluent::scale(hwnd));
+        let s = monitor_scale(anchor)
+            .map_or_else(|| fluent::scale(hwnd), |d| d * fluent::text_scale());
         let (w, h) = (px(s, W), px(s, H));
         // Above-left of the tray icon, like Windows' own flyouts, unless the
         // user dragged it somewhere this session.

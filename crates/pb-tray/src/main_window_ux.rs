@@ -1252,19 +1252,33 @@ fn every_highlight_has_room_and_stays_in_its_card() {
     assert!(bad.is_empty(), "{} faults: {bad:#?}", bad.len());
 }
 
-/// Windows' text size at 150 and 225 % in the narrowest window, 640 pixels wide at 100 % scaling: nothing of Relay's
-/// own is cut, leaves its place or lies on a neighbour. `large-*.png` show each page.
+/// Windows' text size (150 and 225 %) in a window with room for it: everything grows together and nothing is cut.
+/// `large-*.png` show each page. A window without that room grows its text only as far as fits (`zoomed`).
 #[test]
-fn every_page_fits_640_px_at_large_text() {
-    // A case's size is in the units its scale multiplies, so the window's 640 px are divided by the text size.
-    let at = |h: f32, t: f32| (640.0 / t, h / t, t);
-    let shown = [at(480.0, 1.5), at(480.0, 2.25)];
+fn large_text_cuts_nothing_where_the_window_has_room() {
+    // A case's size is in the units its scale multiplies: 960 by 720 and 1440 by 1080 pixels.
+    let shown = [(640.0, 480.0, 1.5), (640.0, 480.0, 2.25)];
     for k in cases(crate::look::Look::Relay, &shown) {
         let px = picture(&k, false);
         let file = crate::d2d::eyes_dir().join(format!("large-{}.png", k.name));
-        crate::d2d::write_png(&file, k.w.round() as u32, k.h.round() as u32, &px);
+        crate::d2d::write_png(&file, k.w as u32, k.h as u32, &px);
     }
-    let sizes = [shown[0], at(2400.0, 1.5), shown[1], at(3600.0, 2.25)];
-    let bad = faults_at(&sizes, |_| true);
+    let bad = faults_at(
+        &[shown[0], shown[1], (640.0, 2400.0, 2.25)],
+        |_| true,
+    );
     assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
+}
+
+#[test]
+fn text_grows_only_as_far_as_the_window_holds_the_page() {
+    use crate::fluent::zoomed;
+    let min = (640.0, 480.0);
+    // No room, no growth: the smallest window keeps every word.
+    assert_eq!(zoomed(1.0, 2.25, min, (640.0, 480.0)), 1.0);
+    // Room for all of it, and for some of it (the tighter side decides).
+    assert_eq!(zoomed(1.0, 1.5, min, (1200.0, 900.0)), 1.5);
+    assert_eq!(zoomed(1.0, 2.25, min, (1920.0, 960.0)), 2.0);
+    // Never below the monitor's own scaling.
+    assert_eq!(zoomed(2.0, 1.0, min, (400.0, 300.0)), 2.0);
 }

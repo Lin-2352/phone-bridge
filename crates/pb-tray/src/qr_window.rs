@@ -92,7 +92,7 @@ impl Spoken {
         Spoken {
             lines: lines(new_code_in, closes_in),
             client: (client.right, client.bottom),
-            s: fluent::scale(hwnd),
+            s: own_scale(hwnd),
             modules,
         }
     }
@@ -142,15 +142,21 @@ fn closes_on_key(vk: usize) -> bool {
     vk == 0x1B
 }
 
+/// Windows' text size grows this window while it still fits on its screen.
+fn own_scale(hwnd: HWND) -> f32 {
+    fluent::scale_on_screen(hwnd, (460, 575))
+}
+
 fn sys_scale() -> f32 {
     // SAFETY: plain query.
     (unsafe { windows::Win32::UI::HiDpi::GetDpiForSystem() }.max(96)) as f32 / 96.0
+        * fluent::text_scale()
 }
 
 /// The window is made at the system scale (it has no monitor yet); once it has one, its size follows
 /// that monitor's scale, as every later scale change does through `take_dpi_rect`.
 fn fit_to_own_scale(h: HWND) {
-    let (sys, own) = (sys_scale(), fluent::scale(h));
+    let (sys, own) = (sys_scale(), own_scale(h));
     if (sys - own).abs() < 0.01 {
         return;
     }

@@ -890,6 +890,34 @@ fn min_size(s: f32) -> (i32, i32) {
     ((MIN_W * s).round() as i32, (MIN_H * s).round() as i32)
 }
 
+/// The main window's scale: its text grows while the window still holds the narrowest layout.
+fn main_scale(hwnd: HWND) -> f32 {
+    let (w, h) = client_size(hwnd);
+    fluent::zoomed(
+        fluent::dpi_scale(hwnd),
+        fluent::text_scale(),
+        (MIN_W, MIN_H),
+        (w, h),
+    )
+}
+
+/// The window's size or Windows' text size changed: take the scale that goes with them.
+fn rescale(hwnd: HWND) {
+    let s = main_scale(hwnd);
+    with(hwnd, |st| st.scale = s);
+}
+
+/// Windows' text size changed while the window is open. UI thread only.
+pub fn text_scale_changed() {
+    let Some(hwnd) = current() else {
+        return;
+    };
+    rescale(hwnd);
+    fit_scroll(hwnd);
+    sync_search(hwnd);
+    repaint(hwnd);
+}
+
 struct State {
     /// The page change in flight.
     enter: Option<crate::ease::Enter>,
@@ -1047,7 +1075,7 @@ impl State {
             hwnd: hwnd.0 as isize,
             page,
             model,
-            scale: fluent::scale(hwnd),
+            scale: main_scale(hwnd),
             active: true,
             cap_hover: None,
             cap_pressed: None,
@@ -4414,7 +4442,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // the window (or, maximized, its visible part).
             let _ = unsafe { ScreenToClient(hwnd, &mut pt) };
             let (w, h) = client_size(hwnd);
-            let s = with(hwnd, |st| st.scale).unwrap_or_else(|| fluent::scale(hwnd));
+            let s = with(hwnd, |st| st.scale).unwrap_or_else(|| main_scale(hwnd));
             // SAFETY: plain query on our own window.
             let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
             let ht = titlebar::hit_test(pt.x as f32, pt.y as f32, w, h, s, maximized);
@@ -4511,7 +4539,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             unsafe { DefWindowProcW(hwnd, msg, wparam, LPARAM(-1)) }
         }
         WM_GETMINMAXINFO => {
-            let (w, h) = min_size(fluent::scale(hwnd));
+            let (w, h) = min_size(fluent::dpi_scale(hwnd));
             // SAFETY: lParam is the MINMAXINFO Windows passes for this message.
             let mmi = unsafe { &mut *(lparam.0 as *mut MINMAXINFO) };
             mmi.ptMinTrackSize = POINT { x: w, y: h };
@@ -4535,6 +4563,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     SWP_NOZORDER | SWP_NOACTIVATE,
                 )
             };
+            rescale(hwnd);
             fit_scroll(hwnd);
             sync_search(hwnd);
             repaint(hwnd);
@@ -4559,6 +4588,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             }
             // Stops the time-ago timer when minimised, starts it again when restored.
             keep_time(hwnd);
+            if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
+                rescale(hwnd);
+            }
             fit_scroll(hwnd);
             sync_search(hwnd);
             // SAFETY: synchronous repaint of our own window.

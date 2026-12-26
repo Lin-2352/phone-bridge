@@ -258,6 +258,8 @@ const RELEASE_AFTER_MS: u32 = 30_000;
 static TIMELINE_ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Another thread added a timeline entry: arm the timeline timer.
 const WM_TIMELINE_WAKE: u32 = WM_APP + 9;
+/// Windows' text size changed (posted from the event's own thread).
+const WM_TEXT_SCALE: u32 = WM_APP + 10;
 const WM_TOAST: u32 = WM_APP + 7;
 const WM_WTSSESSION_CHANGE: u32 = 0x02B1;
 const WTS_SESSION_LOCK: usize = 7;
@@ -4701,6 +4703,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         // Windows switched light/dark (or accent): repaint the themed windows.
+        WM_TEXT_SCALE => {
+            crate::main_window::text_scale_changed();
+            LRESULT(0)
+        }
         WM_SETTINGCHANGE => {
             let area = if lparam.0 != 0 {
                 // SAFETY: for WM_SETTINGCHANGE a non-null lParam is a
@@ -4868,6 +4874,26 @@ pub fn create(
             std::sync::atomic::Ordering::Relaxed,
         );
         TRAY_HWND.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        let raw = hwnd.0 as isize;
+        match crate::fluent::watch_text_scale(move || {
+            // SAFETY: posts to our own window, from the event's thread.
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(raw as *mut _)),
+                    WM_TEXT_SCALE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        }) {
+            // Kept for as long as the process: the event stops with it.
+            Ok(settings) => std::mem::forget(settings),
+            Err(e) => {
+                if let Some(st) = STATE.get() {
+                    st.log.line(&format!("UI text size not read: {e}"));
+                }
+            }
+        }
         let paused = STATE
             .get()
             .and_then(|st| st.settings.lock().ok().map(|s| s.paused))
