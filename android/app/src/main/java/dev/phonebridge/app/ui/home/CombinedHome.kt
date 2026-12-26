@@ -1,5 +1,12 @@
 package dev.phonebridge.app.ui.home
 
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import dev.phonebridge.app.ui.components.RelayTextButton
 import dev.phonebridge.app.ui.components.RelayButton
 import android.content.Intent
@@ -180,18 +187,20 @@ fun CombinedHome(
     sessions: List<LiveSession>,
     onTransfers: () -> Unit,
     needs: @Composable () -> Unit,
+    onPc: () -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
-        Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null })
+        Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null }, onPc.takeIf { pc != null })
         needs()
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }
         FollowNewest(list, listOf(keyed.firstOrNull()?.first, Outbox.items.lastOrNull()?.id) + sessions.map { it.kind })
+        Box(Modifier.fillMaxWidth().weight(1f)) {
         LazyColumn(
-            Modifier.fillMaxWidth().weight(1f).pageRows { list.canScrollForward },
+            Modifier.fillMaxSize().pageRows { list.canScrollForward },
             state = list,
             reverseLayout = true,
             verticalArrangement = Arrangement.spacedBy(Spacing.xs, Alignment.Bottom),
@@ -228,6 +237,15 @@ fun CombinedHome(
                 }
             }
         }
+        val away by remember(list) { derivedStateOf { list.canScrollBackward } }
+        if (away) {
+            val scope = rememberCoroutineScope()
+            FilledIconButton(
+                onClick = { scope.launch { list.animateScrollToItem(0) } },
+                modifier = Modifier.align(Alignment.BottomEnd).padding(underBarPadding(HOME_MARGIN, Spacing.md, HOME_MARGIN) { it.room }).size(48.dp),
+            ) { Icon(Icons.Filled.KeyboardArrowDown, "Go to the newest") }
+        }
+        }
     }
 }
 
@@ -245,6 +263,7 @@ fun HomeDock() {
     // Until the node has read its pairings nobody knows whether there is a PC.
     // The button that was tapped stays, disabled, until it is known whether there is a PC.
     val starting = running && !ready && pc == null
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia()) { if (it.isNotEmpty()) sendPickedFiles(ctx, it) }
     Box(Modifier.padding(horizontal = Spacing.sm).padding(top = Spacing.sm, bottom = Spacing.xs)) {
         when {
             starting || !running -> DockButton("Turn on $APP_NAME", Icons.Filled.PowerSettingsNew, enabled = !starting) { setBridgeEnabled(ctx, true) }
@@ -255,6 +274,7 @@ fun HomeDock() {
                 { text -> to?.let { Drafts.set(ctx, it, text) } },
                 // Nothing to send to until Relay runs with a PC.
                 canSend = linked != null,
+                sendPhotos = { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)) },
                 sendFiles = { pick.launch(arrayOf("*/*")) },
                 sendClipboard = { ctx.startActivity(Intent(ctx, SendClipboardActivity::class.java)) },
                 send = { to?.let { Drafts.send(ctx, it) } },
@@ -277,9 +297,17 @@ internal fun FollowNewest(list: LazyListState, newest: List<Any?>) {
     }
 }
 
+/** Only while Relay runs and the PC is out of reach: off, the dock offers to turn on; connecting, it is already trying. */
+internal fun offersRetry(mood: Mood): Boolean = mood == Mood.Off
+
+/** Looks for the PC again, as after a change of network. */
+internal fun tryAgain() {
+    Bridge.scope.launch(Dispatchers.IO) { runCatching { Bridge.node?.networkChanged() } }
+}
+
 /** Which PC, in what state, and the way to its files. */
 @Composable
-private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing?, onTransfers: (() -> Unit)?) {
+private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing?, onTransfers: (() -> Unit)?, onPc: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
     Row(
         // With the column's 8 dp: 12 under this head, as under every other.
@@ -289,7 +317,7 @@ private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing
     ) {
         Link(mood, passing)
         Column(Modifier.weight(1f)) {
-            Text(pc ?: if (mood == Mood.Connecting || mood == Mood.Paused) APP_NAME else "No PC yet", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() })
+            Text(pc ?: if (mood == Mood.Connecting || mood == Mood.Paused) APP_NAME else "No PC yet", style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = (if (onPc != null) Modifier.clickable(onClickLabel = "Open this PC's page", onClick = onPc).heightIn(min = 48.dp).wrapContentHeight() else Modifier).semantics { heading() })
             val now = passing()
             val line = when {
                 now == null -> status
@@ -305,6 +333,7 @@ private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing
                 label = "state",
             ) { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 3) }
         }
+        if (onPc != null && offersRetry(mood)) RelayTextButton(onClick = ::tryAgain) { Text("Try again") }
         if (onTransfers != null) RelayTextButton(onClick = onTransfers) { Text("Transfers") }
     }
 }
@@ -427,6 +456,7 @@ private fun Composer(
     draft: String,
     onDraft: (String) -> Unit,
     canSend: Boolean,
+    sendPhotos: () -> Unit,
     sendFiles: () -> Unit,
     sendClipboard: () -> Unit,
     send: () -> Unit,
@@ -435,7 +465,15 @@ private fun Composer(
     val button = Modifier.padding(bottom = Spacing.xs).size(48.dp)
     // One button each side; the clipboard sits in the message's end.
     Row(horizontalArrangement = Arrangement.spacedBy(Spacing.xs), verticalAlignment = Alignment.Bottom) {
-        IconButton(onClick = sendFiles, enabled = canSend, modifier = button) { Icon(Icons.Filled.Add, "Send files") }
+        Box {
+            var adding by remember { mutableStateOf(false) }
+            IconButton(onClick = { adding = true }, enabled = canSend, modifier = button) { Icon(Icons.Filled.Add, "Add") }
+            RelayMenu(expanded = adding, onDismiss = { adding = false }) {
+                listOf("Photos" to sendPhotos, "Files" to sendFiles, "Clipboard" to sendClipboard).forEach { (label, run) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { adding = false; run() })
+                }
+            }
+        }
         TextField(
             value = draft,
             onValueChange = onDraft,

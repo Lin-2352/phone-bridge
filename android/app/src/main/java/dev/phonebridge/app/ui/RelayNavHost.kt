@@ -263,6 +263,8 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
 @Composable
 private fun Pages(nav: NavHostController, modifier: Modifier, lit: Boolean, lens: LensSource, tabsHigh: Dp, dockHigh: Dp, go: (Tab) -> Unit) {
     val modes = LocalModes.current
+    // The PC whose page Home asked for, until Settings has opened it.
+    var openPc by rememberSaveable { mutableStateOf<String?>(null) }
     NavHost(
         nav,
         startDestination = Tab.Home.route,
@@ -274,12 +276,12 @@ private fun Pages(nav: NavHostController, modifier: Modifier, lit: Boolean, lens
         exitTransition = { leaves(if (goesRight(initialState, targetState)) -1 else 1, modes) },
     ) {
         composable(Tab.Home.route) {
-            Under(lit, lens, tabsHigh, dockHigh) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }) }
+            Under(lit, lens, tabsHigh, dockHigh) { HomeTab(onTimeline = { go(Tab.Timeline) }, onTransfers = { nav.navigate(TRANSFERS_ROUTE) }, onPc = { openPc = it; go(Tab.Settings) }) }
         }
         composable(TRANSFERS_ROUTE) { Under(lit, lens, tabsHigh) { TransfersScreen(onBack = { nav.popBackStack() }) } }
         composable(Tab.Timeline.route) { Under(lit, lens, tabsHigh) { TimelineTab() } }
         composable(Tab.Remote.route) { Above(lit, tabsHigh) { RemoteTab() } }
-        composable(Tab.Settings.route) { Under(lit, lens, tabsHigh) { SettingsTab() } }
+        composable(Tab.Settings.route) { Under(lit, lens, tabsHigh) { SettingsTab(openPc) { openPc = null } } }
     }
 }
 

@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -115,7 +116,7 @@ import kotlinx.coroutines.launch
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
+fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String) -> Unit = {}) {
     val ctx = LocalContext.current
     val resumed = LocalResumeCount.current
     val prefs = remember { Prefs(ctx) }
@@ -263,6 +264,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
                 handler = handler,
                 sessions = sessions,
                 onTransfers = onTransfers,
+                onPc = { defaultId?.let(onPc) },
                 needs = {
                     // What was last asked stays in the card while it closes.
                     val kept = remember { arrayOf(list) }
@@ -291,7 +293,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
             Modifier.padding(pad).padding(horizontal = Spacing.lg),
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
-            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = status) }
+            item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, onPc = { defaultId?.let(onPc) }, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = status) }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem(), fix)
@@ -334,7 +336,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}) {
 
 /** The PC hero card: both devices joined by the link line, the PC's name and Connected / Last seen. */
 @Composable
-private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, keysLost: Boolean, sharing: Boolean, status: String) {
+private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boolean, live: Boolean, keysLost: Boolean, onPc: () -> Unit, sharing: Boolean, status: String) {
     val ctx = LocalContext.current
     Column(
         Modifier
@@ -358,7 +360,10 @@ private fun HeroCard(pc: String?, pcDim: Boolean, running: Boolean, ready: Boole
                 HeroText("No PC paired", "On your PC, open $APP_NAME and choose Pair a phone, then tap Pair a PC.")
                 RelayButton(onClick = { ctx.startActivity(Intent(ctx, ScanActivity::class.java)) }) { Text("Pair a PC") }
             }
-            else -> HeroText(pc, status, accent = live)
+            else -> {
+                Box(Modifier.fillMaxWidth().clickable(onClickLabel = "Open this PC's page", onClick = onPc)) { HeroText(pc, status, accent = live) }
+                if (!live) RelayButton(onClick = ::tryAgain) { Text("Try again") }
+            }
         }
     }
 }

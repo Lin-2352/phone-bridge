@@ -129,8 +129,10 @@ internal fun Chevron() = Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null
  * back the same way. Back closes a page or clears the search first; at the top level it is the nav host's (to Home).
  */
 @Composable
-fun SettingsTab() {
+fun SettingsTab(openPc: String? = null, onOpened: () -> Unit = {}) {
     var nav by rememberSaveable(stateSaver = listSaver<SettingsNav, String>(save = { it.toSaved() }, restore = { settingsNavFromSaved(it) })) { mutableStateOf(SettingsNav()) }
+    // Asked for from Home: that PC's page, once.
+    LaunchedEffect(openPc) { if (openPc != null) { nav = SettingsNav(Group.Connection, pc = openPc); onOpened() } }
     val goBack: () -> Unit = { nav.back()?.let { nav = it } }
     BackHandler(enabled = nav.back() != null) { goBack() }
     val snack = remember { SnackbarHostState() }
