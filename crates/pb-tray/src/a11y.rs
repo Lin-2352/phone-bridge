@@ -243,6 +243,16 @@ mod tests {
                 vec!["Camera", "Camera window", "Send files", "Close"],
             ),
             (
+                "transfer card",
+                crate::transfer_window::sample_nodes(),
+                vec!["Cancel a.zip"],
+            ),
+            (
+                "title bar",
+                crate::main_window::caption_nodes(&crate::titlebar::layout(900.0, 1.0), false),
+                vec!["Minimise", "Maximise", "Close"],
+            ),
+            (
                 "answer",
                 crate::status::sample_nodes(),
                 vec!["Sent to Pixel 8"],

@@ -33,15 +33,17 @@ use windows::{
                 IDC_ARROW, MSG, SET_WINDOW_POS_FLAGS, SWP_NOACTIVATE, SWP_NOZORDER,
                 SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CLOSE,
                 WM_DESTROY, WM_DPICHANGED, WM_ENTERSIZEMOVE, WM_ERASEBKGND, WM_EXITSIZEMOVE,
-                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_SETCURSOR,
-                WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED,
-                WS_SYSMENU,
+                WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
+                WM_SETCURSOR, WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
 };
 
+use crate::a11y::{Node, Tree};
 use crate::pages::{Desc, Role};
+use crate::uia::WM_UIA_ACT;
 use crate::{
     d2d::{Backdrop, Surface},
     ease,
@@ -370,6 +372,99 @@ fn shown_rows() -> Vec<Row> {
     rows
 }
 
+// ---- screen readers ----
+
+struct Spoken {
+    rows: Vec<Row>,
+    s: f32,
+    hwnd: isize,
+}
+
+/// The press node `id` stands for, if its row still offers that button.
+fn press_of(rows: &[Row], id: u32) -> Option<(&Row, Action)> {
+    let row = rows
+        .iter()
+        .find(|r| node_id(r.id, 0) == id / SLOTS * SLOTS)?;
+    buttons_for(row)
+        .into_iter()
+        .find(|a| node_id(row.id, *a as u32) == id)
+        .map(|a| (row, a))
+}
+
+/// A row's nodes: one place per kind of button, so a press never lands on the one that took its place, and the
+/// last for the file's words.
+const SLOTS: u32 = 8;
+const WORDS: u32 = SLOTS - 1;
+
+fn node_id(row: u64, slot: u32) -> u32 {
+    (row as u32).wrapping_mul(SLOTS).wrapping_add(slot)
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let (layouts, _) = layout(self.s, &self.rows);
+        // The layout holds the newest rows only.
+        let first = self.rows.len() - layouts.len();
+        let mut nodes = Vec::new();
+        for (row, l) in self.rows[first..].iter().zip(&layouts) {
+            let mut words = format!("{}: {}", row.name, row.status_line());
+            if let Some(label) = row.batch_label() {
+                words = format!("{words}, {label}");
+            }
+            let at = from_rect(rect(
+                l.name.left,
+                l.name.top,
+                l.label.right,
+                l.status.bottom,
+            ));
+            nodes.push(Node::text(node_id(row.id, WORDS), &words, at));
+            for (a, r) in &l.buttons {
+                let mut d = desc(*a);
+                d.name = format!("{} {}", d.name, row.name);
+                let id = node_id(row.id, *a as u32);
+                nodes.push(Node::described(id, d, from_rect(*r)));
+            }
+        }
+        nodes
+    }
+
+    fn act(&self, id: u32) {
+        if let Some((row, a)) = press_of(&self.rows, id) {
+            press(row, a);
+            // SAFETY: repaint our own window.
+            let _ = unsafe { InvalidateRect(Some(HWND(self.hwnd as *mut _)), None, false) };
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        rows: vec![tests::row_in("active")],
+        s: 1.0,
+        hwnd: 0,
+    }
+    .nodes()
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Spoken {
+        Spoken {
+            rows: shown_rows(),
+            s: fluent::scale(hwnd),
+            hwnd: hwnd.0 as isize,
+        }
+    }
+}
+
+/// A click or a reader's press on a row's button.
+fn press(row: &Row, a: Action) {
+    act(row, a);
+    // The row's buttons change now, not at the next tick: a double-click's second half is due.
+    UI.with(|u| u.borrow_mut().settle.acted(row.id));
+    settle(&shown_rows(), row.id);
+}
+
 // ---- window ----
 
 #[derive(Default)]
@@ -636,6 +731,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if crate::hint::handles(hwnd, msg, wparam) {
         return LRESULT(0);
     }
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        let tree = Spoken::now(hwnd);
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+            return done;
+        }
+    }
     match msg {
         // Another monitor's scale: size to the rows again at the new scale, in its corner.
         WM_DPICHANGED => {
@@ -652,6 +753,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_PAINT => {
             draw(hwnd);
             sync_hint(hwnd);
+            let focus = UI.with(|u| u.borrow().focus);
+            let focus = focus.map(|(id, a)| node_id(id, a as u32));
+            crate::uia::refresh(hwnd, &Spoken::now(hwnd), focus);
             LRESULT(0)
         }
         WM_POKE | WM_TIMER => {
@@ -762,10 +866,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let up = target(&rows, &l, x, y);
             if let Some((id, a)) = down.filter(|d| Some(*d) == up) {
                 if let Some(row) = rows.iter().find(|r| r.id == id) {
-                    act(row, a);
-                    // The row's buttons change now, not at the next tick: a double-click's second half is due.
-                    UI.with(|u| u.borrow_mut().settle.acted(id));
-                    settle(&shown_rows(), id);
+                    press(row, a);
                 }
             }
             repaint();
@@ -1029,6 +1130,33 @@ mod tests {
             "all done: the next transfer shows the window again"
         );
         assert!(!next_hidden(false, 3), "never hidden by itself");
+    }
+
+    /// A reader presses the button it named, or nothing when the row no longer offers it.
+    #[test]
+    fn a_readers_press_stays_with_its_button() {
+        let mut row = row_in("active");
+        row.id = 3;
+        let id_of = |row: &Row, name: &str| {
+            let spoken = Spoken {
+                rows: vec![row.clone()],
+                s: 1.0,
+                hwnd: 0,
+            };
+            let nodes = spoken.nodes();
+            let file = nodes.iter().find(|n| n.text).expect("the file's words");
+            assert!(file.name.contains("a.zip"), "{}", file.name);
+            let node = nodes.iter().find(|n| n.name == name);
+            node.unwrap_or_else(|| panic!("no {name}: {nodes:?}")).id
+        };
+        let cancel = id_of(&row, "Cancel a.zip");
+        let rows = [row.clone()];
+        let press = press_of(&rows, cancel).map(|(r, a)| (r.id, a));
+        assert_eq!(press, Some((3, Action::Cancel)));
+        // It finishes: Dismiss stands where Cancel was, and takes none of its presses.
+        row.state = State::Done;
+        assert!(press_of(&[row.clone()], cancel).is_none());
+        assert_ne!(id_of(&row, "Dismiss a.zip"), cancel);
     }
 
     /// COMPONENTS C6.3: buttons are 32 px high, and a row's buttons keep 8 px from the next row.
@@ -1336,7 +1464,7 @@ mod tests {
         );
     }
 
-    fn row_in(state: &str) -> Row {
+    pub(super) fn row_in(state: &str) -> Row {
         let mut r = Registry::new();
         let now = Instant::now();
         let (id, _) = r.add(

@@ -115,6 +115,8 @@ const HIT_BASE: u32 = 100;
 const SEARCH_FOCUS: u32 = 6;
 const FOLD_FOCUS: u32 = 7;
 const UNDO_FOCUS: u32 = 8;
+/// Screen-reader ids of Minimise, Maximise and Close, in that order from this one.
+const CAPTION_FOCUS: u32 = 9;
 /// The "three lines" menu glyph of Segoe Fluent Icons.
 const FOLD_GLYPH: char = '\u{E700}';
 /// A saved rect must show this much of its caption strip on one monitor.
@@ -1726,7 +1728,10 @@ fn publish_tree(hwnd: HWND, force: bool) {
                 },
             );
         }
-        let nodes = crate::a11y::tree(&nav, st.page, &hits, HIT_BASE, &st.model);
+        let mut nodes = crate::a11y::tree(&nav, st.page, &hits, HIT_BASE, &st.model);
+        // SAFETY: plain query on our own window.
+        let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+        nodes.extend(caption_nodes(&f.cap, maximized));
         crate::uia::Snapshot {
             nodes,
             focus: st.focus,
@@ -1739,6 +1744,13 @@ fn publish_tree(hwnd: HWND, force: bool) {
 
 /// A pattern call from a screen reader for node `id` (a focus id).
 fn uia_act(hwnd: HWND, id: u32, act: isize) {
+    if let Some(ht) = caption_of(id) {
+        // The title bar takes no keyboard focus in Relay.
+        if act == crate::uia::Act::Activate as isize {
+            caption_command(hwnd, ht);
+        }
+        return;
+    }
     let Some(t) = target_of(id) else { return };
     let off = with(hwnd, |st| {
         let (_, hits) = layout_now(hwnd, st);
@@ -1915,6 +1927,44 @@ fn caption_desc(ht: u32) -> Option<pages::Desc> {
         _ => return None,
     };
     Some(d.icon_only())
+}
+
+/// Minimise, Maximise (or Restore) and Close as a screen reader meets them: Relay draws them itself.
+pub(crate) fn caption_nodes(cap: &Caption, maximized: bool) -> Vec<crate::a11y::Node> {
+    use crate::a11y::Node;
+    let described = |id, ht, r| caption_desc(ht).map(|d| Node::described(id, d, r));
+    // Maximise has no hint card (Windows' snap menu stands there), so it is named here.
+    let name = if maximized { "Restore" } else { "Maximise" };
+    let max = Node::control(CAPTION_FOCUS + 1, name, pages::Role::Button, cap.max);
+    [
+        described(CAPTION_FOCUS, HTMINBUTTON, cap.min),
+        Some(max),
+        described(CAPTION_FOCUS + 2, HTCLOSE, cap.close),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The caption button a screen reader's node id stands for.
+fn caption_of(id: u32) -> Option<u32> {
+    [HTMINBUTTON, HTMAXBUTTON, HTCLOSE]
+        .get(id.checked_sub(CAPTION_FOCUS)? as usize)
+        .copied()
+}
+
+/// Does what a press on a caption button does.
+fn caption_command(hwnd: HWND, ht: u32) {
+    // SAFETY: plain query on our own window.
+    let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+    let sc = match ht {
+        HTMINBUTTON => SC_MINIMIZE,
+        HTMAXBUTTON if maximized => SC_RESTORE,
+        HTMAXBUTTON => SC_MAXIMIZE,
+        _ => SC_CLOSE,
+    };
+    // SAFETY: posting to our own window.
+    let _ = unsafe { PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(sc as usize), LPARAM(0)) };
 }
 
 fn undo_desc() -> pages::Desc {
@@ -4304,18 +4354,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             let clicked = with(hwnd, |st| st.cap_pressed.take() == Some(ht)).unwrap_or(false);
             repaint(hwnd);
             if clicked {
-                // SAFETY: plain query on our own window.
-                let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
-                let sc = match ht {
-                    HTMINBUTTON => SC_MINIMIZE,
-                    HTMAXBUTTON if maximized => SC_RESTORE,
-                    HTMAXBUTTON => SC_MAXIMIZE,
-                    _ => SC_CLOSE,
-                };
-                // SAFETY: posting to our own window.
-                let _ = unsafe {
-                    PostMessageW(Some(hwnd), WM_SYSCOMMAND, WPARAM(sc as usize), LPARAM(0))
-                };
+                caption_command(hwnd, ht);
             }
             LRESULT(0)
         }
@@ -7645,6 +7684,27 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["Retry", "Remove from the list"]
         );
+    }
+
+    #[test]
+    fn the_title_bars_buttons_have_their_own_ids_and_actions() {
+        let cap = titlebar::layout(900.0, 1.0);
+        let nodes = caption_nodes(&cap, false);
+        let does: Vec<_> = nodes.iter().map(|n| (n.name.as_str(), n.rect)).collect();
+        assert_eq!(
+            does,
+            [
+                ("Minimise", cap.min),
+                ("Maximise", cap.max),
+                ("Close", cap.close)
+            ]
+        );
+        let ht: Vec<_> = nodes.iter().filter_map(|n| caption_of(n.id)).collect();
+        assert_eq!(ht, [HTMINBUTTON, HTMAXBUTTON, HTCLOSE]);
+        for n in &nodes {
+            assert_eq!(target_of(n.id), None, "{} is a page control too", n.name);
+        }
+        assert_eq!(caption_nodes(&cap, true)[1].name, "Restore");
     }
 
     /// "Send again" goes to the row's own phone, default or not, and never changes which one is the default.
