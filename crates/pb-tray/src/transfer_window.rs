@@ -210,31 +210,43 @@ pub struct RowLayout {
 /// What each row's buttons were when last seen: a click that lands right after they change was aimed at the old ones.
 #[derive(Default)]
 struct Settle {
-    seen: Vec<(u64, Vec<Action>)>,
+    seen: Vec<(u64, Vec<Action>, usize)>,
     /// Rows whose buttons just changed, and until when they ignore the pointer.
     until: Vec<(u64, Instant)>,
     /// The row a click just acted on.
     acted: Option<u64>,
     /// That row left the card, so another moved under the pointer: the whole card waits.
     card: Option<Instant>,
+    /// The person dragged the card: its top stays put. Else it is anchored at the bottom right.
+    from_top: bool,
 }
 
 impl Settle {
     fn see(&mut self, rows: &[Row], now: Instant, wait: Duration) {
-        let seen: Vec<_> = rows.iter().map(|r| (r.id, buttons_for(r))).collect();
+        // Where each row is on screen counts from the edge that stays put, so a row that moved is a change too.
+        let n = rows.len();
+        let from_top = self.from_top;
+        let seen: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .map(|(i, r)| {
+                let place = if from_top { i } else { n - 1 - i };
+                (r.id, buttons_for(r), place)
+            })
+            .collect();
         let acted = self.acted.take();
         if seen == self.seen {
             return;
         }
         self.until
-            .retain(|(id, t)| *t > now && seen.iter().any(|(i, _)| i == id));
+            .retain(|(id, t)| *t > now && seen.iter().any(|(i, ..)| i == id));
         // The card opening is not a change under anyone's finger.
         if !self.seen.is_empty() {
             for row in seen.iter().filter(|row| !self.seen.contains(row)) {
                 self.until.retain(|(id, _)| *id != row.0);
                 self.until.push((row.0, now + wait));
             }
-            if acted.is_some_and(|a| !seen.iter().any(|(id, _)| *id == a)) {
+            if acted.is_some_and(|a| !seen.iter().any(|(id, ..)| *id == a)) {
                 self.card = Some(now + wait);
             }
         }
@@ -282,6 +294,7 @@ fn settle(rows: &[Row], id: u64) -> bool {
     UI.with(|u| {
         let mut u = u.borrow_mut();
         let now = Instant::now();
+        u.settle.from_top = u.dragged;
         u.settle.see(rows, now, wait);
         u.settle.ready(id, now)
     })
@@ -1594,6 +1607,29 @@ mod tests {
         s.see(&[row(1, "active"), row(3, "active")], at(600), wait);
         assert!(s.ready(1, at(610)));
         assert!(!s.ready(3, at(610)), "its buttons just appeared");
+    }
+
+    /// A row that comes or goes moves others under the pointer: those wait, the ones that stay put do not.
+    #[test]
+    fn a_row_that_moved_ignores_a_click() {
+        let wait = Duration::from_millis(500);
+        let t0 = Instant::now();
+        let at = |ms| t0 + Duration::from_millis(ms);
+        let row = |id| Row {
+            id,
+            ..row_in("active")
+        };
+        for (from_top, moved, still) in [(false, 1, 3), (true, 3, 1)] {
+            let mut s = Settle {
+                from_top,
+                ..Settle::default()
+            };
+            s.see(&[row(1), row(2), row(3)], t0, wait);
+            s.see(&[row(1), row(3)], at(5), wait);
+            assert!(!s.ready(moved, at(10)), "{from_top}: {moved} moved");
+            assert!(s.ready(still, at(10)), "{from_top}: {still} did not");
+            assert!(s.ready(moved, at(600)));
+        }
     }
 
     /// Dismiss takes its row away and the neighbour moves under the pointer.
