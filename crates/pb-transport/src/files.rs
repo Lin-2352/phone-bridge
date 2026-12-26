@@ -993,10 +993,12 @@ pub(crate) async fn send_on<R: AsyncRead + Unpin>(
         {
             Err(Error::NoSpace)
         }
-        // Only "not saved" is final: a receiver that gave up waiting may be sent the file again.
+        // Only "not saved" is final: a receiver that gave up waiting may be sent the file again. One without
+        // `batch` may be Relay 0.2.0, which gives no such reason for its own disk, so all its 400s stay final.
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
             if c.error_code == CLOSE_TRANSFER_FAILED.into()
-                && c.reason.as_ref() == REASON_NOT_SAVED =>
+                && (c.reason.as_ref() == REASON_NOT_SAVED
+                    || !s.remote_hello.supports(pb_protocol::CAP_BATCH)) =>
         {
             Err(not_saved())
         }

@@ -1704,6 +1704,55 @@ mod transfers {
         assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
     }
 
+    /// Relay 0.2.0 says "transfer failed" for a disk error too: from a receiver without `batch` that stays final, or
+    /// the whole file would be sent three more times.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_receivers_failure_is_not_sent_again() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(175).await;
+        let pcid = pc.peer_id();
+        let data = pattern(100);
+        for older in [true, false] {
+            let mut s = phone.connect(&pcid).await.unwrap();
+            if older {
+                s.remote_hello.capabilities.retain(|c| c != "batch");
+            }
+            let opts = TransferOpts::default();
+            let send = crate::files::send_on(
+                &mut s,
+                OfferKind::File,
+                "a.bin",
+                100,
+                "",
+                &data[..],
+                &opts,
+                None,
+            );
+            let fail = async {
+                let mut inc = pc_ev.sessions.recv().await.unwrap();
+                loop {
+                    if let Some(ControlMsg::Offer(o)) = inc.recv().await.unwrap() {
+                        inc.send(ControlMsg::OfferReply(OfferReply {
+                            id: o.id,
+                            accept: true,
+                            ..Default::default()
+                        }))
+                        .await
+                        .unwrap();
+                        break;
+                    }
+                }
+                while !matches!(inc.recv().await.unwrap(), Some(ControlMsg::TransferDone(_))) {}
+                inc.conn.close(400u32.into(), b"transfer failed");
+            };
+            let (sent, ()) = tokio::join!(send, fail);
+            match sent {
+                Err(Error::Io(m)) if older => assert!(m.contains("could not save"), "{m}"),
+                Err(Error::Closed) if !older => {}
+                other => panic!("older: {older}: {other:?}"),
+            }
+        }
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
         let (pc, mut pc_ev, phone, _pev) = paired_as(153).await;
