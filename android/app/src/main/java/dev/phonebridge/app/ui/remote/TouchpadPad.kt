@@ -145,7 +145,8 @@ private class TouchpadSession(private val appContext: android.content.Context) {
 
     /** The PC can leave while nobody touches the pad, so no send would ever be refused. */
     fun linkChanged(link: dev.phonebridge.app.LinkState?) {
-        if (link == dev.phonebridge.app.LinkState.Connected || link == dev.phonebridge.app.LinkState.Ready) wasUp = true
+        // Only Connected: that is an open connection, and it stays so while this session is open.
+        if (link == dev.phonebridge.app.LinkState.Connected) wasUp = true
         if (linkAfterLinks(phase, wasUp, link) == LinkPhase.Lost && phase != LinkPhase.Lost) lost()
     }
 
