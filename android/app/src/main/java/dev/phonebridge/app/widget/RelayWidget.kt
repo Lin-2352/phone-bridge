@@ -96,7 +96,6 @@ class RelayWidget : GlanceAppWidget() {
         // Glance has no long-press, so with several PCs paired a small button opens the list, and takes its width.
         val several = Bridge.node?.peers().orEmpty().size > 1
         val chooser = chooserIsButton(LocalSize.current.width.value, several)
-        val choose = actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         val words = LocalSize.current.width >= (WORDS_DP * font).dp + if (chooser) CHOOSER else 0.dp
         // The line grows with large text up to 1.3 times: past that it would leave the buttons nothing.
         val line = (if (small) 11f else 13f) * minOf(font, 1.3f) / font
@@ -106,11 +105,9 @@ class RelayWidget : GlanceAppWidget() {
                 .clickable(actionStartActivity(Intent(ctx, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)))
                 .padding(horizontal = Spacing.xs, vertical = Spacing.xs),
         ) {
-            val line1 = if (asOf != null && !small) "$label \u00b7 $asOf" else label
-            val row = GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs)
             Text(
-                if (several && !chooser) "\u25be $line1" else line1,
-                if (several && !chooser) row.semantics { contentDescription = "Choose PC. $line1" }.clickable(choose) else row,
+                if (asOf != null && !small) "$label \u00b7 $asOf" else label,
+                GlanceModifier.fillMaxWidth().padding(horizontal = Spacing.xs),
                 style = TextStyle(
                     color = if (connected) GlanceTheme.colors.primary else GlanceTheme.colors.onSurface,
                     fontSize = line.sp,
@@ -137,7 +134,7 @@ class RelayWidget : GlanceAppWidget() {
                     Box(
                         GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
                             .semantics { contentDescription = "Choose PC" }
-                            .clickable(choose),
+                            .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text("PC \u25be", style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)

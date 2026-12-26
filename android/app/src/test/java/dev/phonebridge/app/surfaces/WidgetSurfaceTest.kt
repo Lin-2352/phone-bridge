@@ -94,11 +94,10 @@ class WidgetSurfaceTest {
             assertEquals("$width: $found", listOf("Send clipboard", "Send file", "Choose PC"), found.map { it.name })
             assertTrue("$width: $found", found.all { it.width >= 48f && it.height >= 48f && !it.cut })
         }
-        // Too narrow for three: the line with the PC's name is the chooser.
+        // Too narrow for three: two full buttons, and the default PC is picked inside Relay.
         val narrow = targets(DpSize(110.dp, 84.dp)).drop(1)
-        assertTrue("$narrow", narrow.first().name.startsWith("Choose PC. ") && narrow.first().width >= 90f)
-        assertEquals("$narrow", listOf("Send clipboard", "Send file"), narrow.drop(1).map { it.name })
-        assertTrue("$narrow", narrow.drop(1).all { it.width >= 48f && it.height >= 40f && !it.cut })
+        assertEquals("$narrow", listOf("Send clipboard", "Send file"), narrow.map { it.name })
+        assertTrue("$narrow", narrow.all { it.width >= 48f && it.height >= 48f && !it.cut })
     }
 
     @Test

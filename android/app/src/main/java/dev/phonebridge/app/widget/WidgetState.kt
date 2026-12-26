@@ -10,7 +10,7 @@ import dev.phonebridge.app.relayStatus
 fun widgetLabel(running: Boolean, pcName: String?, link: LinkState?, starting: Boolean = false): String =
     relayStatus(running || starting, running, pcName, link).line
 
-/** Three buttons of 48 dp with their gaps need 160 dp; narrower, the line with the PC's name opens the list. */
+/** Three buttons of 48 dp with their gaps need 160 dp; narrower, the default PC is picked inside Relay. */
 fun chooserIsButton(widthDp: Float, several: Boolean): Boolean = several && widthDp >= 160
 
 /** The widget's line, as this process knows it now. */
