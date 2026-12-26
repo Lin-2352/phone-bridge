@@ -257,6 +257,11 @@ mod tests {
                 crate::status::sample_nodes(),
                 vec!["Sent to Pixel 8"],
             ),
+            (
+                "main window",
+                crate::main_window::sample_nodes(),
+                vec!["Transfers", "Settings", "Send files", "Minimise", "Close"],
+            ),
         ];
         for (window, nodes, wanted) in windows {
             assert!(

@@ -1738,51 +1738,105 @@ fn reveal_focus(hwnd: HWND, st: &mut State, now: Instant) {
     sc.ease_to(to, now);
 }
 
-/// Publishes the screen reader's tree: the nav rail and the page's hits as
-/// laid out now. Skipped while no client listens, unless `force` (the first
+/// The side bar, the page's hits as laid out now and the title bar's buttons.
+fn nodes_of(
+    f: &Frame,
+    page: Page,
+    hits: &[Hit],
+    model: &Model,
+    maximized: bool,
+) -> Vec<crate::a11y::Node> {
+    let mut nav: Vec<crate::a11y::NavItem> = f
+        .nav
+        .iter()
+        .map(|(r, p)| crate::a11y::NavItem {
+            id: focus_id(Target::Nav(*p)),
+            label: p.label(),
+            desc: nav_hint(*p, false),
+            rect: *r,
+            current: *p == page,
+        })
+        .collect();
+    if let Some(r) = f.fold {
+        nav.insert(
+            0,
+            crate::a11y::NavItem {
+                id: FOLD_FOCUS,
+                label: fold_name(f),
+                desc: pages::fold_desc(folded(f)),
+                rect: r,
+                current: false,
+            },
+        );
+    }
+    let mut nodes = crate::a11y::tree(&nav, page, hits, HIT_BASE, model);
+    nodes.extend(caption_nodes(&f.cap, maximized));
+    nodes
+}
+
+/// The open window, as a screen reader sees it.
+struct Spoken(HWND);
+
+impl crate::a11y::Tree for Spoken {
+    fn nodes(&self) -> Vec<crate::a11y::Node> {
+        let hwnd = self.0;
+        // SAFETY: plain query on our own window.
+        let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
+        with(hwnd, |st| {
+            let (f, hits) = layout_now(hwnd, st);
+            nodes_of(&f, st.page, &hits, &st.model, maximized)
+        })
+        .unwrap_or_default()
+    }
+
+    fn act(&self, id: u32) {
+        uia_act(self.0, id, crate::uia::Act::Activate as isize);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<crate::a11y::Node> {
+    let model = crate::review_samples::main_model();
+    let f = frame_with(
+        crate::look::Look::Relay,
+        1000.0,
+        700.0,
+        1.0,
+        1,
+        SideBar::default(),
+        Page::Home,
+    );
+    let hits = pages::layout(Page::Home, f.content, f.content, 1.0, &model);
+    nodes_of(&f, Page::Home, &hits, &model, false)
+}
+
+/// Publishes the screen reader's tree. Skipped while no client listens, unless `force` (the first
 /// `WM_GETOBJECT`).
 fn publish_tree(hwnd: HWND, force: bool) {
     if !force && !crate::uia::listening() {
         return;
     }
-    let snap = with(hwnd, |st| {
-        let (f, hits) = layout_now(hwnd, st);
-        let nav: Vec<crate::a11y::NavItem> = f
-            .nav
-            .iter()
-            .map(|(r, p)| crate::a11y::NavItem {
-                id: focus_id(Target::Nav(*p)),
-                label: p.label(),
-                desc: nav_hint(*p, false),
-                rect: *r,
-                current: *p == st.page,
-            })
-            .collect();
-        let mut nav = nav;
-        if let Some(r) = f.fold {
-            nav.insert(
-                0,
-                crate::a11y::NavItem {
-                    id: FOLD_FOCUS,
-                    label: fold_name(&f),
-                    desc: pages::fold_desc(folded(&f)),
-                    rect: r,
-                    current: false,
-                },
-            );
-        }
-        let mut nodes = crate::a11y::tree(&nav, st.page, &hits, HIT_BASE, &st.model);
-        // SAFETY: plain query on our own window.
-        let maximized = unsafe { IsZoomed(hwnd) }.as_bool();
-        nodes.extend(caption_nodes(&f.cap, maximized));
-        crate::uia::Snapshot {
-            nodes,
-            focus: st.focus,
-        }
-    });
-    if let Some(snap) = snap {
-        crate::uia::publish(hwnd.0 as isize, snap);
+    let nodes = crate::a11y::Tree::nodes(&Spoken(hwnd));
+    if let Some(focus) = with(hwnd, |st| st.focus) {
+        crate::uia::publish(hwnd.0 as isize, crate::uia::Snapshot { nodes, focus });
     }
+}
+
+/// What to say when the conversation gains a message from a phone: who sent what kind, never its words.
+fn arrived(old: &[crate::timeline::Entry], new: &[crate::timeline::Entry], now: u64) -> Option<String> {
+    use crate::timeline::{Dir, Kind};
+    let fresh = new
+        .iter()
+        .filter(|e| e.dir == Dir::ToPc && now.saturating_sub(e.at) < 60)
+        .filter(|e| !old.iter().any(|o| o.id == e.id))
+        .filter_map(|e| match e.kind {
+            Kind::ClipText => Some((e, "Text")),
+            Kind::ClipImage => Some((e, "Picture")),
+            Kind::File => Some((e, "File")),
+            Kind::Notification | Kind::Audio => None,
+        })
+        .max_by_key(|(e, _)| e.id)?;
+    Some(format!("{} from {}", fresh.1, fresh.0.peer))
 }
 
 /// A pattern call from a screen reader for node `id` (a focus id).
@@ -5415,6 +5469,7 @@ pub fn refresh() {
     let mut model = HOST.get().map(|h| (h.model)()).unwrap_or_default();
     model.fill_home();
     // Called every second by the tray: repaint only on a real change.
+    let mut said = None;
     let changed = with(hwnd, |st| {
         // Another phone's conversation opens at its newest entry.
         if st.model.home.phone.as_ref().map(|p| p.id) != model.home.phone.as_ref().map(|p| p.id) {
@@ -5454,6 +5509,10 @@ pub fn refresh() {
             pages::transfers::set_selection(model.transfers.selected.clone());
         }
         let changed = st.model != model;
+        if st.page == Page::Home {
+            let now = crate::timeline::now_unix();
+            said = arrived(&st.model.home.recent, &model.home.recent, now);
+        }
         // A file that left or joined the list: the others move up or down to their places.
         if st.page == Page::Transfers && st.model.transfers.keys() != model.transfers.keys() {
             let was = pages::Was {
@@ -5481,6 +5540,9 @@ pub fn refresh() {
         st.model = model;
         (changed, anchor)
     });
+    if let Some(words) = said {
+        crate::uia::announce(hwnd, &words);
+    }
     if let Some((true, anchor)) = changed {
         fit_scroll(hwnd);
         // A new entry above the view must not push what is being read away.
@@ -5559,6 +5621,23 @@ mod tests {
                 (None, false, Page::Home, settings::Page::Devices, false)
             );
         }
+    }
+
+    #[test]
+    fn a_new_message_from_the_phone_is_announced_once_without_its_words() {
+        use crate::timeline::{clip_text_entry, notification_entry, Dir};
+        let old = clip_text_entry("Pixel 8", Dir::ToPc, "before", false);
+        let now = old.at;
+        let new = clip_text_entry("Pixel 8", Dir::ToPc, "the door code", false);
+        let said = arrived(&[old.clone()], &[new.clone(), old.clone()], now);
+        assert_eq!(said.as_deref(), Some("Text from Pixel 8"));
+        // The same list again, an own send, a notification (Windows reads its toast) and an old row say nothing.
+        let same = [new.clone(), old.clone()];
+        assert_eq!(arrived(&same, &same, now), None);
+        let own = clip_text_entry("Pixel 8", Dir::ToPhone, "mine", false);
+        let note = notification_entry("Pixel 8", "Messages");
+        assert_eq!(arrived(&[], &[own, note], now), None);
+        assert_eq!(arrived(&[], &[old], now + 3600), None);
     }
 
     #[test]
