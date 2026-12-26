@@ -6,6 +6,7 @@
 
 use std::{collections::HashSet, path::Path, sync::OnceLock};
 
+use windows::Win32::System::Com::STGM_READWRITE;
 use windows::{
     core::{implement, Interface, Ref, BOOL, GUID, HSTRING, PCWSTR},
     Data::Xml::Dom::XmlDocument,
@@ -71,6 +72,9 @@ pub fn register(on_activate: OnActivate, on_dismiss: OnDismiss) -> Result<(), St
     let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     write_shortcut(&exe)?;
     write_com_server(&exe)?;
+    if let Some(dir) = pinned_folder() {
+        name_pinned(&dir, &exe);
+    }
     let factory: IClassFactory = Factory.into();
     // SAFETY: the factory is a valid COM object; the registration lives as
     // long as the process (Windows drops it at exit).
@@ -352,4 +356,108 @@ pub fn history_tags() -> Result<HashSet<String>, String> {
         }
     }
     Ok(tags)
+}
+
+/// A shortcut to Relay pinned before toasts had a name lacks it, and the running window then gets a second taskbar
+/// button. Gives every such shortcut in `dir` the name; others are left alone.
+fn name_pinned(dir: &Path, exe: &Path) -> usize {
+    let Ok(links) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    links
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk")))
+        // A shortcut that cannot be read or written stays as it is: it only shows a second button.
+        .filter(|p| name_link(p, exe).unwrap_or(false))
+        .count()
+}
+
+/// True when `link` points at `exe`, had no name and got ours.
+fn name_link(link: &Path, exe: &Path) -> windows::core::Result<bool> {
+    let file = HSTRING::from(link.as_os_str());
+    // SAFETY: standard IShellLink / IPropertyStore use on this thread's STA; both values are cleared.
+    unsafe {
+        let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+        let pf: IPersistFile = sl.cast()?;
+        pf.Load(&file, STGM_READWRITE)?;
+        let mut target = [0u16; 1024];
+        sl.GetPath(&mut target, std::ptr::null_mut(), 0)?;
+        let end = target.iter().position(|c| *c == 0).unwrap_or(target.len());
+        let target = String::from_utf16_lossy(&target[..end]);
+        if !std::ffi::OsStr::new(&target).eq_ignore_ascii_case(exe.as_os_str()) {
+            return Ok(false);
+        }
+        let store: IPropertyStore = sl.cast()?;
+        let mut had = store.GetValue(&PKEY_APP_ID)?;
+        let named = !had.to_string().is_empty();
+        let _ = PropVariantClear(&mut had);
+        if named {
+            return Ok(false);
+        }
+        let mut id = string_variant(AUMID)?;
+        let set = store
+            .SetValue(&PKEY_APP_ID, &id)
+            .and_then(|_| store.Commit());
+        let _ = PropVariantClear(&mut id);
+        set?;
+        pf.Save(&file, true)?;
+    }
+    Ok(true)
+}
+
+/// Where Windows keeps what the person pinned to the taskbar.
+fn pinned_folder() -> Option<std::path::PathBuf> {
+    let appdata = std::env::var_os("APPDATA")?;
+    Some(
+        std::path::PathBuf::from(appdata)
+            .join(r"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar"),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows::Win32::System::Com::STGM_READ;
+
+    fn link(at: &Path, target: &Path) {
+        // SAFETY: standard IShellLink use on this thread.
+        unsafe {
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            sl.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
+            let pf: IPersistFile = sl.cast().unwrap();
+            pf.Save(&HSTRING::from(at.as_os_str()), true).unwrap();
+        }
+    }
+
+    fn name_of(at: &Path) -> String {
+        // SAFETY: as above; the value is cleared.
+        unsafe {
+            let sl: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+            let pf: IPersistFile = sl.cast().unwrap();
+            pf.Load(&HSTRING::from(at.as_os_str()), STGM_READ).unwrap();
+            let store: IPropertyStore = sl.cast().unwrap();
+            let mut v = store.GetValue(&PKEY_APP_ID).unwrap();
+            let s = v.to_string();
+            let _ = PropVariantClear(&mut v);
+            s
+        }
+    }
+
+    #[test]
+    fn only_a_pinned_shortcut_to_this_exe_is_named() {
+        // SAFETY: COM for this test thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let dir = std::env::temp_dir().join(format!("pb-pinned-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let exe = std::env::current_exe().unwrap();
+        let (mine, other) = (dir.join("Relay.lnk"), dir.join("Other.lnk"));
+        link(&mine, &exe);
+        link(&other, Path::new(r"C:\Windows\notepad.exe"));
+        assert_eq!(name_pinned(&dir, &exe), 1);
+        assert_eq!(name_of(&mine), AUMID);
+        assert_eq!(name_of(&other), "");
+        assert_eq!(name_pinned(&dir, &exe), 0, "once is enough");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }
