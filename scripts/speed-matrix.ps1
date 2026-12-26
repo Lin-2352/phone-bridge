@@ -6,6 +6,7 @@
 #   pwsh scripts/speed-matrix.ps1 -Scenario "phone hotspot 5GHz"
 #
 # Needs: pb-tray running (test dir below), Phone Bridge on and paired, adb.
+# pb-tray must be built with --features test-hooks: other builds keep file names out of tray.log, which this reads.
 # Sends 300 MB PC -> phone (Phone Bridge in the background) and 2 x 100 MB
 # phone -> PC, checks MD5, records link facts, appends to %TEMP%\pb-speed-matrix.csv.
 param(
@@ -18,6 +19,10 @@ $adb = "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe"
 function A { & $adb -s $Serial @args }
 $tray = Join-Path $PSScriptRoot "..\target\spike\pb-tray.exe"
 $log = Join-Path $TrayDir "tray.log"
+# Only a test-hooks build holds this switch's name (CI checks that a release one does not).
+if (-not (Select-String -Path $tray -Pattern "--test-auto-accept" -SimpleMatch -Quiet)) {
+    throw "Build pb-tray with --features test-hooks first: without it tray.log has no file names to wait for."
+}
 function TrayCount($pattern) { (Get-Content $log | Select-String $pattern).Count }
 # One CSV row; fields quoted (SSIDs can contain commas and quotes).
 function Row([object[]]$fields) {

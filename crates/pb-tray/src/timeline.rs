@@ -270,6 +270,7 @@ fn parse_opt_n<T: std::str::FromStr>(f: &str) -> Result<Option<T>, String> {
 
 /// `tl1` header, then one tab-separated line per entry:
 /// kind, dir, at, peer, name, size, path, chars, width, height, app, then the phone's id when it is known.
+/// Going back: a Relay from before the id column skips the lines that have it, and drops them at its next write.
 pub fn encode(v: &[Entry]) -> Vec<u8> {
     let mut o = String::from(HEADER);
     o.push('\n');
