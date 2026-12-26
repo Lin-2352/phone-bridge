@@ -1361,7 +1361,12 @@ fn migrate_globals(
     paired: &[String],
     s: &mut crate::settings::Settings,
 ) -> bool {
-    let changed = !s.perms_moved && d.migrate(paired, &globals_of(s));
+    let mut changed = false;
+    if !s.perms_moved {
+        let g = globals_of(s);
+        changed |= d.migrate(paired, &g);
+        changed |= d.migrate_clipboard_grant(paired, g.clipboard);
+    }
     // Not marked while nothing could be copied: no phone to copy to, or the device file is not writable.
     s.perms_moved |= !paired.is_empty() && !d.save_blocked();
     changed
@@ -1371,15 +1376,14 @@ fn migrate_globals(
 /// starts and before anything mirrors the globals (after that the globals mean "some phone has it", not the old
 /// value). A phone that is still unmarked after this reads as closed.
 pub fn migrate_paired_at_start(settings: &SharedSettings, paired: &[String]) {
-    let Ok(on) = settings.lock().map(|s| globals_of(&s).clipboard) else {
+    // A copy, so that the settings are never held while the device store is.
+    let Ok(mut copy) = settings.lock().map(|s| s.clone()) else {
         return;
     };
-    update_devices(|d| {
-        settings
-            .lock()
-            .is_ok_and(|mut s| migrate_globals(d, paired, &mut s))
-    });
-    update_devices(|d| d.migrate_clipboard_grant(paired, on));
+    update_devices(|d| migrate_globals(d, paired, &mut copy));
+    if let Ok(mut s) = settings.lock() {
+        s.perms_moved = copy.perms_moved;
+    }
     sync_mirror(settings);
 }
 
@@ -4666,15 +4670,18 @@ mod tests {
         // A real old install: its globals are its own.
         let mut s = crate::settings::Settings {
             allow_control: true,
+            universal_clipboard: true,
             ..Default::default()
         };
         let mut d = DeviceStore::default();
         assert!(super::migrate_globals(&mut d, &paired, &mut s));
         assert_eq!(d.perms(&id).control, Allow::Always);
+        assert!(d.perms(&id).clipboard);
         // The same settings after devices.txt went missing.
         let mut lost = DeviceStore::default();
         assert!(!super::migrate_globals(&mut lost, &paired, &mut s));
         assert_eq!(lost.perms(&id).control, Allow::Ask);
+        assert!(!lost.perms(&id).clipboard);
     }
 
     /// The tray icon read "Sharing" until something else happened: a share that ended and is retried sends the UI

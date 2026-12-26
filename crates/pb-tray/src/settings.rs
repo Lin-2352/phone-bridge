@@ -596,6 +596,8 @@ fn save_shared_with(
 
 #[cfg(test)]
 mod tests {
+    // Elsewhere a file in the path reads as an error of its own, which takes the "never write over it" way out.
+    #[cfg(windows)]
     #[test]
     fn a_migration_that_cannot_be_saved_says_so() {
         let d = std::env::temp_dir().join(format!("pb-unsaved-{}", std::process::id()));
