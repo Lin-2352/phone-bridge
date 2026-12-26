@@ -35,6 +35,8 @@
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- "Silence" on a call toast: ringer to vibrate for that call (user grants it). -->
     <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- "Ring my phone": the Stop button over the lock screen (where Android refuses it, a notification). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <!-- Notifications on PC: names and icons of the apps whose notifications
          are shown (Android 11+ hides other apps unless declared here). -->
@@ -200,6 +202,13 @@
             android:excludeFromRecents="true"
             android:taskAffinity=""
             android:theme="@style/Theme.Relay.Translucent" />
+
+        <activity
+            android:name=".RingActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Relay.Fullscreen" />
 
         <service
             android:name=".PbService"

@@ -290,6 +290,7 @@ class PbService : Service() {
         runCatching { unregisterReceiver(screenWatch) }
         runCatching { unregisterReceiver(statusDismissed) }
         TouchWatch.stop(this)
+        Ring.stop(this)
         if (instance === this) instance = null
         AppLog.event("events", "service_stop")
         AppLog.flush()
@@ -457,6 +458,7 @@ class PbService : Service() {
         n.setAllowControl(false) // per-PC "Always allow" is applied in PcAsks.control
         n.setNotifyEnabled(prefs.notifyToPc)
         n.setNotifyHandler(NotifyActions)
+        n.setRingListener(Ring.listener(this))
         n.setAudioSink(AudioShare.sink)
         Bridge.allowControl.value = prefs.allowControl
         ControlService.instance?.let { n.setInputListener(it) }

@@ -85,6 +85,7 @@ class TransferReceiver : BroadcastReceiver() {
                 TransferNotes.show(context, incoming)
                 Log.i(TAG, "TRANSFER cancel requested incoming=$incoming")
             }
+            "stopRing" -> Ring.stop(context)
             "save" -> {
                 val app = context.applicationContext
                 val e = PbEvent.FileReceived(

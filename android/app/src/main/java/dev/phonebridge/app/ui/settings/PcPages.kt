@@ -176,6 +176,17 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             PermissionRow(p, k)
         }
         Note("“Always” allows it without asking. “Never” refuses it without asking.")
+        RowDivider()
+        var ring by remember(p.id) { mutableStateOf(prefs.pcFlag(p.id, "ring")) }
+        RelayRow(
+            title = "Ring my phone",
+            supporting = "This PC may sound the alarm for up to a minute, to find the phone",
+            checked = ring,
+            onChecked = { on ->
+                val apply = { ring = on; prefs.setPcFlag(p.id, "ring", on); if (!on) dev.phonebridge.app.Ring.stop(ctx) }
+                ctx.flipSwitch(SwitchKey.RingPhone, on) { apply() }
+            },
+        )
     }
     SectionHeader("Share with this PC")
     RelayCard { PcShares(p.id) }

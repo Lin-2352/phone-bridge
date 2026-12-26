@@ -4,7 +4,7 @@ import android.content.Context
 import androidx.fragment.app.FragmentActivity
 
 /** The switches that need the unlock when turned on, wherever they are shown (Settings, the Quick panel, a PC's permissions). */
-enum class SwitchKey { ShareClipboard, AcceptAutomatically, PasswordsAndCodes, LetPcControl, ShowScreenWithoutAsking, ShareAudioWithoutAsking, SendWithoutConfirm }
+enum class SwitchKey { ShareClipboard, AcceptAutomatically, PasswordsAndCodes, LetPcControl, ShowScreenWithoutAsking, ShareAudioWithoutAsking, SendWithoutConfirm, RingPhone }
 
 /**
  * The one rule for these switches: turning one on asks for the unlock, turning any off never does (it only takes
@@ -25,6 +25,8 @@ fun gateFor(key: SwitchKey, turningOn: Boolean): Guarded? {
         SwitchKey.ShareAudioWithoutAsking -> Guarded.AlwaysAllow
         // Whatever is shared to a PC leaves without the "Send to PC?" question.
         SwitchKey.SendWithoutConfirm -> Guarded.AlwaysAllow
+        // A PC may then make noise here with nobody asked.
+        SwitchKey.RingPhone -> Guarded.AlwaysAllow
     }
 }
 
@@ -37,6 +39,7 @@ fun switchReason(key: SwitchKey): String = when (key) {
     SwitchKey.ShowScreenWithoutAsking -> "Show my screen on my PC without asking"
     SwitchKey.ShareAudioWithoutAsking -> "Share audio without asking"
     SwitchKey.SendWithoutConfirm -> "Send without confirming"
+    SwitchKey.RingPhone -> "Ring my phone"
 }
 
 /**
