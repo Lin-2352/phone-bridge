@@ -68,6 +68,17 @@ impl Node {
     }
 }
 
+/// The node at a client point: the smallest one there, so a button on a tile or a bar is found before what
+/// holds it.
+pub fn at(nodes: &[Node], x: f32, y: f32) -> Option<u32> {
+    let area = |r: &RectF| (r.right - r.left) * (r.bottom - r.top);
+    nodes
+        .iter()
+        .filter(|n| x >= n.rect.left && x < n.rect.right && y >= n.rect.top && y < n.rect.bottom)
+        .min_by(|a, b| area(&a.rect).total_cmp(&area(&b.rect)))
+        .map(|n| n.id)
+}
+
 /// What a window other than the main one gives a screen reader, and what pressing one of its controls does.
 pub trait Tree {
     fn nodes(&self) -> Vec<Node>;
@@ -227,12 +238,13 @@ mod tests {
                 vec!["Back", "Home", "Recents", "Touch", "Pin", "Dim"],
             ),
             (
+                "tray window",
+                crate::flyout::sample_nodes(),
+                vec!["Camera", "Camera window", "Send files", "Close"],
+            ),
+            (
                 "answer",
-                vec![Node::text(
-                    1,
-                    "Sent to Pixel 8",
-                    crate::fluent::rectf(0.0, 0.0, 1.0, 1.0),
-                )],
+                crate::status::sample_nodes(),
                 vec!["Sent to Pixel 8"],
             ),
         ];
@@ -245,6 +257,19 @@ mod tests {
             ids.sort_unstable();
             ids.dedup();
             assert_eq!(ids.len(), nodes.len(), "{window}: two share an id");
+            for n in &nodes {
+                let r = n.rect;
+                assert!(
+                    r.right > r.left && r.bottom > r.top,
+                    "{window}: {} is nowhere",
+                    n.name
+                );
+                // Pointing at a control finds that control, not what lies under it.
+                if !n.text {
+                    let (x, y) = ((r.left + r.right) / 2.0, (r.top + r.bottom) / 2.0);
+                    assert_eq!(at(&nodes, x, y), Some(n.id), "{window}: {}", n.name);
+                }
+            }
             for w in wanted {
                 assert!(
                     nodes.iter().any(|n| n.name == w),

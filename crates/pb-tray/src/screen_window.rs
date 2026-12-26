@@ -1308,7 +1308,14 @@ impl Tree for Spoken {
     fn nodes(&self) -> Vec<Node> {
         let v = &self.bars;
         let places = targets(self.client, self.s);
-        let top = rectf(0.0, 0.0, self.client.right as f32, px(self.s, TOP) as f32);
+        // Where `draw_bars` writes it: up to the first button.
+        let right = places.first().map_or(self.client.right, |(r, _)| r.left) - px(self.s, 8);
+        let top = rectf(
+            px(self.s, 12) as f32,
+            0.0,
+            right as f32,
+            px(self.s, TOP) as f32,
+        );
         let mut nodes = vec![Node::text(10, &status_line(v), top)];
         for (i, t) in TARGETS.into_iter().enumerate() {
             let Some((r, _)) = places.iter().find(|(_, x)| *x == t) else {
@@ -1637,6 +1644,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         if let Some(opts) = with(|s| s.opts.clone()) {
                             (opts.on_closed)();
                         }
+                        crate::ui::session_changed();
                     }
                     if let Some((r, msgs)) = with(|s| (s.remote.clone(), s.msgs.clone())) {
                         r.close();

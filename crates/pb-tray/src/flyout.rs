@@ -1041,6 +1041,19 @@ impl Tree for Spoken {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        model: Model {
+            peer: Some("Pixel 8".into()),
+            ..Default::default()
+        },
+        s: 1.0,
+        hwnd: 0,
+    }
+    .nodes()
+}
+
 /// Publishes the flyout's tree, with the control the keyboard is on.
 fn publish_tree(hwnd: HWND) {
     let focus = CURRENT.lock().ok().and_then(|g| {

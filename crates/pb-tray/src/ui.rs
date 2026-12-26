@@ -1784,12 +1784,12 @@ fn current_face(st: &State) -> (Face, String) {
     let audio = crate::audio_state::Dir::ALL
         .iter()
         .any(|d| crate::audio::phase(*d) == crate::audio_state::Phase::Running);
-    let (_, screen_live, camera, _, control) = session_flags();
+    let (_, screen_live, _, camera_live, control) = session_flags();
     tray_face(
         core_error().as_deref(),
         paused,
         phone.as_ref().map(|c| (c.name.as_str(), c.path.words())),
-        screen_live || camera || control || audio,
+        screen_live || camera_live || control || audio,
     )
 }
 
@@ -1902,6 +1902,22 @@ pub fn pill(text: &str, secs: u32) {
         TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed),
         UiEvent::Pill(text.to_owned(), secs),
     );
+}
+
+/// Something started or stopped that no event tells of: has the tray read what is running again.
+pub(crate) fn session_changed() {
+    let tray = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if tray != 0 {
+        // SAFETY: posting to our own window; an empty batch of events only refreshes.
+        let _ = unsafe {
+            PostMessageW(
+                Some(HWND(tray as *mut _)),
+                WM_CORE_EVENT,
+                WPARAM(0),
+                LPARAM(0),
+            )
+        };
+    }
 }
 
 pub fn post_event(hwnd_raw: isize, e: UiEvent) {
@@ -3057,6 +3073,7 @@ fn end_control(hwnd: HWND, why: &str, via: &str) {
         unsafe { windows::Win32::UI::WindowsAndMessaging::KillTimer(Some(hwnd), TIMER_CONTROL) };
     crate::status::show(why, 4);
     balloon(hwnd, "Relay", why);
+    session_changed();
 }
 
 /// The menu entry and the Home tile: start when idle, otherwise stop or

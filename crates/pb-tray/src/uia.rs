@@ -495,10 +495,7 @@ impl IRawElementProviderFragmentRoot_Impl for Elem_Impl {
         }
         let s = snapshot_for(self.hwnd);
         let (px, py) = (p.x as f32, p.y as f32);
-        let hit = s.nodes.iter().find(|n| {
-            px >= n.rect.left && px < n.rect.right && py >= n.rect.top && py < n.rect.bottom
-        });
-        Ok(provider(self.sibling(hit.map(|n| n.id))))
+        Ok(provider(self.sibling(crate::a11y::at(&s.nodes, px, py))))
     }
 
     fn GetFocus(&self) -> windows::core::Result<IRawElementProviderFragment> {

@@ -310,6 +310,7 @@ fn main() {
     let mut auto_accept = false;
     let mut send_clipboard = false;
     let mut open_received = false;
+    let mut pick = false;
     let mut ui_request: Option<ipc::Request> = None;
     let mut send_files: Vec<PathBuf> = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -327,12 +328,7 @@ fn main() {
             a if is_test_auto_accept(a) => auto_accept = true,
             "--send-clipboard" => send_clipboard = true,
             // The jump list's own two: pick here and hand the files on, or open the folder and be done.
-            "--send-files" => {
-                send_files = ui::pick_files();
-                if send_files.is_empty() {
-                    return;
-                }
-            }
+            "--send-files" => pick = true,
             "--open-received" => open_received = true,
             "--pull-clipboard" => ui_request = Some(ipc::Request::PullClipboard),
             "--settings" => ui_request = Some(ipc::Request::Settings),
@@ -388,6 +384,13 @@ fn main() {
         let _ = windows::Win32::UI::HiDpi::SetProcessDpiAwarenessContext(
             windows::Win32::UI::HiDpi::DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
         );
+    }
+    // After the DPI call: no window may exist before it, and this process can go on to be the tray.
+    if pick {
+        send_files = ui::pick_files();
+        if send_files.is_empty() {
+            return;
+        }
     }
     // Started by the Windows share sheet: hand the item to the running tray
     // (starting it if needed), tell Windows we are done, and exit.

@@ -10,6 +10,7 @@ use crate::{
     uia::WM_UIA_ACT,
 };
 use std::{cell::RefCell, sync::Mutex};
+use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetClientRect};
 
 use windows::{
     core::{w, PCWSTR},
@@ -137,7 +138,7 @@ fn paint(hwnd: HWND) {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
-        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now()) {
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now(hwnd)) {
             return done;
         }
     }
@@ -256,24 +257,42 @@ pub fn rect() -> Option<windows::Win32::Foundation::RECT> {
 
 /// Show `text` for `secs` seconds (replacing any current message). UI thread.
 /// The pill as a screen reader has it: its words.
-struct Spoken(String);
+struct Spoken {
+    words: String,
+    client: RectF,
+}
 
 impl Spoken {
-    fn now() -> Spoken {
+    fn now(hwnd: HWND) -> Spoken {
         let words = CURRENT
             .lock()
             .ok()
             .and_then(|g| g.as_ref().map(|p| p.text.clone()));
-        Spoken(words.unwrap_or_default())
+        let mut c = RECT::default();
+        // SAFETY: a plain query on our own window.
+        let _ = unsafe { GetClientRect(hwnd, &mut c) };
+        Spoken {
+            words: words.unwrap_or_default(),
+            client: fluent::from_rect(c),
+        }
     }
 }
 
 impl Tree for Spoken {
     fn nodes(&self) -> Vec<Node> {
-        vec![Node::text(1, &self.0, rectf(0.0, 0.0, 0.0, 0.0))]
+        vec![Node::text(1, &self.words, self.client)]
     }
 
     fn act(&self, _id: u32) {}
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        words: "Sent to Pixel 8".into(),
+        client: rectf(0.0, 0.0, W as f32, H as f32),
+    }
+    .nodes()
 }
 
 pub fn show(text: &str, secs: u32) {

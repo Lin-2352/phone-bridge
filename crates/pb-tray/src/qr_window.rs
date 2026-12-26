@@ -12,6 +12,7 @@ use std::{
     sync::{Mutex, OnceLock},
     time::{Duration, Instant},
 };
+use windows::Win32::UI::WindowsAndMessaging::GetClientRect;
 
 use windows::{
     core::{w, PCWSTR},
@@ -66,34 +67,61 @@ thread_local! {
 /// The window as a screen reader has it: what the code is, then the lines under it. It has nothing to press.
 struct Spoken {
     lines: [String; 3],
+    /// The window's client size and scale, and the code's size in squares.
+    client: (i32, i32),
+    s: f32,
+    modules: usize,
 }
 
 impl Spoken {
-    fn now() -> Spoken {
+    fn now(hwnd: HWND) -> Spoken {
         let now = Instant::now();
-        let left = CURRENT.lock().ok().and_then(|g| {
+        let shown = CURRENT.lock().ok().and_then(|g| {
             g.as_ref().map(|s| {
                 (
                     s.refresh_in.saturating_sub(now.duration_since(s.shown_at)),
                     s.closes_at.saturating_duration_since(now),
+                    s.matrix.size,
                 )
             })
         });
-        let (new_code_in, closes_in) = left.unwrap_or_default();
+        let (new_code_in, closes_in, modules) = shown.unwrap_or_default();
+        let mut client = RECT::default();
+        // SAFETY: a plain query on our own window.
+        let _ = unsafe { GetClientRect(hwnd, &mut client) };
         Spoken {
             lines: lines(new_code_in, closes_in),
+            client: (client.right, client.bottom),
+            s: fluent::scale(hwnd),
+            modules,
         }
     }
 }
 
 impl Tree for Spoken {
     fn nodes(&self) -> Vec<Node> {
-        let nowhere = rectf(0.0, 0.0, 0.0, 0.0);
-        std::iter::once("Code to scan with your phone")
-            .chain(self.lines.iter().map(String::as_str))
-            .enumerate()
-            .map(|(i, words)| Node::text(i as u32 + 1, words, nowhere))
-            .collect()
+        let (width, height) = self.client;
+        let text_h = (TEXT_H as f32 * self.s) as i32;
+        let q = qr_box(width, height, text_h, self.modules);
+        let code = rectf(
+            q.off_x as f32,
+            q.off_y as f32,
+            (q.off_x + q.side) as f32,
+            (q.off_y + q.side) as f32,
+        );
+        let mut v = vec![Node::text(1, "Code to scan with your phone", code)];
+        let mut top = code.bottom + 10.0 * self.s;
+        for (i, line) in self.lines.iter().enumerate() {
+            let r = rectf(
+                12.0 * self.s,
+                top,
+                width as f32 - 12.0 * self.s,
+                top + LINE_H * self.s,
+            );
+            v.push(Node::text(i as u32 + 2, line, r));
+            top = r.bottom;
+        }
+        v
     }
 
     fn act(&self, _id: u32) {}
@@ -103,6 +131,9 @@ impl Tree for Spoken {
 pub(crate) fn sample_nodes() -> Vec<Node> {
     Spoken {
         lines: lines(Duration::from_secs(20), Duration::from_secs(100)),
+        client: (444, 536),
+        s: 1.0,
+        modules: 33,
     }
     .nodes()
 }
@@ -152,14 +183,14 @@ pub fn set_on_user_close(f: Box<dyn Fn() + Send + Sync>) {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
-        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now()) {
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now(hwnd)) {
             return done;
         }
     }
     match msg {
         WM_PAINT => {
             paint(hwnd);
-            crate::uia::refresh(hwnd, &Spoken::now(), None);
+            crate::uia::refresh(hwnd, &Spoken::now(hwnd), None);
             LRESULT(0)
         }
         // We paint every pixel ourselves (Direct2D): skipping the
