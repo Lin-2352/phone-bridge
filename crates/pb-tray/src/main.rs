@@ -291,7 +291,8 @@ fn main() {
             std::process::exit(camera_register::register_elevated(&sid));
         }
         if argv.iter().any(|a| a == "--unregister-camera") {
-            std::process::exit(camera_register::unregister_elevated());
+            let any = argv.iter().any(|a| a == "--any");
+            std::process::exit(camera_register::unregister_elevated(any));
         }
     }
     let default_dir = portable::pick_default_dir(

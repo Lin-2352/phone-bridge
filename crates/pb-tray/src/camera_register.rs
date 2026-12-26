@@ -26,9 +26,9 @@ use windows::{
         Storage::FileSystem::{MoveFileExW, MOVEFILE_DELAY_UNTIL_REBOOT},
         System::{
             Registry::{
-                RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegOpenKeyExW, RegQueryValueExW,
-                RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
-                REG_OPTION_NON_VOLATILE, REG_SZ,
+                RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegGetValueW, RegOpenKeyExW,
+                RegQueryValueExW, RegSetValueExW, HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WRITE,
+                REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_SZ,
             },
             Threading::{GetExitCodeProcess, WaitForSingleObject, INFINITE},
         },
@@ -350,6 +350,21 @@ fn set_reg_string(key: HKEY, name: Option<&str>, value: &str) -> bool {
     r == WIN32_ERROR(0)
 }
 
+/// Writes [`OWNER`] on the class key, which exists by now.
+fn set_owner(exe: &str) -> bool {
+    let mut key = HKEY::default();
+    let sub = HSTRING::from(clsid_key());
+    // SAFETY: opening our own class key; closed again.
+    unsafe {
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, &sub, None, KEY_WRITE, &mut key) != WIN32_ERROR(0) {
+            return false;
+        }
+        let ok = set_reg_string(key, Some(OWNER), exe);
+        let _ = RegCloseKey(key);
+        ok
+    }
+}
+
 /// The elevated install. `user_sid`: the account that will stream.
 pub fn register_elevated(user_sid: &str) -> i32 {
     // SAFETY: a plain query.
@@ -431,6 +446,8 @@ pub fn register_elevated(user_sid: &str) -> i32 {
         let ok = set_reg_string(key, None, &installed.display().to_string())
             && set_reg_string(key, Some("ThreadingModel"), "Both");
         let _ = RegCloseKey(key);
+        let me = std::env::current_exe().unwrap_or_default();
+        let ok = ok && set_owner(&me.display().to_string());
         if !ok {
             return EXIT_REGISTRY_FAILED;
         }
@@ -439,11 +456,17 @@ pub fn register_elevated(user_sid: &str) -> i32 {
 }
 
 /// The elevated removal: class keys, frames file and DLLs. A DLL Frame
-/// Server still holds is deleted at the next restart.
-pub fn unregister_elevated() -> i32 {
+/// Server still holds is deleted at the next restart. `any`: the person asked
+/// for it in Relay; without it (an uninstall) another copy's camera stays.
+pub fn unregister_elevated(any: bool) -> i32 {
     // SAFETY: a plain query.
     if !unsafe { IsUserAnAdmin() }.as_bool() {
         return EXIT_NOT_ELEVATED;
+    }
+    let me = std::env::current_exe().unwrap_or_default();
+    if !any && keeps_camera(recorded_owner().as_deref(), &me) {
+        // Success: the uninstaller reports any other code as a failed removal.
+        return EXIT_OK;
     }
     // SAFETY: deleting our own class key.
     unsafe {
@@ -534,14 +557,67 @@ pub fn request_register(user_sid: &str) -> Result<(), RegisterError> {
     run_elevated(&format!("--register-camera --for-sid {user_sid}"))
 }
 
+/// Whether an uninstall leaves the camera alone: another copy of Relay, still on this PC, set it up.
+fn keeps_camera(recorded: Option<&std::path::Path>, me: &std::path::Path) -> bool {
+    recorded.is_some_and(|r| {
+        // Windows paths: the same file whatever the case.
+        !r.as_os_str().eq_ignore_ascii_case(me.as_os_str()) && r.is_file()
+    })
+}
+
+/// The value of the class key that names the copy of Relay which set the camera up.
+const OWNER: &str = "SetUpBy";
+
+fn recorded_owner() -> Option<PathBuf> {
+    let sub = HSTRING::from(clsid_key());
+    let name = HSTRING::from(OWNER);
+    let mut buf = [0u16; 1024];
+    let mut len = std::mem::size_of_val(&buf) as u32;
+    // SAFETY: a bounded read into our buffer; `len` is its size in bytes.
+    let r = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            &sub,
+            &name,
+            RRF_RT_REG_SZ,
+            None,
+            Some(buf.as_mut_ptr().cast()),
+            Some(&mut len),
+        )
+    };
+    if r != WIN32_ERROR(0) {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buf[..(len as usize / 2).min(buf.len())]);
+    Some(PathBuf::from(text.trim_end_matches('\0')))
+}
+
 /// Remove (one UAC prompt).
 pub fn request_unregister() -> Result<(), RegisterError> {
-    run_elevated("--unregister-camera")
+    run_elevated("--unregister-camera --any")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Uninstalling one copy took away the camera a portable copy had set up.
+    #[test]
+    fn another_copys_camera_is_kept_while_that_copy_is_there() {
+        let dir = std::env::temp_dir().join(format!("pb-cam-owner-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (other, me) = (dir.join("other.exe"), dir.join("me.exe"));
+        std::fs::write(&other, b"x").unwrap();
+        assert!(keeps_camera(Some(&other), &me));
+        assert!(!keeps_camera(Some(&me), &me), "its own");
+        assert!(
+            !keeps_camera(None, &me),
+            "set up before this was written down"
+        );
+        std::fs::remove_file(&other).unwrap();
+        assert!(!keeps_camera(Some(&other), &me), "that copy is gone");
+        let _ = std::fs::remove_dir(&dir);
+    }
 
     #[test]
     fn paths_are_under_programdata() {
@@ -690,6 +766,6 @@ mod tests {
             return;
         }
         assert_eq!(register_elevated("S-1-5-21-1"), EXIT_NOT_ELEVATED);
-        assert_eq!(unregister_elevated(), EXIT_NOT_ELEVATED);
+        assert_eq!(unregister_elevated(false), EXIT_NOT_ELEVATED);
     }
 }
