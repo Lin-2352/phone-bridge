@@ -121,6 +121,13 @@ class SurfaceShotsTest {
         notes.simple("A file from Desk PC did not arrive", "The link dropped. Send it again from the PC")
         notifyCamera(ctx, "Desk PC")
         notifySharing(ctx, "Desk PC")
+        repeat(8) { notes.file("Galaxy", "picture $it.jpg", 2_400_000u, uri, "image/jpeg", "Downloads/Relay") }
+        val svc = org.robolectric.Robolectric.buildService(dev.phonebridge.app.PbService::class.java).get()
+        val asks = dev.phonebridge.app.PcAsks(svc, notes)
+        asks.offer(uniffi.pb_ffi.PbEvent.IncomingOffer(1u, "Desk PC", "a", "Holiday plan.pdf", 2_400_000u))
+        asks.control(uniffi.pb_ffi.PbEvent.ControlRequest(2u, "Desk PC", "a"))
+        dev.phonebridge.app.ui.Transfers.feed(dev.phonebridge.app.ui.TransferSignal.Progress(1, "a", "Desk PC", "Holiday plan.pdf", 500, 1000, true, android.os.SystemClock.elapsedRealtime()))
+        dev.phonebridge.app.TransferNotes.show(ctx, incoming = true)
         nm.activeNotifications.sortedBy { it.id }.forEachIndexed { i, posted -> picture(posted.notification, "$dir/note-$i-$mode") }
     }
 
