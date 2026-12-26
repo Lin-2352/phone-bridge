@@ -66,4 +66,13 @@ class OutboxTest {
         Outbox.load(app)
         assertEquals(listOf("other"), Outbox.items.map { it.text })
     }
+
+    /** A PC removed from its own end arrives on the events thread; the list on screen changes on the main one. */
+    @Test fun a_removal_heard_off_the_main_thread_changes_the_list_on_it() = runBlocking {
+        Outbox.send(app, "a", "hello", historyOn = true, scope = this, on = now) { "x" }.join()
+        Thread { Outbox.keepOnly(app, emptyList()) }.apply { start(); join() }
+        assertEquals("not from that thread", listOf("hello"), Outbox.items.map { it.text })
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(emptyList<String>(), Outbox.items.map { it.text })
+    }
 }

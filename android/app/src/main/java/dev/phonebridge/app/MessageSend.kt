@@ -1,6 +1,8 @@
 package dev.phonebridge.app
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -154,7 +156,9 @@ object Outbox {
 
     /** A PC was removed: its messages leave the screen and the store. */
     fun keepOnly(ctx: Context, peerIds: List<String>) {
-        items.removeAll { it.peerId !in peerIds }
+        // A removal made on the PC is heard on the events thread.
+        val drop = { items.removeAll { it.peerId !in peerIds }; Unit }
+        if (Looper.myLooper() == Looper.getMainLooper()) drop() else Handler(Looper.getMainLooper()).post(drop)
         // By key, not from [items]: what was never loaded into memory must stay.
         val e = store(ctx).edit()
         store(ctx).all.keys.filter { it.substringAfter('/') !in peerIds }.forEach { e.remove(it) }
