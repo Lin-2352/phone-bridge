@@ -34,17 +34,21 @@ use windows::{
                 ISelectionItemProvider_Impl, IToggleProvider, IToggleProvider_Impl,
                 NavigateDirection, NavigateDirection_FirstChild, NavigateDirection_LastChild,
                 NavigateDirection_NextSibling, NavigateDirection_Parent,
-                NavigateDirection_PreviousSibling, ProviderOptions,
+                NavigateDirection_PreviousSibling, NotificationKind_ActionCompleted,
+                NotificationProcessing_ImportantMostRecent, ProviderOptions,
                 ProviderOptions_ServerSideProvider, ToggleState, ToggleState_Off, ToggleState_On,
-                UiaAppendRuntimeId, UiaHostProviderFromHwnd, UiaRect, UiaReturnRawElementProvider,
-                UIA_PATTERN_ID, UIA_PROPERTY_ID,
+                UiaAppendRuntimeId, UiaHostProviderFromHwnd, UiaRaiseNotificationEvent, UiaRect,
+                UiaReturnRawElementProvider, UIA_PATTERN_ID, UIA_PROPERTY_ID,
             },
-            WindowsAndMessaging::{GetClientRect, PostMessageW, WM_APP},
+            WindowsAndMessaging::{GetClientRect, PostMessageW, WM_APP, WM_DESTROY, WM_GETOBJECT},
         },
     },
 };
 
-use crate::{a11y::Node, pages::Role};
+use crate::{
+    a11y::{Node, Tree},
+    pages::Role,
+};
 
 /// Posted to the window by a pattern call: `wparam` = node id, `lparam` =
 /// an [`Act`] code.
@@ -103,6 +107,85 @@ pub fn listening() -> bool {
     unsafe { windows::Win32::UI::Accessibility::UiaClientsAreListening() }.as_bool()
 }
 
+/// Drops a closed window's snapshot: Windows hands the same handle out again.
+fn forget(hwnd: isize) {
+    if let Some(store) = SNAPSHOTS.lock().unwrap_or_else(|p| p.into_inner()).as_mut() {
+        store.remove(&hwnd);
+    }
+}
+
+/// Publishes `tree` for window `hwnd` when a screen reader is listening; `focus` is the node the keyboard is on,
+/// told to the reader when it moved.
+pub fn refresh(hwnd: HWND, tree: &dyn Tree, focus: Option<u32>) {
+    if !listening() {
+        return;
+    }
+    let moved = snapshot_for(hwnd.0 as isize).focus != focus;
+    let changed = publish(
+        hwnd.0 as isize,
+        Snapshot {
+            nodes: tree.nodes(),
+            focus,
+        },
+    );
+    if let (true, true, Some(id)) = (changed, moved, focus) {
+        raise_focus(hwnd, id);
+    }
+}
+
+/// The screen reader's part of a window procedure: answers `WM_GETOBJECT` and runs a press. `Some` when the
+/// message is done with. Call it for every message, so that a closed window's tree is dropped.
+pub fn serve(
+    hwnd: HWND,
+    msg: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+    tree: &dyn Tree,
+) -> Option<LRESULT> {
+    match msg {
+        WM_GETOBJECT if lparam.0 as i32 == ROOT_OBJECT_ID => {
+            // A reader that arrives after the last paint must still find the controls.
+            let mut s = (*snapshot_for(hwnd.0 as isize)).clone();
+            s.nodes = tree.nodes();
+            publish(hwnd.0 as isize, s);
+            Some(root_for(hwnd, wparam, lparam))
+        }
+        WM_UIA_ACT => {
+            if lparam.0 == Act::Activate as isize {
+                tree.act(wparam.0 as u32);
+            }
+            Some(LRESULT(0))
+        }
+        WM_DESTROY => {
+            forget(hwnd.0 as isize);
+            None
+        }
+        _ => None,
+    }
+}
+
+/// Has the screen reader say `words` without moving to them.
+pub fn announce(hwnd: HWND, words: &str) {
+    if !listening() {
+        return;
+    }
+    let el: IRawElementProviderSimple = Elem {
+        hwnd: hwnd.0 as isize,
+        node: None,
+    }
+    .into();
+    // SAFETY: UIA copies the strings and takes its own reference to the provider.
+    unsafe {
+        let _ = UiaRaiseNotificationEvent(
+            &el,
+            NotificationKind_ActionCompleted,
+            NotificationProcessing_ImportantMostRecent,
+            &BSTR::from(words),
+            &BSTR::from("relay-answer"),
+        );
+    }
+}
+
 /// The `UiaRootObjectId` of `WM_GETOBJECT`.
 pub const ROOT_OBJECT_ID: i32 = -25;
 
@@ -151,6 +234,7 @@ const P_OFFSCREEN: i32 = 30022;
 const P_FRAMEWORK: i32 = 30024;
 const P_HELP_TEXT: i32 = 30013;
 const P_ACCELERATOR_KEY: i32 = 30006;
+const CONTROL_TEXT: i32 = 50020;
 const PAT_INVOKE: i32 = 10000;
 const PAT_EXPAND: i32 = 10005;
 const PAT_SELECTION_ITEM: i32 = 10010;
@@ -244,13 +328,14 @@ impl IRawElementProviderSimple_Impl for Elem_Impl {
         let Some(n) = self.node(&s) else {
             return Err(E_FAIL.into());
         };
-        let want = match id.0 {
-            PAT_INVOKE => matches!(n.role, Role::Button),
-            PAT_TOGGLE => n.toggled.is_some(),
-            PAT_EXPAND => n.expanded.is_some(),
-            PAT_SELECTION_ITEM => matches!(n.role, Role::Radio | Role::Tab),
-            _ => false,
-        };
+        let want = !n.text
+            && match id.0 {
+                PAT_INVOKE => matches!(n.role, Role::Button),
+                PAT_TOGGLE => n.toggled.is_some(),
+                PAT_EXPAND => n.expanded.is_some(),
+                PAT_SELECTION_ITEM => matches!(n.role, Role::Radio | Role::Tab),
+                _ => false,
+            };
         if !want {
             return Err(E_FAIL.into());
         }
@@ -266,9 +351,8 @@ impl IRawElementProviderSimple_Impl for Elem_Impl {
     fn GetPropertyValue(&self, id: UIA_PROPERTY_ID) -> windows::core::Result<VARIANT> {
         let s = snapshot_for(self.hwnd);
         let Some(n) = self.node(&s) else {
-            // The window itself: the host provider supplies most of it.
+            // The window itself: the host provider supplies most of it, its title as the name.
             return Ok(match id.0 {
-                P_NAME => variant_str("Relay"),
                 P_CONTROL_TYPE => VARIANT::from(50033_i32),
                 P_FRAMEWORK => variant_str("Relay"),
                 _ => VARIANT::default(),
@@ -276,9 +360,11 @@ impl IRawElementProviderSimple_Impl for Elem_Impl {
         };
         Ok(match id.0 {
             P_NAME => variant_str(&n.name),
+            P_CONTROL_TYPE if n.text => VARIANT::from(CONTROL_TEXT),
             P_CONTROL_TYPE => VARIANT::from(control_type(n.role)),
             P_IS_CONTROL | P_IS_CONTENT => variant_bool(true),
-            P_ENABLED | P_KEYBOARD_FOCUSABLE => variant_bool(n.enabled),
+            P_ENABLED => variant_bool(n.enabled),
+            P_KEYBOARD_FOCUSABLE => variant_bool(n.enabled && !n.text),
             P_HELP_TEXT => variant_str(&n.hint),
             P_ACCELERATOR_KEY => variant_str(n.keys),
             P_HAS_FOCUS => variant_bool(s.focus == Some(n.id)),
@@ -521,6 +607,7 @@ mod per_window_tests {
                 hint: String::new(),
                 keys: "",
                 enabled: true,
+                text: false,
             }],
             focus: None,
         }

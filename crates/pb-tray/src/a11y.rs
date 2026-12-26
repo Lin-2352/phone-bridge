@@ -26,6 +26,53 @@ pub struct Node {
     pub keys: &'static str,
     /// False for a control that takes no click.
     pub enabled: bool,
+    /// Words only: read, never pressed or focused.
+    pub text: bool,
+}
+
+impl Node {
+    /// A button (or, with `role` changed, another control) that is on and has nothing more to say.
+    pub fn control(id: u32, name: &str, role: Role, rect: RectF) -> Self {
+        Node {
+            id,
+            name: name.to_owned(),
+            role,
+            rect,
+            toggled: None,
+            expanded: None,
+            selected: false,
+            hint: String::new(),
+            keys: "",
+            enabled: true,
+            text: false,
+        }
+    }
+
+    /// Words on screen.
+    pub fn text(id: u32, words: &str, rect: RectF) -> Self {
+        Node {
+            text: true,
+            ..Node::control(id, words, Role::Item, rect)
+        }
+    }
+
+    /// A button as its hint card describes it.
+    pub fn described(id: u32, d: pages::Desc, rect: RectF) -> Self {
+        Node {
+            hint: help(&d),
+            keys: d.keys,
+            enabled: d.off.is_none(),
+            toggled: d.toggled,
+            ..Node::control(id, &d.name, d.role, rect)
+        }
+    }
+}
+
+/// What a window other than the main one gives a screen reader, and what pressing one of its controls does.
+pub trait Tree {
+    fn nodes(&self) -> Vec<Node>;
+    /// Does what a click on control `id` does, on the window's own thread.
+    fn act(&self, id: u32);
 }
 
 /// A nav rail item: focus id, label, rect, and whether it is the page shown.
@@ -59,6 +106,7 @@ pub fn tree(
             hint: n.desc.hint.to_string(),
             keys: n.desc.keys,
             enabled: true,
+            text: false,
         })
         .collect();
     v.extend(hits.iter().filter_map(|h| {
@@ -75,6 +123,7 @@ pub fn tree(
             hint,
             keys: d.keys,
             enabled: d.off.is_none(),
+            text: false,
         })
     }));
     v
@@ -107,6 +156,7 @@ pub fn flyout_tree(tiles: &[crate::flyout_tiles::Tile]) -> Vec<Node> {
             toggled: Some(t.on),
             expanded: None,
             selected: false,
+            text: false,
         })
         .collect()
 }
@@ -145,6 +195,64 @@ mod tests {
     use crate::fluent::rectf;
     use crate::main_window::Page;
     use crate::pages::devices::DevicesModel;
+
+    /// Every window besides the main one and the tray window: each thing it shows or offers has a name, and no
+    /// two share an id.
+    #[test]
+    fn every_window_names_its_controls() {
+        let windows = [
+            (
+                "dialog",
+                crate::dialog_window::sample_nodes(),
+                vec!["628 183", "Yes, it matches", "No"],
+            ),
+            (
+                "menu",
+                crate::menu::sample_nodes(),
+                vec!["Open Relay", "Pause Relay", "Quit"],
+            ),
+            (
+                "pairing code",
+                crate::qr_window::sample_nodes(),
+                vec!["Code to scan with your phone"],
+            ),
+            (
+                "camera",
+                crate::camera_window::sample_nodes(),
+                vec!["Start camera", "Switch lens", "Camera privacy", "Remove"],
+            ),
+            (
+                "screen",
+                crate::screen_window::sample_nodes(),
+                vec!["Back", "Home", "Recents", "Touch", "Pin", "Dim"],
+            ),
+            (
+                "answer",
+                vec![Node::text(
+                    1,
+                    "Sent to Pixel 8",
+                    crate::fluent::rectf(0.0, 0.0, 1.0, 1.0),
+                )],
+                vec!["Sent to Pixel 8"],
+            ),
+        ];
+        for (window, nodes, wanted) in windows {
+            assert!(
+                nodes.iter().all(|n| !n.name.trim().is_empty()),
+                "{window}: {nodes:?}"
+            );
+            let mut ids: Vec<u32> = nodes.iter().map(|n| n.id).collect();
+            ids.sort_unstable();
+            ids.dedup();
+            assert_eq!(ids.len(), nodes.len(), "{window}: two share an id");
+            for w in wanted {
+                assert!(
+                    nodes.iter().any(|n| n.name == w),
+                    "{window} lacks {w}: {nodes:?}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn nav_comes_first_and_ids_are_unique_and_named() {

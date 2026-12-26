@@ -5,6 +5,10 @@
 //! a new message replaces the old one. Never takes focus.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{cell::RefCell, sync::Mutex};
 
 use windows::{
@@ -21,8 +25,9 @@ use windows::{
         UI::WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, KillTimer, LoadCursorW, RegisterClassW,
             SetTimer, SetWindowPos, ShowWindow, HWND_TOPMOST, IDC_ARROW, SWP_NOACTIVATE,
-            SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-            WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+            SW_SHOWNOACTIVATE, WM_DESTROY, WM_ERASEBKGND, WM_GETOBJECT, WM_LBUTTONUP, WM_MOUSEMOVE,
+            WM_PAINT, WM_TIMER, WNDCLASSW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+            WS_POPUP,
         },
     },
 };
@@ -131,6 +136,11 @@ fn paint(hwnd: HWND) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now()) {
+            return done;
+        }
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         // The primary monitor's scale changed: the pill keeps its own place (bottom right of the work area) at
@@ -245,6 +255,27 @@ pub fn rect() -> Option<windows::Win32::Foundation::RECT> {
 }
 
 /// Show `text` for `secs` seconds (replacing any current message). UI thread.
+/// The pill as a screen reader has it: its words.
+struct Spoken(String);
+
+impl Spoken {
+    fn now() -> Spoken {
+        let words = CURRENT
+            .lock()
+            .ok()
+            .and_then(|g| g.as_ref().map(|p| p.text.clone()));
+        Spoken(words.unwrap_or_default())
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        vec![Node::text(1, &self.0, rectf(0.0, 0.0, 0.0, 0.0))]
+    }
+
+    fn act(&self, _id: u32) {}
+}
+
 pub fn show(text: &str, secs: u32) {
     // Reuse the open pill: new text, timer restarted.
     let open = CURRENT.lock().ok().and_then(|mut g| {
@@ -262,6 +293,7 @@ pub fn show(text: &str, secs: u32) {
             place(hwnd, lines_needed(text));
             let _ = InvalidateRect(Some(hwnd), None, true);
         }
+        crate::uia::announce(hwnd, text);
         crate::transfer_window::replace();
         return;
     }
@@ -306,6 +338,7 @@ pub fn show(text: &str, secs: u32) {
         fluent::register_window(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         SetTimer(Some(hwnd), TIMER_HIDE, secs * 1000, None);
+        crate::uia::announce(hwnd, text);
     }
     crate::transfer_window::replace();
 }

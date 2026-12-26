@@ -4,6 +4,11 @@
 //! the main window.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    pages::Role,
+    uia::WM_UIA_ACT,
+};
 use std::{cell::RefCell, sync::Mutex};
 
 use windows::{
@@ -22,8 +27,8 @@ use windows::{
                 PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos, ShowWindow,
                 HWND_TOPMOST, IDC_ARROW, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
                 SW_SHOW, WA_INACTIVE, WM_ACTIVATE, WM_COMMAND, WM_DESTROY, WM_DPICHANGED,
-                WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT,
-                WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+                WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP,
+                WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
             },
         },
     },
@@ -176,6 +181,107 @@ pub fn navigate(items: &[Item], current: Option<usize>, nav: Nav) -> Option<usiz
     Some(ok[k])
 }
 
+/// The menu as a screen reader has it: one node per row but the separators, numbered by its place.
+struct Spoken {
+    hwnd: isize,
+    owner: isize,
+    items: Vec<Item>,
+    s: f32,
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Option<Spoken> {
+        let g = CURRENT.lock().ok()?;
+        let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
+        Some(Spoken {
+            hwnd: st.hwnd,
+            owner: st.owner,
+            items: st.items.clone(),
+            s: fluent::scale(hwnd),
+        })
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        self.items
+            .iter()
+            .zip(rows(self.s, &self.items))
+            .enumerate()
+            .filter(|(_, (i, _))| i.heading || i.id != 0)
+            .map(|(k, (i, r))| {
+                let (id, r) = (k as u32 + 1, from_rect(r));
+                if i.heading {
+                    return Node::text(id, &i.label, r);
+                }
+                let role = if i.checked.is_some() {
+                    Role::Toggle
+                } else {
+                    Role::Button
+                };
+                Node {
+                    toggled: i.checked,
+                    enabled: i.disabled.is_none(),
+                    hint: i.disabled.clone().unwrap_or_default(),
+                    ..Node::control(id, &i.label, role, r)
+                }
+            })
+            .collect()
+    }
+
+    fn act(&self, id: u32) {
+        let Some(item) = (id as usize).checked_sub(1).and_then(|k| self.items.get(k)) else {
+            return;
+        };
+        if item.clickable() {
+            choose(HWND(self.owner as *mut _), item.id);
+            // SAFETY: a posted close to our own window.
+            let _ = unsafe {
+                PostMessageW(
+                    Some(HWND(self.hwnd as *mut _)),
+                    windows::Win32::UI::WindowsAndMessaging::WM_CLOSE,
+                    WPARAM(0),
+                    LPARAM(0),
+                )
+            };
+        }
+    }
+}
+
+/// Hands the chosen row to the window that opened the menu.
+fn choose(owner: HWND, id: usize) {
+    // SAFETY: posting to the owner's own window.
+    let _ = unsafe { PostMessageW(Some(owner), WM_COMMAND, WPARAM(id), LPARAM(0)) };
+}
+
+/// Publishes the menu's tree; the highlighted row is the focused one.
+fn speak(hwnd: HWND) {
+    let focus = CURRENT
+        .lock()
+        .ok()
+        .and_then(|g| g.as_ref().and_then(|s| s.hover))
+        .map(|i| i as u32 + 1);
+    if let Some(tree) = Spoken::now(hwnd) {
+        crate::uia::refresh(hwnd, &tree, focus);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        hwnd: 0,
+        owner: 0,
+        items: vec![
+            Item::new(' ', "Open Relay", 1),
+            Item::separator(),
+            Item::new(' ', "Pause Relay", 2),
+            Item::new(' ', "Quit", 3),
+        ],
+        s: 1.0,
+    }
+    .nodes()
+}
+
 struct State {
     hwnd: isize,
     /// While it slides into place from its button.
@@ -320,9 +426,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             ((lparam.0 >> 16) & 0xffff) as i16 as i32,
         )
     };
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        if let Some(tree) = Spoken::now(hwnd) {
+            if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+                return done;
+            }
+        }
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
+            speak(hwnd);
             LRESULT(0)
         }
         WM_DPICHANGED => fluent::take_dpi_rect(hwnd, lparam),
@@ -392,15 +506,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     .ok()
                     .and_then(|g| g.as_ref().map(|st| (st.owner, st.items[i].id)));
                 if let Some((owner, id)) = target {
-                    // SAFETY: posting to the tray's own message window.
-                    let _ = unsafe {
-                        PostMessageW(
-                            Some(HWND(owner as *mut _)),
-                            WM_COMMAND,
-                            WPARAM(id),
-                            LPARAM(0),
-                        )
-                    };
+                    choose(HWND(owner as *mut _), id);
                 }
                 close();
             }
@@ -436,15 +542,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                         .and_then(|st| st.hover.map(|i| (st.owner, st.items[i].id)))
                 });
                 if let Some((owner, id)) = target {
-                    // SAFETY: posting to the tray's own message window.
-                    let _ = unsafe {
-                        PostMessageW(
-                            Some(HWND(owner as *mut _)),
-                            WM_COMMAND,
-                            WPARAM(id),
-                            LPARAM(0),
-                        )
-                    };
+                    choose(HWND(owner as *mut _), id);
                     close();
                 }
                 return LRESULT(0);

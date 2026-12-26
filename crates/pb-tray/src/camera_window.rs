@@ -5,6 +5,10 @@
 //! lens, Windows' camera privacy page, remove).
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{
     cell::RefCell,
     sync::{
@@ -40,8 +44,8 @@ use windows::{
                 LoadIconW, PostMessageW, RegisterClassW, SetForegroundWindow, SetWindowPos,
                 ShowWindow, IDC_ARROW, SWP_NOZORDER, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WM_APP,
                 WM_CAPTURECHANGED, WM_CLOSE, WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW, WS_CAPTION,
-                WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
+                WM_GETOBJECT, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WNDCLASSW,
+                WS_CAPTION, WS_EX_APPWINDOW, WS_MINIMIZEBOX, WS_OVERLAPPED, WS_SYSMENU,
             },
         },
     },
@@ -108,6 +112,95 @@ pub(crate) fn all_descs() -> Vec<Desc> {
         .into_iter()
         .flat_map(|on| buttons.map(|b| desc(b, on, false)))
         .collect()
+}
+
+/// The window as a screen reader has it: its title, its checks, then the buttons (1 to 4, in their places).
+struct Spoken {
+    rows: Vec<Row>,
+    streaming: bool,
+    pending: bool,
+    repair: bool,
+    s: f32,
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Option<Spoken> {
+        let g = CURRENT.lock().ok()?;
+        let st = g.as_ref()?;
+        Some(Spoken {
+            rows: st.rows.clone(),
+            streaming: st.streaming,
+            pending: st.pending,
+            repair: st.repair,
+            s: fluent::scale(hwnd),
+        })
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let l = layout(self.s);
+        let f = |v: i32| px(self.s, v) as f32;
+        let verdict = verdict(&self.rows, !self.streaming && !self.pending);
+        let mut v = vec![Node::text(
+            10,
+            "Phone camera",
+            rectf(f(16), f(16), f(W - 16), f(48)),
+        )];
+        if !verdict.is_empty() {
+            v.push(Node::text(
+                11,
+                verdict,
+                rectf(f(16), f(40), f(W - 16), f(62)),
+            ));
+        }
+        for (i, (r, (name, detail))) in self
+            .rows
+            .iter()
+            .zip(row_places(self.s, &self.rows))
+            .enumerate()
+        {
+            let words = format!("{}: {}", r.label, r.detail);
+            let at = rectf(name.left, name.top, detail.right, detail.bottom);
+            v.push(Node::text(20 + i as u32, &words, at));
+        }
+        for (i, (r, b)) in l.buttons.iter().zip(BUTTONS).enumerate() {
+            let d = desc(shown(b, self.repair), self.streaming, self.pending);
+            v.push(Node::described(i as u32 + 1, d, from_rect(*r)));
+        }
+        v
+    }
+
+    fn act(&self, id: u32) {
+        let Some(&b) = (id as usize).checked_sub(1).and_then(|i| BUTTONS.get(i)) else {
+            return;
+        };
+        let b = shown(b, self.repair);
+        if enabled(b, self.streaming) {
+            perform(b);
+        }
+    }
+}
+
+/// The node id of the button the keyboard is on.
+fn focused_id() -> Option<u32> {
+    let g = CURRENT.lock().ok()?;
+    let st = g.as_ref()?;
+    let focus = st.focus?;
+    let at = shown_buttons(st.repair).iter().position(|&b| b == focus)?;
+    Some(at as u32 + 1)
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        rows: vec![],
+        streaming: false,
+        pending: false,
+        repair: false,
+        s: 1.0,
+    }
+    .nodes()
 }
 
 /// The hint of the button under the pointer (a dimmed one says why), else of the focused one.
@@ -556,6 +649,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if crate::hint::handles(hwnd, msg, wparam) {
         return LRESULT(0);
     }
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        if let Some(tree) = Spoken::now(hwnd) {
+            if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+                return done;
+            }
+        }
+    }
     // SAFETY: standard window procedure for our own window.
     unsafe {
         match msg {
@@ -563,6 +663,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             WM_ERASEBKGND => LRESULT(1),
             WM_PAINT => {
                 paint(hwnd);
+                if let Some(tree) = Spoken::now(hwnd) {
+                    crate::uia::refresh(hwnd, &tree, focused_id());
+                }
                 sync_hint(hwnd);
                 LRESULT(0)
             }

@@ -3,6 +3,10 @@
 //! (by the user) revokes the current code immediately.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{
     cell::RefCell,
     sync::{Mutex, OnceLock},
@@ -22,8 +26,8 @@ use windows::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, GetWindowRect, KillTimer, LoadIconW,
             RegisterClassW, SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, CW_USEDEFAULT,
             SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WINDOW_EX_STYLE, WM_CLOSE,
-            WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_PAINT, WM_TIMER, WNDCLASSW, WS_CAPTION,
-            WS_OVERLAPPED, WS_SYSMENU,
+            WM_DESTROY, WM_DPICHANGED, WM_ERASEBKGND, WM_GETOBJECT, WM_PAINT, WM_TIMER, WNDCLASSW,
+            WS_CAPTION, WS_OVERLAPPED, WS_SYSMENU,
         },
     },
 };
@@ -59,6 +63,50 @@ thread_local! {
 }
 
 /// The keys that close the QR window (and revoke its code): Esc only.
+/// The window as a screen reader has it: what the code is, then the lines under it. It has nothing to press.
+struct Spoken {
+    lines: [String; 3],
+}
+
+impl Spoken {
+    fn now() -> Spoken {
+        let now = Instant::now();
+        let left = CURRENT.lock().ok().and_then(|g| {
+            g.as_ref().map(|s| {
+                (
+                    s.refresh_in.saturating_sub(now.duration_since(s.shown_at)),
+                    s.closes_at.saturating_duration_since(now),
+                )
+            })
+        });
+        let (new_code_in, closes_in) = left.unwrap_or_default();
+        Spoken {
+            lines: lines(new_code_in, closes_in),
+        }
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let nowhere = rectf(0.0, 0.0, 0.0, 0.0);
+        std::iter::once("Code to scan with your phone")
+            .chain(self.lines.iter().map(String::as_str))
+            .enumerate()
+            .map(|(i, words)| Node::text(i as u32 + 1, words, nowhere))
+            .collect()
+    }
+
+    fn act(&self, _id: u32) {}
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        lines: lines(Duration::from_secs(20), Duration::from_secs(100)),
+    }
+    .nodes()
+}
+
 fn closes_on_key(vk: usize) -> bool {
     vk == 0x1B
 }
@@ -103,9 +151,15 @@ pub fn set_on_user_close(f: Box<dyn Fn() + Send + Sync>) {
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &Spoken::now()) {
+            return done;
+        }
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
+            crate::uia::refresh(hwnd, &Spoken::now(), None);
             LRESULT(0)
         }
         // We paint every pixel ourselves (Direct2D): skipping the

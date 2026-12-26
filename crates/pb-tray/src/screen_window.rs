@@ -9,6 +9,10 @@
 //! hit-tests the bar buttons as before.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{
     cell::RefCell,
     path::PathBuf,
@@ -48,8 +52,8 @@ use windows::{
                 HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SIZE_MINIMIZED, SM_CYSCREEN,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_SHOW, WA_INACTIVE,
                 WINDOW_EX_STYLE, WM_ACTIVATE, WM_APP, WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE,
-                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_KEYDOWN, WM_KEYUP,
-                WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
+                WM_DESTROY, WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_GETOBJECT, WM_KEYDOWN,
+                WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONUP, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCHITTEST, WM_PAINT, WM_RBUTTONUP, WM_SIZE, WM_SIZING, WNDCLASSW,
                 WS_CHILD, WS_CLIPCHILDREN, WS_OVERLAPPEDWINDOW, WS_VISIBLE,
             },
@@ -1089,11 +1093,7 @@ fn usable(t: Target, touch: bool, control: u32) -> bool {
 fn draw_bars(cv: &mut Canvas, c: RECT, v: &BarView) {
     let s = cv.s;
     let p = cv.p;
-    let line = if v.status.is_empty() {
-        v.name.clone()
-    } else {
-        format!("{}  \u{00b7}  {}", v.name, v.status)
-    };
+    let line = status_line(v);
     let right = targets(c, s).first().map_or(c.right, |(r, _)| r.left) - px(s, 8);
     let tr = rectf(px(s, 12) as f32, 0.0, right as f32, px(s, TOP) as f32);
     fluent::text(cv, Font::Body, &line, tr, p.text, Align::Left);
@@ -1136,23 +1136,7 @@ fn draw_bars(cv: &mut Canvas, c: RECT, v: &BarView) {
 }
 
 fn paint_bar(bar: HWND) {
-    let Some((top, view)) = with(|sh| {
-        let view = BarView {
-            name: sh.opts.name.clone(),
-            status: if sh.status.is_empty() {
-                control_reason(sh.control).unwrap_or_default().to_owned()
-            } else {
-                sh.status.clone()
-            },
-            pinned: sh.pinned,
-            dim: sh.dim,
-            touch: sh.touch,
-            control: sh.control,
-            over: sh.over,
-            down: sh.down,
-        };
-        (HWND(sh.hwnd as *mut _), view)
-    }) else {
+    let Some((top, view)) = with(|sh| (HWND(sh.hwnd as *mut _), bar_view(sh))) else {
         // SAFETY: our own window; nothing to show yet.
         let _ = unsafe { ValidateRect(Some(bar), None) };
         return;
@@ -1211,6 +1195,11 @@ extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             paint_bar(hwnd);
+            if let Some(owner) = with(|s| HWND(s.hwnd as *mut _)) {
+                if let Some(tree) = Spoken::now(owner) {
+                    crate::uia::refresh(owner, &tree, None);
+                }
+            }
             sync_hint();
             LRESULT(0)
         }
@@ -1228,6 +1217,176 @@ extern "system" fn bar_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM
         // SAFETY: default handling.
         _ => unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) },
     }
+}
+
+/// What pressing bar button `t` does, by the mouse or a screen reader.
+///
+/// # Safety
+/// `hwnd` is the screen window, called on its own thread.
+unsafe fn press_bar(hwnd: HWND, t: Target) {
+    let view_only = with(|sh| is_view_only(sh.touch, sh.control)).unwrap_or(false);
+    match t {
+        Target::Back | Target::Home | Target::Recents if !nav_allowed(view_only) => {}
+        Target::Back => click_button(1),
+        Target::Home => click_button(2),
+        Target::Recents => click_button(4),
+        Target::Touch if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {
+            // The phone cannot act on touch: nothing to switch, the status line says why.
+        }
+        Target::Touch => {
+            let now = with(|sh| {
+                sh.touch = !sh.touch;
+                (sh.touch, sh.opts.clone())
+            });
+            // Lift any finger or key still held when the mouse stops driving
+            // the phone, and start clean when it takes over again.
+            release_input();
+            if let Some((t, opts)) = now {
+                (opts.on_touch)(t);
+            }
+        }
+        Target::Pin => {
+            if let Some((pinned, opts)) = with(|sh| {
+                sh.pinned = !sh.pinned;
+                (sh.pinned, sh.opts.clone())
+            }) {
+                let z = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
+                let _ = SetWindowPos(hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
+                (opts.on_pin)(pinned);
+            }
+        }
+        Target::Dim if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {}
+        Target::Dim => {
+            let dim = with(|sh| {
+                sh.dim = !sh.dim;
+                (sh.dim, sh.opts.clone())
+            });
+            push_state();
+            if let Some((d, opts)) = dim {
+                (opts.on_dim)(d);
+            }
+        }
+    }
+    redraw_bars();
+}
+
+/// The bar's buttons in node order (ids 1 to 6).
+const TARGETS: [Target; 6] = [
+    Target::Touch,
+    Target::Pin,
+    Target::Dim,
+    Target::Back,
+    Target::Home,
+    Target::Recents,
+];
+
+/// The window as a screen reader has it: what it shows, then the bar buttons. The bars are child windows the
+/// mouse goes through, so the frame speaks for them, at the places they are drawn in.
+struct Spoken {
+    bars: BarView,
+    client: RECT,
+    s: f32,
+    hwnd: isize,
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Option<Spoken> {
+        let bars = with(|sh| bar_view(sh))?;
+        let mut client = RECT::default();
+        // SAFETY: a plain query on our own window.
+        let _ = unsafe { GetClientRect(hwnd, &mut client) };
+        Some(Spoken {
+            bars,
+            client,
+            s: fluent::scale(hwnd),
+            hwnd: hwnd.0 as isize,
+        })
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let v = &self.bars;
+        let places = targets(self.client, self.s);
+        let top = rectf(0.0, 0.0, self.client.right as f32, px(self.s, TOP) as f32);
+        let mut nodes = vec![Node::text(10, &status_line(v), top)];
+        for (i, t) in TARGETS.into_iter().enumerate() {
+            let Some((r, _)) = places.iter().find(|(_, x)| *x == t) else {
+                continue;
+            };
+            let on = match t {
+                Target::Touch => Some(v.touch && !control_blocks(v.control)),
+                Target::Pin => Some(v.pinned),
+                Target::Dim => Some(v.dim && !control_blocks(v.control)),
+                Target::Back | Target::Home | Target::Recents => None,
+            };
+            let mut node = Node::described(
+                i as u32 + 1,
+                desc(t, v.touch, v.control),
+                fluent::from_rect(*r),
+            );
+            node.toggled = on;
+            if on.is_some() {
+                node.role = Role::Toggle;
+            }
+            nodes.push(node);
+        }
+        nodes
+    }
+
+    fn act(&self, id: u32) {
+        let t = (id as usize).checked_sub(1).and_then(|i| TARGETS.get(i));
+        if let Some(&t) = t.filter(|&&t| usable(t, self.bars.touch, self.bars.control)) {
+            // SAFETY: the screen reader's press arrives on the window's own thread.
+            unsafe { press_bar(HWND(self.hwnd as *mut _), t) };
+        }
+    }
+}
+
+/// The name of the phone and how things stand, as the top bar writes it.
+fn status_line(v: &BarView) -> String {
+    if v.status.is_empty() {
+        v.name.clone()
+    } else {
+        format!("{}  \u{00b7}  {}", v.name, v.status)
+    }
+}
+
+fn bar_view(sh: &Shared) -> BarView {
+    BarView {
+        name: sh.opts.name.clone(),
+        status: if sh.status.is_empty() {
+            control_reason(sh.control).unwrap_or_default().to_owned()
+        } else {
+            sh.status.clone()
+        },
+        pinned: sh.pinned,
+        dim: sh.dim,
+        touch: sh.touch,
+        control: sh.control,
+        over: sh.over,
+        down: sh.down,
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    Spoken {
+        bars: BarView {
+            name: "Pixel 8".into(),
+            touch: true,
+            ..Default::default()
+        },
+        client: RECT {
+            left: 0,
+            top: 0,
+            right: 420,
+            bottom: 900,
+        },
+        s: 1.0,
+        hwnd: 0,
+    }
+    .nodes()
 }
 
 /// Tell the phone the window's state, only when it changed.
@@ -1293,6 +1452,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     // Esc takes an open hint away first; only the next one reaches the phone.
     if crate::hint::handles(hwnd, msg, wparam) {
         return LRESULT(0);
+    }
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY)
+        && owns(with(|s| s.hwnd), hwnd.0 as isize)
+    {
+        if let Some(tree) = Spoken::now(hwnd) {
+            if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+                return done;
+            }
+        }
     }
     // SAFETY: standard window procedure for our own window.
     unsafe {
@@ -1412,59 +1580,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 let down = with(|sh| sh.down.take()).flatten();
                 let _ = ReleaseCapture();
                 if let Some(t) = bar_at(hwnd, lparam).filter(|t| Some(*t) == down) {
-                    let view_only = with(|sh| is_view_only(sh.touch, sh.control)).unwrap_or(false);
-                    match t {
-                        Target::Back | Target::Home | Target::Recents
-                            if !nav_allowed(view_only) => {}
-                        Target::Back => click_button(1),
-                        Target::Home => click_button(2),
-                        Target::Recents => click_button(4),
-                        Target::Touch if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {
-                            // The phone cannot act on touch: nothing to switch, the status line says why.
-                        }
-                        Target::Touch => {
-                            let now = with(|sh| {
-                                sh.touch = !sh.touch;
-                                (sh.touch, sh.opts.clone())
-                            });
-                            // Lift any finger or key still held when the mouse stops driving
-                            // the phone, and start clean when it takes over again.
-                            release_input();
-                            if let Some((t, opts)) = now {
-                                (opts.on_touch)(t);
-                            }
-                        }
-                        Target::Pin => {
-                            if let Some((pinned, opts)) = with(|sh| {
-                                sh.pinned = !sh.pinned;
-                                (sh.pinned, sh.opts.clone())
-                            }) {
-                                let z = if pinned { HWND_TOPMOST } else { HWND_NOTOPMOST };
-                                let _ = SetWindowPos(
-                                    hwnd,
-                                    Some(z),
-                                    0,
-                                    0,
-                                    0,
-                                    0,
-                                    SWP_NOMOVE | SWP_NOSIZE,
-                                );
-                                (opts.on_pin)(pinned);
-                            }
-                        }
-                        Target::Dim if with(|sh| control_blocks(sh.control)).unwrap_or(false) => {}
-                        Target::Dim => {
-                            let dim = with(|sh| {
-                                sh.dim = !sh.dim;
-                                (sh.dim, sh.opts.clone())
-                            });
-                            push_state();
-                            if let Some((d, opts)) = dim {
-                                (opts.on_dim)(d);
-                            }
-                        }
-                    }
-                    redraw_bars();
+                    press_bar(hwnd, t);
                 }
                 LRESULT(0)
             }

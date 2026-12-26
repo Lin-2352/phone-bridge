@@ -10,6 +10,10 @@
 //! a drop.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{cell::RefCell, sync::Mutex, time::Instant};
 
 use windows::{
@@ -964,25 +968,88 @@ fn tree(m: &Model) -> Vec<crate::a11y::Node> {
             hint: d.off.map_or_else(|| d.hint.to_string(), str::to_owned),
             keys: d.keys,
             enabled: d.off.is_none(),
+            text: false,
         });
     }
     nodes
 }
 
-/// Publishes the flyout's tiles as its UI Automation tree, when a screen reader is listening. Each tile
-/// is a toggle named by its label, with its on state.
-fn publish_tree(hwnd: HWND) {
-    if !crate::uia::listening() {
-        return;
+/// The tree's ids: the tiles 1 to 6 in order, the other buttons 100 and their slot.
+fn hit_of(m: &Model, id: u32) -> Option<Hit> {
+    let tile = (id as usize)
+        .checked_sub(1)
+        .and_then(|i| tiles(m).get(i).map(|t| Hit::Tile(t.kind)));
+    tile.or_else(|| {
+        [
+            Hit::CameraInfo,
+            Hit::SendFiles,
+            Hit::SendClipboard,
+            Hit::Wide,
+            Hit::OpenRelay,
+            Hit::Close,
+        ]
+        .into_iter()
+        .find(|h| 100 + h.slot() as u32 == id && present(m, *h))
+    })
+}
+
+fn id_of(m: &Model, h: Hit) -> Option<u32> {
+    match h {
+        Hit::Tile(k) => tiles(m)
+            .iter()
+            .position(|t| t.kind == k)
+            .map(|i| i as u32 + 1),
+        _ => Some(100 + h.slot() as u32),
     }
-    let nodes = match CURRENT.lock() {
-        Ok(g) => match g.as_ref() {
-            Some(st) => tree(&st.model),
-            None => return,
-        },
-        Err(_) => return,
-    };
-    crate::uia::publish(hwnd.0 as isize, crate::uia::Snapshot { nodes, focus: None });
+}
+
+/// The tray window as a screen reader has it, with where each control is drawn.
+struct Spoken {
+    model: Model,
+    s: f32,
+    hwnd: isize,
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Option<Spoken> {
+        let g = CURRENT.lock().ok()?;
+        let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
+        Some(Spoken {
+            model: st.model.clone(),
+            s: fluent::scale(hwnd),
+            hwnd: st.hwnd,
+        })
+    }
+}
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let l = layout(self.s);
+        let mut nodes = tree(&self.model);
+        for n in &mut nodes {
+            if let Some(h) = hit_of(&self.model, n.id) {
+                n.rect = fluent::from_rect(rect_of(&l, h));
+            }
+        }
+        nodes
+    }
+
+    fn act(&self, id: u32) {
+        if let Some(h) = hit_of(&self.model, id).filter(|&h| clickable(&self.model, h)) {
+            activate(HWND(self.hwnd as *mut _), Some(h));
+        }
+    }
+}
+
+/// Publishes the flyout's tree, with the control the keyboard is on.
+fn publish_tree(hwnd: HWND) {
+    let focus = CURRENT.lock().ok().and_then(|g| {
+        let st = g.as_ref()?;
+        id_of(&st.model, st.focus?)
+    });
+    if let Some(tree) = Spoken::now(hwnd) {
+        crate::uia::refresh(hwnd, &tree, focus);
+    }
 }
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
@@ -996,6 +1063,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if crate::hint::handles(hwnd, msg, wparam) {
         return LRESULT(0);
     }
+    if matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY) {
+        if let Some(tree) = Spoken::now(hwnd) {
+            if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+                return done;
+            }
+        }
+    }
     match msg {
         WM_PAINT => {
             paint(hwnd);
@@ -1003,8 +1077,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             sync_hint(hwnd);
             LRESULT(0)
         }
-        // Screen readers ask for the flyout's tree through UI Automation.
-        WM_GETOBJECT => crate::uia::root_for(hwnd, wparam, lparam),
         WM_ERASEBKGND => LRESULT(1),
         // Resize and present in the same message: no stale or black edges.
         WM_SIZE => {

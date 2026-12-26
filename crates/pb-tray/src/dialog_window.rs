@@ -13,6 +13,10 @@
 //! the focused one.
 #![allow(unsafe_code)]
 
+use crate::{
+    a11y::{Node, Tree},
+    uia::WM_UIA_ACT,
+};
 use std::{
     cell::RefCell,
     sync::{Arc, OnceLock},
@@ -39,9 +43,10 @@ use windows::{
                 SetForegroundWindow, SetTimer, SetWindowPos, ShowWindow, TranslateMessage,
                 ASFW_ANY, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSG, SM_CXSCREEN, SM_CYSCREEN,
                 SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SW_SHOW, WM_APP, WM_CLOSE, WM_DESTROY,
-                WM_DPICHANGED, WM_ERASEBKGND, WM_GETDLGCODE, WM_KEYDOWN, WM_LBUTTONDOWN,
-                WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR, WM_TIMER,
-                WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED, WS_SYSMENU,
+                WM_DPICHANGED, WM_ERASEBKGND, WM_GETDLGCODE, WM_GETOBJECT, WM_KEYDOWN,
+                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_PAINT, WM_SETCURSOR,
+                WM_TIMER, WNDCLASSW, WS_CAPTION, WS_EX_APPWINDOW, WS_EX_TOPMOST, WS_OVERLAPPED,
+                WS_SYSMENU,
             },
         },
     },
@@ -248,6 +253,80 @@ pub(crate) fn all_descs() -> Vec<Desc> {
     all.push(desc(&pairing, Button::Primary));
     all.push(desc(&pairing, Button::Secondary));
     all
+}
+
+/// The question as a screen reader has it: its words, then its buttons (1 to 3).
+struct Spoken {
+    dialog: Dialog,
+    layout: Layout,
+    hwnd: isize,
+}
+
+impl Spoken {
+    fn now(hwnd: HWND) -> Option<Spoken> {
+        STATE.with(|st| {
+            let st = st.try_borrow().ok()?;
+            let s = st.as_ref()?;
+            Some(Spoken {
+                dialog: s.dialog.clone(),
+                layout: s.layout,
+                hwnd: hwnd.0 as isize,
+            })
+        })
+    }
+}
+
+const BUTTON_IDS: [(u32, Button); 3] = [
+    (1, Button::Primary),
+    (2, Button::Secondary),
+    (3, Button::Tertiary),
+];
+
+impl Tree for Spoken {
+    fn nodes(&self) -> Vec<Node> {
+        let (d, l) = (&self.dialog, &self.layout);
+        let mut v = vec![Node::text(10, &d.heading, fluent::from_rect(l.heading))];
+        if !d.body.is_empty() {
+            v.push(Node::text(11, &d.body, fluent::from_rect(l.body)));
+        }
+        if let (Some(r), Some(code)) = (l.code, &d.code) {
+            v.push(Node::text(12, code, fluent::from_rect(r)));
+        }
+        let places = [Some(l.primary), l.secondary, l.tertiary];
+        for ((id, b), r) in BUTTON_IDS.into_iter().zip(places) {
+            if let Some(r) = r {
+                v.push(Node::described(id, desc(d, b), fluent::from_rect(r)));
+            }
+        }
+        v
+    }
+
+    fn act(&self, id: u32) {
+        if let Some((_, b)) = BUTTON_IDS.into_iter().find(|(n, _)| *n == id) {
+            press(HWND(self.hwnd as *mut _), b);
+        }
+    }
+}
+
+/// The node id of the button the keyboard is on.
+fn focused_id() -> Option<u32> {
+    let b = STATE.with(|st| st.try_borrow().ok()?.as_ref()?.focus)?;
+    BUTTON_IDS
+        .into_iter()
+        .find(|(_, x)| *x == b)
+        .map(|(n, _)| n)
+}
+
+#[cfg(test)]
+pub(crate) fn sample_nodes() -> Vec<Node> {
+    let dialog = Dialog::pairing("Pixel 8", "628183");
+    let layout = measure(1.0, &dialog);
+    Spoken {
+        dialog,
+        layout,
+        hwnd: 0,
+    }
+    .nodes()
 }
 
 /// The hint of the button under the pointer, else of the one the keyboard is on.
@@ -973,10 +1052,20 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if crate::hint::handles(hwnd, msg, wparam) {
         return LRESULT(0);
     }
+    if let Some(tree) =
+        Spoken::now(hwnd).filter(|_| matches!(msg, WM_GETOBJECT | WM_UIA_ACT | WM_DESTROY))
+    {
+        if let Some(done) = crate::uia::serve(hwnd, msg, wparam, lparam, &tree) {
+            return done;
+        }
+    }
     match msg {
         WM_ERASEBKGND => LRESULT(1),
         WM_PAINT => {
             draw(hwnd);
+            if let Some(tree) = Spoken::now(hwnd) {
+                crate::uia::refresh(hwnd, &tree, focused_id());
+            }
             sync_hint(hwnd);
             LRESULT(0)
         }
