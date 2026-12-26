@@ -85,11 +85,15 @@ pub fn tiles(m: &Model) -> Vec<Tile> {
     use crate::audio_state::{Dir, Phase};
     // Paused: the core refuses everything that needs the phone, so say so up
     // front instead of after the click (a live session may still be stopped).
-    let phone = m.peer.is_some() && !m.paused && !m.stopped;
+    // A reset phone no longer knows this PC: nothing can start until it is paired again.
+    let reset = m.phone.as_ref().is_some_and(|p| p.changed);
+    let phone = m.peer.is_some() && !m.paused && !m.stopped && !reset;
     let why = if m.stopped {
         "Restart Relay first"
     } else if m.paused {
         "Resume Relay first"
+    } else if reset {
+        "Pair this phone again"
     } else {
         "Pair a phone first"
     };
@@ -260,6 +264,27 @@ mod tests {
             .into_iter()
             .find(|t| t.kind == kind)
             .expect("the tile")
+    }
+
+    #[test]
+    fn a_reset_phone_greys_the_tiles_that_would_start_something() {
+        let mut m = paired();
+        m.phone = Some(crate::pages::home::PhoneCard {
+            name: "Pixel 8".into(),
+            fingerprint: String::new(),
+            connected: false,
+            last_seen: None,
+            path: Default::default(),
+            changed: true,
+            link: None,
+            here: false,
+            own_vpn: false,
+            id: None,
+            battery: None,
+        });
+        for t in tiles(&m).iter().filter(|t| t.kind != TileKind::Clipboard) {
+            assert!(!t.enabled, "{:?}", t.kind);
+        }
     }
 
     #[test]

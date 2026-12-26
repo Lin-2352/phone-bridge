@@ -552,6 +552,8 @@ impl Quick {
             Some("Pair a phone first")
         } else if m.error.is_some() {
             Some("Restart Relay first")
+        } else if m.phone.as_ref().is_some_and(|p| p.changed) {
+            Some("Pair this phone again")
         } else if self.waiting(m) {
             None
         } else if self.taken(m) {
@@ -725,6 +727,17 @@ mod tests {
         assert!(card.connected);
         assert_eq!(warning(&card), None);
         assert_eq!(status_line(&card, NOW), "Connected \u{b7} Wi-Fi");
+    }
+
+    #[test]
+    fn a_reset_phone_starts_nothing() {
+        let s = Settings::default();
+        let mut i = inputs(&s, &[]);
+        i.phone = Some(phone(true, false));
+        let m = build(i);
+        for q in [Quick::Screen, Quick::Camera, Quick::Control] {
+            assert_eq!(q.why_off(&m), Some("Pair this phone again"), "{q:?}");
+        }
     }
 
     #[test]
