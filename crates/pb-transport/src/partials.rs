@@ -73,6 +73,8 @@ struct DoneEntry {
     size: u64,
     at: u64,
     sha256: [u8; 32],
+    /// Where the file was put, when the receiver said so.
+    path: Option<PathBuf>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -130,6 +132,8 @@ pub struct PartialStore {
     caps: Caps,
     entries: Vec<Entry>,
     done: Vec<DoneEntry>,
+    /// Saved files are expected to stay where they were put.
+    files_stay: bool,
     /// Partials a receive is using now: never claimed twice, evicted or swept.
     locked: std::collections::HashSet<(PeerId, [u8; 16])>,
 }
@@ -189,7 +193,7 @@ impl PartialStore {
         if let Ok(text) = std::fs::read_to_string(dir.join(DONE_INDEX)) {
             for line in text.lines() {
                 let f: Vec<&str> = line.split('\t').collect();
-                if f.len() != 6 {
+                if !(6..=7).contains(&f.len()) {
                     continue;
                 }
                 let (Ok(peer), Some(token), Ok(size), Ok(at), Some(sha256)) = (
@@ -208,10 +212,12 @@ impl PartialStore {
                     at,
                     sha256,
                     name: clean(f[5]),
+                    path: f.get(6).map(PathBuf::from),
                 });
             }
         }
         let mut s = Self {
+            files_stay: false,
             dir: dir.to_path_buf(),
             caps,
             entries,
@@ -406,8 +412,26 @@ impl PartialStore {
             size,
             at: now,
             sha256,
+            path: None,
         });
         self.save_done();
+    }
+
+    /// Where the file of the record for (`peer`, `token`) was put.
+    pub fn saved_at(&mut self, peer: PeerId, token: [u8; 16], path: &Path) {
+        if let Some(d) = self
+            .done
+            .iter_mut()
+            .find(|d| d.peer == peer && d.token == token)
+        {
+            d.path = Some(path.to_path_buf());
+            self.save_done();
+        }
+    }
+
+    /// Saved files stay where they were put (the PC): a record counts only while its file is there.
+    pub fn files_stay(&mut self) {
+        self.files_stay = true;
     }
 
     /// The SHA-256 of the file already saved for exactly this peer, token, name and size, within the keep time.
@@ -424,6 +448,12 @@ impl PartialStore {
             .iter()
             .find(|d| d.peer == peer && d.token == token && d.name == name && d.size == size)
             .filter(|d| now.saturating_sub(d.at) <= self.caps.keep_secs)
+            .filter(|d| {
+                !self.files_stay
+                    || d.path
+                        .as_ref()
+                        .is_none_or(|p| std::fs::metadata(p).is_ok_and(|m| m.len() == d.size))
+            })
             .map(|d| d.sha256)
     }
 
@@ -431,7 +461,7 @@ impl PartialStore {
         let mut out = String::new();
         for d in &self.done {
             out.push_str(&format!(
-                "{}\t{}\t{}\t{}\t{}\t{}\n",
+                "{}\t{}\t{}\t{}\t{}\t{}",
                 d.peer,
                 hex(&d.token),
                 d.size,
@@ -439,6 +469,12 @@ impl PartialStore {
                 hex(&d.sha256),
                 d.name
             ));
+            // Older builds read six columns and skip a longer line: at worst a retry is saved a second time.
+            if let Some(p) = &d.path {
+                out.push('\t');
+                out.push_str(&p.to_string_lossy());
+            }
+            out.push('\n');
         }
         // A failed write leaves the old list: at worst a retry is saved a second time, as before.
         let _ = pb_identity::write_atomic(&self.dir.join(DONE_INDEX), out.as_bytes());
@@ -638,6 +674,27 @@ mod tests {
         s.sweep(1_000 + KEEP_SECS + 1, u64::MAX);
         assert!(!p.exists());
         assert!(s.claim(peer(1), TOKEN, "a.bin", 100).is_none());
+    }
+
+    /// Where saved files stay put (the PC), a retry of one that was since deleted is saved again.
+    #[test]
+    fn a_saved_file_that_is_gone_is_not_already_saved() {
+        let d = dir("done-gone");
+        let file = d.join("saved.bin");
+        let mut s = PartialStore::open(&d, 0).unwrap();
+        std::fs::write(&file, [0; 4]).unwrap();
+        s.remember_done(peer(1), TOKEN, "a.bin", 4, [5; 32], 0);
+        s.saved_at(peer(1), TOKEN, &file);
+        let mut s = PartialStore::open(&d, 1).unwrap();
+        s.files_stay();
+        assert_eq!(s.done(peer(1), TOKEN, "a.bin", 4, 1), Some([5; 32]));
+        std::fs::write(&file, [0; 3]).unwrap();
+        assert_eq!(s.done(peer(1), TOKEN, "a.bin", 4, 1), None, "changed");
+        std::fs::remove_file(&file).unwrap();
+        assert_eq!(s.done(peer(1), TOKEN, "a.bin", 4, 1), None, "deleted");
+        // The phone's app moves every file on: there the record alone counts.
+        let s = PartialStore::open(&d, 1).unwrap();
+        assert_eq!(s.done(peer(1), TOKEN, "a.bin", 4, 1), Some([5; 32]));
     }
 
     #[test]

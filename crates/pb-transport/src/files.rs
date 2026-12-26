@@ -1087,10 +1087,9 @@ pub async fn receive_offer_with(
         Ok(Some((dest, sha))) => {
             // Before the answer: it is exactly the answer that may get lost.
             if let Some((r, token)) = &retry {
-                r.store
-                    .lock()
-                    .unwrap_or_else(|p| p.into_inner())
-                    .remember_done(session.peer, *token, &name, offer.size, sha, (r.now)());
+                let mut store = r.store.lock().unwrap_or_else(|p| p.into_inner());
+                store.remember_done(session.peer, *token, &name, offer.size, sha, (r.now)());
+                store.saved_at(session.peer, *token, &dest);
             }
             if let Some(plan) = &resume_plan {
                 plan.forget();
