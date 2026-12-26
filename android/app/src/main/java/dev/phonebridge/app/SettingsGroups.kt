@@ -16,6 +16,7 @@ data class SettingEntry(val group: Group, val title: String, val subtitle: Strin
 /** Every individual setting, in page order; mirrors the rows on the pages. */
 val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Connection, "Paired PCs", "What each one may do, its name, the default, and removing one"),
+    SettingEntry(Group.Connection, "Lock PC", "On a PC's page: lock its screen, where that PC allows it"),
     SettingEntry(Group.Connection, "Ring my phone", "On a PC's page: let it sound the alarm to find the phone"),
     SettingEntry(Group.Connection, "Pair a new PC", "Scan the QR code shown on your PC"),
     SettingEntry(Group.Connection, "When a PC removes this phone", "Remove the PC here too"),

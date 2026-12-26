@@ -107,6 +107,9 @@ import dev.phonebridge.app.ui.timeline.EntryRow
 import dev.phonebridge.app.ui.timeline.keyedEntries
 import dev.phonebridge.app.ui.timeline.rememberEntryHandler
 import dev.phonebridge.app.widget.sendPickedFiles
+import dev.phonebridge.app.WhyNot
+import dev.phonebridge.app.WHY_NOT_TITLE
+import androidx.compose.foundation.layout.heightIn
 import java.time.ZoneId
 import kotlinx.coroutines.launch
 
@@ -151,7 +154,9 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
             pcStatus(homeLink?.state, seen, clock.value, dev.phonebridge.app.LanRoute.fact, Bridge.via(defaultId))
         }
     }
-    val list = rememberNeeds(resumed, paired = pc != null, connected = linkUp)
+    val needs = rememberNeeds(resumed, paired = pc != null, connected = linkUp, pcName = shown.name)
+    val list = needs.list
+    val why = needs.why
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     if (confirmReset) {
         val prompt = identityResetPrompt()
@@ -235,6 +240,15 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
             )
         }
     }
+    val answer: (WhyNot) -> Unit = { cause ->
+        when (cause) {
+            WhyNot.RelayOff -> setBridgeEnabled(ctx, true)
+            WhyNot.NoWifi -> openSettings(ctx, Intent(Settings.ACTION_WIFI_SETTINGS))
+            WhyNot.Vpn -> openSettings(ctx, Intent(Settings.ACTION_VPN_SETTINGS))
+            WhyNot.BatterySaver -> openSettings(ctx, Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))
+            WhyNot.PcAway -> tryAgain()
+        }
+    }
     val sessions = liveSessions()
     if (conversing()) {
         // Read where it is drawn: each step of a file redraws the head's line and drawing, not Home.
@@ -263,6 +277,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
                 today = today,
                 handler = handler,
                 sessions = sessions,
+                why = why?.let { cause -> { WhyNotRow(cause, shown.name.orEmpty(), Modifier) { answer(cause) } } },
                 onTransfers = onTransfers,
                 onPc = { defaultId?.let(onPc) },
                 needs = { fits ->
@@ -294,6 +309,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, onPc = { defaultId?.let(onPc) }, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = status) }
+            if (why != null) item(key = "why-not") { WhyNotRow(why, shown.name.orEmpty(), Modifier.animateItem()) { answer(why) } }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
                     NeedsCard(list, Modifier.animateItem(), fix)
@@ -374,6 +390,26 @@ private fun HeroText(title: String, body: String?, accent: Boolean = false) {
         Text(title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (body != null) {
             Text(body, style = MaterialTheme.typography.bodyMedium, color = if (accent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** The question, as a row of its own; a tap answers it in one sentence with one button. */
+@Composable
+private fun WhyNotRow(why: WhyNot, pc: String, modifier: Modifier, onAnswer: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Box(modifier.fillMaxWidth(), Alignment.Center) {
+        RelayTextButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp)) { Text(WHY_NOT_TITLE) }
+    }
+    if (open) {
+        RelayDialog(
+            title = WHY_NOT_TITLE,
+            onDismissRequest = { open = false },
+            confirmText = why.button,
+            onConfirm = { open = false; onAnswer() },
+            dismissText = "Close",
+        ) {
+            Text(why.sentence(pc), style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

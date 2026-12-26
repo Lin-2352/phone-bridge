@@ -204,6 +204,7 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
             )
             RowDivider()
         }
+        LockRow(p.id, name)
         RelayRow(title = "Rename", trailing = { Chevron() }, onClick = { renaming = true })
         RowDivider()
         // Only the running node can remove a PC.
@@ -212,6 +213,40 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
         RelayRow(title = "Remove", supporting = hint, danger = up, enabled = up, onClick = { removing = true })
         Note("Fingerprint ${p.fingerprint}")
     }
+}
+
+/** "Lock PC", only for a PC that says it can be asked. What is said after a tap is what the PC answered. */
+@Composable
+internal fun LockRow(id: String, name: String) {
+    // Known once a link has been up: read again when the links change.
+    val node = Bridge.node
+    val offered = remember(id, node, Bridge.links.value) { runCatching { node?.peerSupports(id, "lock-pc") == true }.getOrDefault(false) }
+    if (!offered || node == null) return
+    var said by rememberSaveable(id) { mutableStateOf<String?>(null) }
+    var asking by remember(id) { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    RelayRow(
+        title = "Lock PC",
+        supporting = said,
+        enabled = !asking,
+        onClick = {
+            asking = true
+            said = null
+            scope.launch {
+                said = try {
+                    node.lockPc(id)
+                    "$name locked"
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if ("declined" in e.message.orEmpty()) "$name does not allow this. Turn it on in $APP_NAME on that PC"
+                    else "Couldn't reach $name"
+                }
+                asking = false
+            }
+        },
+    )
+    RowDivider()
 }
 
 /** One thing a PC can ask for: the answer in effect at its end, the three answers in its menu. */

@@ -2,6 +2,10 @@ package dev.phonebridge.app.ui.home
 
 import android.app.NotificationManager
 import android.content.Context
+import android.os.PowerManager
+import dev.phonebridge.app.LanRoute
+import dev.phonebridge.app.WhyNot
+import dev.phonebridge.app.whyNotConnected
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -66,26 +70,36 @@ fun vpnHint(blocked: Boolean, paired: Boolean, connected: Boolean): String? =
             "Wi-Fi, allow LAN connections (or exclude Relay) in the VPN app, or turn the VPN off."
     } else null
 
+/** What the card of problems lists, and why there is no connection (null: nothing to say). */
+internal data class HomeNeeds(val list: List<Need>, val why: WhyNot?)
+
 /**
  * What Home asks the person to fix, read off the drawing thread as Home is built and every few seconds while it shows.
  * An unchanged answer redraws nothing.
  */
 @Composable
-internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean): List<Need> {
+internal fun rememberNeeds(resumed: Int, paired: Boolean, connected: Boolean, pcName: String?): HomeNeeds {
     val ctx = LocalContext.current
     val pcPaired = Bridge.pcs.value.peers.isNotEmpty()
     val relayOn = Bridge.shownOn()
-    var list by remember { mutableStateOf(emptyList<Need>()) }
+    val link = Bridge.links.value[Bridge.pcs.value.defaultId.orEmpty()]?.state
+    var found by remember { mutableStateOf(HomeNeeds(emptyList(), null)) }
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(lifecycle, resumed, paired, connected, pcPaired, relayOn) {
+    LaunchedEffect(lifecycle, resumed, paired, connected, pcPaired, relayOn, link, pcName) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {
-                list = withContext(Dispatchers.IO) { readNeeds(ctx, paired, connected, pcPaired, relayOn) }
+                found = withContext(Dispatchers.IO) {
+                    val list = readNeeds(ctx, paired, connected, pcPaired, relayOn)
+                    val saver = ctx.getSystemService(PowerManager::class.java)?.isPowerSaveMode == true
+                    val why = if (Need.IdentityLost in list) null else whyNotConnected(relayOn, pcName != null, link, LanRoute.fact, saver)
+                    // The VPN is said once: by the card that answers the question.
+                    HomeNeeds(if (why == WhyNot.Vpn) list - Need.VpnOn else list, why)
+                }
                 delay(NOW_TICK_MS)
             }
         }
     }
-    return list
+    return found
 }
 
 private fun readNeeds(ctx: Context, paired: Boolean, connected: Boolean, pcPaired: Boolean, relayOn: Boolean): List<Need> {

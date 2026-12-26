@@ -194,6 +194,8 @@ fun CombinedHome(
     /** The problems, if any; [Modifier] keeps them on the screen, where they scroll. */
     needs: @Composable (Modifier) -> Unit,
     onPc: () -> Unit = {},
+    /** "Why am I not connected?", while there is an answer. It scrolls with the list: a short screen keeps its room. */
+    why: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
@@ -223,9 +225,11 @@ fun CombinedHome(
             contentPadding = underBarPadding(HOME_MARGIN, Spacing.md, HOME_MARGIN) { it.room },
         ) {
             // Newest at the bottom: the list is laid out from the bottom up.
+            val nothing = keyed.isEmpty() && Outbox.items.isEmpty()
+            if (why != null && !nothing) item(key = "why-not") { why() }
             items(sessions, key = { it.kind }, contentType = { "session" }) { Box(glides()) { SessionLine(it) } }
             items(Outbox.items.asReversed(), key = { "out-${it.id}" }, contentType = { "outgoing" }) { Box(glides()) { OutgoingMessage(it) } }
-            if (keyed.isEmpty() && Outbox.items.isEmpty()) {
+            if (nothing) {
                 item(key = "empty") {
                     // Centred while there is room; scrolled, from its title, when there is not (a phone on its side).
                     // Beside a live session the card is an ordinary row: a row may not scroll by itself.
@@ -237,6 +241,7 @@ fun CombinedHome(
                     }
                     Column(room, verticalArrangement = Arrangement.Center) {
                         EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, Modifier, Icons.Filled.History, margin = 0.dp)
+                        why?.invoke()
                     }
                 }
             }
