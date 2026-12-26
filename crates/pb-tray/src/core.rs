@@ -15,6 +15,7 @@ use pb_identity::{FilePeerStore, PeerId};
 use pb_protocol::control::{ClipboardText, ClipboardUpdate, ControlMsg, MAX_CLIPBOARD_TEXT};
 use pb_transport::{
     files::{receive_offer_with, Received, TransferOpts, DEFAULT_MAX_FILE},
+    quota::{Ask, Verdict},
     Node, NodeConfig, PendingPairing, Session, SharedStore,
 };
 use sha2::{Digest, Sha256};
@@ -3267,6 +3268,97 @@ fn retry_tokens() -> &'static RetryTokens {
     T.get_or_init(Mutex::default)
 }
 
+/// Sets of files arriving now (`Offer.batch`).
+fn sets() -> std::sync::MutexGuard<'static, crate::receive_batch::Sets> {
+    static S: Mutex<crate::receive_batch::Sets> = Mutex::new(crate::receive_batch::Sets::new());
+    S.lock().unwrap_or_else(|p| p.into_inner())
+}
+
+/// The files of sets whose sessions run now.
+fn receiving() -> &'static Arc<crate::receive_batch::Running> {
+    static R: std::sync::OnceLock<Arc<crate::receive_batch::Running>> = std::sync::OnceLock::new();
+    R.get_or_init(Default::default)
+}
+
+/// The question about a whole set: what it is called and how many files.
+fn set_question(b: &pb_protocol::control::Batch) -> String {
+    let label = crate::receive_batch::set_label(&b.folder, b.count);
+    if label.ends_with(" files") {
+        label
+    } else {
+        format!("{label} ({} files)", b.count)
+    }
+}
+
+/// The set's one row, made or taken up again for the file now arriving: the row, its cancel handle and the
+/// bytes of the set already saved.
+fn set_row(
+    key: &crate::receive_batch::SetKey,
+    b: &pb_protocol::control::Batch,
+    from: &str,
+) -> (u64, pb_transport::files::Cancel, u64) {
+    use crate::transfers as tr;
+    let mut all = sets();
+    let known = all.get(key);
+    let live = known.and_then(|set| {
+        let (state, cancel) = tr::handle(set.row)?;
+        matches!(state, tr::State::Waiting | tr::State::Active).then_some((set.row, cancel))
+    });
+    let (row, cancel) = live.unwrap_or_else(|| {
+        if let Some(set) = known {
+            tr::dismiss(set.row);
+        }
+        let (row, cancel) = tr::start(tr::NewTransfer {
+            dir: tr::Dir::Receive,
+            peer_id: key.0.clone(),
+            peer: from.to_owned(),
+            name: crate::receive_batch::set_label(&b.folder, b.count),
+            size: b.total,
+            path: None,
+            batch: Some(tr::Batch {
+                id: tr::new_batch_id(),
+                index: b.index as usize + 1,
+                total: b.count as usize,
+            }),
+        });
+        if known.is_none() {
+            all.open(key.clone(), row, b.count, b.total);
+        }
+        all.resume(key, row, b.index);
+        (row, cancel)
+    });
+    all.touch(key);
+    let base = all.get(key).map_or(0, |set| set.bytes);
+    (row, cancel, base)
+}
+
+/// Ends a set's row when nothing more of it arrives for a minute: the phone stopped sending it.
+fn quiet_set(key: crate::receive_batch::SetKey, from: String) {
+    use crate::transfers as tr;
+    let seq = sets().touch(&key);
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+        if let Some(set) = sets().stale(&key, seq) {
+            tr::fail(
+                set.row,
+                tr::Failure {
+                    title: format!("{} of {} files from {from} were saved", set.saved, set.count),
+                    hint: "Send the rest again from the phone.".into(),
+                },
+            );
+        }
+    });
+}
+
+/// The folder that was sent, where it was saved: `saved` sits `folder`'s depth below `dir`. Loose files have
+/// no folder of their own.
+fn set_top(dir: &std::path::Path, saved: &std::path::Path, folder: &str) -> PathBuf {
+    match pb_transport::files::batch_path(folder).iter().next() {
+        Some(top) => dir.join(top),
+        None => saved.parent().unwrap_or(dir).to_path_buf(),
+    }
+}
+
 fn queues() -> &'static Mutex<crate::queue::Queues> {
     static Q: std::sync::OnceLock<Mutex<crate::queue::Queues>> = std::sync::OnceLock::new();
     Q.get_or_init(|| Mutex::new(crate::queue::Queues::default()))
@@ -3938,12 +4030,40 @@ async fn pump_session(
                 let refusal = is_file
                     .then(|| pb_transport::files::refusal(&dir, offer.size, DEFAULT_MAX_FILE))
                     .flatten();
+                // A file of a set (folders, many files): one question and one row for all of them.
+                let set = offer.batch.clone().filter(|_| is_file);
+                let key = set.as_ref().map(|b| (s.peer.to_string(), b.id));
+                // The same file offered again (the phone's link died): the old session goes first.
+                let running = match &set {
+                    Some(b) => {
+                        let file = (s.peer.to_string(), b.id, b.index);
+                        receiving().end_stale(&file).await;
+                        let closer = s.closer();
+                        Some(receiving().start(file, move || closer.close(b"offered again")))
+                    }
+                    None => None,
+                };
+                // Cancel on the set's row, pressed between two files, is its answer from now on.
+                let cancelled = key.as_ref().is_some_and(|k| {
+                    let row = sets().get(k).and_then(|set| tr::handle(set.row));
+                    matches!(
+                        row,
+                        Some((tr::State::Cancelled(tr::CancelBy::User | tr::CancelBy::Peer), _))
+                    )
+                });
+                if let (Some(b), true) = (&set, cancelled) {
+                    s.answer_batch(b.id, false);
+                }
                 // A phone over its quota is refused before anything asks the person; the reservation is held
                 // until the file is done.
                 let permit = is_file
-                    .then(|| s.offer_permit(offer.size, pb_transport::files::free_bytes(&dir)));
+                    .then(|| s.admit(&offer, pb_transport::files::free_bytes(&dir)));
                 let over_quota = permit.as_ref().and_then(|r| r.as_ref().err().copied());
-                let _permit = permit.and_then(|r| r.ok());
+                let permit = permit.and_then(|r| r.ok());
+                let verdict = permit.as_ref().map(|p| p.verdict(&file_label));
+                let ask_set = set
+                    .as_ref()
+                    .filter(|_| verdict == Some(Verdict::Ask(Ask::Batch)));
                 let mut expired = false;
                 let known_kind = pb_protocol::control::OfferKind::try_from(offer.kind).is_ok();
                 let accept = if !known_kind {
@@ -3987,7 +4107,15 @@ async fn pump_session(
                         s.peer_name
                     )));
                     false
+                } else if cancelled || verdict == Some(Verdict::Decline) {
+                    false
+                } else if verdict == Some(Verdict::Accept) {
+                    true
                 } else if action == crate::motw::OfferAction::Accept {
+                    // "Always accept" is the answer for the whole set too.
+                    if let Some(b) = ask_set {
+                        s.answer_batch(b.id, true);
+                    }
                     true
                 } else {
                     let (tx, mut rx) = oneshot::channel();
@@ -3996,15 +4124,21 @@ async fn pump_session(
                         peer_id: s.peer.to_string(),
                         can_always: is_file
                             && crate::motw::offers_always(crate::motw::risk(&file_label), auto),
-                        name: file_label.clone(),
-                        size: offer.size,
+                        name: ask_set.map_or_else(|| file_label.clone(), set_question),
+                        size: ask_set.map_or(offer.size, |b| b.total),
                         folder: dir.clone(),
                         reply: OfferReply::new(tx),
                     });
                     // Leaving this block drops `rx`: the dialog sees the
                     // offer is dead and closes itself.
                     tokio::select! {
-                        r = &mut rx => r.unwrap_or(false),
+                        r = &mut rx => {
+                            // Only the person's own answer is kept for the set.
+                            if let (Ok(yes), Some(b)) = (&r, ask_set) {
+                                s.answer_batch(b.id, *yes);
+                            }
+                            r.unwrap_or(false)
+                        }
                         _ = tokio::time::sleep(pb_transport::files::OFFER_TIMEOUT) => {
                             expired = true;
                             false
@@ -4015,7 +4149,14 @@ async fn pump_session(
                 };
                 let from = s.peer_name.clone();
                 let started = Instant::now();
-                let tracked = (is_file && (accept || refusal.is_some())).then(|| {
+                let set_row = match (&set, &key) {
+                    (Some(b), Some(k)) if accept => Some(set_row(k, b, &from)),
+                    _ => None,
+                };
+                let base = set_row.as_ref().map_or(0, |r| r.2);
+                let set_row = set_row.map(|(row, cancel, _)| (row, cancel));
+                let in_set = set_row.is_some();
+                let tracked = set_row.or_else(|| (is_file && (accept || refusal.is_some())).then(|| {
                     tr::start(tr::NewTransfer {
                         dir: tr::Dir::Receive,
                         peer_id: s.peer.to_string(),
@@ -4025,7 +4166,7 @@ async fn pump_session(
                         path: None,
                         batch: None,
                     })
-                });
+                }));
                 if let (Some((row, _)), true) = (&tracked, accept) {
                     log.line(&format!(
                         "FILE receive start \"{file_label}\" {} bytes from \"{from}\"",
@@ -4039,9 +4180,15 @@ async fn pump_session(
                     let _ = row;
                 }
                 let mut opts = TransferOpts::new(
-                    tracked.as_ref().map(|(row, _)| tr::progress_cb(*row)),
+                    tracked.as_ref().map(|(row, _)| match &set {
+                        Some(b) if in_set => tr::progress_from(*row, base, b.total),
+                        _ => tr::progress_cb(*row),
+                    }),
                     tracked.as_ref().map(|(_, c)| c.clone()),
                 );
+                // Or the phone would read "no room" as a no.
+                opts.no_space =
+                    over_quota == Some(pb_transport::quota::QuotaRefusal::NotEnoughSpace);
                 if let Some(r) = RESUME.get() {
                     opts = opts.with_resume(r.clone());
                 }
@@ -4071,28 +4218,49 @@ async fn pump_session(
                             .file_name()
                             .map(|n| n.to_string_lossy().into_owned())
                             .unwrap_or_else(|| "file".into());
-                        record(
-                            &settings,
-                            &s.peer,
-                            crate::timeline::file_entry(
-                                &from,
-                                crate::timeline::Dir::ToPc,
-                                &name,
-                                size,
-                                Some(&path),
-                            ),
-                        );
-                        if let Some((row, _)) = &tracked {
-                            tr::finish(*row, Some(path.clone()));
+                        // A set is one entry and one notice, when its last file is in.
+                        let done = match (&set, &key, &tracked) {
+                            (Some(b), Some(k), Some((row, _))) if in_set => {
+                                if sets().saved(k, size) {
+                                    let top = set_top(&dir, &path, &b.folder);
+                                    let label = crate::receive_batch::set_label(&b.folder, b.count);
+                                    Some((Some(*row), top, label, b.total))
+                                } else {
+                                    if let Some(set) = sets().get(k) {
+                                        tr::step(*row, set.index() as usize, set.bytes);
+                                    }
+                                    quiet_set(k.clone(), from.clone());
+                                    None
+                                }
+                            }
+                            _ => Some((tracked.as_ref().map(|t| t.0), path.clone(), name, size)),
+                        };
+                        if let Some((row, path, name, size)) = done {
+                            record(
+                                &settings,
+                                &s.peer,
+                                crate::timeline::file_entry(
+                                    &from,
+                                    crate::timeline::Dir::ToPc,
+                                    &name,
+                                    size,
+                                    Some(&path),
+                                ),
+                            );
+                            if let Some(row) = row {
+                                tr::finish(row, Some(path.clone()));
+                            }
+                            ui(UiEvent::FileReceived { from, path, size });
                         }
-                        ui(UiEvent::FileReceived { from, path, size });
                     }
                     Ok(Received::Again) => {
                         log.line(&format!(
                             "FILE \"{file_label}\" from \"{from}\" was saved before, not saved again"
                         ));
-                        if let Some((row, _)) = &tracked {
-                            tr::finish(*row, None);
+                        match (&tracked, &key) {
+                            (_, Some(k)) if in_set => quiet_set(k.clone(), from.clone()),
+                            (Some((row, _)), _) => tr::finish(*row, None),
+                            _ => {}
                         }
                     }
                     Ok(Received::Text(t)) => {
@@ -4167,6 +4335,9 @@ async fn pump_session(
                             }
                         }
                         log.line(&format!("OFFER from \"{from}\" not received: {e}"));
+                        if running.as_ref().is_some_and(|r| r.replaced()) {
+                            break;
+                        }
                         let took = started.elapsed();
                         if let Some((row, _)) = &tracked {
                             let done = tr::progress_of(*row).map_or(0, |(d, _)| d);
@@ -4192,6 +4363,16 @@ async fn pump_session(
                                         took.as_secs_f64(),
                                         mbps,
                                     ));
+                                }
+                                // A file of a set the phone may send again: the row waits for it a minute.
+                                pb_transport::Error::Transport(_)
+                                | pb_transport::Error::Closed
+                                | pb_transport::Error::Timeout
+                                    if in_set =>
+                                {
+                                    if let Some(k) = &key {
+                                        quiet_set(k.clone(), from.clone());
+                                    }
                                 }
                                 e => {
                                     let f = tr::describe(

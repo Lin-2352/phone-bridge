@@ -82,6 +82,195 @@ impl Batches {
     }
 }
 
+// --- Sets of files (`Offer.batch`): one row and one notice for the whole set ---
+
+/// What a set is called: the folder that was sent, or how many files.
+pub fn set_label(folder: &str, count: u32) -> String {
+    match pb_transport::files::batch_path(folder).iter().next() {
+        Some(top) => top.to_string_lossy().into_owned(),
+        None => format!("{count} files"),
+    }
+}
+
+/// The phone's id and its number for the set.
+pub type SetKey = (String, u64);
+
+/// A set of files that is arriving: its row in the transfer list and what has been saved.
+#[derive(Clone, Copy, Debug)]
+pub struct Incoming {
+    pub row: u64,
+    pub count: u32,
+    pub saved: u32,
+    pub bytes: u64,
+    pub total: u64,
+    /// Moves on with every file, so a late "it went quiet" is told apart.
+    seq: u64,
+}
+
+impl Incoming {
+    /// The file now arriving, from 1.
+    pub fn index(&self) -> u32 {
+        (self.saved + 1).min(self.count)
+    }
+}
+
+#[derive(Default)]
+pub struct Sets {
+    open: std::collections::BTreeMap<SetKey, Incoming>,
+    seq: u64,
+}
+
+impl Sets {
+    pub const fn new() -> Self {
+        Sets {
+            open: std::collections::BTreeMap::new(),
+            seq: 0,
+        }
+    }
+
+    pub fn get(&self, key: &SetKey) -> Option<Incoming> {
+        self.open.get(key).copied()
+    }
+
+    pub fn open(&mut self, key: SetKey, row: u64, count: u32, total: u64) {
+        let set = Incoming {
+            row,
+            count,
+            saved: 0,
+            bytes: 0,
+            total,
+            seq: 0,
+        };
+        self.open.insert(key, set);
+    }
+
+    /// The row a set moved to, and the files before the one that opens it (a set met half way, after a restart).
+    pub fn resume(&mut self, key: &SetKey, row: u64, before: u32) {
+        if let Some(set) = self.open.get_mut(key) {
+            set.row = row;
+            set.saved = set.saved.max(before.min(set.count.saturating_sub(1)));
+        }
+    }
+
+    /// One more file of `size` bytes is saved. True when that was the last one.
+    pub fn saved(&mut self, key: &SetKey, size: u64) -> bool {
+        let Some(set) = self.open.get_mut(key) else {
+            return false;
+        };
+        set.saved += 1;
+        set.bytes += size;
+        let done = set.saved >= set.count;
+        if done {
+            self.open.remove(key);
+        }
+        done
+    }
+
+    /// Something happened to the set: the number [`Sets::stale`] must be given to end it for being quiet.
+    pub fn touch(&mut self, key: &SetKey) -> u64 {
+        self.seq += 1;
+        if let Some(set) = self.open.get_mut(key) {
+            set.seq = self.seq;
+        }
+        self.seq
+    }
+
+    /// The set, once, if nothing happened since `seq`. It is kept: the phone may send its missing files later.
+    pub fn stale(&mut self, key: &SetKey, seq: u64) -> Option<Incoming> {
+        let set = self.open.get_mut(key).filter(|set| set.seq == seq)?;
+        set.seq = 0;
+        Some(*set)
+    }
+}
+
+/// The phone, the set and the file's place in it.
+pub type FileKey = (String, u64, u32);
+
+struct Live {
+    close: Box<dyn Fn() + Send>,
+    replaced: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    mine: u64,
+}
+
+/// The files of sets being received now. A phone whose link died offers a file again while this PC still
+/// holds it: the old session is ended first, or the new offer is not covered by the set's answer.
+#[derive(Default)]
+pub struct Running {
+    live: std::sync::Mutex<std::collections::BTreeMap<FileKey, Live>>,
+    next: std::sync::atomic::AtomicU64,
+}
+
+/// How long the old session is waited for.
+const STALE_WAIT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Held while the file is received; dropping it says the session is over.
+pub struct RunningGuard {
+    set: std::sync::Arc<Running>,
+    key: FileKey,
+    mine: u64,
+    replaced: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl RunningGuard {
+    /// A newer offer of this file ended this one: its failure is not the person's news.
+    pub fn replaced(&self) -> bool {
+        self.replaced.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        let mut live = self.set.live.lock().unwrap_or_else(|p| p.into_inner());
+        if live.get(&self.key).is_some_and(|l| l.mine == self.mine) {
+            live.remove(&self.key);
+        }
+    }
+}
+
+impl Running {
+    pub fn start(
+        self: &std::sync::Arc<Self>,
+        key: FileKey,
+        close: impl Fn() + Send + 'static,
+    ) -> RunningGuard {
+        let mine = self.next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let replaced = std::sync::Arc::<std::sync::atomic::AtomicBool>::default();
+        let live = Live {
+            close: Box::new(close),
+            replaced: replaced.clone(),
+            mine,
+        };
+        self.live
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(key.clone(), live);
+        RunningGuard {
+            set: self.clone(),
+            key,
+            mine,
+            replaced,
+        }
+    }
+
+    /// Ends the session receiving this file, if any, and waits (10 s at most) until it has gone.
+    pub async fn end_stale(&self, key: &FileKey) {
+        let here = |live: &std::collections::BTreeMap<FileKey, Live>| live.contains_key(key);
+        {
+            let live = self.live.lock().unwrap_or_else(|p| p.into_inner());
+            let Some(old) = live.get(key) else { return };
+            old.replaced
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+            (old.close)();
+        }
+        let gone = async {
+            while here(&self.live.lock().unwrap_or_else(|p| p.into_inner())) {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        };
+        let _ = tokio::time::timeout(STALE_WAIT, gone).await;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -148,5 +337,68 @@ mod tests {
         b.add("Pixel", "a", 1_048_576, FOLDER, 0);
         let a = b.add("Pixel", "b", 1_048_576, FOLDER, 1);
         assert!(a.text.contains("2.1 MB"), "{}", a.text);
+    }
+}
+
+#[cfg(test)]
+mod set_tests {
+    use super::*;
+
+    #[test]
+    fn a_set_from_a_phone_is_one_row_that_counts_its_files() {
+        let mut s = Sets::default();
+        let key = ("pixel".to_owned(), 7);
+        assert!(s.get(&key).is_none());
+        s.open(key.clone(), 5, 3, 30);
+        assert_eq!(s.get(&key).map(|i| (i.row, i.index())), Some((5, 1)));
+        assert!(!s.saved(&key, 10), "one of three");
+        assert!(!s.saved(&key, 10));
+        assert_eq!(s.get(&key).map(|i| (i.bytes, i.index())), Some((20, 3)));
+        assert!(s.saved(&key, 10), "the last one ends it");
+        assert!(s.get(&key).is_none());
+    }
+
+    #[test]
+    fn a_set_is_named_after_its_folder_or_its_count() {
+        assert_eq!(set_label("Holiday/Day 1", 480), "Holiday");
+        assert_eq!(set_label("", 12), "12 files");
+        assert_eq!(set_label("../..", 2), "2 files");
+    }
+
+    #[test]
+    fn a_quiet_set_ends_once() {
+        let mut s = Sets::default();
+        let key = ("pixel".to_owned(), 7);
+        s.open(key.clone(), 5, 3, 30);
+        let first = s.touch(&key);
+        let second = s.touch(&key);
+        assert!(s.stale(&key, first).is_none(), "a later file moved it on");
+        assert_eq!(s.stale(&key, second).map(|i| i.row), Some(5));
+    }
+
+    /// Task 4.1's note: a phone whose link died may offer a file again while this PC still holds the old permit.
+    #[tokio::test]
+    async fn the_same_file_offered_again_ends_the_old_session_first() {
+        use std::sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc,
+        };
+        let running = Arc::new(Running::default());
+        let key = ("pixel".to_owned(), 7, 3);
+        let closed = Arc::new(AtomicBool::new(false));
+        let c = closed.clone();
+        let old = running.start(key.clone(), move || c.store(true, Ordering::SeqCst));
+        let r = running.clone();
+        let k = key.clone();
+        let waiting = tokio::spawn(async move { r.end_stale(&k).await });
+        while !closed.load(Ordering::SeqCst) {
+            tokio::task::yield_now().await;
+        }
+        assert!(!waiting.is_finished(), "waits for the old one to go");
+        assert!(old.replaced(), "so its failure is not told to the person");
+        drop(old);
+        waiting.await.unwrap();
+        let next = running.start(key, || {});
+        assert!(!next.replaced());
     }
 }

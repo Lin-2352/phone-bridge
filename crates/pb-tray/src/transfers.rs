@@ -709,6 +709,21 @@ impl Registry {
         self.removed.clear();
     }
 
+    /// A set's row moves to its `index`th file, with `done` bytes of the set already there.
+    pub fn step(&mut self, id: u64, index: usize, done: u64) {
+        if let Some(e) = self.get(id) {
+            if let Some(b) = e.t.batch.as_mut() {
+                b.index = index;
+            }
+            e.done = done;
+        }
+    }
+
+    pub fn handle(&mut self, id: u64) -> Option<(State, Cancel)> {
+        self.get(id)
+            .map(|e| (e.life.state().clone(), e.cancel.clone()))
+    }
+
     /// The card was closed: what has ended does not come back onto it.
     pub fn mark_seen(&mut self) {
         for e in self.rows.iter_mut().filter(|e| !e.life.is_live()) {
@@ -823,6 +838,21 @@ pub fn start(t: NewTransfer) -> (u64, Cancel) {
 /// The progress callback for the transport: only stores numbers.
 pub fn progress_cb(id: u64) -> pb_transport::files::Progress {
     std::sync::Arc::new(move |done, total| with(|r| r.set_progress(id, done, total)))
+}
+
+/// Progress of one file of a set, on the set's row: `base` bytes of it were there before this file.
+pub fn progress_from(id: u64, base: u64, total: u64) -> pb_transport::files::Progress {
+    std::sync::Arc::new(move |done, _| with(|r| r.set_progress(id, base + done, total)))
+}
+
+pub fn step(id: u64, index: usize, done: u64) {
+    with(|r| r.step(id, index, done));
+    changed();
+}
+
+/// A row's state and its cancel handle; `None` when it is off the list.
+pub fn handle(id: u64) -> Option<(State, Cancel)> {
+    with(|r| r.handle(id))
 }
 
 pub fn finish(id: u64, saved: Option<PathBuf>) {
