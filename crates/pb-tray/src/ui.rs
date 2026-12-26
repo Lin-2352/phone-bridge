@@ -4033,15 +4033,21 @@ enum ScreenDo {
     Show,
     Close,
     Cancel,
-    /// Another phone's screen is open or asked for: say so, leave it.
+    /// Another phone's screen is open: say so, leave it.
     Elsewhere,
+    /// Another phone is still being asked for its screen.
+    AskingElsewhere,
 }
 
 fn screen_choice(open: bool, pending: bool, on: Option<&str>, want: &str) -> ScreenDo {
     if !open && !pending {
         ScreenDo::Show
     } else if on != Some(want) {
-        ScreenDo::Elsewhere
+        if open {
+            ScreenDo::Elsewhere
+        } else {
+            ScreenDo::AskingElsewhere
+        }
     } else if open {
         ScreenDo::Close
     } else {
@@ -4063,6 +4069,9 @@ fn screen_on(st: &State, id: String) {
         }
         ScreenDo::Elsewhere => {
             crate::status::show("Another phone's screen is showing. Close it first", 4)
+        }
+        ScreenDo::AskingElsewhere => {
+            crate::status::show("Relay is still asking another phone for its screen", 4)
         }
     }
 }
@@ -5299,7 +5308,10 @@ mod tests {
         assert_eq!(screen_choice(true, false, a, "a"), ScreenDo::Close);
         assert_eq!(screen_choice(false, true, a, "a"), ScreenDo::Cancel);
         assert_eq!(screen_choice(true, false, a, "b"), ScreenDo::Elsewhere);
-        assert_eq!(screen_choice(false, true, a, "b"), ScreenDo::Elsewhere);
+        assert_eq!(
+            screen_choice(false, true, a, "b"),
+            ScreenDo::AskingElsewhere
+        );
     }
 
     /// Choosing a phone repaints both windows from the change itself, not from the next tick.

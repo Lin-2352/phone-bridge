@@ -1914,7 +1914,7 @@ fn field_desc(page: Page, m: &pages::Model) -> pages::Desc {
         Page::Devices => ("Name", "Press Enter to save", "Enter saves; Esc cancels"),
         Page::Transfers => (
             "Search transfers",
-            "Finds a file by its name or phone",
+            "Finds a file by a word in its row",
             "Ctrl+F; Esc clears",
         ),
         _ => (
@@ -2738,6 +2738,10 @@ fn shortcut_key(hwnd: HWND, vk: u16, lparam: isize) -> bool {
         Shortcut::Search => {
             with(hwnd, |st| {
                 let here = st.page == Page::Transfers && st.model.transfers.searchable();
+                // The Transfers field scrolls with its rows: bring it back into view.
+                if here {
+                    st.scroll[Page::Transfers.index()].jump(0.0);
+                }
                 if !here && !matches!(st.page, Page::Timeline | Page::Settings) {
                     switch(st, Page::Timeline);
                 }
@@ -4969,6 +4973,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 }
                 let next = tab(&order, st.focus, st.search_focused, back);
                 let into = next == Some(SEARCH_FOCUS);
+                if into && st.page == Page::Transfers {
+                    st.scroll[Page::Transfers.index()].jump(0.0);
+                }
                 st.focus = if into { None } else { next };
                 st.keys_hint = true;
                 reveal_focus(hwnd, st, now);
