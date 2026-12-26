@@ -93,7 +93,9 @@ class RelayWidget : GlanceAppWidget() {
         val small = LocalSize.current.height < LARGE
         val font = ctx.resources.configuration.fontScale
         // Words need about 160 dp for two buttons at the usual text size; narrower than that they are glyphs.
-        val words = LocalSize.current.width >= (WORDS_DP * font).dp
+        // Glance has no long-press, so with several PCs paired a small button opens the list, and takes its width.
+        val several = Bridge.node?.peers().orEmpty().size > 1
+        val words = LocalSize.current.width >= (WORDS_DP * font).dp + if (several) CHOOSER else 0.dp
         // The line grows with large text up to 1.3 times: past that it would leave the buttons nothing.
         val line = (if (small) 11f else 13f) * minOf(font, 1.3f) / font
         val pad = if (small) 0.dp else Spacing.xs
@@ -126,11 +128,12 @@ class RelayWidget : GlanceAppWidget() {
                     Intent(ctx, PickFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
                     GlanceModifier.defaultWeight(),
                 )
-                // Glance has no long-press, so with several PCs paired a small button opens the list.
-                if (Bridge.node?.peers().orEmpty().size > 1) {
+                if (several) {
                     Spacer(GlanceModifier.width(Spacing.xs))
+                    // Narrower than two buttons of words need, the three share the width.
+                    val share = if (LocalSize.current.width < WORDS_DP.dp) GlanceModifier.defaultWeight() else GlanceModifier.width(48.dp)
                     Box(
-                        GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+                        share.fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
                             .semantics { contentDescription = "Choose PC" }
                             .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
                         contentAlignment = Alignment.Center,
@@ -163,10 +166,11 @@ class RelayWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val LARGE = 80.dp
+        private val LARGE = 84.dp
         private val HEIGHTS = listOf(64.dp, LARGE)
         private val WIDTHS = listOf(110.dp, 160.dp, 240.dp)
         private const val WORDS_DP = 160
+        private val CHOOSER = 52.dp
 
         /** More than half of any height: the ends are round. */
         private val CAPSULE = 100.dp

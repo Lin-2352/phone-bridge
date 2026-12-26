@@ -87,21 +87,41 @@ class SurfaceShotsTest {
         val dir = System.getenv("RELAY_SHOTS")
         assumeTrue(dir != null)
         Bridge.running.value = true
-        for ((name, size) in listOf("small" to DpSize(110.dp, 64.dp), "large" to DpSize(160.dp, 80.dp), "narrow-large" to DpSize(110.dp, 80.dp))) {
+        for ((name, size) in listOf("small" to DpSize(110.dp, 64.dp), "large" to DpSize(160.dp, 84.dp), "narrow-large" to DpSize(110.dp, 84.dp))) {
             for (dark in listOf(false, true)) widgetView(size, dark).shot("$dir/widget-$name-${if (dark) "dark" else "light"}.png")
         }
-        widgetView(DpSize(160.dp, 80.dp), font = 2f).shot("$dir/widget-large-font200.png")
+        widgetView(DpSize(160.dp, 84.dp), font = 2f).shot("$dir/widget-large-font200.png")
         // The widget list's preview (res/drawable-nodpi/widget_preview.png): a connected PC, invented.
         Bridge.nodeReady.value = true
         Bridge.linked.value = "Desk PC"
         Bridge.pcs.value = dev.phonebridge.app.Pcs(names = mapOf("a" to "Desk PC"), defaultId = "a")
         Bridge.links.value = mapOf("a" to dev.phonebridge.app.PcLink(dev.phonebridge.app.LinkState.Connected))
-        widgetView(DpSize(240.dp, 80.dp)).shot("$dir/widget-preview.png")
+        widgetView(DpSize(240.dp, 84.dp)).shot("$dir/widget-preview.png")
         Bridge.links.value = emptyMap()
         Bridge.pcs.value = dev.phonebridge.app.Pcs()
         Bridge.linked.value = null
         Bridge.nodeReady.value = false
+        Bridge.node = object : uniffi.pb_ffi.PbNode(uniffi.pb_ffi.NoHandle) {
+            override fun peers() = listOf(uniffi.pb_ffi.PbPeer("a", "Desk PC", "f1"), uniffi.pb_ffi.PbPeer("b", "Galaxy", "f2"))
+            override fun discoveryActive() = true
+        }
+        widgetView(DpSize(160.dp, 84.dp)).shot("$dir/widget-two-pcs.png")
+        Bridge.node = null
         Bridge.running.value = false
+    }
+
+    @Test
+    fun shortcut_icons() {
+        val dir = System.getenv("RELAY_SHOTS")
+        assumeTrue(dir != null)
+        val row = android.widget.LinearLayout(ctx)
+        for (n in listOf("clipboard", "file", "touchpad", "pair")) {
+            val id = ctx.resources.getIdentifier("ic_shortcut_$n", "drawable", ctx.packageName)
+            row.addView(android.widget.ImageView(ctx).apply { setImageDrawable(ctx.getDrawable(id)) }, 144, 144)
+        }
+        row.measure(MeasureSpec.makeMeasureSpec(576, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(144, MeasureSpec.EXACTLY))
+        row.layout(0, 0, 576, 144)
+        row.shot("$dir/shortcuts.png")
     }
 
     @Test

@@ -17,6 +17,9 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.ConscryptMode
 import org.robolectric.annotation.GraphicsMode
+import uniffi.pb_ffi.NoHandle
+import uniffi.pb_ffi.PbNode
+import uniffi.pb_ffi.PbPeer
 
 /** The widget as inflated: what can be tapped, how big it is and what it says. */
 @RunWith(RobolectricTestRunner::class)
@@ -26,7 +29,17 @@ import org.robolectric.annotation.GraphicsMode
 class WidgetSurfaceTest {
     @Before fun on() { Bridge.running.value = true }
 
-    @After fun off() { Bridge.running.value = false }
+    @After fun off() {
+        Bridge.running.value = false
+        Bridge.node = null
+    }
+
+    private fun two_pcs() {
+        Bridge.node = object : PbNode(NoHandle) {
+            override fun peers() = listOf(PbPeer("a", "Desk PC", "f1"), PbPeer("b", "Galaxy", "f2"))
+            override fun discoveryActive() = true
+        }
+    }
 
     private data class Target(val name: String, val width: Float, val height: Float, val cut: Boolean)
 
@@ -49,12 +62,12 @@ class WidgetSurfaceTest {
     @Test
     fun buttons_fill_the_height_that_is_left() {
         for (width in listOf(110.dp, 160.dp, 240.dp)) {
-            for ((height, least) in listOf(64.dp to 40f, 80.dp to 48f)) {
+            for ((height, least) in listOf(64.dp to 40f, 80.dp to 40f, 84.dp to 48f)) {
                 for (font in listOf(1f, 1.3f, 2f)) {
                     val found = buttons(DpSize(width, height), font)
                     assertEquals("$width x $height at $font: $found", listOf("Send clipboard", "Send file"), found.map { it.name })
-                    // Large text takes its room from the buttons in the small size; they stay usable.
-                    val floor = if (font == 1f) least else least - 8f
+                    // Large text takes its room from the buttons in the small size only; they stay usable.
+                    val floor = if (font > 1f && height < 84.dp) 32f else least
                     assertTrue("$width x $height at $font: $found", found.all { it.height >= floor && it.width >= 48f })
                 }
             }
@@ -65,9 +78,21 @@ class WidgetSurfaceTest {
     fun no_label_is_cut_off() {
         for (width in listOf(110.dp, 160.dp, 240.dp)) {
             for (font in listOf(1f, 1.3f, 2f)) {
-                val found = buttons(DpSize(width, 80.dp), font)
-                assertTrue("$width at $font: $found", found.none { it.cut })
+                for (height in listOf(64.dp, 84.dp)) {
+                    val found = buttons(DpSize(width, height), font)
+                    assertTrue("$width x $height at $font: $found", found.none { it.cut })
+                }
             }
+        }
+    }
+
+    @Test
+    fun a_second_pc_adds_a_chooser_without_squeezing_the_others_away() {
+        two_pcs()
+        for ((width, least) in listOf(110.dp to 30f, 160.dp to 48f, 240.dp to 48f)) {
+            val found = targets(DpSize(width, 84.dp)).drop(1)
+            assertEquals("$width: $found", listOf("Send clipboard", "Send file", "Choose PC"), found.map { it.name })
+            assertTrue("$width: $found", found.all { it.width >= least && it.height >= 48f && !it.cut })
         }
     }
 
