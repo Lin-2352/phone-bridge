@@ -18,7 +18,7 @@ pub const MAX_CLIPBOARD_IMAGE: usize = 10 * 1024 * 1024;
 pub struct Control {
     #[prost(
         oneof = "ControlMsg",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32"
     )]
     pub msg: Option<ControlMsg>,
 }
@@ -119,6 +119,45 @@ pub enum ControlMsg {
     /// Either side, on the link session, to a peer with `device-state`: how this device is now.
     #[prost(message, tag = "30")]
     DeviceState(DeviceState),
+    /// PC -> phone, to a phone with `ring`: make the phone ring (or stop). The phone closes the session with 200
+    /// when it does so and 406 when it may not.
+    #[prost(message, tag = "31")]
+    Ring(Ring),
+    /// Phone -> PC, to a PC with `lock-pc`: lock the PC's screen. Closed with 200 or 406 like `Ring`.
+    #[prost(message, tag = "32")]
+    LockPc(LockPc),
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct Ring {
+    #[prost(bool, tag = "1")]
+    pub on: bool,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct LockPc {}
+
+/// Most files one batch may hold.
+pub const MAX_BATCH_FILES: u32 = 5000;
+
+/// The place of one file among several that the person sends and answers as one.
+#[derive(Clone, PartialEq, Message)]
+pub struct Batch {
+    /// Chosen by the sender, the same for every file of the batch and every retry.
+    #[prost(uint64, tag = "1")]
+    pub id: u64,
+    /// 0 to `count - 1`, the same for every retry of this file.
+    #[prost(uint32, tag = "2")]
+    pub index: u32,
+    #[prost(uint32, tag = "3")]
+    pub count: u32,
+    /// Bytes of all the files together.
+    #[prost(uint64, tag = "4")]
+    pub total: u64,
+    /// The folder this file sits in, relative, with `/` between the parts; empty at the top. Untrusted: a receiver
+    /// sanitises it part by part.
+    #[prost(string, tag = "5")]
+    pub folder: String,
 }
 
 /// How a device is now. Nothing is kept after the link ends.
@@ -697,6 +736,12 @@ pub struct Offer {
     /// retry of this file. Empty from a peer without the capability, and for anything but a file.
     #[prost(bytes = "vec", tag = "7")]
     pub resume_token: Vec<u8>,
+    /// Sent only to a peer with `batch`, and only for a file.
+    #[prost(message, optional, tag = "8")]
+    pub batch: Option<Batch>,
+    /// When the file was last changed, Unix seconds; 0 unknown. Sent only to a peer with `batch`.
+    #[prost(int64, tag = "9")]
+    pub modified: i64,
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -984,6 +1029,45 @@ mod tests {
     fn resume_is_advertised_now_and_no_longer_reserved() {
         assert!(crate::local_capabilities().contains(&crate::CAP_RESUME.to_string()));
         assert!(!crate::RESERVED_CAPS.contains(&crate::CAP_RESUME));
+    }
+
+    #[test]
+    fn batch_ring_and_lock_round_trip_and_older_offers_have_no_batch() {
+        let offer = Offer {
+            id: 1,
+            batch: Some(Batch {
+                id: 7,
+                index: 2,
+                count: 3,
+                total: 10,
+                folder: "Holiday/Day 1".into(),
+            }),
+            modified: 1_700_000_000,
+            ..Default::default()
+        };
+        for m in [
+            ControlMsg::Offer(offer.clone()),
+            ControlMsg::Ring(Ring { on: true }),
+            ControlMsg::LockPc(LockPc {}),
+        ] {
+            let c = Control::from(m.clone());
+            let back = Control::decode(c.encode_to_vec().as_slice()).unwrap();
+            assert_eq!(back.msg, Some(m));
+        }
+        let old = OldOffer {
+            id: 5,
+            name: "a.bin".into(),
+            size: 10,
+        };
+        let new = Offer::decode(old.encode_to_vec().as_slice()).unwrap();
+        assert_eq!((new.batch, new.modified), (None, 0));
+        assert_eq!(
+            OldOffer::decode(offer.encode_to_vec().as_slice()).unwrap().id,
+            1
+        );
+        for cap in [crate::CAP_BATCH, crate::CAP_RING, crate::CAP_LOCK_PC] {
+            assert!(crate::local_capabilities().contains(&cap.to_string()));
+        }
     }
 
     #[test]

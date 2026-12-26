@@ -53,6 +53,16 @@ pub const CAP_SCREEN_CONTROL: &str = "screen-control";
 /// The peer says how its network and battery are (`DeviceState`), and closes a session it read with 200 or 406.
 pub const CAP_DEVICE_STATE: &str = "device-state";
 
+/// The peer answers several files as one (`Offer.batch`) and keeps a file's date (`Offer.modified`). It also
+/// knows the close code 507 "no space".
+pub const CAP_BATCH: &str = "batch";
+
+/// The peer can be made to ring (`Ring`).
+pub const CAP_RING: &str = "ring";
+
+/// The peer can be asked to lock its screen (`LockPc`).
+pub const CAP_LOCK_PC: &str = "lock-pc";
+
 /// Names kept for features not built yet. A build advertises one only once it implements it.
 /// The other planned features (unlock gate, Disconnect everything, pairing limits, quotas,
 /// several devices, history, drag-and-drop) change nothing on the wire.
@@ -68,6 +78,9 @@ pub fn local_capabilities() -> Vec<String> {
         CAP_AUDIO_RESUME.into(),
         CAP_SCREEN_CONTROL.into(),
         CAP_DEVICE_STATE.into(),
+        CAP_BATCH.into(),
+        CAP_RING.into(),
+        CAP_LOCK_PC.into(),
     ]
 }
 
@@ -533,7 +546,10 @@ mod tests {
                 "resume".to_string(),
                 "audio-resume".to_string(),
                 "screen-control".to_string(),
-                "device-state".to_string()
+                "device-state".to_string(),
+                "batch".to_string(),
+                "ring".to_string(),
+                "lock-pc".to_string()
             ]
         );
         for r in RESERVED_CAPS {

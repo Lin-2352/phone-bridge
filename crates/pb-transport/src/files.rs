@@ -745,6 +745,7 @@ async fn send_on<R: AsyncRead + Unpin>(
             mime: mime.to_owned(),
             text: String::new(),
             resume_token: resume.as_ref().map(|(t, _)| t.to_vec()).unwrap_or_default(),
+            ..Default::default()
         })),
     )
     .await?;

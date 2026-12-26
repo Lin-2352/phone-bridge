@@ -79,6 +79,14 @@ A message that has no answer of its own (a copy, a text, a notification batch, `
 ### Device state (capability `device-state`)
 `DeviceState` (control tag 30): `network` (tag 1, the Wi-Fi's name, set by the PC), `battery` (tag 2, percent; over 100 reads as none), `charging` (tag 3), `notifications` (tag 4, set by the phone: it passes its notifications to this PC). Every field may be absent. It goes only over the link session (the quiet one held while the phone's screen is on) and only to a peer that lists `device-state`: the phone sends first, the PC answers on the same session, and either side sends again on a change, at most every 10 s, the newest value only. The receiver cleans the network name and cuts it to 32 characters. Both forget what they heard when the link ends.
 
+### Several files as one (capability `batch`)
+`Offer.batch` (tag 8): `id` (tag 1), `index` (2), `count` (3), `total` (4, bytes), `folder` (5). `Offer.modified` (tag 9) is the file's last change in Unix seconds, 0 unknown. Both go only with a file offer and only to a peer that lists `batch`; to an older peer each file is a plain offer. Each file still travels in its own session. The sender keeps `id` and each file's `index` across retries and restarts, and sends the first file alone until it is answered. The receiver asks once per `id` and counts the batch as one request against the limit of 30 offers a minute: at most 5,000 files, `total` must fit the free space when the batch opens at `index` 0, and the files taken may not add up to more than `total`. A program or shortcut is still asked about by itself. `folder` is relative, `/` between the parts; the receiver drops empty and `.` parts, sanitises every other part like a file name (so `..` cannot climb) and keeps at most 8.
+
+Close code 507 (`no space`): the receiver's disk is full. It is sent only to a sender that lists `batch` (an older one gets 400 `not saved`); the sender does not try that file again.
+
+### Ring and lock (capabilities `ring`, `lock-pc`)
+`Ring { on }` (control tag 31) goes from the PC to a phone that lists `ring`; `LockPc {}` (tag 32) from the phone to a PC that lists `lock-pc`. Each is sent on its own session and confirmed by how the reader closes (see "How a send is confirmed"): 200 done, 406 not allowed there. Both are off until the person allows them for that device.
+
 ### Local second-instance requests (Windows only)
 `pb-tray --send <files>` / `--pair` / `--send-clipboard` reach the running tray over the named pipe `\\.\pipe\PhoneBridgeTray-<user>` (remote clients rejected; ACL: this user by SID and SYSTEM only). Lines: verb, then one path per line.
 
