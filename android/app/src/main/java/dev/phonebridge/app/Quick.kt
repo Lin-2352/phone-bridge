@@ -106,7 +106,17 @@ fun readClipboard(ctx: Context): Pair<String, Boolean>? {
 class BridgeTileService : TileService() {
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
 
+    override fun onTileAdded() {
+        Prefs(this).tileAdded = true
+    }
+
+    override fun onTileRemoved() {
+        Prefs(this).tileAdded = false
+    }
+
     override fun onStartListening() {
+        // A tile added before this was noted listens too: it is there.
+        Prefs(this).tileAdded = true
         listening = this
         paint()
     }

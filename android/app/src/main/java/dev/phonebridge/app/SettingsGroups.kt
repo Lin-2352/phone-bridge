@@ -41,6 +41,8 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Audio, "Silence earphones too", "Connected earphones stay silent as well"),
     SettingEntry(Group.Audio, "Volume keys in every app", "Set the PC's level in YouTube and Instagram too, through $APP_NAME control"),
     SettingEntry(Group.Audio, "Share this phone's audio without asking", "Skips only $APP_NAME's question; Android's capture prompt and the microphone question always appear"),
+    SettingEntry(Group.Appearance, "Add quick tile", "Turn $APP_NAME on or off from Quick Settings"),
+    SettingEntry(Group.Appearance, "Add widget", "Send from the home screen"),
     SettingEntry(Group.Appearance, "Look", "Wallpaper colours (Android 12 and later) or Relay colours"),
     SettingEntry(Group.Appearance, "Lite mode", "No blur and no idle animation; turns on by itself when the phone needs it"),
     SettingEntry(Group.Appearance, "Theme", "System, Light or Dark"),
@@ -56,6 +58,10 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.About, "Export logs", "Share a zip of the daily logs"),
     SettingEntry(Group.About, "Clear all logs", "Delete every daily log on this phone"),
     SettingEntry(Group.About, "Check for updates", "Look for a newer release of $APP_NAME"),
+    SettingEntry(Group.About, "What's new", "What changed in this version"),
+    SettingEntry(Group.About, "Help", "Pairing, connecting and sending"),
+    SettingEntry(Group.About, "Licences", "The open source parts inside $APP_NAME"),
+    SettingEntry(Group.About, "Report a problem", "Opens the project's issue page"),
 )
 
 /** Settings whose title or subtitle contains [query] (case-insensitive); a blank query matches nothing. */

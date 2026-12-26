@@ -5,6 +5,13 @@ import androidx.compose.foundation.layout.Row
 import dev.phonebridge.app.ui.components.RelaySegmentedButton
 import dev.phonebridge.app.ui.components.RelayTextButton
 import android.content.Intent
+import android.app.StatusBarManager
+import android.content.Context
+import android.graphics.drawable.Icon
+import android.widget.Toast
+import androidx.annotation.RequiresApi
+import dev.phonebridge.app.BridgeTileService
+import dev.phonebridge.app.R
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -250,6 +257,7 @@ internal fun AppearancePage() {
     val prefs = remember { Prefs(ctx) }
     // What turns lite on besides its switch (battery saver, animations off ...): the switch shows the state in effect (C10.2).
     val liteSignals = rememberLiteSignals(forced = ThemeChoice.liteForced.value, slowFrames = dev.phonebridge.app.ui.LocalSlowFrames.current)
+    AddRows()
     SectionHeader("Theme")
     RelayCard {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().sought("Theme").padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
@@ -400,9 +408,100 @@ internal fun BackgroundPage() {
 
 @Composable
 internal fun AboutPage(say: Say) {
-    RelayCard { UpdateRow() }
+    RelayCard {
+        UpdateRow()
+        RowDivider()
+        AboutRows(say)
+    }
     SectionHeader("Logs")
     RelayCard { LogRows(say) }
+}
+
+/** The texts Relay carries with it, and the way to report a problem. */
+@Composable
+private fun AboutRows(say: Say) {
+    val ctx = LocalContext.current
+    // The open text's file and title; kept across rotation.
+    var open by rememberSaveable { mutableStateOf<String?>(null) }
+    AboutText.entries.forEach { t ->
+        if (t != AboutText.entries.first()) RowDivider()
+        RelayRow(title = t.title, trailing = { Chevron() }, onClick = { open = t.name })
+    }
+    RowDivider()
+    RelayRow(
+        title = "Report a problem",
+        supporting = "Opens the project's issue page. Export logs below to attach them",
+        trailing = { Chevron() },
+        onClick = {
+            val page = Intent(Intent.ACTION_VIEW, Uri.parse(REPORT_URL))
+            if (runCatching { ctx.startActivity(page) }.isFailure) say("No app can open the page", null) {}
+        },
+    )
+    val shown = AboutText.entries.firstOrNull { it.name == open } ?: return
+    val text = remember(shown) { ctx.assets.open(shown.asset).bufferedReader().use { it.readText() } }
+    RelayDialog(title = shown.title, onDismissRequest = { open = null }, confirmText = "Close", onConfirm = { open = null }) {
+        Text(text, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+internal const val REPORT_URL = "https://github.com/Lin-2352/phone-bridge/issues/new"
+
+internal enum class AboutText(val title: String, val asset: String) {
+    WhatsNew("What's new", "whats_new.txt"),
+    Help("Help", "help.txt"),
+    Licences("Licences", "licences.txt"),
+}
+
+/** "Add quick tile" (Android 13 can be asked) and "Add widget" (the launcher can), each only while it is not there yet. */
+@Composable
+internal fun AddRows() {
+    val ctx = LocalContext.current
+    val manager = remember { android.appwidget.AppWidgetManager.getInstance(ctx) }
+    val widget = remember { android.content.ComponentName(ctx, dev.phonebridge.app.widget.RelayWidgetReceiver::class.java) }
+    val resumed = LocalResumeCount.current
+    // Read again on resume: the launcher's own dialog is what adds it.
+    val noWidget = remember(resumed) { manager != null && manager.isRequestPinAppWidgetSupported && manager.getAppWidgetIds(widget).isEmpty() }
+    // Android's tile dialog need not pause the screen, so its answer sets this as well.
+    var tileThere by remember(resumed) { mutableStateOf(Prefs(ctx).tileAdded) }
+    val noTile = Build.VERSION.SDK_INT >= 33 && !tileThere
+    if (!noWidget && !noTile) return
+    RelayCard {
+        if (Build.VERSION.SDK_INT >= 33 && !tileThere) {
+            RelayRow(
+                title = "Add quick tile",
+                supporting = "Turn $APP_NAME on or off from Quick Settings",
+                onClick = { askForTile(ctx) { tileThere = true } },
+            )
+        }
+        if (noTile && noWidget) RowDivider()
+        if (noWidget) {
+            RelayRow(
+                title = "Add widget",
+                supporting = "Send from the home screen",
+                onClick = { manager?.requestPinAppWidget(widget, null, null) },
+            )
+        }
+    }
+}
+
+@RequiresApi(33)
+private fun askForTile(ctx: Context, added: () -> Unit) {
+    ctx.getSystemService(StatusBarManager::class.java).requestAddTileService(
+        android.content.ComponentName(ctx, BridgeTileService::class.java),
+        APP_NAME,
+        Icon.createWithResource(ctx, R.drawable.ic_stat_bridge),
+        ctx.mainExecutor,
+    ) { result ->
+        when (result) {
+            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ADDED, StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED -> {
+                Prefs(ctx).tileAdded = true
+                added()
+            }
+            StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_NOT_ADDED -> Unit
+            // Android refused to ask at all: say how to do it by hand.
+            else -> Toast.makeText(ctx, "Add the $APP_NAME tile from the Quick Settings edit button", Toast.LENGTH_LONG).show()
+        }
+    }
 }
 
 /** An update check's answer as strings ("up" / "found", tag, url / "failed", why); nothing saved means no answer. */

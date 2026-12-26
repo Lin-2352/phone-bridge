@@ -1,0 +1,8 @@
+Version 0.3.0
+
+• A typed message shows at once, and says why if it could not leave.
+• History has search, filters and selection. Swipe a row to remove it.
+• The share sheet shows small pictures and says when the PC is not connected.
+• Files that stop part-way continue where they were.
+• Each paired device has its own permissions, and one of them is the default.
+• Ask to unlock before accepting a file, in Settings under Security.

@@ -540,6 +540,11 @@ class Prefs(context: Context) {
         }.getOrDefault(emptyList())
         set(v) = sp.edit().putString("known_pcs", org.json.JSONArray(v.map { org.json.JSONArray(listOf(it.id, it.name, it.fingerprint)) }).toString()).apply()
 
+    /** The Relay tile is in Quick Settings, as far as Android has said. */
+    var tileAdded: Boolean
+        get() = sp.getBoolean("tile_added", false)
+        set(v) = sp.edit().putBoolean("tile_added", v).apply()
+
     /** Name of the last paired PC, so Home can show it (dimmed) while Relay is off. Cleared once the node says nothing is paired. */
     var lastPcName: String?
         get() = sp.getString("last_pc_name", null)

@@ -1,0 +1,9 @@
+Pairing: on your PC, open Relay and choose Pair a phone. On this phone, tap Pair a PC and point the camera at the code. Check that both show the same six digits.
+
+Not connecting: the PC and this phone must be on the same network. A VPN, a guest Wi-Fi or a firewall can keep them apart. Make sure Relay is running on both.
+
+Sending: share anything to Relay from any app, or use the message box on Home.
+
+Screen, control, camera and microphone: the PC can only ask. Nothing starts until you agree on this phone.
+
+Disconnected in the background: in Settings, Background, allow Relay to run without battery limits.
