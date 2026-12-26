@@ -536,6 +536,8 @@ const ROW_H: f32 = 76.0;
 const BUTTON_W: f32 = 88.0;
 const BUTTON_H: f32 = 32.0;
 const HEAD_BTN_W: f32 = 112.0;
+/// What the head's title needs before its buttons.
+const HEAD_TITLE_W: f32 = 112.0;
 const BAR_H: f32 = 4.0;
 const CHECK: f32 = 20.0;
 /// More rows than this and the page has a search field.
@@ -596,7 +598,15 @@ fn head_buttons(line: RectF, s: f32, m: &TransfersModel) -> [Option<RectF>; 3] {
     };
     let cancel_all = (total > 0).then(|| next(HEAD_BTN_W));
     let queue = (total > 0 || m.paused).then(|| next(HEAD_BTN_W));
-    [(count > 0).then(|| next(HEAD_BTN_W)), queue, cancel_all]
+    // A narrow head keeps what stops things; Ctrl+A and the ticks still select.
+    let others = f32::from(u8::from(cancel_all.is_some()) + u8::from(queue.is_some()));
+    let taken = others * (HEAD_BTN_W + widgets::grid(m.relay).buttons);
+    let fits = line.right - line.left >= (HEAD_TITLE_W + taken + HEAD_BTN_W) * s;
+    [
+        (count > 0 && fits).then(|| next(HEAD_BTN_W)),
+        queue,
+        cancel_all,
+    ]
 }
 
 fn parts(r: RectF, view: RectF, s: f32, m: &TransfersModel) -> Parts {

@@ -213,7 +213,7 @@ pub fn selected_style(p: &fluent::Palette) -> ((u32, f32), u32) {
 }
 
 /// A row of the open Relay side bar (logical px).
-pub const SIDE_OPEN: f32 = 176.0;
+pub const SIDE_OPEN: f32 = 168.0;
 
 /// One nav item: a pill and accent bar when selected; glyph over caption in the rail, beside it in the sidebar.
 pub fn draw_nav_item(c: &Canvas, r: RectF, glyph: char, label: &str, selected: bool) {

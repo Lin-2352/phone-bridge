@@ -143,6 +143,12 @@ pub fn was_link(id: u32) -> bool {
     LINKS.lock().is_ok_and(|v| v.contains(&id))
 }
 
+/// A text that is one web address.
+pub fn is_link(text: &str) -> bool {
+    let t = text.trim();
+    (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
+}
+
 /// Takes the text only to count its characters; the text itself is dropped.
 /// A sensitive clip (a password) keeps not even its length.
 pub fn clip_text_entry(peer: &str, dir: Dir, text: &str, sensitive: bool) -> Entry {
@@ -150,7 +156,7 @@ pub fn clip_text_entry(peer: &str, dir: Dir, text: &str, sensitive: bool) -> Ent
         chars: (!sensitive).then(|| text.chars().count().min(u32::MAX as usize) as u32),
         ..blank(Kind::ClipText, dir, peer)
     };
-    if !sensitive && crate::pages::timeline::is_link(text) {
+    if !sensitive && is_link(text) {
         if let Ok(mut v) = LINKS.lock() {
             if v.len() >= MAX_ENTRIES {
                 v.remove(0);

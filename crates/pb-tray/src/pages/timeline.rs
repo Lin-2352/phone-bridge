@@ -538,11 +538,7 @@ pub fn pick<K: Clone + PartialEq>(
     *anchor = Some(key.clone());
 }
 
-/// A text that is one web address.
-pub fn is_link(text: &str) -> bool {
-    let t = text.trim();
-    (t.starts_with("https://") || t.starts_with("http://")) && !t.contains(char::is_whitespace)
-}
+pub use crate::timeline::is_link;
 
 /// Labels, rows and offsets; whether files are still there is asked when
 /// rows are laid out (`layout`), not here.
@@ -803,13 +799,25 @@ fn more_rect(row: RectF, s: f32, relay: bool) -> RectF {
     )
 }
 
-/// Open and Show in folder, left of the "..." button.
+/// Narrower rows keep Open only; Show in folder stays in the "..." menu.
+const BOTH_BUTTONS_W: f32 = 480.0;
+
+/// Open and Show in folder, left of the "..." button. Show in folder is empty on a narrow row.
 fn buttons(row: RectF, s: f32, relay: bool) -> (RectF, RectF) {
     let cy = (row.top + row.bottom) / 2.0;
     let (t, b) = (cy - BUTTON_H * s / 2.0, cy + BUTTON_H * s / 2.0);
     let show_r = (more_rect(row, s, relay).left - SPACE[1] * s).max(row.left);
-    let show_l = (show_r - SHOW_W * s).max(row.left);
-    let open_r = (show_l - SPACE[1] * s).max(row.left);
+    let narrow = row.right - row.left < BOTH_BUTTONS_W * s;
+    let show_l = if narrow {
+        show_r
+    } else {
+        (show_r - SHOW_W * s).max(row.left)
+    };
+    let open_r = if narrow {
+        show_r
+    } else {
+        (show_l - SPACE[1] * s).max(row.left)
+    };
     let open_l = (open_r - OPEN_W * s).max(row.left);
     (rectf(open_l, t, open_r, b), rectf(show_l, t, show_r, b))
 }
@@ -883,10 +891,12 @@ pub fn layout_with(
                 id: open_id(x.key),
                 r: open,
             });
-            hits.push(Hit {
-                id: open_id(x.key) + 1,
-                r: show,
-            });
+            if show.right > show.left {
+                hits.push(Hit {
+                    id: open_id(x.key) + 1,
+                    r: show,
+                });
+            }
         }
         hits.push(Hit {
             id: more_id(x.key),
@@ -1032,10 +1042,16 @@ fn draw_item(
             widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", relay);
             if present {
                 fluent::button(c, open, "Open", false);
-                fluent::button(c, show, "Show in folder", false);
             } else {
                 fluent::button_of(c, open, None, "Open", fluent::ButtonKind::Off);
-                fluent::button_of(c, show, None, "Show in folder", fluent::ButtonKind::Off);
+            }
+            if show.right > show.left {
+                let kind = if present {
+                    fluent::ButtonKind::Plain
+                } else {
+                    fluent::ButtonKind::Off
+                };
+                fluent::button_of(c, show, None, "Show in folder", kind);
             }
         }
     }

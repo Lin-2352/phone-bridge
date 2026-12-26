@@ -237,7 +237,12 @@ fn parts(view: RectF, s: f32, m: &HomeModel) -> Parts {
         toggle,
         more,
         dock,
-        cells: row_of(grow(dock, SPACE[0] * s), SPACE[0] * s, TILE_MAX * s),
+        // A tight dock gives the gaps to the tiles, so their words keep their room.
+        cells: {
+            let tight = dock.right - dock.left < 440.0 * s;
+            let between = if tight { 0.0 } else { SPACE[0] * s };
+            row_of(grow(dock, SPACE[0] * s), between, TILE_MAX * s)
+        },
         line,
         inner,
         composer,

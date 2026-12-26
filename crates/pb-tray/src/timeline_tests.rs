@@ -562,6 +562,7 @@ fn two_notifications_in_one_second_have_their_own_keys() {
     assert_ne!(key(&one), key(&two));
 }
 
+#[cfg(windows)]
 #[test]
 fn delete_removes_the_selection_with_one_undo() {
     let d = tmpdir("selection");

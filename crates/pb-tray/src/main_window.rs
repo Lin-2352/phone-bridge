@@ -100,6 +100,8 @@ const FOLD_W: f32 = 64.0;
 /// next to it: `MARGIN` left and right of the bar and right of the page.
 /// Its narrowest open width, and the one it starts with; dragging its edge widens it (`settings::SIDE_WIDTHS`).
 const SIDE_W: f32 = 200.0;
+/// A phone's row needs `widgets::SIDE_OPEN`, and this is that plus the bar's insets.
+const SIDE_NARROW: f32 = 184.0;
 const MARGIN: f32 = SPACE[2];
 /// By the narrowest open width: dragging the bar wider takes room from the page, it never folds the bar.
 const SIDE_FROM: f32 = 3.0 * MARGIN + SIDE_W + PAGE_BESIDE;
@@ -281,8 +283,6 @@ struct Frame {
     side: Option<RectF>,
     /// The side bar's fold button.
     fold: Option<RectF>,
-    /// The side bar lies over the page.
-    over: bool,
 }
 
 /// What the person chose for the Relay side bar.
@@ -495,7 +495,7 @@ fn flipped(old: &settings_rows::Model, new: &settings_rows::Model) -> Vec<Motion
 struct SideBar {
     /// Folded to icons.
     folded: bool,
-    /// Opened over the page, in a window too narrow to hold it beside the page.
+    /// Opened in a window too narrow for the usual choice: the page moves aside and it opens slimmer.
     over: bool,
     /// The bar's width (logical px) while it slides between folded and open.
     width: Option<f32>,
@@ -568,7 +568,6 @@ fn frame_with(
         bar: None,
         side: None,
         fold: None,
-        over: false,
     }
 }
 
@@ -600,22 +599,23 @@ fn bar_pages(phones: usize) -> &'static [Page] {
 /// end on the same lines. Every page has its own padding inside its pane.
 fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: SideBar) -> Frame {
     let (margin, inset, gap) = (MARGIN * s, SPACE[1] * s, SPACE[0] * s);
-    // Beside the page only where it keeps two columns; else folded, and opened over the page on request.
+    // Open where the page keeps two columns; else folded, and opened on request.
     let fits = w >= SIDE_FROM * s;
     let open = if fits { !chosen.folded } else { chosen.over };
-    let settled = if open { chosen.open_width() } else { FOLD_W };
+    // In a narrow window it opens slimmer, so the page beside it keeps its room.
+    let wide = if fits {
+        chosen.open_width()
+    } else {
+        SIDE_NARROW
+    };
+    let settled = if open { wide } else { FOLD_W };
     let bar_w = (chosen.width.unwrap_or(settled) * s).round();
     let row = pages::combined::SIDE_ROW * s;
     let top = cap.close.bottom;
     let bottom = (h - margin).max(top);
     let bar = rectf(margin, top, margin + bar_w, bottom);
-    let over = !fits && bar_w > (FOLD_W * s).round();
-    // In a narrow window the page stands still and the bar passes over it.
-    let left = if fits {
-        bar.right + margin
-    } else {
-        margin + FOLD_W * s + margin
-    };
+    // The page always stands beside the bar, also in a narrow window.
+    let left = bar.right + margin;
     let pane = rectf(left, top, (w - margin).max(left), bottom);
     let (l, r) = (bar.left + inset, bar.right - inset);
     // The fold button, the phones with Pair a phone and a rule, then the pages; Settings sits at the foot.
@@ -659,7 +659,6 @@ fn relay_frame(cap: Caption, w: f32, h: f32, s: f32, phones: usize, chosen: Side
         bar: Some(bar),
         side: Some(side),
         fold: Some(fold),
-        over,
     }
 }
 
@@ -690,8 +689,7 @@ impl Frame {
 /// Whether (x, y) is on the edge that drags the open side bar wider: the gap between it and the page.
 fn on_side_edge(f: &Frame, side: SideBar, s: f32, x: f32, y: f32) -> bool {
     f.bar.is_some_and(|r| {
-        !f.over
-            && !side.folded
+        !side.folded
             && r.right - r.left > FOLD_W * s + 1.0
             && x >= r.right - SPACE[0] * s
             && x < r.right + MARGIN * s
@@ -754,10 +752,7 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
     }
     // Rows go on under the head, where only its own buttons take a click.
     let mine = |h: &&Hit| f.head.is_none() || pages::on_head(f.page, h.id) == f.on_head(x, y);
-    // Under an opened side bar the page takes nothing.
-    let covered = f.over && f.bar.is_some_and(|r| within(&r, x, y));
     hits.iter()
-        .filter(|h| !covered || pages::combined::is_side(h))
         .filter(mine)
         .find(|h| within(&h.r, x, y))
         .map(|h| Target::Hit(h.id))
@@ -767,10 +762,6 @@ fn target_at(f: &Frame, hits: &[Hit], search: Option<RectF>, x: f32, y: f32) -> 
 /// the title row, which scrolls with the page in the Native look (COMPONENTS C4.5). `tsearch`: History
 /// has rows or a query.
 fn search_frame(page: Page, f: &Frame, s: f32, sc: &Scroll, tsearch: bool) -> Option<RectF> {
-    // Under an opened side bar the field is out of reach.
-    if f.over {
-        return None;
-    }
     let relay = f.bar.is_some();
     match page {
         Page::Settings => Some(settings::search_rect(f.content, f.pane, s, relay)),
@@ -791,9 +782,7 @@ fn tsearch_of(st: &State) -> bool {
 fn search_now(st: &State, f: &Frame) -> Option<RectF> {
     if st.page == Page::Home {
         let home = &st.model.home;
-        return (!f.over)
-            .then(|| pages::combined::field(f.content, st.scale, home))
-            .flatten();
+        return pages::combined::field(f.content, st.scale, home);
     }
     if st.page == Page::Devices {
         let k = RENAME.with(|n| n.borrow().as_ref().map(|(k, _)| *k))?;
@@ -804,9 +793,7 @@ fn search_now(st: &State, f: &Frame) -> Option<RectF> {
     if st.page == Page::Transfers {
         let r = scrolled(f.content, st.scale, &st.scroll[st.page.index()]);
         let m = &st.model.transfers;
-        return (!f.over)
-            .then(|| pages::transfers::search_rect(r, view_of(st.page, f), st.scale, m))
-            .flatten();
+        return pages::transfers::search_rect(r, view_of(st.page, f), st.scale, m);
     }
     search_frame(
         st.page,
@@ -3170,8 +3157,8 @@ fn retimeline(
     cross_history(hwnd, before);
 }
 
-/// The fold button and Ctrl+B. Where the bar fits beside the page the choice is kept; in a narrower window it opens
-/// over the page and closes again.
+/// The fold button and Ctrl+B. Where the bar fits beside two columns the choice is kept; in a narrower window it opens
+/// until folded again, and the page moves aside for it.
 fn toggle_side(hwnd: HWND) {
     let (w, h) = client_size(hwnd);
     let kept = with(hwnd, |st| {
@@ -3207,13 +3194,7 @@ fn activate(hwnd: HWND, t: Target) {
         toggle_side(hwnd);
         return;
     }
-    // A choice made from the opened side bar closes it.
-    let (w, h) = client_size(hwnd);
-    with(hwnd, |st| {
-        if st.side.over {
-            slide_side(st, w, h, |side| side.over = false);
-        }
-    });
+    let (w, _) = client_size(hwnd);
     if t == Target::Undo {
         with(hwnd, |st| st.focus = None);
         undo_delete(hwnd);
@@ -3679,10 +3660,7 @@ fn paint(hwnd: HWND) {
     let mut snap = snap;
     let place = with(hwnd, |st| {
         let (w, h) = client_size(hwnd);
-        // Under a side bar opened over the page the field takes no clicks, but it is still painted: the bar is
-        // drawn over it, and it would otherwise blink out as the bar slides.
-        let mut f = st.frame(w, h);
-        f.over = false;
+        let f = st.frame(w, h);
         search_now(st, &f).map(|r| (r, st.scale))
     })
     .flatten();
@@ -3741,15 +3719,11 @@ fn draw_side_bar(c: &mut Canvas, f: &Frame, snap: &Snapshot) {
     let (s, p) = (c.s, c.p);
     // The Relay side bar is a glass panel with the devices above the pages.
     if let Some(panel) = f.bar {
-        // Over the page it is solid: the glass would show the page's words through. Its shadow lifts it off them.
-        if f.over && p.relay {
-            crate::still::shadow(c.dc, &panel, fluent::pane_radius(c));
-        }
-        if f.over || !crate::lens::bar(c, panel, RADIUS[3]) {
+        if !crate::lens::bar(c, panel, RADIUS[3]) {
             round_rect(
                 c,
                 &panel,
-                Some((if f.over { p.bg } else { p.card }, 1.0)),
+                Some((p.card, 1.0)),
                 Some(p.stroke),
                 fluent::pane_radius(c),
                 false,
@@ -3887,10 +3861,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
         snap.active,
     );
 
-    // Over the page the side bar is drawn after it.
-    if !f.over {
-        draw_side_bar(c, &f, snap);
-    }
+    draw_side_bar(c, &f, snap);
 
     // The page, clipped to the pane, with an overlay scrollbar.
     let mut pr = scrolled(f.content, s, &snap.scroll);
@@ -4063,10 +4034,6 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
             search_box::draw_field(c, field);
         }
         focus(c, true);
-    }
-    // Over the page: last, outside the page's clip.
-    if f.over {
-        draw_side_bar(c, &f, snap);
     }
 }
 
@@ -4647,22 +4614,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 st.drag_file = file.map(|p| (p, (px, py)));
             });
             let (x, y) = (lo(lparam.0) as f32, hi(lparam.0) as f32);
-            // A press outside the opened side bar only closes it.
-            let closed = with(hwnd, |st| {
-                let (w, h) = client_size(hwnd);
-                let f = st.frame(w, h);
-                let outside = f.over && !f.bar.is_some_and(|r| within(&r, x, y));
-                if outside {
-                    slide_side(st, w, h, |side| side.over = false);
-                }
-                outside
-            })
-            .unwrap_or(false);
-            if closed {
-                sync_search(hwnd);
-                repaint(hwnd);
-                return LRESULT(0);
-            }
             let edge = with(hwnd, |st| {
                 let (w, h) = client_size(hwnd);
                 let f = st.frame(w, h);
@@ -5607,7 +5558,7 @@ mod tests {
     }
 
     #[test]
-    fn the_side_bar_folds_and_opens_over_a_narrow_page() {
+    fn the_side_bar_folds_and_pushes_the_page_aside() {
         let side = |w: f32, folded, over| {
             let chosen = SideBar {
                 folded,
@@ -5631,10 +5582,11 @@ mod tests {
             let f = side(1000.0, folded, false);
             assert_eq!((width(&f), f.pane.left), (bar, pane), "folded {folded}");
         }
-        // Narrow: folded whatever was chosen; opened, it lies over the page, which stays put.
-        for (over, bar) in [(false, 64.0), (true, 200.0)] {
+        // Narrow: folded whatever was chosen; opened, it moves the page aside and never covers it (owner, 26 December).
+        for (over, bar, pane) in [(false, 64.0, 88.0), (true, 184.0, 208.0)] {
             let f = side(640.0, false, over);
-            assert_eq!((width(&f), f.pane.left), (bar, 88.0), "over {over}");
+            assert_eq!((width(&f), f.pane.left), (bar, pane), "over {over}");
+            assert!(f.content.left >= f.bar.unwrap().right);
         }
         // Folded or not: a fold button on top, then the phones, then the pages, none overlapping or cut off.
         for f in [side(640.0, false, false), side(1000.0, false, false)] {
@@ -5692,10 +5644,10 @@ mod tests {
             let look = crate::look::Look::Relay;
             let f = frame_with(look, w, 480.0, 1.0, 2, chosen, Page::Home);
             let bar = f.bar.unwrap();
-            (bar.right - bar.left, f.pane.left, f.over)
+            (bar.right - bar.left, f.pane.left)
         };
-        assert_eq!(mid(1000.0), (120.0, 144.0, false));
-        assert_eq!(mid(640.0), (120.0, 88.0, true));
+        assert_eq!(mid(1000.0), (120.0, 144.0));
+        assert_eq!(mid(640.0), (120.0, 144.0));
     }
 
     /// The menu glyph and every open row's icon stand 24 px from the row's start; a folded row centres its icon.
@@ -5864,7 +5816,7 @@ mod tests {
             let relay = crate::look::Look::Relay;
             let f = frame_with(relay, 996.0, 700.0, 1.0, 1, side, Page::Home);
             let bar = f.bar.expect("a bar");
-            assert_eq!((bar.right - bar.left, f.over), (wide, false), "{wide}");
+            assert_eq!(bar.right - bar.left, wide, "{wide}");
             assert_eq!(f.pane.left, bar.right + MARGIN);
         }
     }

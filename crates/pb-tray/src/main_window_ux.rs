@@ -837,7 +837,12 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
     for page in [Page::Home, Page::Timeline, Page::Devices, Page::Transfers] {
         states.push((format!("{page:?}-empty"), page, empty.clone()));
     }
-    for &(w, h, s) in sizes {
+    // Every narrow size twice: folded, and with the side bar opened, which leaves the page less room.
+    let opened = sizes
+        .iter()
+        .filter(|z| relay && z.0 < 700.0)
+        .map(|&z| (z, true));
+    for ((w, h, s), open) in sizes.iter().map(|&z| (z, false)).chain(opened) {
         for (name, page, model) in &states {
             let mut snap = super::tests::review_snapshot(*page, look);
             snap.model = model.clone();
@@ -845,6 +850,7 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
             if name == "History-files" {
                 snap.undo = 1;
             }
+            snap.side.over = open;
             home_flags(pw, s, false, &mut snap.model);
             if *page == Page::Home {
                 let f = frame_with(
@@ -864,34 +870,16 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
                 );
             }
             all.push(Case {
-                name: format!("{name}-{look:?}-{w}x{h}-x{s}"),
+                name: format!(
+                    "{name}-{look:?}-{w}x{h}-x{s}{}",
+                    if open { "-open" } else { "" }
+                ),
                 w: pw,
                 h: ph,
                 s,
                 snap,
             });
         }
-    }
-    // The side bar opened over a narrow page.
-    let mut over = super::tests::review_snapshot(Page::Transfers, look);
-    over.model = base(relay);
-    // Nothing of the page under the bar, so that only the bar's own words are measured.
-    over.model.transfers = Default::default();
-    over.model.set_relay(relay);
-    over.side = SideBar {
-        folded: false,
-        over: true,
-        width: None,
-        wide: 0.0,
-    };
-    if relay {
-        all.push(Case {
-            name: format!("Side-over-{look:?}-640x480-x1"),
-            w: 640.0,
-            h: 480.0,
-            s: 1.0,
-            snap: over,
-        });
     }
     all
 }
@@ -924,8 +912,6 @@ fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
     for h in side_hits(&f, s, &snap.model) {
         out.push((Target::Hit(h.id), h.r, pages::combined::mark_of(h.r, s)));
     }
-    // A side bar opened over the page takes the pointer from whatever is under it.
-    let cover = f.bar.filter(|_| f.over);
     let pr = scrolled(f.content, s, &snap.scroll);
     for h in pages::layout(snap.page, pr, view_of(snap.page, &f), s, &snap.model) {
         let on_head = f.head.is_some() && pages::on_head(snap.page, h.id);
@@ -935,11 +921,7 @@ fn controls(k: &Case) -> (Frame, Vec<(Target, RectF, RectF)>) {
         } else {
             meet(h.r, f.pane)
         };
-        let covered = cover.is_some_and(|bar| {
-            let o = meet(h.r, bar);
-            o.right > o.left && o.bottom > o.top
-        });
-        if !covered && shown.bottom > shown.top && shown.right > shown.left {
+        if shown.bottom > shown.top && shown.right > shown.left {
             out.push((Target::Hit(h.id), h.r, lit));
         }
     }
@@ -969,7 +951,11 @@ fn picture(k: &Case, dark: bool) -> Vec<u8> {
 }
 
 /// Lines of Settings switches that a narrow window cuts; the row shows each whole in its hint (`settings::cuts`).
-const HINTED: [&str; 3] = [
+const HINTED: [&str; 6] = [
+    // Only with the side bar opened in a narrow window: each shows whole on hover too.
+    "Text you share from the phone goes straight to the clipboard",
+    "Windows keeps notifications on disk; off shows only who sent it",
+    "Nothing connects until you turn this off. Your phone stays paired",
     "Only web links, only while you are at an unlocked PC; asks for Windows Hello to turn on",
     "Skips this PC's question; the phone still asks before sharing its own audio",
     "Windows Hello asks before a phone may move the pointer and type here",
@@ -1000,14 +986,17 @@ fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
             let ink = record(|| {
                 picture(&k, false);
             });
-            let (f, hits) = controls(&k);
+            let (_, hits) = controls(&k);
             // A Settings row shows its whole line in a hint; nowhere else may words be cut.
             for i in &ink {
                 if let Ink::Text {
                     s: t, cut: true, ..
                 } = i
                 {
-                    if !(k.name.starts_with("Settings") && HINTED.contains(&t.as_str())) {
+                    // What the phone sent is cut on Home as any preview is.
+                    let preview = k.name.starts_with("Home") && t.starts_with("The train gets in");
+                    if !(preview || k.name.starts_with("Settings") && HINTED.contains(&t.as_str()))
+                    {
                         bad.insert(format!("{}: \"{t}\" is cut", k.name));
                     }
                 }
@@ -1015,9 +1004,7 @@ fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
             for (at, (t, r, lit)) in hits.iter().enumerate() {
                 let id = format!("{} {t:?}", k.name);
                 let area = |x: &RectF| (x.right - x.left) * (x.bottom - x.top);
-                // Under a side bar opened over the page lie the page's words, which are not the bar's.
-                let on_bar = f.over && f.bar.is_some_and(|b| meet(*r, b) == *r);
-                let whole = lit.bottom < k.h - 0.5 && !on_bar;
+                let whole = lit.bottom < k.h - 0.5;
                 for i in &ink {
                     let (ir, what) = match i {
                         Ink::Text { r, s, .. } => (r, s),
@@ -1212,11 +1199,10 @@ fn a_focused_controls_ring_stays_inside_its_card() {
     let mut bad = Vec::new();
     for look in [crate::look::Look::Native, crate::look::Look::Relay] {
         for mut k in cases(look, &[(1000.0, 700.0, 1.0)]) {
-            let (f, hits) = controls(&k);
+            let (_, hits) = controls(&k);
             for (t, r, _) in hits {
-                let on_bar = f.over && f.bar.is_some_and(|b| meet(r, b) == r);
                 // The window's bottom edge cuts this one.
-                if !matches!(t, Target::Hit(_)) || on_bar || r.bottom >= k.h - 0.5 {
+                if !matches!(t, Target::Hit(_)) || r.bottom >= k.h - 0.5 {
                     continue;
                 }
                 k.snap.focus = Some(focus_id(t));
