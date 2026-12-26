@@ -3478,6 +3478,7 @@ mod discovery2_wire {
             capabilities: vec!["clipboard".into(), pb_protocol::CAP_AUDIO.into()],
             min_compatible: 0,
             app_version: String::new(),
+            unix_time: 0,
         };
         write_frame(&mut send, &Control::from(ControlMsg::Hello(old_hello)))
             .await
@@ -6126,6 +6127,7 @@ async fn a_0_2_0_peer_still_talks() {
         capabilities: vec!["clipboard".into(), pb_protocol::CAP_AUDIO.into()],
         min_compatible: 0,
         app_version: String::new(),
+        unix_time: 0,
     };
     write_frame(&mut send, &Control::from(ControlMsg::Hello(old)))
         .await
@@ -6753,4 +6755,52 @@ mod link {
         tokio::time::sleep(Duration::from_millis(100)).await;
         assert_eq!(phone.link_tasks(), 0);
     }
+}
+
+/// S3: the peer's clock is three windows behind. What it said in its last `Hello` keeps its probes recognised,
+/// also after a restart.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_peer_with_a_clock_three_windows_off_is_still_found() {
+    use crate::discovery2 as d2;
+    let (pc, mut pc_ev, _) = node(161, "PC").await;
+    let (phone, _pev, _) = node(162, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let (pcid, id) = (pc.peer_id(), phone.peer_id());
+    let file = std::env::temp_dir().join(format!("pb-skew-{}.txt", std::process::id()));
+    pc.set_discovery2_path(file.clone());
+    pc.test_mark_discovery2(id);
+    let theirs = crate::discovery::test_window() - 3;
+    let key = pb_identity::Identity::from_seed([162; 32])
+        .discovery_key(&pcid)
+        .unwrap();
+    let probe = d2::build_probe(&key, 40555, [8; 16], theirs);
+    let p = d2::parse2(&probe).unwrap();
+    let tag = crate::discovery::test_tag_at(&id, theirs);
+    assert_eq!(pc.sender_of(&p), None, "nothing is known about its clock yet");
+    assert_eq!(pc.peer_for_tag(&tag), None);
+
+    let mut hello = pb_protocol::Hello::new("Phone", pb_protocol::local_capabilities());
+    hello.unix_time = theirs * 1800 + 900;
+    pc.note_peer_capabilities(id, &hello);
+    for restarted in [false, true] {
+        if restarted {
+            pc.set_discovery2_path(file.clone());
+        }
+        assert_eq!(pc.sender_of(&p), Some(id), "restarted: {restarted}");
+        assert_eq!(pc.peer_for_tag(&tag), Some(id), "restarted: {restarted}");
+    }
+    let _ = std::fs::remove_file(file.with_extension("clocks"));
+    let _ = std::fs::remove_file(file);
+}
+
+/// A session tells each end the other's clock.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hello_carries_the_time() {
+    let (pc, mut pc_ev, _) = node(163, "PC").await;
+    let (phone, _pev, _) = node(164, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let s = phone.connect(&pc.peer_id()).await.unwrap();
+    assert!(s.remote_hello.unix_time.abs_diff(crate::files::unix_now()) < 60);
 }

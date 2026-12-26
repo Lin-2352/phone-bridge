@@ -384,6 +384,8 @@ struct Inner {
     identity: Identity,
     /// Peers known to speak PBD2 (a file next to the peer list, never a field of it).
     marks: Mutex<discovery2::Marks>,
+    /// Peers whose clocks are far from this one (a file next to the marks).
+    clocks: Mutex<discovery2::Clocks>,
     /// Derived discovery keys of paired peers, so a packet costs hashing and not a key agreement.
     dkeys: Mutex<HashMap<PeerId, Arc<pb_identity::DiscoveryKey>>>,
     /// `(peer, nonce)` pairs of authenticated PBD2 packets, to refuse replays.
@@ -543,6 +545,7 @@ impl Node {
                 peer_caps: Mutex::default(),
                 identity: Identity::from_seed(identity.seed()),
                 marks: Mutex::default(),
+                clocks: Mutex::default(),
                 dkeys: Mutex::default(),
                 replay: Mutex::default(),
                 sent_nonces: Mutex::default(),
@@ -1819,7 +1822,8 @@ impl Session {
         my_name: &str,
         peer_name: &str,
     ) -> Result<Self, Error> {
-        let hello = Hello::new(my_name, pb_protocol::local_capabilities());
+        let mut hello = Hello::new(my_name, pb_protocol::local_capabilities());
+        hello.unix_time = files::unix_now();
         write_frame(&mut send, &Control::from(ControlMsg::Hello(hello))).await?;
         let mut recv = FrameReader::new(recv);
         let first = tokio::time::timeout(HEARTBEAT * 3, recv.next::<Control>()).await;

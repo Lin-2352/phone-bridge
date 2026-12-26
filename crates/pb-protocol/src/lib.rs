@@ -111,6 +111,10 @@ pub struct Hello {
     /// The sender's Relay version, e.g. "0.3.0" (empty from Relay 0.2.0). For people, not for decisions.
     #[prost(string, tag = "5")]
     pub app_version: String,
+    /// The sender's clock, Unix seconds (0: an older build). The receiver uses it to keep recognising the sender's
+    /// discovery probes when their clocks disagree.
+    #[prost(uint64, tag = "6")]
+    pub unix_time: u64,
 }
 
 /// Which device needs a newer Relay when two cannot talk.
@@ -160,6 +164,7 @@ impl Hello {
             capabilities,
             min_compatible: u32::from(MIN_COMPATIBLE),
             app_version: env!("CARGO_PKG_VERSION").into(),
+            unix_time: 0,
         }
     }
 

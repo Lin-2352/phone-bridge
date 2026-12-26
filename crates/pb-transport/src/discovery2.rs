@@ -322,6 +322,59 @@ impl Marks {
     }
 }
 
+/// How far each peer's clock is from this one, in 30-minute windows, as its last `Hello` said: what keeps two
+/// devices recognising each other's probes when their clocks disagree. Only peers more than one window off are kept.
+#[derive(Default)]
+pub struct Clocks {
+    offsets: Vec<(PeerId, i64)>,
+    path: Option<PathBuf>,
+}
+
+impl Clocks {
+    /// Reads `path` (a missing or unreadable file is empty; bad lines are skipped; at most [`MAX_MARKS`]).
+    pub fn load(path: PathBuf) -> Self {
+        let offsets = std::fs::read_to_string(&path)
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| {
+                let (id, n) = l.trim().split_once(' ')?;
+                Some((PeerId::from_hex(id).ok()?, n.parse().ok()?))
+            })
+            .take(MAX_MARKS)
+            .collect();
+        Self {
+            offsets,
+            path: Some(path),
+        }
+    }
+
+    pub fn get(&self, peer: &PeerId) -> Option<i64> {
+        self.offsets
+            .iter()
+            .find(|(p, _)| p == peer)
+            .map(|(_, n)| *n)
+    }
+
+    /// Records `peer`'s offset; `None` forgets it. Writes the file when that changed anything.
+    pub fn set(&mut self, peer: PeerId, offset: Option<i64>) {
+        if self.get(&peer) == offset {
+            return;
+        }
+        self.offsets.retain(|(p, _)| *p != peer);
+        if let Some(n) = offset.filter(|_| self.offsets.len() < MAX_MARKS) {
+            self.offsets.push((peer, n));
+        }
+        let Some(path) = &self.path else { return };
+        let text: String = self
+            .offsets
+            .iter()
+            .map(|(p, n)| format!("{p} {n}\n"))
+            .collect();
+        // A cache: a failed write costs a slower search after a restart, nothing else.
+        let _ = pb_identity::write_atomic(path, text.as_bytes());
+    }
+}
+
 /// The PBD2 parser and the checks that follow it, for the fuzz targets in `tools/fuzz/`: whatever the bytes are, parsing
 /// and verifying them never panics, and a packet that parses stays within the bounds.
 #[cfg(feature = "fuzzing")]

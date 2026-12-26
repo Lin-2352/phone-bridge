@@ -323,12 +323,19 @@ impl Node {
 
     /// Where the PBD2 marks are kept (next to the peer list); loads what is there.
     pub fn set_discovery2_path(&self, path: std::path::PathBuf) {
+        *lock(&self.inner.clocks) = discovery2::Clocks::load(path.with_extension("clocks"));
         *lock(&self.inner.marks) = discovery2::Marks::load(path);
     }
 
     /// A session's `Hello` says whether the peer speaks PBD2: mark it, or drop an old mark.
     pub(crate) fn note_peer_capabilities(&self, peer: PeerId, hello: &pb_protocol::Hello) {
         lock(&self.inner.peer_caps).insert(peer, hello.capabilities.clone());
+        if hello.unix_time != 0 {
+            let theirs = hello.unix_time / WINDOW_SECS;
+            // Both far below i64::MAX after the division.
+            let off = theirs as i64 - window(0) as i64;
+            lock(&self.inner.clocks).set(peer, (off.abs() > 1).then_some(off));
+        }
         if hello.supports(pb_protocol::CAP_DISCOVERY2) {
             lock(&self.inner.marks).mark(peer);
         } else if lock(&self.inner.marks).unmark(&peer) {
@@ -377,8 +384,10 @@ impl Node {
         let keys = self.marked_keys();
         let ring: Vec<(PeerId, &pb_identity::DiscoveryKey)> =
             keys.iter().map(|(id, k)| (*id, &**k)).collect();
-        let windows = [window(-1), window(0), window(1)];
-        let Some(peer) = discovery2::authenticate(&ring, &windows, &p) else {
+        let Some(peer) = ring
+            .iter()
+            .find_map(|k| discovery2::authenticate(&[*k], &self.windows_for(&k.0), &p))
+        else {
             return;
         };
         if !lock(&self.inner.replay).insert(peer, p.nonce) {
@@ -425,13 +434,32 @@ impl Node {
         }
     }
 
-    fn peer_for_tag(&self, t: &[u8; 16]) -> Option<PeerId> {
-        let windows = [window(-1), window(0), window(1)];
-        lock(&self.inner.store)
+    /// The windows accepted from `peer`: this clock's and its neighbours, and the same around the peer's clock when
+    /// its last `Hello` showed it far off.
+    fn windows_for(&self, peer: &PeerId) -> Vec<u64> {
+        let theirs = lock(&self.inner.clocks).get(peer);
+        std::iter::once(0)
+            .chain(theirs)
+            .flat_map(|o| [-1, 0, 1].map(|d| window(o.saturating_add(d))))
+            .collect()
+    }
+
+    /// Which marked peer a PBD2 packet is from (the check `handle_v2` makes, without the replay cache).
+    #[cfg(test)]
+    pub(crate) fn sender_of(&self, p: &discovery2::Parsed2<'_>) -> Option<PeerId> {
+        self.marked_keys().iter().find_map(|(id, k)| {
+            discovery2::authenticate(&[(*id, &**k)], &self.windows_for(id), p)
+        })
+    }
+
+    pub(crate) fn peer_for_tag(&self, t: &[u8; 16]) -> Option<PeerId> {
+        let ids: Vec<PeerId> = lock(&self.inner.store)
             .list()
             .into_iter()
             .map(|p| p.id)
-            .find(|id| windows.iter().any(|w| tag(id, *w) == *t))
+            .collect();
+        ids.into_iter()
+            .find(|id| self.windows_for(id).iter().any(|w| tag(id, *w) == *t))
     }
 
     fn add_candidate(&self, peer: PeerId, addr: SocketAddr) {
@@ -540,6 +568,11 @@ impl Node {
         }
         q.push_back(nonce);
     }
+}
+
+#[cfg(test)]
+pub(crate) fn test_tag_at(id: &PeerId, window: u64) -> [u8; 16] {
+    tag(id, window)
 }
 
 /// The current probe tag for `id` (tests build probes by hand).
