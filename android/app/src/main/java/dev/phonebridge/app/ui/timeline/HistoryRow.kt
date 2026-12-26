@@ -44,6 +44,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.background
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -137,6 +140,15 @@ class EntryHandler internal constructor(
             EntryAction.Details -> checkedDetails(key, e)
             EntryAction.Delete -> if (Timeline.remove(e)) say("Removed from history", "Undo") { Timeline.restore(e) }
         }
+    }
+
+    fun shareAll(entries: List<TlEntry>) {
+        scope.launch { shareEntries(ctx, entries)?.let { say(it) } }
+    }
+
+    fun deleteAll(entries: List<TlEntry>) {
+        val gone = entries.filter { Timeline.remove(it) }
+        if (gone.isNotEmpty()) say("Removed ${itemCountText(gone.size)} from history", "Undo") { gone.forEach { Timeline.restore(it) } }
     }
 
     internal fun closeDetails() {
@@ -259,6 +271,10 @@ fun EntryRow(
     onAction: (EntryAction) -> Unit,
     modifier: Modifier = Modifier,
     now: Long? = null,
+    /** History's: a long press selects, and while anything is [selecting] a tap does too. */
+    onSelect: (() -> Unit)? = null,
+    selecting: Boolean = false,
+    selected: Boolean = false,
 ) {
     var menu by remember { mutableStateOf(false) }
     val ctx = LocalContext.current
@@ -272,11 +288,17 @@ fun EntryRow(
         modifier.fillMaxWidth()
             // In the Relay look the row is a piece of its day's card.
             .then(if (LocalLit.current) Modifier else Modifier.pane(paneCorner()))
+            .then(if (selected) Modifier.background(MaterialTheme.colorScheme.secondaryContainer) else Modifier)
+            .semantics { if (selecting) this.selected = selected }
             .combinedClickable(
-                onClickLabel = if (tapAction(e) == TapAction.Open) "Open" else "Show details",
-                onClick = onTap,
-                onLongClickLabel = "Show actions",
-                onLongClick = { menu = true },
+                onClickLabel = when {
+                    selecting -> if (selected) "Unselect" else "Select"
+                    tapAction(e) == TapAction.Open -> "Open"
+                    else -> "Show details"
+                },
+                onClick = if (selecting && onSelect != null) onSelect else onTap,
+                onLongClickLabel = if (onSelect == null) "Show actions" else "Select",
+                onLongClick = onSelect ?: { menu = true },
             )
             // The margins of a Transfers row, so the two lists stand on the same lines.
             .padding(start = Spacing.lg, top = Spacing.md, bottom = Spacing.md, end = Spacing.xs),

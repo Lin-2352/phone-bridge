@@ -1,5 +1,15 @@
 package dev.phonebridge.app.ui.timeline
 
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
 import dev.phonebridge.app.ui.components.RelayButton
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -73,6 +83,7 @@ import dev.phonebridge.app.ui.components.RelayMenu
 import dev.phonebridge.app.ui.components.RelayRow
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTopBar
+import dev.phonebridge.app.ui.components.RelayTextField
 import dev.phonebridge.app.ui.components.RowDivider
 import dev.phonebridge.app.ui.components.animationsEnabled
 import dev.phonebridge.app.ui.components.pageColor
@@ -86,10 +97,10 @@ import java.time.ZoneId
 /** A day with its entries, each with its [keyedEntries] key (unique, survives new entries at the top). */
 private class Day(val label: String, val isToday: Boolean, val key: String, val dayKey: String, val rows: List<Pair<String, TlEntry>>)
 
-private fun days(entries: List<TlEntry>, now: Long, zone: ZoneId): List<Day> {
-    val seen = HashMap<String, Int>()
+private fun days(keyed: List<Pair<String, TlEntry>>, now: Long, zone: ZoneId): List<Day> {
     val seenDays = HashMap<String, Int>()
-    return groupByDay(entries, now, zone).map { (label, group) ->
+    val rows = keyed.iterator()
+    return groupByDay(keyed.map { it.second }, now, zone).map { (label, group) ->
         Day(
             label,
             label == "Today",
@@ -97,11 +108,8 @@ private fun days(entries: List<TlEntry>, now: Long, zone: ZoneId): List<Day> {
             "h:$label#${seenDays.merge(label, 1, Int::plus)}",
             // What the user opened or closed is remembered per calendar day, so a new "Today" starts fresh.
             dayKey(group.first().at, zone),
-            // The same keys as keyedEntries(entries): the days keep the list's order.
-            group.map { e ->
-                val base = entryBase(e)
-                "e:$base#${seen.merge(base, 1, Int::plus)}" to e
-            },
+            // The days keep the list's order.
+            group.map { rows.next() },
         )
     }
 }
@@ -152,15 +160,33 @@ fun TimelineTab() {
     // "Today" follows the clock Home uses: at midnight the rows move to "Yesterday" without a restart. Only a new
     // local day regroups the list, not every tick.
     val today by rememberToday(rememberNow(), zone)
-    val grouped = remember(entries, dayTick, today, zone) { days(entries, today, zone) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var filter by rememberSaveable { mutableStateOf(HistoryFilter.All) }
+    var picked by rememberSaveable(
+        stateSaver = listSaver<Set<String>, String>(save = { it.toList() }, restore = { it.toSet() }),
+    ) { mutableStateOf(emptySet<String>()) }
+    // Keyed over the whole list, so a row keeps its key whatever is searched for.
+    val keyed = remember(entries) { keyedEntries(entries) }
+    val found = remember(keyed, filter, query) { keyed.filter { historyMatches(it.second, filter, query) } }
+    val grouped = remember(found, dayTick, today, zone) { days(found, today, zone) }
     val rows = remember(grouped) { grouped.flatMap { it.rows } }
+    // What a search or a filter hides is not acted on.
+    val chosen = selectedRows(rows, picked)
+    androidx.activity.compose.BackHandler(chosen.isNotEmpty()) { picked = emptySet() }
 
     fun expandedOf(d: Day, count: Int) = isDayExpanded(d.dayKey, d.isToday, count, overrides)
 
     Scaffold(
         containerColor = dev.phonebridge.app.ui.components.pageColor(),
         topBar = {
-            RelayTopBar(
+            if (chosen.isNotEmpty()) RelayTopBar(
+                title = "${chosen.size} selected",
+                actions = {
+                    IconButton(onClick = { picked = emptySet() }) { Icon(Icons.Filled.Close, "Stop selecting") }
+                    IconButton(onClick = { handler.shareAll(chosen.map { it.second }); picked = emptySet() }) { Icon(Icons.Filled.Share, "Share selected") }
+                    IconButton(onClick = { handler.deleteAll(chosen.map { it.second }); picked = emptySet() }) { Icon(Icons.Filled.Delete, "Delete selected") }
+                },
+            ) else RelayTopBar(
                 title = "History",
                 actions = {
                     IconButton(onClick = { menu = true }) { Icon(Icons.Filled.MoreVert, "More") }
@@ -213,7 +239,13 @@ fun TimelineTab() {
                     )
                 }
             }
-            if (grouped.isEmpty()) {
+            if (entries.isNotEmpty()) item(key = "search") {
+                SearchAndFilters(query, { query = it }, filter, { filter = it }, Modifier.padding(horizontal = if (lit) 0.dp else Spacing.lg))
+            }
+            if (entries.isNotEmpty() && grouped.isEmpty()) {
+                item(key = "none") { EmptyState("Nothing matches") }
+            }
+            if (entries.isEmpty()) {
                 item(key = "empty") {
                     if (lit) {
                         val (title, hint) = titleAndHint(emptyText(historyOn))
@@ -239,7 +271,14 @@ fun TimelineTab() {
                 else stickyHeader(key = day.key, contentType = "header") { header() }
                 if (isOpen) {
                     itemsIndexed(day.rows, key = { _, it -> it.first }, contentType = { _, _ -> "row" }) { i, (key, e) ->
-                        val row: @Composable (Modifier) -> Unit = { EntryRow(e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) }, modifier = it) }
+                        val row: @Composable (Modifier) -> Unit = { at ->
+                            Swiped(key, { handler.act(key, e, EntryAction.Delete) }, at) {
+                                EntryRow(
+                                    e, zone, onTap = { handler.tap(key, e) }, onAction = { handler.act(key, e, it) },
+                                    onSelect = { picked = toggled(picked, key) }, selecting = chosen.isNotEmpty(), selected = key in picked,
+                                )
+                            }
+                        }
                         if (lit) {
                             Column(glides().pane(Radius.hero, part = if (i == day.rows.lastIndex) Part.Bottom else Part.Middle)) {
                                 RowDivider(inset = i > 0)
@@ -280,6 +319,32 @@ fun TimelineTab() {
             dismissText = "Cancel",
             destructive = true,
         ) { Text("This deletes the history on this phone.") }
+    }
+}
+
+/** The search box and the five filters above the list. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun SearchAndFilters(query: String, onQuery: (String) -> Unit, filter: HistoryFilter, onFilter: (HistoryFilter) -> Unit, modifier: Modifier) {
+    Column(modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            RelayTextField(query, onQuery, Modifier.weight(1f), placeholder = { Text("Search history") }, singleLine = true)
+            if (query.isNotEmpty()) IconButton(onClick = { onQuery("") }) { Icon(Icons.Filled.Close, "Clear search") }
+        }
+        Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(Spacing.sm)) {
+            HistoryFilter.entries.forEach { f -> FilterChip(selected = f == filter, onClick = { onFilter(f) }, label = { Text(f.label) }) }
+        }
+    }
+}
+
+/** A swipe either way takes the row out of the history; the snackbar's Undo brings it back. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun Swiped(key: String, onGone: () -> Unit, modifier: Modifier, row: @Composable () -> Unit) {
+    androidx.compose.runtime.key(key) {
+        val state = rememberSwipeToDismissBoxState()
+        LaunchedEffect(state.currentValue) { if (state.currentValue != SwipeToDismissBoxValue.Settled) onGone() }
+        SwipeToDismissBox(state, backgroundContent = {}, modifier = modifier) { row() }
     }
 }
 

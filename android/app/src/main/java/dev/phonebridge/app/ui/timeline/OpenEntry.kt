@@ -32,6 +32,26 @@ suspend fun shareSavedFile(ctx: Context, uri: String): String? {
     }
 }
 
+/** [shareOf] handed to Android's share sheet; the message to show when that could not happen. */
+suspend fun shareEntries(ctx: Context, entries: List<TlEntry>): String? {
+    val (files, words) = shareOf(entries)
+    val there = withContext(Dispatchers.IO) { files.filter { fileState(ctx, it) } }
+    val send = when {
+        there.size == 1 -> return shareSavedFile(ctx, there.first())
+        there.isNotEmpty() -> Intent(Intent.ACTION_SEND_MULTIPLE).setType("*/*")
+            .putParcelableArrayListExtra(Intent.EXTRA_STREAM, ArrayList(there.map(Uri::parse)))
+        files.isNotEmpty() -> return FILE_GONE_TEXT
+        words != null -> Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, words)
+        else -> return "Nothing selected can be shared"
+    }
+    return try {
+        ctx.startActivity(Intent.createChooser(send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+        null
+    } catch (x: Exception) {
+        "No app can share this"
+    }
+}
+
 /**
  * Opens a received file in a viewer, the same way on every screen. The check touches storage, so it runs off
  * the main thread. Returns the message to show when nothing opened, or null when a viewer was started.
