@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use pb_protocol::control::{
     AudioAccept, AudioReason, AudioStart, AUDIO_CODEC_OPUS, AUDIO_PC_TO_PHONE, AUDIO_PHONE_TO_PC,
+    AUDIO_SOURCE_PLAYBACK,
 };
 use pb_transport::audio::{serve_audio, AudioEvent, AudioSession, AudioSlots};
 use pb_transport::Session;
@@ -321,6 +322,7 @@ pub(crate) struct AudioHub {
     rx_line: Mutex<String>,
     /// A phone-to-PC share whose link died, kept for that PC's retry.
     grace: Mutex<Option<AudioGrace>>,
+    arm: Arc<crate::Arm>,
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -332,7 +334,7 @@ fn take_events(s: &mut AudioSession) -> mpsc::UnboundedReceiver<AudioEvent> {
 }
 
 impl AudioHub {
-    pub(crate) fn new(events: Events, slots: AudioSlots) -> Self {
+    pub(crate) fn new(events: Events, slots: AudioSlots, arm: Arc<crate::Arm>) -> Self {
         Self {
             events,
             slots,
@@ -341,6 +343,7 @@ impl AudioHub {
             pending: Mutex::default(),
             rx_line: Mutex::default(),
             grace: Mutex::default(),
+            arm,
         }
     }
 
@@ -463,6 +466,14 @@ impl AudioHub {
                 let _ = serve_audio(s, start, Err(AudioReason::Declined), &self.slots).await;
                 return "audio retry declined: nothing kept to resume".into();
             }
+            // A tap covers the phone's sound only: never the microphone, never a PC's own retry.
+            let armed = !resume
+                && start.source == AUDIO_SOURCE_PLAYBACK
+                && self.arm.take(
+                    &s.peer,
+                    crate::PbStart::PhoneAudio,
+                    std::time::Instant::now(),
+                );
             let id = crate::next_ask();
             let (tx, rx) = oneshot::channel();
             lock(&self.pending).insert(id, tx);
@@ -479,6 +490,7 @@ impl AudioHub {
                     sample_rate: start.sample_rate,
                     channels: start.channels,
                     resume: rg == ResumeGate::Resume,
+                    armed,
                 },
             );
             // An answer that is ready wins over a close or a Stop ready at the same moment: dropping it would leave
@@ -843,6 +855,7 @@ mod tests {
                 sample_rate,
                 channels,
                 resume,
+                armed,
             } => PbEvent::AudioRequest {
                 id: *id,
                 peer_name: peer_name.clone(),
@@ -851,6 +864,7 @@ mod tests {
                 sample_rate: *sample_rate,
                 channels: *channels,
                 resume: *resume,
+                armed: *armed,
             },
             PbEvent::AudioStarted {
                 peer_name,
@@ -938,7 +952,11 @@ mod tests {
         p.addrs = vec![format!("127.0.0.1:{}", phone.port())];
         pc_store.lock().unwrap().pin(p);
         let rec = Arc::new(Rec::default());
-        let hub = Arc::new(AudioHub::new(rec.clone(), phone.audio_slots().clone()));
+        let hub = Arc::new(AudioHub::new(
+            rec.clone(),
+            phone.audio_slots().clone(),
+            Arc::default(),
+        ));
         let sink = Arc::new(Frames::default());
         Rig {
             pc,
@@ -1032,6 +1050,44 @@ mod tests {
         }
         assert!(free, "the ended share still holds the port");
         drop(out);
+    }
+
+    /// A tap on "phone audio" never covers the microphone, and a PC's own retry does not use it up.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_phone_audio_tap_never_covers_the_microphone_or_a_retry() {
+        let mut r = rig().await;
+        let pc_id = r.pc.peer_id();
+        r.hub
+            .arm
+            .set(pc_id, crate::PbStart::PhoneAudio, std::time::Instant::now());
+        let mic = start(0, AUDIO_SOURCE_MIC);
+        let mut retry = start(0, 0);
+        retry.resume = true;
+        for (n, (req, marked)) in [(mic, false), (retry, false), (start(0, 0), true)]
+            .into_iter()
+            .enumerate()
+        {
+            let pump = r.phone_pump();
+            let (pcs, pc) = (r.phone.peer_id(), r.pc.clone());
+            let is_retry = req.resume;
+            let asking =
+                tokio::spawn(async move { pc.open_audio(&pcs, req, || {}).await.is_ok() });
+            // A retry with nothing kept is declined without a question.
+            if is_retry {
+                assert!(!asking.await.unwrap());
+                pump.await.unwrap();
+                continue;
+            }
+            let PbEvent::AudioRequest { id, armed, .. } = r.rec.wait_for("request").await else {
+                unreachable!()
+            };
+            assert_eq!(armed, marked, "request {n}");
+            r.hub.refuse(id, 1);
+            assert!(!asking.await.unwrap());
+            pump.await.unwrap();
+            lock(&r.rec.0).clear();
+            lock(&r.rec.1).clear();
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

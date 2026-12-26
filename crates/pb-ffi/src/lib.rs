@@ -312,6 +312,10 @@ pub enum PbEvent {
         /// Codecs the PC decodes, best first (1 H.265 Main10, 2 H.265, 3 H.264).
         codecs: Vec<u8>,
         resume: bool,
+        /// The person at this phone asked this PC for it a moment ago ([`PbNode::start_here`]): skip Relay's own
+        /// question, but only after *Never* and as "Allow once" (a locked phone still asks).
+        #[uniffi(default = false)]
+        armed: bool,
     },
     /// A paired PC asks to use this phone's camera. Ask the user (unless
     /// `resume`), make sure the camera permission is held, open the camera,
@@ -328,6 +332,10 @@ pub enum PbEvent {
         /// Codecs the PC decodes, best first (1 H.265 Main10, 2 H.265, 3 H.264).
         codecs: Vec<u8>,
         resume: bool,
+        /// The person at this phone asked this PC for it a moment ago ([`PbNode::start_here`]): skip Relay's own
+        /// question, but only after *Never* and as "Allow once" (a locked phone still asks).
+        #[uniffi(default = false)]
+        armed: bool,
     },
     /// A paired PC asks for this phone's audio (phone to PC). Ask the user
     /// (playback: Relay's own dialog unless the skip setting is on, then
@@ -345,6 +353,10 @@ pub enum PbEvent {
         /// The PC's retry after a dead link, within the grace: re-attach the kept capture and accept at once,
         /// without asking. If nothing is kept any more, refuse it (no question).
         resume: bool,
+        /// The person at this phone asked this PC for it a moment ago ([`PbNode::start_here`]): skip Relay's own
+        /// question, but only after *Never* and as "Allow once" (a locked phone still asks).
+        #[uniffi(default = false)]
+        armed: bool,
     },
     /// The question `id` is over without an answer from the app (the PC gave
     /// up, the link dropped, the time ran out or `stop_audio(0)`): close the dialog.
@@ -677,6 +689,59 @@ fn advice(d: pb_video::Decision) -> PbAdvice {
         sent: d.send,
         request_key: d.request_key,
         new_bitrate: d.new_bitrate.unwrap_or(0),
+    }
+}
+
+/// What the person at the phone asks a PC to start.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum PbStart {
+    Screen,
+    Camera,
+    PhoneAudio,
+    PcAudio,
+}
+
+impl PbStart {
+    fn wire(self) -> pb_protocol::control::StartKind {
+        use pb_protocol::control::StartKind as K;
+        match self {
+            PbStart::Screen => K::Screen,
+            PbStart::Camera => K::Camera,
+            PbStart::PhoneAudio => K::PhoneAudio,
+            PbStart::PcAudio => K::PcAudio,
+        }
+    }
+}
+
+/// How long the phone's own tap answers for the request it asked for.
+const ARM_TIME: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// The last tap: that PC and that kind, until then. Only [`PbNode::start_here`] sets it, so nothing a PC sends
+/// can. It is used up by the first matching request.
+#[derive(Default)]
+pub(crate) struct Arm(Mutex<Option<(pb_identity::PeerId, PbStart, std::time::Instant)>>);
+
+impl Arm {
+    fn set(&self, peer: pb_identity::PeerId, what: PbStart, now: std::time::Instant) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some((peer, what, now + ARM_TIME));
+    }
+
+    pub(crate) fn take(
+        &self,
+        peer: &pb_identity::PeerId,
+        what: PbStart,
+        now: std::time::Instant,
+    ) -> bool {
+        let mut slot = self.0.lock().unwrap_or_else(|p| p.into_inner());
+        let hit = slot.is_some_and(|(p, w, until)| p == *peer && w == what && now < until);
+        if hit {
+            *slot = None;
+        }
+        hit
+    }
+
+    fn clear(&self) {
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
     }
 }
 
@@ -1219,6 +1284,7 @@ struct Shared {
     /// for a while (the PC retries after a dropped link).
     screen_user_stop: Mutex<Option<Grace>>,
     audio: Arc<audio::AudioHub>,
+    arm: Arc<Arm>,
 }
 
 /// A picture from the PC is applied only when the user turned on clipboard
@@ -1495,6 +1561,7 @@ pub async fn start_node(
             },
         );
     }
+    let arm: Arc<Arm> = Arc::default();
     let shared = Arc::new(Shared {
         events: listener.clone(),
         incoming_dir: dir.join("incoming"),
@@ -1534,7 +1601,9 @@ pub async fn start_node(
         audio: Arc::new(audio::AudioHub::new(
             listener.clone(),
             node.audio_slots().clone(),
+            arm.clone(),
         )),
+        arm,
     });
     // A session this phone opens to send notifications is contact too ("last seen" must not lag behind the PC's view).
     {
@@ -2203,6 +2272,14 @@ async fn camera_session(
     }
     *sh.camera_current.lock().unwrap_or_else(|p| p.into_inner()) = Some((peer, s.closer()));
     let now = std::time::Instant::now();
+    let armed = sh.arm.take(&peer, PbStart::Camera, now);
+    if armed {
+        // A tap on this phone is newer than its Stop.
+        sh.camera_user_stop
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_if(|g| g.peer == peer);
+    }
     let stopped_by_user = sh
         .camera_user_stop
         .lock()
@@ -2236,6 +2313,7 @@ async fn camera_session(
             height: camera_size(start.width, start.height).1,
             codecs: codec_list(&start.codecs),
             resume,
+            armed,
         },
     );
     // Our ask, then the camera permission and opening the camera.
@@ -2357,6 +2435,14 @@ async fn screen_session(
     }
     *sh.screen_current.lock().unwrap_or_else(|p| p.into_inner()) = Some((peer, s.closer()));
     let now = std::time::Instant::now();
+    let armed = sh.arm.take(&peer, PbStart::Screen, now);
+    if armed {
+        // A tap on this phone is newer than its Stop.
+        sh.screen_user_stop
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_if(|g| g.peer == peer);
+    }
     let stopped_by_user = sh
         .screen_user_stop
         .lock()
@@ -2390,6 +2476,7 @@ async fn screen_session(
             dim: start.dim,
             codecs: codec_list(&start.codecs),
             resume,
+            armed,
         },
     );
     // Our ask, then Android's capture prompt.
@@ -2677,6 +2764,7 @@ impl PbNode {
     /// "Disconnect everything": closes every connection to a paired PC. Pairing is untouched; the app also clears
     /// every "always allow" and pauses itself (Kotlin side).
     pub async fn disconnect_all(&self) {
+        self.shared.arm.clear();
         self.node.close_all(b"disconnect").await;
     }
 
@@ -3277,6 +3365,23 @@ impl PbNode {
             .ring_listener
             .lock()
             .unwrap_or_else(|p| p.into_inner()) = listener;
+    }
+
+    /// The person tapped a start: ask that PC to do what its own button does. For 15 seconds the matching request
+    /// from that PC arrives `armed`. Show the button only when [`Self::peer_supports`] says `start-here`. Fails with
+    /// "declined" when the PC cannot right now.
+    pub async fn start_here(&self, peer_id: String, what: PbStart) -> Result<(), PbError> {
+        let peer = self.find(&peer_id)?;
+        // PC audio brings no question to this phone. The others are marked before sending: the PC's request can
+        // be here before its answer is.
+        if what != PbStart::PcAudio {
+            self.shared.arm.set(peer, what, std::time::Instant::now());
+        }
+        let sent = self.node.start_here(&peer, what.wire()).await;
+        if sent.is_err() {
+            self.shared.arm.take(&peer, what, std::time::Instant::now());
+        }
+        sent.map_err(fail)
     }
 
     /// Ask a paired PC to lock its screen. Fails with "declined" when the PC does not allow it.
@@ -3990,6 +4095,33 @@ mod image_tests {
 }
 
 #[cfg(test)]
+mod arm_tests {
+    use super::*;
+    use pb_identity::Identity;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_tap_covers_one_request_of_that_kind_from_that_pc_for_15_seconds() {
+        let a = Identity::from_seed([1; 32]).peer_id();
+        let b = Identity::from_seed([2; 32]).peer_id();
+        let t0 = Instant::now();
+        let arm = Arm::default();
+        assert!(!arm.take(&a, PbStart::Screen, t0), "nothing was tapped");
+        arm.set(a, PbStart::Screen, t0);
+        assert!(!arm.take(&b, PbStart::Screen, t0), "another PC");
+        assert!(!arm.take(&a, PbStart::Camera, t0), "another kind");
+        let late = t0 + Duration::from_secs(14);
+        assert!(arm.take(&a, PbStart::Screen, late));
+        assert!(!arm.take(&a, PbStart::Screen, late), "once");
+        arm.set(a, PbStart::Screen, t0);
+        assert!(!arm.take(&a, PbStart::Screen, t0 + Duration::from_secs(15)));
+        arm.set(a, PbStart::Screen, t0);
+        arm.clear();
+        assert!(!arm.take(&a, PbStart::Screen, t0), "Disconnect everything");
+    }
+}
+
+#[cfg(test)]
 mod screen_control_tests {
     use super::*;
 
@@ -4200,10 +4332,161 @@ mod session_end_tests {
         }
     }
 
+    /// Keeps what a PC asked for, and whether the phone's own tap had asked for it: (kind, armed, question id).
+    #[derive(Default)]
+    struct Asks(Mutex<Vec<(PbStart, bool, u64)>>);
+    impl EventListener for Asks {
+        fn on_event(&self, e: PbEvent) -> Result<(), PbError> {
+            let got = match e {
+                PbEvent::ScreenRequest { id, armed, .. } => (PbStart::Screen, armed, id),
+                PbEvent::CameraRequest { id, armed, .. } => (PbStart::Camera, armed, id),
+                _ => return Ok(()),
+            };
+            self.0.lock().unwrap().push(got);
+            Ok(())
+        }
+    }
+    impl Asks {
+        async fn nth(&self, n: usize) -> (PbStart, bool, u64) {
+            for _ in 0..400 {
+                if let Some(a) = self.0.lock().unwrap().get(n) {
+                    return *a;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
+            panic!("no request {n}");
+        }
+    }
+
+    /// The PC takes up the phone's start.
+    async fn taken(pc_ev: &mut pb_transport::NodeEvents) {
+        let mut s = pc_ev.sessions.recv().await.unwrap();
+        let got = s.recv().await.unwrap();
+        assert!(matches!(got, Some(ControlMsg::StartHere(_))), "{got:?}");
+        s.close_taken();
+    }
+
+    fn screen_start() -> pb_protocol::control::ScreenStart {
+        pb_protocol::control::ScreenStart {
+            id: 0,
+            codecs: vec![3],
+            max_long_side: 1920,
+            sharp: false,
+            dim: false,
+            fps: 30,
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tap_marks_the_next_request_once_and_a_no_is_still_a_no() {
+        let asks = Arc::new(Asks::default());
+        let (pc, mut pc_ev, phone, dir) = paired_with(97, "start-screen", asks.clone()).await;
+        let (pc_id, phone_id) = (pc.peer_id().to_string(), phone.node.peer_id());
+        let (sent, ()) = tokio::join!(
+            phone.start_here(pc_id.clone(), PbStart::Screen),
+            taken(&mut pc_ev)
+        );
+        sent.unwrap();
+        for (n, marked) in [(0, true), (1, false)] {
+            let view = {
+                let pc = pc.clone();
+                tokio::spawn(
+                    async move { pc.open_screen(&phone_id, screen_start(), || {}).await.err() },
+                )
+            };
+            let (what, armed, id) = asks.nth(n).await;
+            assert_eq!((what, armed), (PbStart::Screen, marked), "request {n}");
+            // The mark is a hint: the app still answers, and with *Never* it says no.
+            phone.answer_screen(id, None);
+            let ended = view.await.unwrap();
+            assert!(
+                matches!(ended, Some(pb_transport::Error::Declined)),
+                "{ended:?}"
+            );
+        }
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_tap_after_stop_is_not_declined_quietly() {
+        let asks = Arc::new(Asks::default());
+        let (pc, mut pc_ev, phone, dir) = paired_with(98, "start-camera", asks.clone()).await;
+        let (pc_id, phone_id) = (pc.peer_id().to_string(), phone.node.peer_id());
+        *phone.shared.camera_user_stop.lock().unwrap() =
+            Some(Grace::new(pc.peer_id(), std::time::Instant::now()));
+        let (sent, ()) = tokio::join!(
+            phone.start_here(pc_id, PbStart::Camera),
+            taken(&mut pc_ev)
+        );
+        sent.unwrap();
+        let start = pb_protocol::control::CameraStart {
+            id: 0,
+            codecs: vec![3],
+            lens: 0,
+            width: 1280,
+            height: 720,
+            fps: 30,
+        };
+        let view = {
+            let pc = pc.clone();
+            tokio::spawn(async move { pc.open_camera(&phone_id, start, || {}).await.err() })
+        };
+        let (what, armed, id) = asks.nth(0).await;
+        assert_eq!((what, armed), (PbStart::Camera, true));
+        phone.answer_camera(id, None);
+        view.await.unwrap();
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Only the phone's own tap arms: a `StartHere` that reaches the phone does nothing.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_pc_cannot_mark_its_own_request() {
+        let asks = Arc::new(Asks::default());
+        let (pc, _pc_ev, phone, dir) = paired_with(99, "start-forged", asks.clone()).await;
+        let phone_id = phone.node.peer_id();
+        let s = pc.connect(&phone_id).await.unwrap();
+        s.send(ControlMsg::StartHere(pb_protocol::control::StartHere {
+            kind: pb_protocol::control::StartKind::Screen as i32,
+        }))
+        .await
+        .unwrap();
+        let _ = s.finish().await;
+        let view = {
+            let pc = pc.clone();
+            tokio::spawn(
+                async move { pc.open_screen(&phone_id, screen_start(), || {}).await.err() },
+            )
+        };
+        let (_, armed, id) = asks.nth(0).await;
+        assert!(!armed);
+        phone.answer_screen(id, None);
+        view.await.unwrap();
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A PC and a phone as the app starts it, paired, the PC knowing where the phone is.
     async fn paired(
         seed: u8,
         tag: &str,
+    ) -> (
+        Node,
+        pb_transport::NodeEvents,
+        Arc<PbNode>,
+        std::path::PathBuf,
+    ) {
+        paired_with(seed, tag, Arc::new(Quiet)).await
+    }
+
+    async fn paired_with(
+        seed: u8,
+        tag: &str,
+        events: Arc<dyn EventListener>,
     ) -> (
         Node,
         pb_transport::NodeEvents,
@@ -4227,7 +4510,7 @@ mod session_end_tests {
             "Pixel 8".into(),
             0,
             Arc::new(Plain),
-            Arc::new(Quiet),
+            events,
         )
         .await
         .unwrap();
