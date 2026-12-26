@@ -14,7 +14,7 @@ use std::{
 
 use pb_identity::PeerId;
 use pb_protocol::control::{
-    ControlMsg, FileHeader, Offer, OfferKind, OfferReply, TransferDone, MAX_CLIPBOARD_IMAGE,
+    Batch, ControlMsg, FileHeader, Offer, OfferKind, OfferReply, TransferDone, MAX_CLIPBOARD_IMAGE,
 };
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncReadExt};
@@ -133,6 +133,10 @@ pub struct TransferOpts {
     /// Receiver: where to keep a partial file so a broken transfer can continue (needs the `resume` capability
     /// on both sides). `None` keeps the old behaviour: a failed receive deletes what it has.
     pub resume: Option<Resume>,
+    /// Sender: this file's place in a batch. Sent only to a peer with `batch`; the receiver ignores it.
+    pub batch: Option<Batch>,
+    /// Sender: when the file was last changed (Unix seconds, 0 unknown). Sent like `batch`.
+    pub modified: i64,
 }
 
 /// The receiver's partial-file store and a clock (unix seconds), shared by every transfer of the node.
@@ -159,6 +163,8 @@ impl TransferOpts {
             progress,
             cancel,
             resume: None,
+            batch: None,
+            modified: 0,
         }
     }
 
@@ -431,6 +437,51 @@ pub fn sanitize_file_name(raw: &str) -> String {
     s
 }
 
+/// Most folder levels a batch may ask for.
+pub const MAX_FOLDER_DEPTH: usize = 8;
+
+/// A sender's folder as a relative path that stays below the save folder: empty, `.` and `..` parts are dropped,
+/// every other part is sanitised like a file name, and only the first [`MAX_FOLDER_DEPTH`] are kept.
+pub fn batch_path(folder: &str) -> PathBuf {
+    folder
+        .split(['/', '\\'])
+        .filter(|p| !matches!(p.trim(), "" | "." | ".."))
+        .take(MAX_FOLDER_DEPTH)
+        .map(sanitize_file_name)
+        .collect()
+}
+
+/// Makes [`batch_path`] under `root` one level at a time. A link, a junction or a file in the way is left alone and
+/// the folder gets a number instead, the same one for every file of the batch.
+pub fn make_folder(root: &Path, folder: &str) -> std::io::Result<PathBuf> {
+    let mut dir = root.to_owned();
+    for part in batch_path(folder).iter() {
+        let part = part.to_string_lossy();
+        let mut n = 1u32;
+        dir = loop {
+            let next = match n {
+                1 => dir.join(&*part),
+                _ => dir.join(format!("{part} ({n})")),
+            };
+            match std::fs::symlink_metadata(&next) {
+                Ok(m) if m.is_dir() && !m.is_symlink() => break next,
+                Ok(_) if n < 100 => n += 1,
+                Ok(_) => return Err(std::io::Error::other("no folder name is free")),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                    match std::fs::create_dir(&next) {
+                        Ok(()) => break next,
+                        // Another file of the batch made it just now: look again.
+                        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(e) => return Err(e),
+                    }
+                }
+                Err(e) => return Err(e),
+            }
+        };
+    }
+    Ok(dir)
+}
+
 /// Claim a free name in `dir` by creating it empty (so two transfers of the
 /// same name at once cannot both pick it); the caller renames over it.
 fn reserve_unique(dir: &Path, name: &str) -> std::io::Result<PathBuf> {
@@ -639,8 +690,17 @@ impl Node {
         // A large batch waits for a slot rather than having its 31st file in a minute refused by the receiver; it
         // waits before it connects, so no session sits open with nothing said on it.
         if kind == OfferKind::File {
+            // A batch is one request to a peer that knows batches, so it takes one slot.
+            let batch = opts
+                .batch
+                .as_ref()
+                .map(|b| b.id)
+                .filter(|_| self.peer_supports(peer, pb_protocol::CAP_BATCH));
             or_cancel(&opts.cancel, async {
-                crate::quota::outgoing_offer_slot(*peer).await;
+                match batch {
+                    Some(id) => crate::quota::outgoing_batch_slot(*peer, id).await,
+                    None => crate::quota::outgoing_offer_slot(*peer).await,
+                }
                 Ok(())
             })
             .await?;
@@ -714,7 +774,7 @@ impl Node {
 type ResumeSource<'a, R> = ([u8; 16], &'a mut (dyn FnMut() -> std::io::Result<R> + Send));
 
 #[allow(clippy::too_many_arguments)]
-async fn send_on<R: AsyncRead + Unpin>(
+pub(crate) async fn send_on<R: AsyncRead + Unpin>(
     s: &mut Session,
     kind: OfferKind,
     name: &str,
@@ -735,6 +795,7 @@ async fn send_on<R: AsyncRead + Unpin>(
     if !(peer_resumes && kind == OfferKind::File) {
         resume = None;
     }
+    let keeps = kind == OfferKind::File && s.remote_hello.supports(pb_protocol::CAP_BATCH);
     or_cancel(
         cancel,
         s.send(ControlMsg::Offer(Offer {
@@ -745,7 +806,8 @@ async fn send_on<R: AsyncRead + Unpin>(
             mime: mime.to_owned(),
             text: String::new(),
             resume_token: resume.as_ref().map(|(t, _)| t.to_vec()).unwrap_or_default(),
-            ..Default::default()
+            batch: opts.batch.clone().filter(|_| keeps),
+            modified: if keeps { opts.modified } else { 0 },
         })),
     )
     .await?;
@@ -1040,9 +1102,22 @@ pub async fn receive_offer_with(
     }
 
     // The sender is told. A kept partial stays: nothing is wrong with it.
-    if let Err(e) = tokio::fs::create_dir_all(dir).await {
-        return Err(fail_receive(session, Error::Io(e.to_string())).await);
-    }
+    let folder = offer.batch.as_ref().map(|b| b.folder.clone());
+    let root = dir.to_owned();
+    let made = tokio::task::spawn_blocking(move || {
+        std::fs::create_dir_all(&root)?;
+        make_folder(&root, folder.as_deref().unwrap_or(""))
+    })
+    .await;
+    let dir = match made.map_err(|e| Error::Io(e.to_string())) {
+        Ok(Ok(dir)) => dir,
+        Ok(Err(e)) => return Err(fail_receive(session, Error::Io(e.to_string())).await),
+        Err(e) => return Err(fail_receive(session, e).await),
+    };
+    let modified = u64::try_from(offer.modified)
+        .ok()
+        .filter(|m| *m > 0)
+        .and_then(|m| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(m)));
     // A local random suffix: the offer id is the peer's choice and may repeat. With a kept partial the store
     // owns the path (named from the peer and the token, never from the name the peer sent).
     let partial = match &resume_plan {
@@ -1069,10 +1144,18 @@ pub async fn receive_offer_with(
         if again {
             return Ok(None);
         }
-        let dir = dir.to_owned();
+        let dir = dir.clone();
         let (src, n) = (partial.clone(), name.clone());
         tokio::task::spawn_blocking(move || {
-            save_into_place(&src, &dir, &n, |a, b| std::fs::rename(a, b))
+            let dest = save_into_place(&src, &dir, &n, |a, b| std::fs::rename(a, b))?;
+            // After the last rename, or a staged copy would look old enough to sweep. The date is extra: a file
+            // system that refuses it still has the file.
+            if let Some(t) = modified {
+                if let Ok(f) = std::fs::File::options().write(true).open(&dest) {
+                    let _ = f.set_modified(t);
+                }
+            }
+            Ok::<_, std::io::Error>(dest)
         })
         .await
         .map_err(|e| Error::Io(e.to_string()))?

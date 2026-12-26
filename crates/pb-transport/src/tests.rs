@@ -1286,11 +1286,11 @@ mod transfers {
     use std::path::{Path, PathBuf};
 
     use pb_protocol::control::{
-        ControlMsg, FileHeader, Offer, OfferKind, OfferReply, TransferDone,
+        Batch, ControlMsg, FileHeader, Offer, OfferKind, OfferReply, TransferDone,
     };
 
     use super::*;
-    use crate::files::{receive_offer, Received, DEFAULT_MAX_FILE};
+    use crate::files::{receive_offer, wait_for_close, Received, DEFAULT_MAX_FILE};
 
     fn tmp(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pb-xfer-{tag}-{}", std::process::id()));
@@ -1385,6 +1385,131 @@ mod transfers {
         });
         let got = pc.connect(&phone).await.map(|_| ());
         assert!(matches!(got, Err(Error::Unreachable)), "{got:?}");
+    }
+
+    fn in_batch(folder: &str, modified: i64) -> TransferOpts {
+        TransferOpts {
+            batch: Some(Batch {
+                id: 77,
+                index: 0,
+                count: 1,
+                total: 10,
+                folder: folder.into(),
+            }),
+            modified,
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_folder_cannot_leave_the_save_folder() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        let pcid = pc.peer_id();
+        let dir = tmp("folders").join("save");
+        std::fs::create_dir_all(&dir).unwrap();
+        let data = pattern(10);
+        let (a, b) = tokio::join!(
+            phone.send_file_with(
+                &pcid,
+                "a.bin",
+                10,
+                "",
+                &data[..],
+                in_batch(r"..\..//./Holiday/C:/Day 1", 1_600_000_000),
+            ),
+            receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE)
+        );
+        a.unwrap();
+        let Received::File { path, .. } = b.unwrap() else {
+            panic!("not a file")
+        };
+        assert_eq!(path, dir.join("Holiday").join("C_").join("Day 1").join("a.bin"));
+        let changed = std::fs::metadata(&path).unwrap().modified().unwrap();
+        assert_eq!(
+            changed,
+            std::time::UNIX_EPOCH + Duration::from_secs(1_600_000_000),
+            "the date is kept"
+        );
+        assert_eq!(
+            std::fs::read_dir(dir.parent().unwrap()).unwrap().count(),
+            1,
+            "nothing beside the save folder"
+        );
+    }
+
+    #[test]
+    fn a_batch_path_is_at_most_eight_names() {
+        use crate::files::batch_path;
+        assert_eq!(batch_path(""), PathBuf::new());
+        assert_eq!(batch_path("/.././.."), PathBuf::new());
+        assert_eq!(batch_path(&"a/".repeat(20)).components().count(), 8);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_link_in_the_way_is_not_followed() {
+        let root = tmp("junction");
+        let (save, outside) = (root.join("save"), root.join("outside"));
+        std::fs::create_dir_all(&save).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let made = std::process::Command::new("cmd")
+            .args(["/c", "mklink", "/J"])
+            .arg(save.join("Holiday"))
+            .arg(&outside)
+            .output()
+            .unwrap();
+        assert!(made.status.success(), "{made:?}");
+        // Also a plain file where a folder should be.
+        std::fs::write(save.join("Trip"), b"x").unwrap();
+        let a = crate::files::make_folder(&save, "Holiday/x").unwrap();
+        assert_eq!(a, save.join("Holiday (2)").join("x"));
+        assert_eq!(std::fs::read_dir(&outside).unwrap().count(), 0);
+        let b = crate::files::make_folder(&save, "Trip").unwrap();
+        assert_eq!(b, save.join("Trip (2)"));
+        assert_eq!(crate::files::make_folder(&save, "Trip").unwrap(), b);
+        std::fs::remove_dir(save.join("Holiday")).unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_older_peer_gets_plain_offers() {
+        let (pc, mut pc_ev, phone, _pev) = paired().await;
+        for older in [true, false] {
+            let mut s = phone.connect(&pc.peer_id()).await.unwrap();
+            if older {
+                s.remote_hello.capabilities.retain(|c| c != "batch");
+            }
+            let opts = in_batch("Holiday", 5);
+            let data = pattern(3);
+            let send = crate::files::send_on(
+                &mut s,
+                OfferKind::File,
+                "a.bin",
+                3,
+                "",
+                &data[..],
+                &opts,
+                None,
+            );
+            let read = async {
+                let mut inc = pc_ev.sessions.recv().await.unwrap();
+                loop {
+                    if let Some(ControlMsg::Offer(o)) = inc.recv().await.unwrap() {
+                        inc.send(ControlMsg::OfferReply(OfferReply {
+                            id: o.id,
+                            ..Default::default()
+                        }))
+                        .await
+                        .unwrap();
+                        wait_for_close(&inc).await;
+                        return o;
+                    }
+                }
+            };
+            let (sent, offer) = tokio::join!(send, read);
+            assert!(matches!(sent, Err(Error::Declined)), "{sent:?}");
+            assert_eq!(offer.batch.is_none(), older, "older: {older}");
+            assert_eq!(offer.modified, if older { 0 } else { 5 });
+        }
     }
 
     /// Receiver side: take the next session, wait for its offer, handle it.

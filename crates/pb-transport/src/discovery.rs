@@ -328,6 +328,7 @@ impl Node {
 
     /// A session's `Hello` says whether the peer speaks PBD2: mark it, or drop an old mark.
     pub(crate) fn note_peer_capabilities(&self, peer: PeerId, hello: &pb_protocol::Hello) {
+        lock(&self.inner.peer_caps).insert(peer, hello.capabilities.clone());
         if hello.supports(pb_protocol::CAP_DISCOVERY2) {
             lock(&self.inner.marks).mark(peer);
         } else if lock(&self.inner.marks).unmark(&peer) {

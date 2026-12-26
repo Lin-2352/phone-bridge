@@ -61,6 +61,25 @@ pub async fn outgoing_offer_slot(peer: PeerId) {
     }
 }
 
+/// The batches that already took their slot.
+static SLOTTED: Mutex<Vec<(PeerId, u64)>> = Mutex::new(Vec::new());
+
+/// Like [`outgoing_offer_slot`], once for all the files of batch `id`.
+pub async fn outgoing_batch_slot(peer: PeerId, id: u64) {
+    let has = SLOTTED
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .contains(&(peer, id));
+    if !has {
+        outgoing_offer_slot(peer).await;
+        let mut s = SLOTTED.lock().unwrap_or_else(|p| p.into_inner());
+        if s.len() >= 64 {
+            s.remove(0);
+        }
+        s.push((peer, id));
+    }
+}
+
 /// As if this process had just made all its offers to `peer`.
 #[cfg(test)]
 pub(crate) fn fill_outgoing(peer: PeerId) {

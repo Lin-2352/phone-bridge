@@ -375,6 +375,8 @@ struct Inner {
     bad_tokens: Mutex<pairing::BadTokenLimits>,
     /// Per-peer limits on open sessions and file offers.
     quotas: quota::PeerQuotas,
+    /// What each peer's last `Hello` listed.
+    peer_caps: Mutex<HashMap<PeerId, Vec<String>>>,
     /// This device's identity, for the per-pair discovery keys (PBD2).
     identity: Identity,
     /// Peers known to speak PBD2 (a file next to the peer list, never a field of it).
@@ -535,6 +537,7 @@ impl Node {
                 ticket: Mutex::new(None),
                 bad_tokens: Mutex::default(),
                 quotas: quota::PeerQuotas::default(),
+                peer_caps: Mutex::default(),
                 identity: Identity::from_seed(identity.seed()),
                 marks: Mutex::default(),
                 dkeys: Mutex::default(),
@@ -684,6 +687,13 @@ impl Node {
         free: u64,
     ) -> Result<quota::OfferPermit, quota::QuotaRefusal> {
         self.inner.quotas.offer(peer, size, free, Instant::now())
+    }
+
+    /// Whether `peer`'s last `Hello` in this run listed `cap`: false until a session with it was opened.
+    pub fn peer_supports(&self, peer: &PeerId, cap: &str) -> bool {
+        lock(&self.inner.peer_caps)
+            .get(peer)
+            .is_some_and(|c| c.iter().any(|c| c == cap))
     }
 
     pub fn unpair(&self, peer: &PeerId) -> bool {

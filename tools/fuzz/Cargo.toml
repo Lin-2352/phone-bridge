@@ -106,3 +106,10 @@ path = "fuzz_targets/peers_file.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "batch_path"
+path = "fuzz_targets/batch_path.rs"
+test = false
+doc = false
+bench = false
