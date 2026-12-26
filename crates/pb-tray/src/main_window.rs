@@ -7263,7 +7263,7 @@ mod tests {
                     most = most.max(private_mb());
                 }
                 // At rest. The driver frees what a resize left behind on its own time: read after 1.5 s it showed up
-                // to 60 MB that were gone a second later.
+                // to 60 MB that were gone within a few seconds.
                 let end = Instant::now() + Duration::from_secs(6);
                 while Instant::now() < end {
                     let mut m = windows::Win32::UI::WindowsAndMessaging::MSG::default();

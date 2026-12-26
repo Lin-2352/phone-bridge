@@ -48,8 +48,9 @@ use windows::{
                     DXGI_ALPHA_MODE_IGNORE, DXGI_ALPHA_MODE_PREMULTIPLIED,
                     DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC,
                 },
-                IDXGIAdapter, IDXGIDevice, IDXGIDevice3, IDXGIFactory2, IDXGISurface,
-                IDXGISwapChain1, DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT,
+                IDXGIAdapter, IDXGIAdapter1, IDXGIDevice, IDXGIDevice3, IDXGIFactory2,
+                IDXGISurface, IDXGISwapChain1, DXGI_ADAPTER_FLAG_SOFTWARE,
+                DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_PRESENT,
                 DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_CHAIN_FLAG, DXGI_SWAP_EFFECT_FLIP_DISCARD,
                 DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL, DXGI_USAGE_RENDER_TARGET_OUTPUT,
             },
@@ -152,8 +153,15 @@ pub fn factories() -> &'static Factories {
 
 /// A driver's own worker threads hold about 4 MB of private memory, so a GPU is asked to start none. Frame times
 /// measured the same either way. WARP, which does all its drawing on threads, keeps them.
-fn flags(driver: D3D_DRIVER_TYPE) -> D3D11_CREATE_DEVICE_FLAG {
-    if driver == D3D_DRIVER_TYPE_WARP {
+fn flags(adapter: Option<&IDXGIAdapter>, driver: D3D_DRIVER_TYPE) -> D3D11_CREATE_DEVICE_FLAG {
+    let software = driver == D3D_DRIVER_TYPE_WARP
+        || adapter.is_some_and(|a| {
+            // SAFETY: plain query on a live adapter.
+            a.cast::<IDXGIAdapter1>()
+                .and_then(|a| unsafe { a.GetDesc1() })
+                .is_ok_and(|d| d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
+        });
+    if software {
         D3D11_CREATE_DEVICE_BGRA_SUPPORT
     } else {
         D3D11_CREATE_DEVICE_BGRA_SUPPORT
@@ -180,7 +188,7 @@ fn device(hwnd: HWND) -> Result<ID3D11Device, String> {
                 adapter.as_ref(),
                 driver,
                 HMODULE::default(),
-                flags(driver),
+                flags(adapter.as_ref(), driver),
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -1010,15 +1018,23 @@ mod tests {
     /// The driver's own worker threads hold about 4 MB of private memory, and the budget is 80 MB.
     #[cfg(windows)]
     #[test]
-    fn a_hardware_device_starts_no_driver_threads() {
-        use windows::Win32::Graphics::Direct3D11::D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS as NO_THREADS;
-        let hwnd = test_window();
-        let d = device(hwnd).expect("device");
-        // SAFETY: plain query on a live device; our own test window, made above on this thread.
-        unsafe {
-            assert_ne!(d.GetCreationFlags() & NO_THREADS.0, 0);
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
-        }
+    fn only_a_gpu_is_asked_to_start_no_driver_threads() {
+        use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIFactory4};
+        let has = |adapter: Option<&IDXGIAdapter>, driver| {
+            flags(adapter, driver).0
+                & D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS.0
+                != 0
+        };
+        assert!(has(None, D3D_DRIVER_TYPE_HARDWARE));
+        assert!(!has(None, D3D_DRIVER_TYPE_WARP));
+        // Without a GPU the window's own adapter is WARP too, asked for by name.
+        // SAFETY: plain DXGI enumeration with owned results.
+        let warp: IDXGIAdapter = unsafe {
+            CreateDXGIFactory1::<IDXGIFactory4>()
+                .and_then(|f| f.EnumWarpAdapter())
+                .expect("WARP adapter")
+        };
+        assert!(!has(Some(&warp), D3D_DRIVER_TYPE_UNKNOWN));
     }
 
     #[test]
@@ -1185,7 +1201,7 @@ impl Offscreen {
                 None,
                 driver,
                 HMODULE::default(),
-                flags(driver),
+                flags(None, driver),
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut d3d),
