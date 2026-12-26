@@ -427,6 +427,15 @@ fn cancel_where(which: impl Fn(u64, bool) -> bool) {
     }
 }
 
+/// Stops one file this phone sends as a pause: the PC keeps what it has, so sending it again goes on from there.
+fn pause_sending(transfer: u64) {
+    for (id, incoming, c) in CANCELS.lock().unwrap_or_else(|p| p.into_inner()).iter() {
+        if (*id, *incoming) == (transfer, false) {
+            c.pause();
+        }
+    }
+}
+
 /// A cancel handle for one transfer, registered until dropped.
 struct CancelGuard {
     id: u64,
@@ -3441,6 +3450,12 @@ impl PbNode {
         cancel_where(|id, inc| (id, inc) == (transfer, incoming));
     }
 
+    /// Stop one file this phone sends, keeping what the PC has of it: a later resumable send with the same token
+    /// continues there. The send ends like a cancelled one.
+    pub fn pause_transfer(&self, transfer: u64) {
+        pause_sending(transfer);
+    }
+
     /// Reply to an `IncomingOffer` event.
     pub fn answer_offer(&self, id: u64, accept: bool) {
         if let Some(tx) = self
@@ -3629,6 +3644,16 @@ mod android_init {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_paused_send_keeps_the_pcs_partial_and_no_other_stops() {
+        let one = super::CancelGuard::new(9_101, false);
+        let other = super::CancelGuard::new(9_102, false);
+        let same_number_in = super::CancelGuard::new(9_101, true);
+        super::pause_sending(9_101);
+        assert!(one.cancel.is_cancelled() && one.cancel.is_paused());
+        assert!(!other.cancel.is_cancelled() && !same_number_in.cancel.is_cancelled());
+    }
+
     #[test]
     fn one_transfer_is_cancelled_alone() {
         // Numbers no other test uses: the list of running transfers is one for the process.
