@@ -194,7 +194,7 @@ class LargeTextLayoutTest {
         val last = buttons()[2]
         repeat(2) { compose.mainClock.advanceTimeBy(2_000) }
         val at = last.fetchSemanticsNode()
-        val box = compose.onNodeWithText("Message Studio PC", useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+        val box = compose.onNode(androidx.compose.ui.test.hasSetTextAction()).fetchSemanticsNode().boundsInRoot
         assertEquals("cut off", at.size.height.toFloat(), at.boundsInRoot.height, 1f)
         assertTrue("under the message box: ${at.boundsInRoot} $box", at.boundsInRoot.bottom <= box.top)
         Prefs(app).shareScreenshots = false
@@ -238,5 +238,12 @@ class LargeTextLayoutTest {
         // Nor past the end of the list it stands in, where rows are not drawn.
         val list = compose.onAllNodes(androidx.compose.ui.test.hasScrollToIndexAction()).fetchSemanticsNodes().single().boundsInRoot
         assertTrue("past the list: ${node.boundsInRoot} $list", node.boundsInRoot.bottom <= list.bottom && node.boundsInRoot.top >= list.top)
+    }
+
+    /** The PC's name stands in the head above the box, so the hint may drop it rather than be cut. */
+    @Test
+    fun the_message_hint_is_not_cut() {
+        show(Tab.Home)
+        whole("Message")
     }
 }

@@ -503,7 +503,11 @@ private fun Composer(
         TextField(
             value = draft,
             onValueChange = onDraft,
-            placeholder = { Text("Message $pc", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            // The PC's name stands in the head too: rather than cut the hint, it drops the name.
+            placeholder = {
+                var bare by remember(pc) { mutableStateOf(false) }
+                Text(if (bare) "Message" else "Message $pc", maxLines = 1, overflow = TextOverflow.Ellipsis, onTextLayout = { if (it.hasVisualOverflow) bare = true })
+            },
             maxLines = 5,
             keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
             // A capsule at one line, like every button; the corners stay as the message grows.
