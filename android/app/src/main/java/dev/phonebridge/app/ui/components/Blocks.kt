@@ -1,5 +1,7 @@
 package dev.phonebridge.app.ui.components
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.SingleChoiceSegmentedButtonRowScope
@@ -157,6 +159,10 @@ fun RelayTopBar(
     )
 }
 
+/** Text at one and a half times its size or more: what stood side by side needs lines of its own. */
+@Composable
+fun bigText(): Boolean = LocalDensity.current.fontScale >= 1.5f
+
 /**
  * An empty or waiting state: one line of what is going on, optional hint, optional action slot. In the Relay look it is
  * a pane that opens with [icon] in a tonal square and says its line large (THEME-FINAL rule 5).
@@ -177,7 +183,8 @@ fun EmptyState(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Spacing.md),
     ) {
-        if (lit && icon != null) Mark(icon)
+        // A phone on its side has no room for the mark: the words come first.
+        if (lit && icon != null && LocalConfiguration.current.screenHeightDp >= 480) Mark(icon)
         val line = if (lit) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium
         Text(title, style = line, color = MaterialTheme.colorScheme.onSurface, textAlign = TextAlign.Center)
         if (hint != null) Text(hint, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
@@ -289,6 +296,7 @@ fun RelayRow(
         else -> Modifier.semantics(mergeDescendants = true) {}
     }
     val quiet = colors.onSurfaceVariant
+    val below = checked != null && trailing != null && bigText()
     Row(
         modifier.sought(title).then(action).fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Spacing.lg, vertical = Spacing.md),
         Arrangement.spacedBy(Spacing.lg),
@@ -305,8 +313,10 @@ fun RelayRow(
             }
             Text(title, color = ink, style = MaterialTheme.typography.bodyLarge, maxLines = titleMaxLines, overflow = TextOverflow.Ellipsis)
             if (supporting != null) Text(supporting, color = quiet, style = MaterialTheme.typography.bodyMedium)
+            // With large text a button beside a switch leaves the words no column: it goes under them.
+            if (below) trailing?.invoke()
         }
-        trailing?.invoke()
+        if (!below) trailing?.invoke()
         // A switch beside a row that taps elsewhere is its own control: it is named by the row's title.
         if (checked != null) RelaySwitch(checked, if (rowToggles) null else onChecked, if (rowToggles) Modifier else Modifier.semantics { contentDescription = title }, enabled = switchEnabled)
     }

@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui.timeline
 
+import dev.phonebridge.app.ui.components.bigText
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -309,7 +310,7 @@ fun EntryRow(
         if (LocalLit.current) MaterialTheme.colorScheme.primary.let { EntryMark(e, it, it.copy(alpha = 0.10f)) }
         else IconBadge(entryIcon(e), tintColor(kindTint(e.kind)))
         Column(Modifier.weight(1f)) {
-            Text(summary(e), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(summary(e), style = MaterialTheme.typography.bodyLarge, maxLines = if (bigText()) 3 else 1, overflow = TextOverflow.Ellipsis)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(
                     if (e.dir == TlDir.ToPc) Icons.Filled.ArrowUpward else Icons.Filled.ArrowDownward,
@@ -321,7 +322,7 @@ fun EntryRow(
                     e.peer,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = if (bigText()) 2 else 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f).padding(start = Spacing.xs),
                 )

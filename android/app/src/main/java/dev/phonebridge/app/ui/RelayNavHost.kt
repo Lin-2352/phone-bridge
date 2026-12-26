@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import androidx.compose.ui.unit.Density
 import android.content.Intent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
@@ -195,7 +196,11 @@ fun RelayNavHost(start: Tab, startKey: Int = 0, transfers: Int = 0) {
                         selected = current == t,
                         onClick = { go(t) },
                         icon = { Icon(t.icon(), null, Modifier.onGloballyPositioned { pill.at[t] = it.positionInRoot() + Offset(it.size.width / 2f, it.size.height / 2f) }) },
-                        label = { Text(t.label) },
+                        // Four words share the width: past 1.3 times they would break in the middle.
+                        label = {
+                            val d = LocalDensity.current
+                            CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale.coerceAtMost(1.3f))) { Text(t.label, maxLines = 1) }
+                        },
                     )
                 }
             }

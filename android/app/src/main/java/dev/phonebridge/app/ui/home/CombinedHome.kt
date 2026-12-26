@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui.home
 
+import dev.phonebridge.app.ui.components.bigText
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.clickable
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -212,13 +215,17 @@ fun CombinedHome(
             items(Outbox.items.asReversed(), key = { "out-${it.id}" }, contentType = { "outgoing" }) { Box(glides()) { OutgoingMessage(it) } }
             if (keyed.isEmpty() && Outbox.items.isEmpty()) {
                 item(key = "empty") {
-                    val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().wrapContentHeight(Alignment.CenterVertically) else Modifier
+                    // Centred while there is room; scrolled, from its title, when there is not (a phone on its side).
+                    // Beside a live session the card is an ordinary row: a row may not scroll by itself.
+                    val room = if (sessions.isEmpty()) Modifier.fillParentMaxHeight().verticalScroll(rememberScrollState()) else Modifier
                     val hint = when {
                         !historyOn -> "So nothing is listed here."
                         pc == null -> "What you send or receive shows up here."
                         else -> "Send a file here, or share one to $APP_NAME from any app. Screen, camera and audio start from the PC."
                     }
-                    EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, room, Icons.Filled.History, margin = 0.dp)
+                    Column(room, verticalArrangement = Arrangement.Center) {
+                        EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, Modifier, Icons.Filled.History, margin = 0.dp)
+                    }
                 }
             }
             val shown = keyed.take(ROWS)
@@ -305,10 +312,18 @@ internal fun tryAgain() {
     Bridge.scope.launch(Dispatchers.IO) { runCatching { Bridge.node?.networkChanged() } }
 }
 
+@Composable
+private fun HeadButtons(mood: Mood, onTransfers: (() -> Unit)?, onPc: (() -> Unit)?) {
+    if (onPc != null && offersRetry(mood)) RelayTextButton(onClick = ::tryAgain) { Text("Try again") }
+    if (onTransfers != null) RelayTextButton(onClick = onTransfers) { Text("Transfers") }
+}
+
 /** Which PC, in what state, and the way to its files. */
 @Composable
 private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing?, onTransfers: (() -> Unit)?, onPc: (() -> Unit)?) {
     val colors = MaterialTheme.colorScheme
+    // With large text, or with two buttons, the words beside them had no column left: the buttons go under.
+    val under = bigText() || (onPc != null && offersRetry(mood))
     Row(
         // With the column's 8 dp: 12 under this head, as under every other.
         Modifier.padding(horizontal = HOME_MARGIN).padding(top = Spacing.sm, bottom = Spacing.xs).fillMaxWidth().pane(HOME_CORNER).padding(start = Spacing.lg, top = Spacing.md, end = Spacing.sm, bottom = Spacing.md),
@@ -332,9 +347,9 @@ private fun Head(pc: String?, status: String, mood: Mood, passing: () -> Passing
                 contentKey = { it.substringBefore(',') },
                 label = "state",
             ) { Text(it, style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant, maxLines = 3) }
+            if (under) Row { HeadButtons(mood, onTransfers, onPc) }
         }
-        if (onPc != null && offersRetry(mood)) RelayTextButton(onClick = ::tryAgain) { Text("Try again") }
-        if (onTransfers != null) RelayTextButton(onClick = onTransfers) { Text("Transfers") }
+        if (!under) HeadButtons(mood, onTransfers, onPc)
     }
 }
 

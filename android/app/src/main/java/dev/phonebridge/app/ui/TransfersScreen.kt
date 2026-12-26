@@ -1,5 +1,6 @@
 package dev.phonebridge.app.ui
 
+import dev.phonebridge.app.ui.components.bigText
 import dev.phonebridge.app.ui.components.RelayTextButton
 import android.os.SystemClock
 import androidx.compose.animation.core.animateFloatAsState
@@ -127,7 +128,7 @@ private fun TransferRow(t: TransferItem) {
         Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(Spacing.lg), Alignment.CenterVertically) {
             EntryMark(remember(t.name, saved) { fileEntry(t.peerName, TlDir.ToPc, t.name, t.size, saved) }, colors.primary, colors.primary.copy(alpha = 0.10f))
             Column(Modifier.weight(1f).semantics(mergeDescendants = true) {}) {
-                Text(r.title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.MiddleEllipsis)
+                Text(r.title, style = MaterialTheme.typography.titleSmall, color = colors.onSurface, maxLines = if (bigText()) 3 else 1, overflow = TextOverflow.MiddleEllipsis)
                 Text(r.status, style = MaterialTheme.typography.bodySmall, color = if (t.state == TransferState.Failed) colors.error else colors.onSurfaceVariant)
             }
             when {
