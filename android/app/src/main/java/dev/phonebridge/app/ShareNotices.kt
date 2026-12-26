@@ -33,7 +33,7 @@ fun notifyCamera(ctx: Context, peer: String?, reconnecting: Boolean = false) {
         ctx, code, Intent(ctx, CameraReceiver::class.java).putExtra("do", what),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    val n = Notification.Builder(ctx, "control")
+    val n = Notification.Builder(ctx, askChannel(nm))
         .setSmallIcon(R.drawable.ic_stat_bridge)
         .setContentTitle(cameraShareTitle(peer, reconnecting))
         .setContentText(if (reconnecting) "The link dropped. Nothing is being sent" else "Your camera is a webcam on that PC")
@@ -60,7 +60,7 @@ fun notifySharing(ctx: Context, peer: String?) {
         ctx, code, Intent(ctx, ScreenReceiver::class.java).putExtra("do", what),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
-    val n = Notification.Builder(ctx, "control")
+    val n = Notification.Builder(ctx, askChannel(nm))
         .setSmallIcon(R.drawable.ic_stat_bridge)
         // During the grace after a dropped link nothing is sent: it says "Reconnecting", not "Sharing" (e8).
         .setContentTitle(screenShareTitle(peer, reconnecting = ScreenShare.waiting.value))
