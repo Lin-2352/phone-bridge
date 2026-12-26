@@ -66,6 +66,8 @@ data class ShareDialogModel(
     val canChangePc: Boolean,
     val rows: List<PickerRow>,
     val targetId: String? = null,
+    /** What stands under the question: that PC cannot be reached now. */
+    val note: String? = null,
 )
 
 /**
@@ -90,6 +92,7 @@ fun shareDialogModel(
         canChangePc = peers.size >= 2,
         rows = rows,
         targetId = target?.id,
+        note = rows.firstOrNull { it.id == target?.id && !it.live }?.status,
     )
 }
 

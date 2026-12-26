@@ -1,5 +1,8 @@
 package dev.phonebridge.app
 
+import dev.phonebridge.app.ui.timeline.EntryMark
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Row
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -43,6 +46,10 @@ internal fun phoneLocked(ctx: android.content.Context): Boolean {
 
 private const val TAG = "PhoneBridge"
 
+/** The shared items (uri to type) the sheet shows a small picture of. */
+internal fun <T> sharePictures(shared: List<Pair<T, String>>): List<T> =
+    shared.filter { it.second.startsWith("image/") || it.second.startsWith("video/") }.take(4).map { it.first }
+
 /** The share sheet's saved state: the PC picked with "Change PC", and whether the PC list is open. */
 private const val KEY_CHOSEN_PC = "chosen_pc"
 private const val KEY_PICKING = "picking"
@@ -75,6 +82,8 @@ internal fun mayShare(uri: Uri, own: Boolean, pkg: String, saveTrees: List<Strin
 class ShareActivity : FragmentActivity() {
     /** The shared files, open; null until they are. Closed here if the user cancels or leaves. */
     private var files by mutableStateOf<List<OutgoingShare.Out>?>(null)
+    /** Those of [files] with something to look at; only ever ones [mayShare] let through. */
+    private var pictures by mutableStateOf<List<Uri>>(emptyList())
     /** The PC the confirm dialog names; "Change PC" sets it. */
     private var chosenId by mutableStateOf<String?>(null)
     /** The PC list is open in place of the confirm dialog. */
@@ -160,12 +169,13 @@ class ShareActivity : FragmentActivity() {
     private suspend fun open(uris: List<Uri>): List<OutgoingShare.Out> {
         val got = ArrayList<OutgoingShare.Out>()
         val own = intent?.getStringExtra(OWN_PICK) == ownPick
+        val types = ArrayList<Pair<Uri, String>>()
         try {
             withContext(Dispatchers.IO) {
                 val trees = contentResolver.persistedUriPermissions.map { it.uri.toString() }
                 for (uri in uris) {
                     ensureActive()
-                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir) { isActive }?.let(got::add)
+                    if (mayShare(uri, own, packageName, trees)) openForSending(contentResolver, uri, cacheDir) { isActive }?.let { got.add(it); types.add(uri to it.mime) }
                     else Log.e(TAG, "SHARE refused scheme=${uri.scheme}")
                 }
             }
@@ -173,6 +183,7 @@ class ShareActivity : FragmentActivity() {
             got.forEach { it.close() }
             throw e
         }
+        pictures = sharePictures(types)
         return got
     }
 
@@ -236,6 +247,15 @@ class ShareActivity : FragmentActivity() {
                             is SharedTextKind.Link -> toSend.url
                             is SharedTextKind.Text -> toSend.text
                             null -> null
+                        }
+                        m.note?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) }
+                        if (pictures.isNotEmpty()) Row(horizontalArrangement = Arrangement.spacedBy(Spacing.sm)) {
+                            pictures.forEach { uri ->
+                                EntryMark(
+                                    fileEntry("", TlDir.ToPc, "picture.png", 0L, uri.toString()),
+                                    MaterialTheme.colorScheme.primary, MaterialTheme.colorScheme.primary.copy(alpha = 0.10f),
+                                )
+                            }
                         }
                         // RelayDialog's content scrolls (C2.6); a second scroll inside it would get no height limit.
                         Text(
