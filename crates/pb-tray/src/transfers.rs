@@ -733,12 +733,13 @@ impl Registry {
     }
 
     /// A set's row moves to its `index`th file, with `done` bytes of the set already there.
-    pub fn step(&mut self, id: u64, index: usize, done: u64) {
+    pub fn step(&mut self, id: u64, name: &str, at: (usize, usize), done: u64, total: u64) {
         if let Some(e) = self.get(id) {
             if let Some(b) = e.t.batch.as_mut() {
-                b.index = index;
+                (b.index, b.total) = at;
             }
-            e.done = done;
+            name.clone_into(&mut e.t.name);
+            (e.done, e.total) = (done, total);
         }
     }
 
@@ -894,8 +895,8 @@ pub fn forget(id: u64) {
     changed();
 }
 
-pub fn step(id: u64, index: usize, done: u64) {
-    with(|r| r.step(id, index, done));
+pub fn step(id: u64, name: &str, at: (usize, usize), done: u64, total: u64) {
+    with(|r| r.step(id, name, at, done, total));
     changed();
 }
 
@@ -1060,7 +1061,8 @@ pub struct FileActions {
 
 /// Open and Show in folder both need the file to still exist.
 pub fn file_actions(path: Option<&std::path::Path>) -> FileActions {
-    let ok = path.is_some_and(|p| p.is_file());
+    // A sent or received folder opens too.
+    let ok = path.is_some_and(|p| p.exists());
     FileActions {
         open: ok,
         show_in_folder: ok,

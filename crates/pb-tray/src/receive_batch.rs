@@ -96,21 +96,47 @@ pub fn set_label(folder: &str, count: u32) -> String {
 pub type SetKey = (String, u64);
 
 /// A set of files that is arriving: its row in the transfer list and what has been saved.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Incoming {
     pub row: u64,
     pub count: u32,
-    pub saved: u32,
     pub bytes: u64,
+    /// The places in the set already saved, so a file offered twice counts once.
+    done: std::collections::BTreeSet<u32>,
+    /// The folder every file so far sits in; `None` once two differ.
+    top: Option<String>,
     /// Moves on with every file, so a late "it went quiet" is told apart.
     seq: u64,
 }
 
 impl Incoming {
+    pub fn saved_count(&self) -> u32 {
+        self.done.len() as u32
+    }
+
     /// The file now arriving, from 1.
     pub fn index(&self) -> u32 {
-        (self.saved + 1).min(self.count)
+        (self.saved_count() + 1).min(self.count)
     }
+
+    pub fn label(&self) -> String {
+        set_label(self.top.as_deref().unwrap_or_default(), self.count)
+    }
+
+    fn note(&mut self, folder: &str) {
+        let top = top_of(folder);
+        if self.top.as_ref() != Some(&top) {
+            self.top = None;
+        }
+    }
+}
+
+fn top_of(folder: &str) -> String {
+    pb_transport::files::batch_path(folder)
+        .iter()
+        .next()
+        .map(|t| t.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 #[derive(Default)]
@@ -128,15 +154,17 @@ impl Sets {
     }
 
     pub fn get(&self, key: &SetKey) -> Option<Incoming> {
-        self.open.get(key).copied()
+        self.open.get(key).cloned()
     }
 
-    pub fn open(&mut self, key: SetKey, row: u64, count: u32) {
+    /// A set met at a file in `folder`.
+    pub fn open(&mut self, key: SetKey, row: u64, count: u32, folder: &str) {
         let set = Incoming {
             row,
             count,
-            saved: 0,
             bytes: 0,
+            done: Default::default(),
+            top: Some(top_of(folder)),
             seq: 0,
         };
         self.open.insert(key, set);
@@ -146,22 +174,21 @@ impl Sets {
     pub fn resume(&mut self, key: &SetKey, row: u64, before: u32) {
         if let Some(set) = self.open.get_mut(key) {
             set.row = row;
-            set.saved = set.saved.max(before.min(set.count.saturating_sub(1)));
+            set.done.extend(0..before.min(set.count.saturating_sub(1)));
         }
     }
 
-    /// One more file of `size` bytes is saved. True when that was the last one.
-    pub fn saved(&mut self, key: &SetKey, size: u64) -> bool {
-        let Some(set) = self.open.get_mut(key) else {
-            return false;
-        };
-        set.saved += 1;
-        set.bytes += size;
-        let done = set.saved >= set.count;
-        if done {
-            self.open.remove(key);
+    /// The file at `place`, in `folder`, is saved. The set as it ended, when that was the last one.
+    pub fn saved(&mut self, key: &SetKey, place: u32, size: u64, folder: &str) -> Option<Incoming> {
+        let set = self.open.get_mut(key)?;
+        if set.done.insert(place) {
+            set.bytes += size;
         }
-        done
+        set.note(folder);
+        if set.saved_count() >= set.count {
+            return self.open.remove(key);
+        }
+        None
     }
 
     /// Something happened to the set: the number [`Sets::stale`] must be given to end it for being quiet.
@@ -177,7 +204,7 @@ impl Sets {
     pub fn stale(&mut self, key: &SetKey, seq: u64) -> Option<Incoming> {
         let set = self.open.get_mut(key).filter(|set| set.seq == seq)?;
         set.seq = 0;
-        Some(*set)
+        Some(set.clone())
     }
 }
 
@@ -347,13 +374,31 @@ mod set_tests {
         let mut s = Sets::default();
         let key = ("pixel".to_owned(), 7);
         assert!(s.get(&key).is_none());
-        s.open(key.clone(), 5, 3);
+        s.open(key.clone(), 5, 3, "Holiday");
         assert_eq!(s.get(&key).map(|i| (i.row, i.index())), Some((5, 1)));
-        assert!(!s.saved(&key, 10), "one of three");
-        assert!(!s.saved(&key, 10));
+        assert!(s.saved(&key, 0, 10, "Holiday").is_none(), "one of three");
+        assert!(s.saved(&key, 1, 10, "Holiday/Day 1").is_none());
+        // Offered again after its answer was lost: counted once.
+        assert!(s.saved(&key, 1, 10, "Holiday/Day 1").is_none());
         assert_eq!(s.get(&key).map(|i| (i.bytes, i.index())), Some((20, 3)));
-        assert!(s.saved(&key, 10), "the last one ends it");
+        let ended = s
+            .saved(&key, 2, 10, "Holiday")
+            .expect("the last one ends it");
+        assert_eq!(ended.label(), "Holiday");
         assert!(s.get(&key).is_none());
+        // The last file again, after the set ended: a set met at its end is complete with it.
+        s.open(key.clone(), 6, 3, "Holiday");
+        s.resume(&key, 6, 2);
+        assert!(s.saved(&key, 2, 10, "Holiday").is_some());
+    }
+
+    #[test]
+    fn a_set_of_different_folders_is_named_by_its_count() {
+        let mut s = Sets::default();
+        let key = ("pixel".to_owned(), 7);
+        s.open(key.clone(), 5, 2, "Holiday");
+        s.saved(&key, 0, 1, "Holiday");
+        assert_eq!(s.saved(&key, 1, 1, "Work").unwrap().label(), "2 files");
     }
 
     #[test]
@@ -367,7 +412,7 @@ mod set_tests {
     fn a_quiet_set_ends_once() {
         let mut s = Sets::default();
         let key = ("pixel".to_owned(), 7);
-        s.open(key.clone(), 5, 3);
+        s.open(key.clone(), 5, 3, "");
         let first = s.touch(&key);
         let second = s.touch(&key);
         assert!(s.stale(&key, first).is_none(), "a later file moved it on");

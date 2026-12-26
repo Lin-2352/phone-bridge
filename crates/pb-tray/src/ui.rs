@@ -699,6 +699,25 @@ fn elsewhere(
 }
 
 /// The paired phone as Home's builder takes it.
+/// Why the phone shown is not connected, for Home and the tray menu.
+fn why_not(
+    p: &crate::pages::home::PhoneIn,
+    id: &pb_identity::PeerId,
+    paused: bool,
+) -> Option<crate::diagnose::Cause> {
+    let up = p.open || p.link == Some(pb_transport::presence::Link::Connected);
+    if up || p.changed {
+        return None;
+    }
+    crate::diagnose::cause(&crate::diagnose::Facts {
+        paused,
+        link: p.link,
+        vpn: p.own_vpn,
+        here: p.here,
+        net: crate::core::contact(id).net,
+    })
+}
+
 fn phone_in((id, name): (pb_identity::PeerId, String)) -> crate::pages::home::PhoneIn {
     let c = crate::core::contact(&id);
     let link = crate::core::link_of(&id);
@@ -950,7 +969,9 @@ fn page_action(a: crate::pages::Action) {
             }
             None if cause == crate::diagnose::Cause::Paused => post_command(raw, ID_RESUME_SET),
             None => {
+                // Look for the phone again, and read this PC's network again.
                 let _ = st.cmds.send(Cmd::NetworkChanged);
+                let _ = st.cmds.send(Cmd::CheckPeers);
             }
         },
         Action::Stop(SessionKind::Screen) => post_command(raw, ID_SCREEN_HIDE),
@@ -1328,19 +1349,10 @@ fn page_model(st: &State) -> crate::pages::Model {
     let (timeline, recent) = timeline_model(settings.keep_history, now);
     let elsewhere = elsewhere(st, shown);
     let phone = phone.map(phone_in);
-    let why = phone.as_ref().zip(shown).and_then(|(p, id)| {
-        let up = p.open || p.link == Some(pb_transport::presence::Link::Connected);
-        let facts = crate::diagnose::Facts {
-            paused: settings.paused,
-            link: p.link,
-            vpn: p.own_vpn,
-            here: p.here,
-            net: crate::core::contact(&id).net,
-        };
-        (!up && !p.changed)
-            .then(|| crate::diagnose::cause(&facts))
-            .flatten()
-    });
+    let why = phone
+        .as_ref()
+        .zip(shown)
+        .and_then(|(p, id)| why_not(p, &id, settings.paused));
     let mut home_model = home::build(home::Inputs {
         phone,
         screen,
@@ -2274,15 +2286,24 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
                 }
             }
         }
-        UiEvent::FileReceived { from, path, size } => {
-            let name = path
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
+        UiEvent::FileReceived {
+            from,
+            path,
+            size,
+            set,
+        } => {
+            let file = || path.file_name().map(|n| n.to_string_lossy().into_owned());
+            let name = set
+                .as_ref()
+                .map(|s| s.0.clone())
+                .or_else(file)
                 .unwrap_or_default();
             note_activity(&format!("Received {name}"), Some(&name));
             // Files from one phone that arrive together are one announcement with their count (ruling R10.3).
-            let folder = path
-                .parent()
+            let folder = set
+                .as_ref()
+                .map(|s| s.1.as_path())
+                .or_else(|| path.parent())
                 .map(|d| d.display().to_string())
                 .unwrap_or_default();
             let a = RECEIVED.lock().unwrap_or_else(|p| p.into_inner()).add(
@@ -3188,7 +3209,16 @@ fn show_menu(hwnd: HWND) {
         &Inputs {
             settings: &settings,
             has_peer,
-            offline: flyout_phone(st).1.is_some_and(|c| !c.connected),
+            // The same answer as Home's row, so the entry never promises a reason Home has not got.
+            offline: st
+                .peers
+                .lock()
+                .ok()
+                .and_then(|g| crate::pages::home::shown_phone(&g, &settings.default_device))
+                .is_some_and(|p| {
+                    let id = p.0;
+                    why_not(&phone_in(p), &id, settings.paused).is_some()
+                }),
             screen_open: crate::screen_window::is_open(),
             control_on: crate::control::is_active(),
             camera,
@@ -4291,6 +4321,7 @@ fn command(hwnd: HWND, st: &State, id: usize) {
         }
         ID_OPEN_FLYOUT => open_flyout(hwnd, st),
         ID_OPEN_MAIN => crate::main_window::open_last(),
+        crate::menu_model::ID_WHY => crate::main_window::open(crate::main_window::Page::Home),
         ID_SETTINGS => {
             // Which devices still answer as the paired one (the page updates
             // when it ends); the window asks too, under the same debounce.

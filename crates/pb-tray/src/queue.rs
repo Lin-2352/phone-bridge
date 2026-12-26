@@ -227,6 +227,21 @@ impl SendQueue {
         move |i: &Item| i.id == id || (set.is_some() && i.set_id() == set)
     }
 
+    /// What a set is called: the folder all of it sits in, else how many files.
+    pub fn set_label(&self, set: u64) -> String {
+        let mut places = self
+            .items
+            .iter()
+            .filter(|i| i.set_id() == Some(set))
+            .filter_map(|i| i.batch.as_ref());
+        let Some(first) = places.next() else {
+            return String::new();
+        };
+        let top = |b: &SetPlace| b.folder.split('/').next().unwrap_or_default().to_owned();
+        let shared = places.all(|b| top(b) == top(first));
+        crate::receive_batch::set_label(if shared { &first.folder } else { "" }, first.count)
+    }
+
     pub fn set_left(&self, set: u64) -> SetLeft {
         let mut left = SetLeft::default();
         for i in self.items.iter().filter(|i| i.set_id() == Some(set)) {
@@ -1169,6 +1184,15 @@ mod set_tests {
             (first.id, first.index, first.count, first.total),
             (6, 0, 2, 20)
         );
+    }
+
+    #[test]
+    fn a_set_of_two_folders_is_named_by_its_count() {
+        let mut q = SendQueue::default();
+        set_of(&mut q, 2);
+        assert_eq!(q.set_label(5), "Holiday");
+        q.items[1].batch.as_mut().unwrap().folder = "Work".into();
+        assert_eq!(q.set_label(5), "2 files");
     }
 
     #[test]

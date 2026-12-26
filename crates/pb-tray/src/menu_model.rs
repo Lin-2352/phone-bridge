@@ -19,6 +19,8 @@ pub const ID_SHOW_TRANSFERS: usize = 33;
 
 /// The line that says where copies go; opens Settings.
 pub const ID_CLIPBOARD_STATE: usize = 35;
+/// Opens Home, which says why the phone is not connected.
+pub const ID_WHY: usize = 36;
 
 /// Menu-only icons: no two rows of the menu share one.
 const OPEN: char = '\u{E8A7}';
@@ -164,7 +166,7 @@ pub fn build(i: &Inputs, ids: &Ids) -> Vec<Item> {
         items.push(Item::separator());
     }
     if i.has_peer && i.offline && !s.paused {
-        items.push(Item::new(WHY, NOT_CONNECTED, ids.open));
+        items.push(Item::new(WHY, NOT_CONNECTED, ID_WHY));
     }
     items.extend([
         Item::new(OPEN, "Open Relay", ids.open),
@@ -544,7 +546,9 @@ mod offline_tests {
             quit: 10,
         };
         let said = build(&i, &ids);
-        assert!(said.iter().any(|x| x.label == NOT_CONNECTED && x.id == 1));
+        assert!(said
+            .iter()
+            .any(|x| x.label == NOT_CONNECTED && x.id == ID_WHY));
         i.offline = false;
         assert!(!build(&i, &ids).iter().any(|x| x.label == NOT_CONNECTED));
     }

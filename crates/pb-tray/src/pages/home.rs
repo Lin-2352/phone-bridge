@@ -96,6 +96,8 @@ pub struct Failed {
     pub name: String,
     pub reason: String,
     pub can_retry: bool,
+    /// Files a set's Retry would send again; 0 for a single file.
+    pub retry_files: usize,
 }
 
 /// The transfer registry's rows with the phone `peer_id` (hex) that are on their way, and those that failed.
@@ -118,6 +120,7 @@ pub fn transfers_of(rows: &[TransferRow], peer_id: &str) -> (Vec<Moving>, Vec<Fa
                 name: r.name.clone(),
                 reason: r.status.clone(),
                 can_retry: r.can_retry,
+                retry_files: r.retry_files,
             }),
             Kind::Done | Kind::Cancelled => {}
         }

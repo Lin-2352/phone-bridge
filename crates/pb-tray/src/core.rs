@@ -209,6 +209,7 @@ fn after_link(c: &mut Contact, link: pb_transport::presence::Link) {
     if link == pb_transport::presence::Link::Connected {
         c.here = false;
         c.own_vpn = false;
+        c.net = Default::default();
     }
 }
 
@@ -704,6 +705,7 @@ fn seen_at(id: &PeerId, addr: Option<std::net::SocketAddr>) {
             c.addr = Some(a);
             c.here = false;
             c.own_vpn = false;
+            c.net = Default::default();
             // The hardware address at a new address is noted once, while the phone is surely there (ruling P18).
             ask = crate::neighbor::lookup_ip(Some(a))
                 .filter(|ip| c.mac.map(|(at, _)| at) != Some(*ip));
@@ -1157,6 +1159,8 @@ pub enum UiEvent {
         from: String,
         path: PathBuf,
         size: u64,
+        /// For a whole set: what it is called, and the save folder.
+        set: Option<(String, PathBuf)>,
     },
     /// A phone wants to control this PC and the user has not allowed it yet.
     AskControl {
@@ -2312,6 +2316,10 @@ pub async fn run(
                 }
                 Some(Cmd::NetworkChanged) => {
                     log.line("NETWORK this PC's network changed: looking for the phones");
+                    // What was read about the old network says nothing about this one.
+                    for (_, c) in CONTACT.lock().unwrap_or_else(|p| p.into_inner()).iter_mut() {
+                        c.net = Default::default();
+                    }
                     let node = node.clone();
                     tokio::spawn(async move {
                         // At once, and again after the new network has settled (a DHCP lease can take seconds).
@@ -3415,10 +3423,10 @@ fn send_set_row(
     stop_id: u64,
 ) -> Option<(u64, pb_transport::files::Cancel, u64)> {
     use crate::transfers as tr;
-    let left = queues()
+    let (left, label) = queues()
         .lock()
         .ok()
-        .and_then(|q| q.get(key).map(|s| s.set_left(b.id)))
+        .and_then(|q| q.get(key).map(|s| (s.set_left(b.id), s.set_label(b.id))))
         .unwrap_or_default();
     let index = (b.count as usize).saturating_sub(left.waiting + left.failed) + 1;
     let base = b.total.saturating_sub(left.bytes);
@@ -3439,7 +3447,7 @@ fn send_set_row(
                 dir: tr::Dir::Send,
                 peer_id: key.to_owned(),
                 peer: name.to_owned(),
-                name: crate::receive_batch::set_label(&b.folder, b.count),
+                name: label.clone(),
                 size: b.total,
                 path: None,
                 batch: Some(tr::Batch {
@@ -3452,7 +3460,7 @@ fn send_set_row(
             (row, cancel)
         }
     };
-    tr::step(row, index, base);
+    tr::step(row, &label, (index, b.count as usize), base, b.total);
     Some((row, cancel, base))
 }
 
@@ -3472,23 +3480,24 @@ fn end_of_set(
 ) -> bool {
     use crate::queue::QueueState;
     use crate::transfers as tr;
-    let (left, goes_on) = queues().lock().ok().map_or_else(Default::default, |mut q| {
+    let (left, goes_on, label) = queues().lock().ok().map_or_else(Default::default, |mut q| {
         let s = q.of(key);
         let goes_on = s.items().iter().any(|i| {
             i.set_id() == Some(b.id) && matches!(i.state, QueueState::Waiting | QueueState::Sending)
         });
-        (s.set_left(b.id), goes_on)
+        (s.set_left(b.id), goes_on, s.set_label(b.id))
     });
     if goes_on {
         return false;
     }
-    let label = crate::receive_batch::set_label(&b.folder, b.count);
     if left.waiting > 0 {
         // Held, or a file is missing: the queue lists what waits.
         tr::forget(row);
     } else if left.failed == 0 {
         tr::finish(row, None);
         let depth = pb_transport::files::batch_path(&b.folder).iter().count();
+        // Several folders or loose files: the folder the last of them came from, never one file of them.
+        let depth = depth.max(1);
         let top = path.ancestors().nth(depth).unwrap_or(path);
         record(
             settings,
@@ -3580,12 +3589,12 @@ fn set_row(
     use crate::transfers as tr;
     let mut all = sets();
     let known = all.get(key);
-    let live = known.and_then(|set| {
+    let live = known.as_ref().and_then(|set| {
         let (state, cancel) = tr::handle(set.row)?;
         matches!(state, tr::State::Waiting | tr::State::Active).then_some((set.row, cancel))
     });
     let (row, cancel) = live.unwrap_or_else(|| {
-        if let Some(set) = known {
+        if let Some(set) = &known {
             tr::dismiss(set.row);
         }
         let (row, cancel) = tr::start(tr::NewTransfer {
@@ -3602,7 +3611,7 @@ fn set_row(
             }),
         });
         if known.is_none() {
-            all.open(key.clone(), row, b.count);
+            all.open(key.clone(), row, b.count, &b.folder);
         }
         all.resume(key, row, b.index);
         (row, cancel)
@@ -3610,6 +3619,14 @@ fn set_row(
     all.touch(key);
     let base = all.get(key).map_or(0, |set| set.bytes);
     (row, cancel, base)
+}
+
+/// Moves a set's row on to its next file.
+fn step_set(key: &crate::receive_batch::SetKey, row: u64, total: u64) {
+    if let Some(set) = sets().get(key) {
+        let at = (set.index() as usize, set.count as usize);
+        crate::transfers::step(row, &set.label(), at, set.bytes, total);
+    }
 }
 
 /// Ends a set's row when nothing more of it arrives for a minute: the phone stopped sending it.
@@ -3624,7 +3641,8 @@ fn quiet_set(key: crate::receive_batch::SetKey, from: String) {
                 tr::Failure {
                     title: format!(
                         "{} of {} files from {from} were saved",
-                        set.saved, set.count
+                        set.saved_count(),
+                        set.count
                     ),
                     hint: "Send the rest again from the phone.".into(),
                 },
@@ -3633,12 +3651,11 @@ fn quiet_set(key: crate::receive_batch::SetKey, from: String) {
     });
 }
 
-/// The folder that was sent, where it was saved: `saved` sits `folder`'s depth below `dir`. Loose files have
-/// no folder of their own.
-fn set_top(dir: &std::path::Path, saved: &std::path::Path, folder: &str) -> PathBuf {
+/// Where a set called `label` was saved: its folder, else (several folders, loose files) the save folder.
+fn set_top(dir: &std::path::Path, label: &str, folder: &str) -> PathBuf {
     match pb_transport::files::batch_path(folder).iter().next() {
-        Some(top) => dir.join(top),
-        None => saved.parent().unwrap_or(dir).to_path_buf(),
+        Some(top) if top == label => dir.join(top),
+        _ => dir.to_path_buf(),
     }
 }
 
@@ -3695,8 +3712,9 @@ pub fn queue_rows() -> Vec<crate::pages::transfers::QueuedRow> {
             name: i.batch.as_ref().map_or_else(
                 || i.name.clone(),
                 |b| {
-                    let left = q.get(&peer).map_or(0, |s| s.set_left(b.id).waiting);
-                    let label = crate::receive_batch::set_label(&b.folder, b.count);
+                    let (left, label) = q.get(&peer).map_or_else(Default::default, |s| {
+                        (s.set_left(b.id).waiting, s.set_label(b.id))
+                    });
                     format!("{label} \u{b7} {left} of {} files", b.count)
                 },
             ),
@@ -4582,21 +4600,26 @@ async fn pump_session(
                         // A set is one entry and one notice, when its last file is in.
                         let done = match (&set, &key, &tracked) {
                             (Some(b), Some(k), Some((row, _))) if in_set => {
-                                if sets().saved(k, size) {
-                                    let top = set_top(&dir, &path, &b.folder);
-                                    let label = crate::receive_batch::set_label(&b.folder, b.count);
-                                    Some((Some(*row), top, label, b.total))
-                                } else {
-                                    if let Some(set) = sets().get(k) {
-                                        tr::step(*row, set.index() as usize, set.bytes);
+                                let ended = sets().saved(k, b.index, size, &b.folder);
+                                match ended {
+                                    Some(set) => {
+                                        let label = set.label();
+                                        let top = set_top(&dir, &label, &b.folder);
+                                        Some((Some(*row), top, label, b.total, true))
                                     }
-                                    quiet_set(k.clone(), from.clone());
-                                    None
+                                    None => {
+                                        step_set(k, *row, b.total);
+                                        quiet_set(k.clone(), from.clone());
+                                        None
+                                    }
                                 }
                             }
-                            _ => Some((tracked.as_ref().map(|t| t.0), path.clone(), name, size)),
+                            _ => {
+                                let row = tracked.as_ref().map(|t| t.0);
+                                Some((row, path.clone(), name, size, false))
+                            }
                         };
-                        if let Some((row, path, name, size)) = done {
+                        if let Some((row, path, name, size, whole)) = done {
                             record(
                                 &settings,
                                 &s.peer,
@@ -4611,7 +4634,13 @@ async fn pump_session(
                             if let Some(row) = row {
                                 tr::finish(row, Some(path.clone()));
                             }
-                            ui(UiEvent::FileReceived { from, path, size });
+                            let set = whole.then(|| (name, dir.clone()));
+                            ui(UiEvent::FileReceived {
+                                from,
+                                path,
+                                size,
+                                set,
+                            });
                         }
                     }
                     Ok(Received::Again) => {
@@ -4619,7 +4648,17 @@ async fn pump_session(
                             "FILE \"{file_label}\" from \"{from}\" was saved before, not saved again"
                         ));
                         match (&tracked, &key) {
-                            (_, Some(k)) if in_set => quiet_set(k.clone(), from.clone()),
+                            (Some((row, _)), Some(k)) if in_set => {
+                                // Saved before, its answer lost: it counts, or the set would read as short.
+                                let ended = set
+                                    .as_ref()
+                                    .map(|b| sets().saved(k, b.index, offer_size, &b.folder));
+                                if matches!(ended, Some(Some(_))) {
+                                    tr::finish(*row, None);
+                                } else {
+                                    quiet_set(k.clone(), from.clone());
+                                }
+                            }
                             (Some((row, _)), _) => tr::finish(*row, None),
                             _ => {}
                         }

@@ -1510,6 +1510,13 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
     match &x.row {
         Row::SeeAll => {
             if let Some((_, b, word)) = x.buttons.first() {
+                // A set says how many it would send again.
+                let again = match &x.row {
+                    Row::Failed(k) => m.failed[*k].retry_files,
+                    _ => 0,
+                };
+                let counted = (again > 0).then(|| format!("Retry {again}"));
+                let word = counted.as_deref().unwrap_or(word);
                 text(c, Font::Body, word, *b, pal.primary, Align::Center);
             }
             return;
@@ -1660,6 +1667,9 @@ mod tests {
                 }];
             }),
             with("panel open", |m| m.panel_open = true),
+            with("why not", |m| {
+                m.why = Some(crate::diagnose::Cause::KeepsApart)
+            }),
         ]
     }
 
@@ -1892,6 +1902,7 @@ mod tests {
             name: "c.mp4".into(),
             reason: "Pixel 8 isn't reachable".into(),
             can_retry: true,
+            retry_files: 0,
         }];
         let view = relay(1000.0, 700.0);
         let done: Vec<Action> = at_end(view, 1.0, &m)

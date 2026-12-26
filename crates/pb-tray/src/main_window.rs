@@ -7718,6 +7718,7 @@ mod tests {
                     name: "holiday.mp4".into(),
                     reason: "Pixel 8 isn't reachable".into(),
                     can_retry: true,
+                    retry_files: 0,
                 }];
             }),
             ("connecting", |m| {

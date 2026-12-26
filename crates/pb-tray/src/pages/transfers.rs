@@ -58,7 +58,11 @@ impl From<&transfers::Row> for TransferRow {
     fn from(r: &transfers::Row) -> Self {
         TransferRow {
             id: r.id,
-            name: r.name.clone(),
+            // A file of several says where it is: "Holiday, 212 of 480".
+            name: match r.batch_label() {
+                Some(at) if r.can_cancel => format!("{}, {at}", r.name),
+                _ => r.name.clone(),
+            },
             peer_id: r.peer_id.clone(),
             peer: r.peer.clone(),
             outgoing: r.dir == transfers::Dir::Send,

@@ -819,6 +819,7 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
             name: "holiday.mp4".into(),
             reason: "Pixel 8 isn't reachable".into(),
             can_retry: true,
+            retry_files: 0,
         }];
         busy.home.sessions = vec![Session {
             kind: SessionKind::Screen,
