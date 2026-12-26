@@ -43,6 +43,13 @@ class ContrastTest {
         }
     }
 
+    @Test fun a_line_between_rows_is_3_to_1_on_its_card() {
+        for (s in schemes()) {
+            val got = ratio(dev.phonebridge.app.ui.components.dividerColor(s), s.surfaceContainer)
+            assertTrue("$got", got >= 3.0)
+        }
+    }
+
     @Test fun native_light_contrast() = check("native light", nativeLightScheme())
     @Test fun native_dark_contrast() = check("native dark", nativeDarkScheme())
     @Test fun relay_light_contrast() = check("relay light", relayLightScheme())

@@ -234,13 +234,15 @@ fun RelayCard(modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     Column(modifier.fillMaxWidth().padding(horizontal = Spacing.lg, vertical = Spacing.xs).pane(paneCorner())) { content() }
 }
 
-/** A hairline between two rows, inset to line up with the text. */
+/** The colour of a line between rows: the 3:1 edge, so it is seen (owner, 26 December). */
+fun dividerColor(scheme: ColorScheme): Color = scheme.outline
+
+/** A line between two rows, inset to line up with the text. */
 @Composable
 fun RowDivider(inset: Boolean = false) {
     HorizontalDivider(
         modifier = Modifier.padding(start = if (inset) 72.dp else Spacing.lg, end = Spacing.lg),
-        // On glass a line is the text colour let through: it holds whatever colour comes through the pane.
-        color = if (LocalLit.current) MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+        color = dividerColor(MaterialTheme.colorScheme),
     )
 }
 
