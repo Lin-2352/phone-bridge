@@ -1893,6 +1893,10 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 } else if verdict == Verdict::Accept
                     || sh.auto_accept_peers.allows(&sh.auto_accept, &pid)
                 {
+                    // Taken without asking is the batch's yes: its other files are then not counted one by one.
+                    if let Some(b) = &batch {
+                        s.answer_batch(b.id, true);
+                    }
                     true
                 } else {
                     let ask = next_ask();

@@ -272,7 +272,8 @@ impl PeerQuotas {
         })
     }
 
-    /// [`PeerQuotas::offer`] for a whole [`Offer`]. The files of one batch count as one request: at most
+    /// [`PeerQuotas::offer`] for a whole [`Offer`]. After a yes ([`PeerQuotas::answer_batch`], which "accept
+    /// without asking" must record too) the files of one batch count as one request: at most
     /// [`MAX_BATCH_FILES`] of them, adding up to at most the announced total, which must fit on the disk when the
     /// batch opens at its first file. A batch that does not hold to that, or a file of it already saved, is admitted
     /// as a plain offer.
@@ -323,8 +324,9 @@ impl PeerQuotas {
                     drop(g);
                     return self.offer(peer, size, free, now);
                 }
-                // Asked about by itself, so a request of its own, while a declined batch still declines it.
-                if crate::files::asked_alone(&offer.name) {
+                // Until there is a yes, each file can raise a question, so each is a request. A program or shortcut
+                // is asked about by itself after the yes too.
+                if known.answer != Some(true) || crate::files::asked_alone(&offer.name) {
                     st.request(size, free, now)?;
                 } else {
                     st.fits(size, free)?;
@@ -574,6 +576,7 @@ mod tests {
                 .offer_file(peer(1), &part(9, i, 5000, 5000, 1), 100 * GB, now)
                 .unwrap_or_else(|e| panic!("file {i}: {e:?}"));
             drop(p);
+            q.answer_batch(peer(1), 9, true);
         }
         for _ in 1..MAX_OFFERS_PER_PEER_PER_MIN {
             drop(q.offer(peer(1), 1, 100 * GB, now).expect("within quota"));
@@ -685,6 +688,33 @@ mod tests {
                 QuotaRefusal::TooManyOffers
             ))
         );
+    }
+
+    /// Without a yes nothing is free: offering, closing and offering the next file raises a question each time.
+    #[test]
+    fn files_of_an_unanswered_batch_count_against_the_minute() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let refused = (0..100).find(|i| {
+            q.offer_file(peer(1), &part(9, *i, 100, 100, 1), GB, now)
+                .is_err()
+        });
+        assert_eq!(refused, Some(MAX_OFFERS_PER_PEER_PER_MIN as u32));
+    }
+
+    /// "Accept without asking" is the yes, so the batch is one request.
+    #[test]
+    fn a_batch_taken_without_asking_is_one_request() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        for i in 0..100 {
+            let p = q
+                .offer_file(peer(1), &part(9, i, 100, 100, 1), GB, now)
+                .unwrap_or_else(|e| panic!("file {i}: {e:?}"));
+            if p.verdict("a.jpg") == Verdict::Ask(Ask::Batch) {
+                q.answer_batch(peer(1), 9, true);
+            }
+        }
     }
 
     #[test]
