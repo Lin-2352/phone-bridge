@@ -16,8 +16,46 @@ fn in_rrect(x: f32, y: f32, l: f32, t: f32, r: f32, b: f32, rad: f32) -> bool {
     dx * dx + dy * dy <= rad * rad
 }
 
+/// What a tray icon adds in its bottom-right corner; the shapes differ, so colour is not needed to tell them apart.
+#[derive(Clone, Copy, PartialEq)]
+enum Badge {
+    /// The app icon, and the tray's "connected".
+    None,
+    /// A cross: not connected.
+    Cross,
+    /// Two bars: paused.
+    Bars,
+    /// A dot: something is being shared.
+    Dot,
+}
+
+/// The badge's pixel at (x, y), if the badge covers it: a white disc with a cobalt mark.
+fn badge(kind: Badge, x: f32, y: f32) -> Option<[f32; 4]> {
+    const C: f32 = 0.68;
+    const R: f32 = 0.32;
+    let (dx, dy) = (x - C, y - C);
+    let d = (dx * dx + dy * dy).sqrt();
+    if kind == Badge::None || d > R {
+        return None;
+    }
+    let mark = match kind {
+        Badge::None => false,
+        Badge::Cross => dx.abs() < 0.18 && dy.abs() < 0.18 && (dx.abs() - dy.abs()).abs() < 0.07,
+        Badge::Bars => (0.05..0.15).contains(&dx.abs()) && dy.abs() < 0.18,
+        Badge::Dot => d < 0.17,
+    };
+    Some(if mark {
+        [0xC9 as f32, 0x46 as f32, 0x24 as f32, 255.0]
+    } else {
+        [0xFF as f32, 0xF7 as f32, 0xF5 as f32, 255.0]
+    })
+}
+
 /// Premultiplied-free BGRA pixel for (x, y) in [0,1]^2.
-fn sample(x: f32, y: f32) -> [f32; 4] {
+fn sample(x: f32, y: f32, kind: Badge) -> [f32; 4] {
+    if let Some(p) = badge(kind, x, y) {
+        return p;
+    }
     // Background tile: cobalt #2446C9, corner radius 22%.
     if !in_rrect(x, y, 0.0, 0.0, 1.0, 1.0, 0.22) {
         return [0.0; 4];
@@ -47,7 +85,7 @@ fn sample(x: f32, y: f32) -> [f32; 4] {
     }
 }
 
-fn render(size: u32) -> Vec<u8> {
+fn render(size: u32, kind: Badge) -> Vec<u8> {
     const SS: u32 = 4;
     let mut px = Vec::with_capacity((size * size * 4) as usize);
     // ICO bitmaps are stored bottom-up.
@@ -58,7 +96,7 @@ fn render(size: u32) -> Vec<u8> {
                 for sx in 0..SS {
                     let x = (col as f32 + (sx as f32 + 0.5) / SS as f32) / size as f32;
                     let y = (row as f32 + (sy as f32 + 0.5) / SS as f32) / size as f32;
-                    let s = sample(x, y);
+                    let s = sample(x, y, kind);
                     // accumulate premultiplied colour so edges blend correctly
                     let a = s[3] / 255.0;
                     acc[0] += s[0] * a;
@@ -81,7 +119,7 @@ fn render(size: u32) -> Vec<u8> {
     px
 }
 
-fn ico(sizes: &[u32]) -> Vec<u8> {
+fn ico(sizes: &[u32], kind: Badge) -> Vec<u8> {
     let images: Vec<Vec<u8>> = sizes
         .iter()
         .map(|&s| {
@@ -93,7 +131,7 @@ fn ico(sizes: &[u32]) -> Vec<u8> {
             bmp.extend_from_slice(&1u16.to_le_bytes());
             bmp.extend_from_slice(&32u16.to_le_bytes());
             bmp.extend_from_slice(&[0u8; 24]);
-            bmp.extend(render(s));
+            bmp.extend(render(s, kind));
             // AND mask: all zero (alpha channel is used), rows padded to 32 bits.
             let mask_row = s.div_ceil(32) * 4;
             bmp.extend(std::iter::repeat_n(0u8, (mask_row * s) as usize));
@@ -175,18 +213,23 @@ fn main() {
         return;
     }
     let out = PathBuf::from(env::var("OUT_DIR").unwrap());
-    let ico_path = out.join("app.ico");
-    fs::write(&ico_path, ico(&[16, 24, 32, 48, 64, 256])).unwrap();
+    // Resource 1 is the app icon; 2 to 5 are the tray's faces (`Face` in ui.rs).
+    let mut script = String::new();
+    for (id, name, kind) in [
+        (1, "app", Badge::None),
+        (2, "connected", Badge::None),
+        (3, "not_connected", Badge::Cross),
+        (4, "paused", Badge::Bars),
+        (5, "sharing", Badge::Dot),
+    ] {
+        let path = out.join(format!("{name}.ico"));
+        fs::write(&path, ico(&[16, 24, 32, 48, 64, 256], kind)).unwrap();
+        let path = path.display().to_string().replace('\\', "\\\\");
+        script.push_str(&format!("{id} ICON \"{path}\"\n"));
+    }
+    script.push_str(&version_info(&env::var("CARGO_PKG_VERSION").unwrap()));
     let rc = out.join("app.rc");
-    fs::write(
-        &rc,
-        format!(
-            "1 ICON \"{}\"\n{}",
-            ico_path.display().to_string().replace('\\', "\\\\"),
-            version_info(&env::var("CARGO_PKG_VERSION").unwrap())
-        ),
-    )
-    .unwrap();
+    fs::write(&rc, script).unwrap();
     embed_resource::compile(&rc, embed_resource::NONE)
         .manifest_optional()
         .unwrap();

@@ -1422,6 +1422,10 @@ fn time_sessions() {
 fn refresh_light(st: &State) {
     use crate::pages::{home, transfers};
     time_sessions();
+    let tray = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if tray != 0 {
+        show_face(HWND(tray as *mut _), st);
+    }
     let (paused, default) = st
         .settings
         .lock()
@@ -1719,22 +1723,113 @@ fn shell_balloon(hwnd: HWND, title: &str, text: &str) {
     let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
 }
 
-/// What the tray tooltip says now, from the real core, pause and audio state.
-fn current_tip(st: &State) -> String {
-    let fp = MY_FINGERPRINT.lock().map(|f| f.clone()).unwrap_or_default();
-    let paused = st.settings.lock().map(|s| s.paused).unwrap_or(false);
+/// What the tray icon shows. The number is the icon's resource id (build.rs draws them).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Face {
+    Connected = 2,
+    NotConnected = 3,
+    Paused = 4,
+    Sharing = 5,
+}
+
+/// The icon and tooltip for what is true now: `phone` is a connected phone and how it is reached.
+fn tray_face(
+    stopped: Option<&str>,
+    paused: bool,
+    phone: Option<(&str, Option<&str>)>,
+    sharing: bool,
+) -> (Face, String) {
+    if stopped.is_some() || paused {
+        let face = if stopped.is_some() {
+            Face::NotConnected
+        } else {
+            Face::Paused
+        };
+        return (
+            face,
+            crate::pause::current_tooltip(stopped, paused, "", false),
+        );
+    }
+    let (mut face, link) = match phone {
+        Some((name, path)) => {
+            let path = path.map(|p| format!(" \u{b7} {p}")).unwrap_or_default();
+            (Face::Connected, format!("Connected to {name}{path}"))
+        }
+        None => (Face::NotConnected, "Not connected".to_owned()),
+    };
+    let mut tip = "Relay".to_owned();
+    if sharing {
+        face = Face::Sharing;
+        tip.push_str(" \u{b7} Sharing");
+    }
+    (face, format!("{tip} \u{b7} {link}"))
+}
+
+/// [`tray_face`] from the real core, pause, peers and sessions.
+fn current_face(st: &State) -> (Face, String) {
+    let (paused, default) = st
+        .settings
+        .lock()
+        .map(|s| (s.paused, s.default_device.clone()))
+        .unwrap_or_default();
+    let peers = st.peers.lock().map(|g| g.clone()).unwrap_or_default();
+    // The phone Relay shows first, else any other that is connected.
+    let shown = crate::pages::home::shown_phone(&peers, &default);
+    let phone = shown
+        .into_iter()
+        .chain(peers.iter().cloned())
+        .map(|p| crate::pages::home::phone_card(phone_in(p), false))
+        .find(|c| c.connected);
     let audio = crate::audio_state::Dir::ALL
         .iter()
         .any(|d| crate::audio::phase(*d) == crate::audio_state::Phase::Running);
-    crate::pause::current_tooltip(core_error().as_deref(), paused, &fp, audio)
+    let (_, screen_live, camera, _, control) = session_flags();
+    tray_face(
+        core_error().as_deref(),
+        paused,
+        phone.as_ref().map(|c| (c.name.as_str(), c.path.words())),
+        screen_live || camera || control || audio,
+    )
 }
 
-fn set_tip(hwnd: HWND, tip: &str) {
+/// What the icon last showed, so that an unchanged one is not sent to Windows again.
+static SHOWN_FACE: Mutex<Option<(Face, String)>> = Mutex::new(None);
+
+/// The embedded icon `id` (1 is the app's own).
+fn icon(id: u16) -> windows::Win32::UI::WindowsAndMessaging::HICON {
+    // SAFETY: resources embedded by build.rs; MAKEINTRESOURCE(id).
+    unsafe {
+        GetModuleHandleW(None)
+            .ok()
+            .and_then(|h| {
+                LoadIconW(
+                    Some(h.into()),
+                    PCWSTR(std::ptr::without_provenance::<u16>(id.into())),
+                )
+                .ok()
+            })
+            .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
+            .unwrap_or_default()
+    }
+}
+
+/// Brings the tray icon and its tooltip up to date.
+fn show_face(hwnd: HWND, st: &State) {
+    let now = current_face(st);
+    let Ok(mut shown) = SHOWN_FACE.lock() else {
+        return;
+    };
+    if shown.as_ref() == Some(&now) {
+        return;
+    }
     let mut nid = icon_data(hwnd);
-    nid.uFlags = TIP_FLAGS;
-    copy_into(&mut nid.szTip, tip);
+    nid.uFlags = windows::Win32::UI::Shell::NOTIFY_ICON_DATA_FLAGS(NIF_ICON.0 | TIP_FLAGS.0);
+    nid.hIcon = icon(now.0 as u16);
+    copy_into(&mut nid.szTip, &now.1);
     // SAFETY: as in `balloon`.
-    let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) };
+    if unsafe { Shell_NotifyIconW(NIM_MODIFY, &nid) }.as_bool() {
+        *shown = Some(now);
+    }
 }
 
 /// Questions and notices are Fluent dialogs on their own thread, so the tray
@@ -1857,7 +1952,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
             if let Some(n) = note {
                 balloon(hwnd, "Relay", n);
             }
-            set_tip(hwnd, &current_tip(st));
+            show_face(hwnd, st);
             network_note(hwnd);
             // Toasts restored from the notification centre whose phone is no
             // longer paired go now.
@@ -2181,7 +2276,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         // A phone's link or contact changed: what is drawn from it follows.
         UiEvent::PeersChecked => {
             sync_away_timer(hwnd, st);
-            set_tip(hwnd, &current_tip(st));
+            show_face(hwnd, st);
             refresh_flyout(st);
         }
         UiEvent::Pill(text, secs) => crate::status::show(&text, secs),
@@ -2199,7 +2294,7 @@ fn handle_event(hwnd: HWND, st: &State, e: UiEvent) {
         }
         // The menu, Home and the flyout read the state when they draw.
         UiEvent::AudioChanged => {
-            set_tip(hwnd, &current_tip(st));
+            show_face(hwnd, st);
             refresh_flyout(st);
         }
         UiEvent::AudioAsking(text) => crate::status::show(&text, 40),
@@ -3084,7 +3179,7 @@ fn set_paused_until(hwnd: HWND, st: &State, on: bool, until: u64) {
         st.log.line("PAUSE Relay resumed");
         let _ = st.cmds.send(crate::core::Cmd::Away(None));
     }
-    set_tip(hwnd, &current_tip(st));
+    show_face(hwnd, st);
     // The main window and an open flyout show it now.
     refresh_flyout(st);
     post_settings_action(hwnd.0 as isize);
@@ -4150,7 +4245,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
     if taskbar != 0 && msg == taskbar {
         // Explorer restarted: our icon is gone, add it again (same tooltip).
         ICON_FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
-        add_icon(hwnd, &current_tip(st));
+        add_icon(hwnd, &current_face(st));
         return LRESULT(0);
     }
     match msg {
@@ -4176,7 +4271,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 handle_event(hwnd, st, e);
             }
             if core_error().is_some() {
-                set_tip(hwnd, &current_tip(st));
+                show_face(hwnd, st);
             }
             if crate::main_window::is_open() {
                 crate::main_window::refresh();
@@ -4300,7 +4395,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_ICON => {
             kill_timer(hwnd, TIMER_ICON);
-            add_icon(hwnd, &current_tip(st));
+            add_icon(hwnd, &current_face(st));
             LRESULT(0)
         }
         windows::Win32::UI::WindowsAndMessaging::WM_TIMER if wparam.0 == TIMER_PAUSE => {
@@ -4634,9 +4729,9 @@ pub fn create(
         add_icon(
             hwnd,
             &if paused {
-                crate::pause::tooltip(true, "")
+                (Face::Paused, crate::pause::tooltip(true, ""))
             } else {
-                "Relay (starting)".to_owned()
+                (Face::NotConnected, "Relay (starting)".to_owned())
             },
         );
         tell_power();
@@ -4763,28 +4858,20 @@ fn icon_retry_ms(failed: u32) -> Option<u32> {
         .copied()
 }
 
-fn add_icon(hwnd: HWND, tip: &str) {
-    // SAFETY: icon data refers to our window; resource 1 is the app icon
-    // embedded by build.rs.
+fn add_icon(hwnd: HWND, shows: &(Face, String)) {
+    // SAFETY: icon data refers to our window.
     unsafe {
         let mut nid = icon_data(hwnd);
         nid.uFlags = NIF_ICON | NIF_MESSAGE | TIP_FLAGS;
         nid.uCallbackMessage = WM_TRAY;
-        nid.hIcon = GetModuleHandleW(None)
-            .ok()
-            .and_then(|h| {
-                LoadIconW(
-                    Some(h.into()),
-                    PCWSTR(std::ptr::without_provenance::<u16>(1)), /* MAKEINTRESOURCE(1) */
-                )
-                .ok()
-            })
-            .or_else(|| LoadIconW(None, IDI_APPLICATION).ok())
-            .unwrap_or_default();
-        copy_into(&mut nid.szTip, tip);
+        nid.hIcon = icon(shows.0 as u16);
+        copy_into(&mut nid.szTip, &shows.1);
         let added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
         nid.Anonymous.uVersion = NOTIFYICON_VERSION_4;
         let _ = Shell_NotifyIconW(NIM_SETVERSION, &nid);
+        if let Ok(mut shown) = SHOWN_FACE.lock() {
+            *shown = added.then(|| shows.clone());
+        }
         // The shell may not be ready (sign-in, Explorer restarting): try again, a few times only.
         if added {
             ICON_FAILED.store(0, std::sync::atomic::Ordering::Relaxed);
@@ -5191,6 +5278,53 @@ mod light_tests {
         assert_eq!(surface(true, true), Surface::Toast);
         assert_eq!(surface(true, false), Surface::Pill);
         assert_eq!(surface(false, false), Surface::Balloon);
+    }
+
+    /// Four faces, the most telling first: paused, then sharing, then connected or not; a stopped Relay says why.
+    #[test]
+    fn the_icon_follows_the_state() {
+        use super::{tray_face, Face};
+        let pixel = Some(("Pixel 8", Some("Phone's hotspot")));
+        assert_eq!(
+            tray_face(None, false, pixel, false),
+            (
+                Face::Connected,
+                "Relay \u{b7} Connected to Pixel 8 \u{b7} Phone's hotspot".into()
+            )
+        );
+        assert_eq!(
+            tray_face(None, false, Some(("Pixel 8", None)), false).1,
+            "Relay \u{b7} Connected to Pixel 8"
+        );
+        assert_eq!(
+            tray_face(None, false, None, false),
+            (Face::NotConnected, "Relay \u{b7} Not connected".into())
+        );
+        assert_eq!(
+            tray_face(None, false, pixel, true),
+            (
+                Face::Sharing,
+                "Relay \u{b7} Sharing \u{b7} Connected to Pixel 8 \u{b7} Phone's hotspot".into()
+            )
+        );
+        assert_eq!(
+            tray_face(None, true, pixel, true),
+            (Face::Paused, "Relay is paused".into())
+        );
+        let stopped = tray_face(Some("port in use"), false, pixel, true);
+        assert_eq!(stopped.0, Face::NotConnected);
+        assert!(stopped.1.starts_with("Relay stopped."), "{}", stopped.1);
+        // The resource ids build.rs writes.
+        assert_eq!(
+            [
+                Face::Connected,
+                Face::NotConnected,
+                Face::Paused,
+                Face::Sharing
+            ]
+            .map(|f| f as u16),
+            [2, 3, 4, 5]
+        );
     }
 
     #[test]
