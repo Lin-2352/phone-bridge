@@ -802,8 +802,7 @@ impl Node {
                     }
                     // It gave up while the bytes were still going out.
                     Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
-                        if c.error_code == CLOSE_TRANSFER_FAILED.into()
-                            && c.reason.as_ref() == REASON_NOT_SAVED =>
+                        if failed_for_good(&c, &s.remote_hello) =>
                     {
                         not_saved()
                     }
@@ -845,6 +844,16 @@ impl Node {
             Err(Error::Declined)
         }
     }
+}
+
+/// Only "not saved" is final: a receiver that gave up waiting may be sent the file again. One without `batch` may be
+/// Relay 0.2.0, which gives no such reason for its own disk, so all its 400s are final.
+pub(crate) fn failed_for_good(
+    c: &iroh::endpoint::ApplicationClose,
+    peer: &pb_protocol::Hello,
+) -> bool {
+    c.error_code == CLOSE_TRANSFER_FAILED.into()
+        && (c.reason.as_ref() == REASON_NOT_SAVED || !peer.supports(pb_protocol::CAP_BATCH))
 }
 
 /// A resume token and the way to reopen the source from byte 0.
@@ -993,12 +1002,8 @@ pub(crate) async fn send_on<R: AsyncRead + Unpin>(
         {
             Err(Error::NoSpace)
         }
-        // Only "not saved" is final: a receiver that gave up waiting may be sent the file again. One without
-        // `batch` may be Relay 0.2.0, which gives no such reason for its own disk, so all its 400s stay final.
         Some(iroh::endpoint::ConnectionError::ApplicationClosed(c))
-            if c.error_code == CLOSE_TRANSFER_FAILED.into()
-                && (c.reason.as_ref() == REASON_NOT_SAVED
-                    || !s.remote_hello.supports(pb_protocol::CAP_BATCH)) =>
+            if failed_for_good(&c, &s.remote_hello) =>
         {
             Err(not_saved())
         }

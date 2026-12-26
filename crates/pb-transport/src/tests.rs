@@ -1750,6 +1750,24 @@ mod transfers {
         }
     }
 
+    /// The one rule both places use: a 400 while the bytes still go out (a full disk on 0.2.0) and one after them.
+    #[test]
+    fn which_failures_are_final() {
+        let new = pb_protocol::Hello::new("PC", pb_protocol::local_capabilities());
+        let mut old = new.clone();
+        old.capabilities.retain(|c| c != "batch");
+        let close = |code: u32, reason: &'static str| iroh::endpoint::ApplicationClose {
+            error_code: code.into(),
+            reason: reason.as_bytes().into(),
+        };
+        let last = |c, h: &pb_protocol::Hello| crate::files::failed_for_good(&c, h);
+        assert!(last(close(400, "not saved"), &new));
+        assert!(last(close(400, "not saved"), &old));
+        assert!(!last(close(400, "transfer failed"), &new));
+        assert!(last(close(400, "transfer failed"), &old));
+        assert!(!last(close(507, "no space"), &old));
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
         let (pc, mut pc_ev, phone, _pev) = paired_as(153).await;
