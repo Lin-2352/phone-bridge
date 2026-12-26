@@ -452,6 +452,18 @@ internal enum class AboutText(val title: String, val asset: String) {
     Licences("Licences", "licences.txt"),
 }
 
+/** The add rows that are not drawn now, so search does not offer them. */
+internal fun hiddenAddRows(ctx: android.content.Context): Set<String> = buildSet {
+    if (Build.VERSION.SDK_INT < 33 || Prefs(ctx).tileAdded) add("Add quick tile")
+    if (!canAddWidget(ctx)) add("Add widget")
+}
+
+private fun canAddWidget(ctx: android.content.Context): Boolean {
+    val manager = android.appwidget.AppWidgetManager.getInstance(ctx) ?: return false
+    val widget = android.content.ComponentName(ctx, dev.phonebridge.app.widget.RelayWidgetReceiver::class.java)
+    return manager.isRequestPinAppWidgetSupported && manager.getAppWidgetIds(widget).isEmpty()
+}
+
 /** "Add quick tile" (Android 13 can be asked) and "Add widget" (the launcher can), each only while it is not there yet. */
 @Composable
 internal fun AddRows() {
@@ -460,7 +472,7 @@ internal fun AddRows() {
     val widget = remember { android.content.ComponentName(ctx, dev.phonebridge.app.widget.RelayWidgetReceiver::class.java) }
     val resumed = LocalResumeCount.current
     // Read again on resume: the launcher's own dialog is what adds it.
-    val noWidget = remember(resumed) { manager != null && manager.isRequestPinAppWidgetSupported && manager.getAppWidgetIds(widget).isEmpty() }
+    val noWidget = remember(resumed) { canAddWidget(ctx) }
     // Android's tile dialog need not pause the screen, so its answer sets this as well.
     var tileThere by remember(resumed) { mutableStateOf(Prefs(ctx).tileAdded) }
     val noTile = Build.VERSION.SDK_INT >= 33 && !tileThere

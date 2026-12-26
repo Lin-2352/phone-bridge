@@ -210,7 +210,9 @@ private fun GroupPage(g: Group, say: Say, onPc: (String) -> Unit) = when (g) {
 private fun Overview(nav: SettingsNav, onQuery: (String) -> Unit, open: (Group, String?) -> Unit) {
     PillSearch(nav.query, onQuery)
     if (nav.query.isNotBlank()) {
-        val hits = searchSettings(nav.query)
+        val ctx = LocalContext.current
+        val hidden = remember(nav.query) { hiddenAddRows(ctx) }
+        val hits = searchSettings(nav.query, dev.phonebridge.app.settingEntries.filterNot { it.title in hidden })
         if (hits.isEmpty()) return EmptyState("No setting matches", "Try another word.", icon = Icons.Filled.Search)
         RelayCard {
             hits.forEachIndexed { i, h ->

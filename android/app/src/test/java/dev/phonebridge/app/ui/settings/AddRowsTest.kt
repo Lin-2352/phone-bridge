@@ -88,4 +88,12 @@ class AddRowsTest {
         show()
         rows("Add widget", 1)
     }
+
+    @Test
+    fun search_leaves_out_a_row_that_is_not_drawn() {
+        shadowOf(AppWidgetManager.getInstance(app)).setRequestPinAppWidgetSupported(true)
+        assertEquals(emptySet<String>(), hiddenAddRows(app))
+        Prefs(app).tileAdded = true
+        assertEquals(setOf("Add quick tile"), hiddenAddRows(app))
+    }
 }
