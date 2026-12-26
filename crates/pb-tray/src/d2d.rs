@@ -1016,7 +1016,7 @@ mod tests {
         let d = device(hwnd).expect("device");
         // SAFETY: plain query on a live device; our own test window, made above on this thread.
         unsafe {
-            assert_ne!(d.GetCreationFlags() & NO_THREADS.0 as u32, 0);
+            assert_ne!(d.GetCreationFlags() & NO_THREADS.0, 0);
             let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(hwnd);
         }
     }
