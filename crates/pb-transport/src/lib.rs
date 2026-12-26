@@ -702,6 +702,28 @@ impl Node {
             .is_some_and(|c| c.iter().any(|c| c == cap))
     }
 
+    /// Ask a phone to ring (or to stop). [`Error::Declined`] when it does not allow it.
+    pub async fn ring(&self, peer: &PeerId, on: bool) -> Result<(), Error> {
+        let msg = ControlMsg::Ring(pb_protocol::control::Ring { on });
+        self.request(peer, pb_protocol::CAP_RING, msg).await
+    }
+
+    /// Ask a PC to lock its screen. [`Error::Declined`] when it does not allow it.
+    pub async fn lock_pc(&self, peer: &PeerId) -> Result<(), Error> {
+        let msg = ControlMsg::LockPc(pb_protocol::control::LockPc {});
+        self.request(peer, pb_protocol::CAP_LOCK_PC, msg).await
+    }
+
+    /// One message on its own session, to a peer that lists `cap`, answered by how the reader closes.
+    async fn request(&self, peer: &PeerId, cap: &str, msg: ControlMsg) -> Result<(), Error> {
+        let s = self.connect(peer).await?;
+        if !s.remote_hello.supports(cap) {
+            return Err(Error::Unsupported);
+        }
+        s.send(msg).await?;
+        s.finish().await
+    }
+
     pub fn unpair(&self, peer: &PeerId) -> bool {
         self.try_unpair(peer).unwrap_or(false)
     }

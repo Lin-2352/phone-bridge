@@ -1428,7 +1428,10 @@ mod transfers {
         let Received::File { path, .. } = b.unwrap() else {
             panic!("not a file")
         };
-        assert_eq!(path, dir.join("Holiday").join("C_").join("Day 1").join("a.bin"));
+        assert_eq!(
+            path,
+            dir.join("Holiday").join("C_").join("Day 1").join("a.bin")
+        );
         let changed = std::fs::metadata(&path).unwrap().modified().unwrap();
         assert_eq!(
             changed,
@@ -1484,8 +1487,7 @@ mod transfers {
         let data = pattern(10);
         let mut verdicts = Vec::new();
         for _ in 0..2 {
-            let send =
-                phone.send_file_with(&pcid, "a.bin", 10, "", &data[..], in_batch("", 0));
+            let send = phone.send_file_with(&pcid, "a.bin", 10, "", &data[..], in_batch("", 0));
             let receive = async {
                 let mut s = pc_ev.sessions.recv().await.unwrap();
                 loop {
@@ -1493,8 +1495,7 @@ mod transfers {
                         let permit = s.admit(&o, 1 << 40).unwrap();
                         verdicts.push(permit.verdict(&o.name));
                         s.answer_batch(77, true);
-                        return receive_offer(&mut s, o, true, &dir, DEFAULT_MAX_FILE, None)
-                            .await;
+                        return receive_offer(&mut s, o, true, &dir, DEFAULT_MAX_FILE, None).await;
                     }
                 }
             };
@@ -1580,10 +1581,7 @@ mod transfers {
                 .await;
             while let Ok(Some(_)) = s.recv().await {}
         };
-        let (got, ()) = tokio::join!(
-            receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE),
-            send
-        );
+        let (got, ()) = tokio::join!(receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE), send);
         assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
     }
 
@@ -6777,7 +6775,11 @@ async fn a_peer_with_a_clock_three_windows_off_is_still_found() {
     let probe = d2::build_probe(&key, 40555, [8; 16], theirs);
     let p = d2::parse2(&probe).unwrap();
     let tag = crate::discovery::test_tag_at(&id, theirs);
-    assert_eq!(pc.sender_of(&p), None, "nothing is known about its clock yet");
+    assert_eq!(
+        pc.sender_of(&p),
+        None,
+        "nothing is known about its clock yet"
+    );
     assert_eq!(pc.peer_for_tag(&tag), None);
 
     let mut hello = pb_protocol::Hello::new("Phone", pb_protocol::local_capabilities());
@@ -6803,4 +6805,32 @@ async fn a_hello_carries_the_time() {
     assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
     let s = phone.connect(&pc.peer_id()).await.unwrap();
     assert!(s.remote_hello.unix_time.abs_diff(crate::files::unix_now()) < 60);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_ring_and_a_lock_are_answered_yes_or_no() {
+    use pb_protocol::control::{ControlMsg, Ring};
+    let (pc, mut pc_ev, _) = node(165, "PC").await;
+    let (phone, mut phone_ev, _) = node(166, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let (pcid, id) = (pc.peer_id(), phone.peer_id());
+    let phone_side = async {
+        let mut s = phone_ev.sessions.recv().await.unwrap();
+        let got = s.recv().await.unwrap();
+        s.close_taken();
+        got
+    };
+    let (rang, got) = tokio::join!(pc.ring(&id, true), phone_side);
+    rang.unwrap();
+    assert_eq!(got, Some(ControlMsg::Ring(Ring { on: true })));
+    let pc_side = async {
+        let mut s = pc_ev.sessions.recv().await.unwrap();
+        let got = s.recv().await.unwrap();
+        s.close_declined();
+        got
+    };
+    let (locked, got) = tokio::join!(phone.lock_pc(&pcid), pc_side);
+    assert!(matches!(locked, Err(Error::Declined)), "{locked:?}");
+    assert!(matches!(got, Some(ControlMsg::LockPc(_))), "{got:?}");
 }

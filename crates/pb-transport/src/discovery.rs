@@ -447,9 +447,9 @@ impl Node {
     /// Which marked peer a PBD2 packet is from (the check `handle_v2` makes, without the replay cache).
     #[cfg(test)]
     pub(crate) fn sender_of(&self, p: &discovery2::Parsed2<'_>) -> Option<PeerId> {
-        self.marked_keys().iter().find_map(|(id, k)| {
-            discovery2::authenticate(&[(*id, &**k)], &self.windows_for(id), p)
-        })
+        self.marked_keys()
+            .iter()
+            .find_map(|(id, k)| discovery2::authenticate(&[(*id, &**k)], &self.windows_for(id), p))
     }
 
     pub(crate) fn peer_for_tag(&self, t: &[u8; 16]) -> Option<PeerId> {

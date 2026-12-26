@@ -1480,9 +1480,7 @@ pub(crate) async fn fail_receive(session: &Session, e: Error) -> Error {
         Error::Cancelled
     } else if theirs {
         Error::PeerCancelled
-    } else if matches!(e, Error::NoSpace)
-        && session.remote_hello.supports(pb_protocol::CAP_BATCH)
-    {
+    } else if matches!(e, Error::NoSpace) && session.remote_hello.supports(pb_protocol::CAP_BATCH) {
         session.conn.close(CLOSE_NO_SPACE.into(), b"no space");
         e
     } else {

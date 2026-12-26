@@ -296,9 +296,9 @@ impl PeerQuotas {
             Some(at) => {
                 let known = &st.batches[at];
                 let old = known.files.get(&b.index);
-                let again = old.and_then(|t| t.saved.as_ref()).is_some_and(|token| {
-                    token.is_empty() || *token != offer.resume_token
-                });
+                let again = old
+                    .and_then(|t| t.saved.as_ref())
+                    .is_some_and(|token| token.is_empty() || *token != offer.resume_token);
                 let others: u64 = known
                     .files
                     .iter()
@@ -568,7 +568,8 @@ mod tests {
         let now = Instant::now();
         // The whole total must fit when the batch opens.
         assert_eq!(
-            q.offer_file(peer(1), &part(1, 0, 10, 2 * GB, 1), GB, now).err(),
+            q.offer_file(peer(1), &part(1, 0, 10, 2 * GB, 1), GB, now)
+                .err(),
             Some(QuotaRefusal::NotEnoughSpace)
         );
         let first = q
@@ -620,7 +621,13 @@ mod tests {
         assert_eq!(p.verdict("a.jpg"), Verdict::Ask(Ask::Batch));
         q.answer_batch(peer(1), 1, true);
         assert_eq!(p.verdict("a.jpg"), Verdict::Accept);
-        for name in ["setup.exe", "link.lnk", "desktop.ini", "game.APK", "x.exe. "] {
+        for name in [
+            "setup.exe",
+            "link.lnk",
+            "desktop.ini",
+            "game.APK",
+            "x.exe. ",
+        ] {
             assert_eq!(p.verdict(name), Verdict::Ask(Ask::File), "{name}");
         }
         q.answer_batch(peer(1), 1, false);

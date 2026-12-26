@@ -1062,7 +1062,9 @@ mod tests {
         let new = Offer::decode(old.encode_to_vec().as_slice()).unwrap();
         assert_eq!((new.batch, new.modified), (None, 0));
         assert_eq!(
-            OldOffer::decode(offer.encode_to_vec().as_slice()).unwrap().id,
+            OldOffer::decode(offer.encode_to_vec().as_slice())
+                .unwrap()
+                .id,
             1
         );
         for cap in [crate::CAP_BATCH, crate::CAP_RING, crate::CAP_LOCK_PC] {

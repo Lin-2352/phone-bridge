@@ -244,6 +244,9 @@ pub enum PbEvent {
         path: String,
         name: String,
         size: u64,
+        /// Where the file sat in what was sent (`/` between the parts, already safe); empty at the top.
+        #[uniffi(default = "")]
+        folder: String,
     },
     /// A link or text shared from the PC.
     SharedText {
@@ -260,6 +263,15 @@ pub enum PbEvent {
         peer_id: String,
         name: String,
         size: u64,
+        /// More than 0: the question is about a whole batch of this many files, `batch_total` bytes, and one
+        /// answer covers it. 0: about `name` alone.
+        #[uniffi(default = 0)]
+        batch_count: u32,
+        #[uniffi(default = 0)]
+        batch_total: u64,
+        /// The batch's folder for this file, to name in the question.
+        #[uniffi(default = "")]
+        folder: String,
     },
     /// A file that showed progress is over, either way: arrived (`failed` empty) or stopped, and why.
     /// Reaching the last byte is not the end: the check after it can still fail.
@@ -493,6 +505,29 @@ pub struct PbPeer {
 /// Every callback returns `Result`: if the Kotlin side throws, UniFFI turns
 /// it into `PbError` instead of a panic. A unit return would panic, and with
 /// `panic = "abort"` that kills the app.
+/// One file's place among several sent as one: `id` (any random number) and `index` stay the same for every retry
+/// of the file; `folder` is relative, `/` between the parts.
+#[derive(uniffi::Record)]
+pub struct PbBatch {
+    pub id: u64,
+    pub index: u32,
+    pub count: u32,
+    pub total: u64,
+    pub folder: String,
+}
+
+impl From<PbBatch> for pb_protocol::control::Batch {
+    fn from(b: PbBatch) -> Self {
+        Self {
+            id: b.id,
+            index: b.index,
+            count: b.count,
+            total: b.total,
+            folder: b.folder,
+        }
+    }
+}
+
 #[uniffi::export(with_foreign)]
 pub trait EventListener: Send + Sync {
     fn on_event(&self, event: PbEvent) -> Result<(), PbError>;
@@ -633,6 +668,14 @@ fn advice(d: pb_video::Decision) -> PbAdvice {
         request_key: d.request_key,
         new_bitrate: d.new_bitrate.unwrap_or(0),
     }
+}
+
+/// Makes the phone ring for a paired PC (Kotlin).
+#[uniffi::export(with_foreign)]
+pub trait RingListener: Send + Sync {
+    /// The PC `peer_id` asks this phone to ring (`on`) or to stop. True when it does; false (or no listener) tells
+    /// the PC it is not allowed.
+    fn on_ring(&self, peer_id: String, peer_name: String, on: bool) -> Result<bool, PbError>;
 }
 
 /// The PC window's state and input during a screen session (Kotlin).
@@ -1145,6 +1188,7 @@ struct Shared {
     notify_handler: Mutex<Option<Arc<dyn NotifyHandler>>>,
     /// Kotlin calls in from its own threads; the outbox spawns tasks here.
     rt: tokio::runtime::Handle,
+    ring_listener: Mutex<Option<Arc<dyn RingListener>>>,
     screen_listener: Mutex<Option<Arc<dyn ScreenListener>>>,
     /// A screen request is being asked or a session runs.
     screen_busy: std::sync::atomic::AtomicBool,
@@ -1305,11 +1349,11 @@ fn end_ask<T>(pending: &Mutex<std::collections::HashMap<u64, T>>, id: u64, event
     }
 }
 
-/// What a killed process left in incoming/. A whole received file was
+/// What a killed process left in incoming/, its batches' folders included. A whole received file was
 /// already reported "saved" to the sender, so it is returned to be offered
 /// to the app again. Leftovers go: unfinished `.name.partial-*` files and
-/// clipboard pictures (dot names), and empty files (a name reserved just
-/// before a rename that never happened; an empty file loses nothing).
+/// clipboard pictures (dot names), empty files (a name reserved just
+/// before a rename that never happened; an empty file loses nothing) and empty folders.
 fn recover_incoming(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
     let mut whole = Vec::new();
     let Ok(entries) = std::fs::read_dir(dir) else {
@@ -1317,11 +1361,16 @@ fn recover_incoming(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
     };
     for e in entries.flatten() {
         let path = e.path();
+        // Of the entry itself: a link is never followed.
         let Ok(meta) = e.metadata() else { continue };
         let junk = e.file_name().to_string_lossy().starts_with('.');
         if meta.is_dir() {
             if junk {
                 let _ = std::fs::remove_dir_all(&path);
+            } else {
+                whole.extend(recover_incoming(&path));
+                // Fails, as it should, while something is in it.
+                let _ = std::fs::remove_dir(&path);
             }
         } else if junk || meta.len() == 0 {
             let _ = std::fs::remove_file(&path);
@@ -1330,6 +1379,19 @@ fn recover_incoming(dir: &std::path::Path) -> Vec<(std::path::PathBuf, u64)> {
         }
     }
     whole
+}
+
+/// The folder of a received file below `root`, `/` between the parts; empty at the top.
+fn folder_of(root: &std::path::Path, file: &std::path::Path) -> String {
+    file.parent()
+        .and_then(|p| p.strip_prefix(root).ok())
+        .map(|p| {
+            p.iter()
+                .map(|c| c.to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/")
+        })
+        .unwrap_or_default()
 }
 
 /// Text the clipboard sync sends: not empty, and within what the wire takes
@@ -1410,6 +1472,7 @@ pub async fn start_node(
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
+        let folder = folder_of(&dir.join("incoming"), &path);
         push(
             &listener,
             PbEvent::FileReceived {
@@ -1418,6 +1481,7 @@ pub async fn start_node(
                 path: path.display().to_string(),
                 name,
                 size,
+                folder,
             },
         );
     }
@@ -1444,6 +1508,7 @@ pub async fn start_node(
         battery: Mutex::default(),
         notify_handler: Mutex::new(None),
         rt: tokio::runtime::Handle::current(),
+        ring_listener: Mutex::new(None),
         screen_listener: Mutex::new(None),
         screen_busy: std::sync::atomic::AtomicBool::new(false),
         screen_pending: Mutex::default(),
@@ -1551,6 +1616,7 @@ fn fd_to_file(_fd: i32) -> Result<std::fs::File, PbError> {
 
 async fn pump(mut s: Session, sh: Arc<Shared>) {
     use pb_transport::files::{receive_offer_with, refused_anyway, Received, DEFAULT_MAX_FILE};
+    use pb_transport::quota::{Ask, Verdict};
     let name = s.peer_name.clone();
     let pid = s.peer.to_string();
     applog::session_open();
@@ -1653,6 +1719,26 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     s.close_declined();
                     break "clipboard refused".to_owned();
                 }
+            }
+            Ok(Some(ControlMsg::Ring(r))) => {
+                let listener = sh
+                    .ring_listener
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone();
+                let (peer_id, peer_name) = (pid.clone(), name.clone());
+                // Off the async threads: it starts an Android activity.
+                let done = tokio::task::spawn_blocking(move || {
+                    listener.is_some_and(|l| l.on_ring(peer_id, peer_name, r.on).unwrap_or(false))
+                })
+                .await
+                .unwrap_or(false);
+                if done {
+                    s.close_taken();
+                } else {
+                    s.close_declined();
+                }
+                break "ring".to_owned();
             }
             Ok(Some(ControlMsg::InputStart(start))) => {
                 // Possible only while the accessibility service is running;
@@ -1765,15 +1851,19 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     pb_transport::files::refusal(&sh.incoming_dir, offer.size, DEFAULT_MAX_FILE);
                 // A PC over its quota is refused before anything asks the person; the reservation is held
                 // until the file is done.
-                let permit =
-                    (offer.kind == pb_protocol::control::OfferKind::File as i32).then(|| {
-                        s.offer_permit(
-                            offer.size,
-                            pb_transport::files::free_bytes(&sh.incoming_dir),
-                        )
-                    });
+                let permit = (offer.kind == pb_protocol::control::OfferKind::File as i32)
+                    .then(|| s.admit(&offer, pb_transport::files::free_bytes(&sh.incoming_dir)));
                 let over_quota = permit.as_ref().and_then(|r| r.as_ref().err().copied());
-                let _permit = permit.and_then(|r| r.ok());
+                let permit = permit.and_then(|r| r.ok());
+                // What the batch already says about this file.
+                let verdict = permit
+                    .as_ref()
+                    .map(|p| p.verdict(&offer.name))
+                    .unwrap_or(Verdict::Ask(Ask::File));
+                let batch = offer
+                    .batch
+                    .clone()
+                    .filter(|_| verdict == Verdict::Ask(Ask::Batch));
                 let accept = if let Some(why) = over_quota {
                     push(
                         &sh.events,
@@ -1798,7 +1888,11 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                 } else if refused_anyway(&offer, &sh.incoming_dir, DEFAULT_MAX_FILE) {
                     // The answer would not count: the person hears why below instead of being asked.
                     false
-                } else if sh.auto_accept_peers.allows(&sh.auto_accept, &pid) {
+                } else if verdict == Verdict::Decline {
+                    false
+                } else if verdict == Verdict::Accept
+                    || sh.auto_accept_peers.allows(&sh.auto_accept, &pid)
+                {
                     true
                 } else {
                     let ask = next_ask();
@@ -1815,16 +1909,28 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                             peer_id: pid.clone(),
                             name: shown_name(&offer.name),
                             size: offer.size,
+                            batch_count: batch.as_ref().map_or(0, |b| b.count),
+                            batch_total: batch.as_ref().map_or(0, |b| b.total),
+                            folder: offer.batch.as_ref().map_or_else(String::new, |b| {
+                                folder_of(
+                                    std::path::Path::new(""),
+                                    &pb_transport::files::batch_path(&b.folder).join("file"),
+                                )
+                            }),
                         },
                     );
-                    let answer = tokio::select! {
+                    let answered = tokio::select! {
                         r = tokio::time::timeout(pb_transport::files::OFFER_TIMEOUT, rx) => {
-                            r.ok().and_then(|r| r.ok()).unwrap_or(false)
+                            r.ok().and_then(|r| r.ok())
                         }
-                        () = s.closed() => false,
+                        () = s.closed() => None,
                     };
                     end_ask(&sh.pending, ask, &sh.events);
-                    answer
+                    // Nobody answering is not the batch's answer: its next file asks again.
+                    if let (Some(b), Some(yes)) = (&batch, answered) {
+                        s.answer_batch(b.id, yes);
+                    }
+                    answered.unwrap_or(false)
                 };
                 let file_name = shown_name(&offer.name);
                 let started = std::time::Instant::now();
@@ -1883,6 +1989,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                         push(
                             &sh.events,
                             PbEvent::FileReceived {
+                                folder: folder_of(&sh.incoming_dir, &path),
                                 peer_name: name.clone(),
                                 peer_id: pid.clone(),
                                 path: path.display().to_string(),
@@ -2637,6 +2744,7 @@ impl PbNode {
     /// supplies a fresh descriptor whenever the file must be read again. `transfer` is the app's own number for it, in
     /// its events and for `cancel_transfer`; it holds from the call on, so a send can be cancelled before its first byte.
     #[allow(clippy::too_many_arguments)]
+    #[uniffi::method(default(batch = None, modified = 0))]
     pub async fn send_file_resumable(
         &self,
         transfer: u64,
@@ -2646,6 +2754,8 @@ impl PbNode {
         size: u64,
         mime: String,
         token: Vec<u8>,
+        batch: Option<PbBatch>,
+        modified: i64,
     ) -> Result<(), PbError> {
         // Before the first descriptor is asked for: the app looks there whether Cancel was tapped by now.
         let guard = CancelGuard::new(transfer, false);
@@ -2688,17 +2798,21 @@ impl PbNode {
                         .map_err(|e| std::io::Error::other(e.to_string()))
                 },
                 token,
-                pb_transport::files::TransferOpts::new(
-                    Some(progress_events(
-                        self.shared.events.clone(),
-                        transfer,
-                        peer_name,
-                        peer.to_string(),
-                        name.clone(),
-                        false,
-                    )),
-                    Some(guard.cancel.clone()),
-                ),
+                pb_transport::files::TransferOpts {
+                    batch: batch.map(Into::into),
+                    modified,
+                    ..pb_transport::files::TransferOpts::new(
+                        Some(progress_events(
+                            self.shared.events.clone(),
+                            transfer,
+                            peer_name,
+                            peer.to_string(),
+                            name.clone(),
+                            false,
+                        )),
+                        Some(guard.cancel.clone()),
+                    )
+                },
             )
             .await;
         drop(guard);
@@ -3071,6 +3185,27 @@ impl PbNode {
                 .unwrap_or_else(|p| p.into_inner()),
             std::time::Instant::now(),
         );
+    }
+
+    /// Register or clear the handler for "Ring my phone".
+    pub fn set_ring_listener(&self, listener: Option<Arc<dyn RingListener>>) {
+        *self
+            .shared
+            .ring_listener
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = listener;
+    }
+
+    /// Ask a paired PC to lock its screen. Fails with "declined" when the PC does not allow it.
+    pub async fn lock_pc(&self, peer_id: String) -> Result<(), PbError> {
+        let peer = self.find(&peer_id)?;
+        self.node.lock_pc(&peer).await.map_err(fail)
+    }
+
+    /// Whether this peer's last greeting listed `capability` (`lock-pc`, `batch`): false until connected once.
+    pub fn peer_supports(&self, peer_id: String, capability: String) -> bool {
+        self.find(&peer_id)
+            .is_ok_and(|p| self.node.peer_supports(&p, &capability))
     }
 
     /// Register (screen capture ready) or clear the screen session handler.
@@ -4194,5 +4329,23 @@ mod log_tests {
         log_event("events".into(), "x".into(), "{}".into());
         log_flush();
         log_set_enabled(true);
+    }
+
+    /// Files already reported "saved" sit in the batch's folders: they are handed over again too.
+    #[test]
+    fn a_restart_finds_the_files_in_their_folders() {
+        let dir = std::env::temp_dir().join(format!("pb-recover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let day = dir.join("Holiday").join("Day 1");
+        std::fs::create_dir_all(&day).unwrap();
+        std::fs::create_dir_all(dir.join("Empty")).unwrap();
+        std::fs::write(day.join("a.jpg"), b"abc").unwrap();
+        std::fs::write(day.join(".b.jpg.partial-0123456789abcdef"), b"x").unwrap();
+        assert_eq!(recover_incoming(&dir), vec![(day.join("a.jpg"), 3)]);
+        assert!(!day.join(".b.jpg.partial-0123456789abcdef").exists());
+        assert!(!dir.join("Empty").exists());
+        assert_eq!(folder_of(&dir, &day.join("a.jpg")), "Holiday/Day 1");
+        assert_eq!(folder_of(&dir, &dir.join("c.jpg")), "");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
