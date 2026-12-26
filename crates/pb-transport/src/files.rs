@@ -144,6 +144,9 @@ pub struct TransferOpts {
     pub batch: Option<Batch>,
     /// Sender: when the file was last changed (Unix seconds, 0 unknown). Sent like `batch`.
     pub modified: i64,
+    /// Receiver: the offer is being refused because the disk has no room (a whole batch, say), so the sender is
+    /// told that and not that the person said no.
+    pub no_space: bool,
 }
 
 /// The receiver's partial-file store and a clock (unix seconds), shared by every transfer of the node.
@@ -172,6 +175,7 @@ impl TransferOpts {
             resume: None,
             batch: None,
             modified: 0,
+            no_space: false,
         }
     }
 
@@ -757,12 +761,12 @@ impl Node {
         // A large batch waits for a slot rather than having its 31st file in a minute refused by the receiver; it
         // waits before it connects, so no session sits open with nothing said on it.
         if kind == OfferKind::File {
-            // A batch is one request to a peer that knows batches, so it takes one slot.
-            let batch = opts
-                .batch
-                .as_ref()
-                .map(|b| b.id)
-                .filter(|_| self.peer_supports(peer, pb_protocol::CAP_BATCH));
+            // A batch is one request to a peer that knows batches, so it takes one slot; a program or shortcut in it
+            // is asked about by itself and takes its own.
+            let batch =
+                opts.batch.as_ref().map(|b| b.id).filter(|_| {
+                    self.peer_supports(peer, pb_protocol::CAP_BATCH) && !asked_alone(name)
+                });
             or_cancel(&opts.cancel, async {
                 match batch {
                     Some(id) => crate::quota::outgoing_batch_slot(*peer, id).await,
@@ -970,6 +974,9 @@ pub(crate) async fn send_on<R: AsyncRead + Unpin>(
     // cancellable too (a cancel here still closes with the cancel code).
     or_cancel(cancel, async {
         await_peer_close(s, close_wait(size)).await;
+        // A quiet link ends that wait after the session's watchdog; the connection itself is kept as long as a
+        // file waits for its next bytes, so a short Wi-Fi gap does not lose the answer.
+        let _ = tokio::time::timeout(STALL, s.conn.closed()).await;
         Ok(())
     })
     .await?;
@@ -1094,7 +1101,7 @@ pub async fn receive_offer_with(
             .send(ControlMsg::OfferReply(OfferReply {
                 id,
                 accept: false,
-                too_large: too_big,
+                too_large: too_big || (!accept && opts.no_space),
                 ..Default::default()
             }))
             .await?;

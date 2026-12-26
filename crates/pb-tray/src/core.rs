@@ -4219,6 +4219,12 @@ async fn pump_session(
                 }
                 break;
             }
+            // Nothing here locks yet: the phone must not read the close at the end of its stream as done.
+            Ok(Some(ControlMsg::LockPc(_))) => {
+                lines.why = "asked to lock, not allowed".into();
+                s.close_declined();
+                break;
+            }
             Ok(Some(_)) => {}
             Ok(None) => {
                 lines.why = "the phone closed it".into();

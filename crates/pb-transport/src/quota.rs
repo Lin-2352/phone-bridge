@@ -93,6 +93,8 @@ pub(crate) fn fill_outgoing(peer: PeerId) {
 
 /// A batch nothing was offered of for this long is forgotten.
 const BATCH_IDLE: Duration = Duration::from_secs(24 * 60 * 60);
+/// Times one file of a batch may be offered under its one answer (a sender tries three times a round).
+const FREE_TRIES: u8 = 8;
 /// Batches remembered per peer.
 const MAX_BATCHES_PER_PEER: usize = 16;
 
@@ -115,7 +117,9 @@ pub enum Ask {
 }
 
 struct Taken {
+    name: String,
     size: u64,
+    tries: u8,
     /// Set once the file is saved: the resume token it came with (empty without one).
     saved: Option<Vec<u8>>,
 }
@@ -296,9 +300,16 @@ impl PeerQuotas {
             Some(at) => {
                 let known = &st.batches[at];
                 let old = known.files.get(&b.index);
-                let again = old
-                    .and_then(|t| t.saved.as_ref())
-                    .is_some_and(|token| token.is_empty() || *token != offer.resume_token);
+                // Saved: only the retry that lost the answer (same token, name and size) stays in the batch.
+                let again = old.is_some_and(|t| {
+                    t.tries >= FREE_TRIES
+                        || t.saved.as_ref().is_some_and(|token| {
+                            token.is_empty()
+                                || *token != offer.resume_token
+                                || t.name != offer.name
+                                || t.size != size
+                        })
+                });
                 let others: u64 = known
                     .files
                     .iter()
@@ -312,7 +323,12 @@ impl PeerQuotas {
                     drop(g);
                     return self.offer(peer, size, free, now);
                 }
-                st.fits(size, free)?;
+                // Asked about by itself, so a request of its own, while a declined batch still declines it.
+                if crate::files::asked_alone(&offer.name) {
+                    st.request(size, free, now)?;
+                } else {
+                    st.fits(size, free)?;
+                }
                 at
             }
             None => {
@@ -348,8 +364,14 @@ impl PeerQuotas {
         let batch = &mut st.batches[at];
         batch.held += 1;
         batch.seen = now;
-        let saved = batch.files.remove(&b.index).and_then(|t| t.saved);
-        batch.files.insert(b.index, Taken { size, saved });
+        let old = batch.files.remove(&b.index);
+        let taken = Taken {
+            name: offer.name.clone(),
+            size,
+            tries: old.as_ref().map_or(1, |t| t.tries.saturating_add(1)),
+            saved: old.and_then(|t| t.saved),
+        };
+        batch.files.insert(b.index, taken);
         st.reserved = st.reserved.saturating_add(size);
         Ok(OfferPermit {
             quotas: self.clone(),
@@ -607,6 +629,62 @@ mod tests {
         drop(p);
         let p = q.offer_file(peer(1), &o, GB, now).unwrap();
         assert_eq!(p.verdict("a.jpg"), Verdict::Accept);
+    }
+
+    fn accepted(q: &PeerQuotas, now: Instant) -> Offer {
+        let mut o = part(2, 0, 3, 100, 8);
+        o.name = "a.jpg".into();
+        o.resume_token = vec![4; 16];
+        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
+        q.answer_batch(peer(1), 2, true);
+        assert_eq!(p.verdict(&o.name), Verdict::Accept);
+        o
+    }
+
+    #[test]
+    fn another_file_under_a_saved_index_is_not_covered() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let mut o = accepted(&q, now);
+        q.batch_saved(peer(1), 2, 0, &o.resume_token);
+        o.name = "b.jpg".into();
+        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
+        assert_eq!(p.verdict(&o.name), Verdict::Ask(Ask::File));
+    }
+
+    #[test]
+    fn repeats_of_one_index_run_out() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let o = accepted(&q, now);
+        for i in 1..FREE_TRIES {
+            let p = q.offer_file(peer(1), &o, GB, now).unwrap();
+            assert_eq!(p.verdict(&o.name), Verdict::Accept, "try {i}");
+        }
+        let p = q.offer_file(peer(1), &o, GB, now).unwrap();
+        assert_eq!(p.verdict(&o.name), Verdict::Ask(Ask::File));
+    }
+
+    #[test]
+    fn programs_in_a_batch_count_against_the_minute() {
+        let q = PeerQuotas::default();
+        let now = Instant::now();
+        let mut refused = None;
+        for i in 0..100 {
+            let mut o = part(3, i, 100, 100, 1);
+            o.name = format!("{i}.exe");
+            if let Err(e) = q.offer_file(peer(1), &o, GB, now) {
+                refused = Some((i, e));
+                break;
+            }
+        }
+        assert_eq!(
+            refused,
+            Some((
+                MAX_OFFERS_PER_PEER_PER_MIN as u32,
+                QuotaRefusal::TooManyOffers
+            ))
+        );
     }
 
     #[test]

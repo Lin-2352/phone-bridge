@@ -1585,6 +1585,75 @@ mod transfers {
         assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
     }
 
+    /// A whole batch that does not fit is refused at its first file, which alone would fit: the sender must not
+    /// read that as the person saying no.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_refusal_for_space_reaches_the_sender_as_too_large() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(167).await;
+        let pcid = pc.peer_id();
+        let dir = tmp("batch-full");
+        let data = pattern(10);
+        let receive = async {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            loop {
+                if let Some(ControlMsg::Offer(o)) = s.recv().await.unwrap() {
+                    let opts = TransferOpts {
+                        no_space: true,
+                        ..Default::default()
+                    };
+                    return crate::files::receive_offer_with(
+                        &mut s,
+                        o,
+                        false,
+                        &dir,
+                        DEFAULT_MAX_FILE,
+                        opts,
+                    )
+                    .await;
+                }
+            }
+        };
+        let (a, b) = tokio::join!(
+            phone.send_file(&pcid, "a.bin", 10, "", &data[..], None),
+            receive
+        );
+        assert!(matches!(a, Err(Error::TooLarge)), "{a:?}");
+        assert!(matches!(b, Err(Error::Declined)), "{b:?}");
+    }
+
+    /// The last bytes are out and the link goes quiet for longer than the session watchdog: the sender still waits
+    /// for "saved".
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_sender_waits_out_a_gap_for_saved() {
+        let (pc, mut pc_ev, phone, _pev) = paired_as(169).await;
+        let pcid = pc.peer_id();
+        let data = pattern(10);
+        let receive = async {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            let offer = loop {
+                if let Some(ControlMsg::Offer(o)) = s.recv().await.unwrap() {
+                    break o;
+                }
+            };
+            s.heartbeat.abort();
+            s.send(ControlMsg::OfferReply(OfferReply {
+                id: offer.id,
+                accept: true,
+                ..Default::default()
+            }))
+            .await
+            .unwrap();
+            let _stream = s.conn.accept_uni().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            s.conn.close(200u32.into(), b"saved");
+        };
+        let (a, ()) = tokio::join!(
+            phone.send_file(&pcid, "a.bin", 10, "", &data[..], None),
+            receive
+        );
+        assert!(a.is_ok(), "{a:?}");
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn an_older_peer_gets_plain_offers() {
         let (pc, mut pc_ev, phone, _pev) = paired_as(153).await;
@@ -6792,7 +6861,13 @@ async fn a_peer_with_a_clock_three_windows_off_is_still_found() {
         assert_eq!(pc.sender_of(&p), Some(id), "restarted: {restarted}");
         assert_eq!(pc.peer_for_tag(&tag), Some(id), "restarted: {restarted}");
     }
-    let _ = std::fs::remove_file(file.with_extension("clocks"));
+    let clocks = file.with_extension("clocks");
+    assert!(std::fs::read_to_string(&clocks)
+        .unwrap()
+        .contains(&id.to_string()));
+    pc.unpair(&id);
+    assert_eq!(std::fs::read_to_string(&clocks).unwrap(), "", "forgotten");
+    let _ = std::fs::remove_file(clocks);
     let _ = std::fs::remove_file(file);
 }
 

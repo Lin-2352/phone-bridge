@@ -789,6 +789,8 @@ impl Node {
         self.forget_changed(peer);
         lock(&self.inner.candidates).remove(peer);
         self.inner.quotas.forget(peer);
+        lock(&self.inner.peer_caps).remove(peer);
+        lock(&self.inner.clocks).set(*peer, None);
         // No discovery key or PBD2 mark outlives a pairing.
         lock(&self.inner.marks).unmark(peer);
         lock(&self.inner.dkeys).remove(peer);

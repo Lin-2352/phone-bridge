@@ -65,7 +65,14 @@ pub fn risk(name: &str) -> FileRisk {
 pub fn mark(path: &std::path::Path) -> std::io::Result<()> {
     let mut ads = path.as_os_str().to_owned();
     ads.push(":Zone.Identifier");
-    std::fs::write(ads, ZONE_IDENTIFIER)
+    let date = std::fs::metadata(path).and_then(|m| m.modified());
+    std::fs::write(ads, ZONE_IDENTIFIER)?;
+    // Writing a stream dates the file now: put back the date it came with. The mark is what matters here, so a
+    // date that cannot be put back is left.
+    if let (Ok(date), Ok(f)) = (date, std::fs::File::options().write(true).open(path)) {
+        let _ = f.set_modified(date);
+    }
+    Ok(())
 }
 
 #[cfg(not(windows))]
@@ -89,6 +96,24 @@ mod tests {
             offer_action(false, FileRisk::Normal, false),
             OfferAction::Ask
         );
+    }
+
+    /// The mark is another stream of the file: writing it must not replace the date the file came with.
+    #[cfg(windows)]
+    #[test]
+    fn marking_a_file_keeps_its_date() {
+        let p = std::env::temp_dir().join(format!("pb-motw-{}.bin", std::process::id()));
+        std::fs::write(&p, b"x").unwrap();
+        let then = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&p)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
+        mark(&p).unwrap();
+        assert_eq!(std::fs::metadata(&p).unwrap().modified().unwrap(), then);
+        let _ = std::fs::remove_file(p);
     }
 
     /// "Always accept from this phone" must not turn into "always run what this phone sends".

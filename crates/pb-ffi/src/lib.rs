@@ -1945,7 +1945,7 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     &sh.incoming_dir,
                     DEFAULT_MAX_FILE,
                     {
-                        let o = pb_transport::files::TransferOpts::new(
+                        let mut o = pb_transport::files::TransferOpts::new(
                             is_file.then(|| {
                                 progress_events(
                                     sh.events.clone(),
@@ -1957,6 +1957,10 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                                 )
                             }),
                             Some(guard.cancel.clone()),
+                        );
+                        o.no_space = matches!(
+                            over_quota,
+                            Some(pb_transport::quota::QuotaRefusal::NotEnoughSpace)
                         );
                         match &sh.resume {
                             Some(r) => o.with_resume(r.clone()),
