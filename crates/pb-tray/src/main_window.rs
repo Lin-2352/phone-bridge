@@ -2050,19 +2050,17 @@ fn row_act_of(id: usize) -> Option<pages::timeline::RowAct> {
     }
 }
 
-/// What "Send again" does: the text goes to the phone its row names, or nowhere if that one is gone.
+/// What "Send again" does. A typed message goes to the default phone only (no action names a phone), so a
+/// row of another phone has no way to be sent from here: the default is never changed for it.
 fn send_again(
     said: &str,
     peer_id: Option<&str>,
     live: &[pages::devices::DeviceLive],
+    default: Option<usize>,
 ) -> Option<Vec<pages::Action>> {
-    let i = live
-        .iter()
-        .position(|l| Some(l.id.to_string().as_str()) == peer_id)?;
-    Some(vec![
-        pages::Action::MakeDefault(i),
-        pages::Action::SendText(said.to_owned()),
-    ])
+    let to = live.get(default.unwrap_or(0))?;
+    (Some(to.id.to_string().as_str()) == peer_id)
+        .then(|| vec![pages::Action::SendText(said.to_owned())])
 }
 
 /// The row menu as Relay's own menu items, in `acts` order.
@@ -2147,10 +2145,10 @@ fn menu_of(
             }
         }
         if x.said.is_some() {
-            let there = send_again("", x.peer_id.as_deref(), &m.devices.live).is_some();
+            let there = send_again("", x.peer_id.as_deref(), &m.devices.live, m.devices.default).is_some();
             for item in &mut items {
                 if !there && item.id == ROW_SEND {
-                    *item = item.clone().disabled("That phone is no longer paired");
+                    *item = item.clone().disabled("Only the default phone can be sent to");
                 }
             }
         }
@@ -2352,8 +2350,11 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
             }
         }
         RowAct::SendAgain => {
-            let live = with(hwnd, |st| st.model.devices.live.clone()).unwrap_or_default();
-            let does = said.and_then(|t| send_again(&t, row.peer_id.as_deref(), &live));
+            let phones = with(hwnd, |st| {
+                (st.model.devices.live.clone(), st.model.devices.default)
+            });
+            let (live, default) = phones.unwrap_or_default();
+            let does = said.and_then(|t| send_again(&t, row.peer_id.as_deref(), &live, default));
             for a in does.unwrap_or_default() {
                 tell(a);
             }
@@ -7106,20 +7107,18 @@ mod tests {
         );
     }
 
+    /// A typed message can only go to the default phone, so "Send again" is there only for a row of that
+    /// phone: it never changes which phone is the default.
     #[test]
-    fn send_again_goes_to_the_phone_the_row_names() {
+    fn send_again_never_changes_the_default_phone() {
         let m = crate::review_samples::main_model();
         let live = &m.devices.live;
         assert!(live.len() >= 2, "two phones");
-        let second = live[1].id.to_string();
-        assert_eq!(
-            send_again("hi", Some(&second), live),
-            Some(vec![
-                pages::Action::MakeDefault(1),
-                pages::Action::SendText("hi".into())
-            ])
-        );
-        assert_eq!(send_again("hi", Some("gone"), live), None);
+        let (first, second) = (live[0].id.to_string(), live[1].id.to_string());
+        let send = vec![pages::Action::SendText("hi".into())];
+        assert_eq!(send_again("hi", Some(&first), live, Some(0)), Some(send));
+        assert_eq!(send_again("hi", Some(&second), live, Some(0)), None);
+        assert_eq!(send_again("hi", Some("gone"), live, Some(0)), None);
     }
 
     #[test]
