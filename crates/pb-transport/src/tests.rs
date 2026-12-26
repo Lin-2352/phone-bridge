@@ -1697,10 +1697,7 @@ mod transfers {
                 .await;
             while let Ok(Some(_)) = s.recv().await {}
         };
-        let (got, ()) = tokio::join!(
-            receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE),
-            send
-        );
+        let (got, ()) = tokio::join!(receive_one(&mut pc_ev, true, &dir, DEFAULT_MAX_FILE), send);
         assert!(matches!(got, Ok(Received::File { .. })), "{got:?}");
     }
 

@@ -303,8 +303,7 @@ impl PeerQuotas {
                 let known = &st.batches[at];
                 let old = known.files.get(&b.index);
                 // One copy per index under one yes: nothing for one that is being received or is already saved.
-                let again =
-                    old.is_some_and(|t| t.saved || t.receiving || t.tries >= FREE_TRIES);
+                let again = old.is_some_and(|t| t.saved || t.receiving || t.tries >= FREE_TRIES);
                 let others: u64 = known
                     .files
                     .iter()
