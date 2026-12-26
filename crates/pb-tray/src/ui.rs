@@ -1425,6 +1425,7 @@ fn refresh_light(st: &State) {
     let tray = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
     if tray != 0 {
         show_face(HWND(tray as *mut _), st);
+        crate::taskbar::update();
     }
     let (paused, default) = st
         .settings
@@ -1497,7 +1498,7 @@ fn reveal(path: &std::path::Path) {
 }
 
 /// Multi-select file picker; runs on its own thread (COM STA).
-fn pick_files() -> Vec<std::path::PathBuf> {
+pub(crate) fn pick_files() -> Vec<std::path::PathBuf> {
     use windows::Win32::{
         System::Com::{
             CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER,
@@ -3423,6 +3424,53 @@ fn clipboard_reach(st: &State) -> crate::clip_access::Reach {
     crate::core::clipboard_reach(&st.settings, &phones)
 }
 
+/// A button of the About rows.
+fn about(hwnd: HWND, st: &State, item: crate::about::Item) {
+    use crate::about::{self, Item};
+    let version = env!("CARGO_PKG_VERSION");
+    match item {
+        Item::WhatsNew => crate::dialog_window::info(Dialog::notice(
+            format!("What's new in {version}"),
+            about::whats_new(),
+        )),
+        Item::Help => {
+            shell_open(&about::help_url(), None);
+        }
+        Item::Report => {
+            shell_open(&about::report_url(version), None);
+        }
+        Item::Details => {
+            let phones = paired_ids(st).len();
+            let Ok(report) = st.settings.lock().map(|s| {
+                about::report(
+                    &s,
+                    version,
+                    crate::fluent::os_build(),
+                    std::env::consts::ARCH,
+                    phones,
+                )
+            }) else {
+                return;
+            };
+            match set_clipboard_own(hwnd, &report, false) {
+                Ok(()) => pill("Details copied", 3),
+                Err(e) => pill(&format!("Couldn't copy the details: {e}"), 5),
+            }
+        }
+        // The release folder carries every licence in one file; a copy without it opens the list on the web.
+        Item::Licences => {
+            let beside = std::env::current_exe()
+                .ok()
+                .map(|p| p.with_file_name("THIRD_PARTY.txt"))
+                .filter(|p| p.is_file());
+            match beside {
+                Some(p) => shell_open(&p.to_string_lossy(), None),
+                None => shell_open(about::LICENCES_URL, None),
+            };
+        }
+    }
+}
+
 fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action) {
     use crate::settings_rows::{Action, CameraAct, ChoiceKey, Key};
     // Guarded settings ask for Windows Hello first. Once the person unlocked (the grace then holds), the same
@@ -3590,6 +3638,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 post_settings_action(raw);
             }
         }
+        Action::About(item) => about(hwnd, st, item),
         Action::OpenLogs => {
             let dir = crate::applog::dir();
             let _ = std::fs::create_dir_all(&dir);
@@ -4735,6 +4784,10 @@ pub fn create(
             },
         );
         tell_power();
+        let log = STATE.get().map(|st| st.log.clone());
+        if let Some(log) = log {
+            crate::taskbar::set_jump_list(move |l| log.line(l));
+        }
         // Real toasts with Phone Bridge's identity; balloons if that fails.
         let raw = hwnd.0 as isize;
         let push = move |ev: ToastEvent| {
@@ -4883,6 +4936,10 @@ fn add_icon(hwnd: HWND, shows: &(Face, String)) {
     }
 }
 
+const WM_TIMER_MSG: u32 = windows::Win32::UI::WindowsAndMessaging::WM_TIMER;
+/// The transfer window's "something changed" (`transfer_window::poke`).
+const WM_POKE_MSG: u32 = WM_APP + 7;
+
 /// Run the Win32 message loop until Quit.
 pub fn message_loop() {
     let mut msg = MSG::default();
@@ -4891,6 +4948,11 @@ pub fn message_loop() {
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
+            // Transfers moving or ending wake the transfer window by these two; the taskbar follows them, without
+            // a timer of its own.
+            if matches!(msg.message, WM_TIMER_MSG | WM_POKE_MSG) {
+                crate::taskbar::update();
+            }
         }
     }
 }

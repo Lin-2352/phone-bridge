@@ -195,8 +195,31 @@ fn version_info(version: &str) -> String {
     )
 }
 
+/// This version's part of the changelog, built into Settings' "What's new".
+fn whats_new(changelog: &str, version: &str) -> String {
+    let mut lines = changelog.lines();
+    lines
+        .find(|l| {
+            l.strip_prefix("## ")
+                .and_then(|h| h.split_whitespace().next())
+                == Some(version)
+        })
+        .expect("docs/CHANGELOG.md has no section for this version");
+    lines
+        .take_while(|l| !l.starts_with("## "))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../docs/CHANGELOG.md");
+    let changelog = fs::read_to_string("../../docs/CHANGELOG.md").unwrap();
+    fs::write(
+        PathBuf::from(env::var("OUT_DIR").unwrap()).join("whats_new.md"),
+        whats_new(&changelog, &env::var("CARGO_PKG_VERSION").unwrap()),
+    )
+    .unwrap();
     // Release builds carry the camera DLL inside Relay.exe, so the elevated
     // installer never reads a file beside the exe (M1.8). Without
     // PB_CAMERA_DLL (development) it reads that file, from a safe folder only.

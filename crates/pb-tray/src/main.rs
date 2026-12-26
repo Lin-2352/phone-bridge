@@ -11,6 +11,8 @@
 #[cfg(windows)]
 mod a11y;
 #[cfg_attr(not(windows), allow(dead_code))]
+mod about;
+#[cfg_attr(not(windows), allow(dead_code))]
 mod acl;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod app_name;
@@ -153,6 +155,8 @@ mod status;
 mod still;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod strings;
+#[cfg(windows)]
+mod taskbar;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod timeline;
 #[cfg(windows)]
@@ -305,6 +309,7 @@ fn main() {
     };
     let mut auto_accept = false;
     let mut send_clipboard = false;
+    let mut open_received = false;
     let mut ui_request: Option<ipc::Request> = None;
     let mut send_files: Vec<PathBuf> = Vec::new();
     let mut args = std::env::args().skip(1);
@@ -321,6 +326,14 @@ fn main() {
             "--pair" => opts.pair_on_start = true,
             a if is_test_auto_accept(a) => auto_accept = true,
             "--send-clipboard" => send_clipboard = true,
+            // The jump list's own two: pick here and hand the files on, or open the folder and be done.
+            "--send-files" => {
+                send_files = ui::pick_files();
+                if send_files.is_empty() {
+                    return;
+                }
+            }
+            "--open-received" => open_received = true,
             "--pull-clipboard" => ui_request = Some(ipc::Request::PullClipboard),
             "--settings" => ui_request = Some(ipc::Request::Settings),
             "--open" => ui_request = Some(ipc::Request::Open),
@@ -359,6 +372,15 @@ fn main() {
         }
     }
     relaunch::set(relaunch::args_for(&opts.dir, &default_dir, &opts.name));
+    if open_received {
+        let dir = settings::Settings::load(&opts.dir.join("settings.txt")).save_dir;
+        let _ = std::fs::create_dir_all(&dir);
+        if !ui::shell_open(&dir.to_string_lossy(), None) {
+            std::process::exit(1);
+        }
+        return;
+    }
+    taskbar::name_process();
     // Crisp text and correct sizes on scaled displays.
     #[allow(unsafe_code)]
     // SAFETY: called once at startup before any window exists.
@@ -570,6 +592,11 @@ fn main() {
         }
     }
 
+    // A jump list task picked while Relay was not running.
+    if let Some(r @ (ipc::Request::ShowScreen | ipc::Request::Pause)) = &ui_request {
+        ui::post_command(hwnd, command_of(r));
+    }
+
     // Started by Explorer "Send to" (or with --send) while no tray ran:
     // queue the files; the core sends them once it is up.
     if !send_files.is_empty() {
@@ -584,27 +611,7 @@ fn main() {
             .build()
             .expect("tokio runtime");
         rt.spawn(ipc::serve(ipc_tx, move |r| {
-            ui::post_command(
-                hwnd,
-                match r {
-                    ipc::Request::Settings => ui::ID_SETTINGS,
-                    ipc::Request::Open => ui::ID_OPEN_MAIN,
-                    ipc::Request::Menu => ui::ID_MENU,
-                    ipc::Request::PullClipboard => ui::ID_PULL_CLIPBOARD,
-                    ipc::Request::ShowScreen => ui::ID_SCREEN_SHOW,
-                    ipc::Request::HideScreen => ui::ID_SCREEN_HIDE,
-                    ipc::Request::CameraWindow => ui::ID_CAMERA_WINDOW,
-                    ipc::Request::StartCamera => ui::ID_CAMERA_START,
-                    ipc::Request::StopCamera => ui::ID_CAMERA_STOP,
-                    ipc::Request::AudioPhone => menu_model::ID_AUDIO_PHONE,
-                    ipc::Request::AudioPc => menu_model::ID_AUDIO_PC,
-                    ipc::Request::Quit => ui::ID_QUIT,
-                    ipc::Request::Pause => ui::ID_PAUSE_SET,
-                    ipc::Request::Resume => ui::ID_RESUME_SET,
-                    ipc::Request::ControlPhone => ui::ID_CONTROL,
-                    _ => ui::ID_SEND_CLIPBOARD,
-                },
-            )
+            ui::post_command(hwnd, command_of(r))
         }));
         let result = rt.block_on(core::run(
             opts,
@@ -666,6 +673,29 @@ mod test_hooks_absent {
     #[test]
     fn test_auto_accept_flag_is_ignored_without_test_hooks() {
         assert!(!super::is_test_auto_accept("--test-auto-accept"));
+    }
+}
+
+/// The command a running Relay does for a request from another start of it.
+#[cfg(windows)]
+fn command_of(r: &ipc::Request) -> usize {
+    match r {
+        ipc::Request::Settings => ui::ID_SETTINGS,
+        ipc::Request::Open => ui::ID_OPEN_MAIN,
+        ipc::Request::Menu => ui::ID_MENU,
+        ipc::Request::PullClipboard => ui::ID_PULL_CLIPBOARD,
+        ipc::Request::ShowScreen => ui::ID_SCREEN_SHOW,
+        ipc::Request::HideScreen => ui::ID_SCREEN_HIDE,
+        ipc::Request::CameraWindow => ui::ID_CAMERA_WINDOW,
+        ipc::Request::StartCamera => ui::ID_CAMERA_START,
+        ipc::Request::StopCamera => ui::ID_CAMERA_STOP,
+        ipc::Request::AudioPhone => menu_model::ID_AUDIO_PHONE,
+        ipc::Request::AudioPc => menu_model::ID_AUDIO_PC,
+        ipc::Request::Quit => ui::ID_QUIT,
+        ipc::Request::Pause => ui::ID_PAUSE_SET,
+        ipc::Request::Resume => ui::ID_RESUME_SET,
+        ipc::Request::ControlPhone => ui::ID_CONTROL,
+        _ => ui::ID_SEND_CLIPBOARD,
     }
 }
 

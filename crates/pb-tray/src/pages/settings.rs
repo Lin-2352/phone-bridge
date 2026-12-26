@@ -216,7 +216,7 @@ fn item_height(i: &Item) -> f32 {
             Row::CameraStatus => 120.0,
             Row::CameraWindow => 68.0,
             Row::ClearHistory => 68.0,
-            Row::LogFolder | Row::ClearLogs | Row::Updates => 68.0,
+            Row::LogFolder | Row::ClearLogs | Row::Updates | Row::Extra(_) => 68.0,
         },
     }
 }
@@ -527,6 +527,7 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
         Row::LogFolder => button(SAction::OpenLogs, 100.0, 18.0),
         Row::ClearLogs => button(SAction::ClearLogs, 100.0, 18.0),
         Row::Updates => button(SAction::CheckUpdates, 100.0, 18.0),
+        Row::Extra(item) => button(SAction::About(*item), 100.0, 18.0),
     }
 }
 
@@ -760,6 +761,10 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
             "Looks for a new version, or opens its download page",
         )
         .title(update_label(rm.update_open)),
+        (_, SAction::About(item)) => {
+            let (_, line, label, name) = item.words();
+            button(name, line).title(label)
+        }
     };
     Some((d, Action::Settings(a)))
 }
@@ -774,7 +779,8 @@ fn page_hint(page: Page) -> &'static str {
         Page::Apps => "Which apps' notifications you see",
         Page::Files => "Where received files go",
         Page::Appearance => "Theme, look and hints",
-        Page::General => "Start with Windows, control, Windows Hello, history, logs and updates",
+        Page::General => "Start with Windows, control, Windows Hello, history and logs",
+        Page::About => "Version, what's new, updates, help and licences",
     }
 }
 
@@ -1043,6 +1049,13 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
                 p.text,
             );
             fluent::button(c, b, update_label(m.update_open), false);
+        }
+        Row::Extra(item) => {
+            let (title, sub, label, _) = item.words();
+            let b = right_button(card, s, 100.0, 18.0);
+            let right = left_of(il, b.left, s);
+            two_lines(c, card, il, right, title, sub, p.text);
+            fluent::button(c, b, label, false);
         }
     }
 }
@@ -1623,7 +1636,7 @@ mod tests {
             // The list alone.
             m.open = false;
             let a = got(&m);
-            assert_eq!((links(&a), a.len()), (8, 8), "relay {relay}");
+            assert_eq!((links(&a), a.len()), (9, 9), "relay {relay}");
             assert!(content_height(512.0, 1.0, &m) <= 480.0 - 40.0 - 64.0);
             // A page alone, with the way back first.
             m.open = true;
@@ -1648,7 +1661,7 @@ mod tests {
                 .iter()
                 .filter_map(|h| click(h, &m))
                 .collect();
-            assert_eq!(links(&a), 8);
+            assert_eq!(links(&a), 9);
             assert!(!a.contains(&back) && a.contains(&set(SAction::ChangeFolder)));
         }
     }

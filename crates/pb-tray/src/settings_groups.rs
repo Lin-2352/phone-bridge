@@ -14,6 +14,8 @@ pub enum Page {
     /// Theme and look.
     Appearance,
     General,
+    /// The version, updates, help and licences.
+    About,
 }
 
 /// Every option label the window shows (fixed titles for the rows that
@@ -64,6 +66,11 @@ pub const OPTIONS: &[&str] = &[
     "When a phone removes this PC",
     "Pause Relay",
     "About",
+    "What's new",
+    "Help",
+    "Report a problem",
+    "Copy details for a report",
+    "Licences",
 ];
 
 /// The option label of a row; section headers have none.
@@ -81,12 +88,13 @@ pub fn label_of(row: &Row) -> Option<&'static str> {
         Row::LogFolder => "Log folder",
         Row::ClearLogs => "Clear all logs",
         Row::Updates => "Check for updates",
+        Row::Extra(item) => item.words().0,
         Row::Header(_) => return None,
     })
 }
 
 /// Sidebar order and titles.
-pub fn pages() -> [(Page, &'static str); 8] {
+pub fn pages() -> [(Page, &'static str); 9] {
     [
         (Page::Devices, "Devices"),
         (Page::Clipboard, "Clipboard"),
@@ -96,6 +104,7 @@ pub fn pages() -> [(Page, &'static str); 8] {
         (Page::Files, "Files"),
         (Page::Appearance, "Appearance"),
         (Page::General, "General"),
+        (Page::About, "About"),
     ]
 }
 
@@ -133,6 +142,13 @@ pub fn page_of(option: &str) -> Page {
         | "Save received files to"
         | "Hello before saving files"
         | "Show in Explorer \u{201c}Send to\u{201d}" => Page::Files,
+        "About"
+        | "Check for updates"
+        | "What's new"
+        | "Help"
+        | "Report a problem"
+        | "Copy details for a report"
+        | "Licences" => Page::About,
         // "Keep history", "Clear history", "Theme", "Start with Windows" ...
         _ => Page::General,
     }
@@ -180,6 +196,7 @@ fn texts(row: &Row, m: &Model) -> Vec<String> {
             "Delete every log file on this PC".into(),
         ],
         Row::Updates => vec!["Check for updates".into(), m.update_note.clone()],
+        Row::Extra(item) => vec![item.words().0.into(), item.words().1.into()],
     }
 }
 
@@ -231,7 +248,8 @@ mod tests {
                 "Apps",
                 "Files",
                 "Appearance",
-                "General"
+                "General",
+                "About"
             ]
         );
     }

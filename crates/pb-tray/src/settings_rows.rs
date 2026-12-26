@@ -413,6 +413,8 @@ pub enum Action {
     ClearLogs,
     /// Ask GitHub for the release list, or open the release page once one was found.
     CheckUpdates,
+    /// One of the About rows' buttons.
+    About(crate::about::Item),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -439,6 +441,8 @@ pub enum Row {
     ClearLogs,
     /// Check for a newer release (a button; asks GitHub only when pressed).
     Updates,
+    /// What's new, help, a problem report, the details for one, and the licences.
+    Extra(crate::about::Item),
 }
 
 pub fn rows(m: &Model) -> Vec<Row> {
@@ -645,6 +649,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
     v.push(Row::Header("About"));
     v.push(Row::About);
     v.push(Row::Updates);
+    v.extend(crate::about::ITEMS.map(Row::Extra));
     v
 }
 
