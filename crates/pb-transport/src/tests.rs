@@ -1143,7 +1143,9 @@ async fn one_address_runs_one_pairing_attempt_at_a_time() {
         .await
         .expect("a second attempt from one address is turned away");
     assert!(
-        matches!(&why, ConnectionError::ApplicationClosed(c) if c.reason.as_ref() == b"busy"),
+        matches!(&why, ConnectionError::ApplicationClosed(c) if c.reason.as_ref() == b"busy"
+            // 429 reads as "busy" on the other side; 400 read as "pairing refused".
+            && c.error_code == crate::CLOSE_BUSY.into()),
         "{why:?}"
     );
     assert!(first.close_reason().is_none(), "the first keeps running");

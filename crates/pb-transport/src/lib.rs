@@ -1310,14 +1310,14 @@ impl Node {
                     drop(permit);
                     // One attempt per address: its silent connections cannot fill every pairing slot.
                     // shortcut: a host with two addresses still gets two, and a first attempt that died silently keeps
-                    // its address until it times out (about a minute), so an immediate retry reads as refused. Let the
+                    // its address until it times out (about a minute), so an immediate retry reads as busy. Let the
                     // newer attempt take over if either is met in practice.
                     let Some(_from) = PairingFrom::claim(&pairing_from, source) else {
-                        conn.close(CLOSE_PAIR_FAILED.into(), b"busy");
+                        conn.close(CLOSE_BUSY.into(), b"busy");
                         return;
                     };
                     let Ok(_pairing) = pair_slots.try_acquire_owned() else {
-                        conn.close(CLOSE_PAIR_FAILED.into(), b"busy");
+                        conn.close(CLOSE_BUSY.into(), b"busy");
                         return;
                     };
                     // Time-boxed as a whole: a stalled peer cannot hold the slot for ever.
