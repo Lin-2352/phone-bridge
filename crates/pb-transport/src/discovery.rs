@@ -334,7 +334,7 @@ impl Node {
             let theirs = hello.unix_time / WINDOW_SECS;
             // Both far below i64::MAX after the division.
             let off = theirs as i64 - window(0) as i64;
-            lock(&self.inner.clocks).set(peer, (off.abs() > 1).then_some(off));
+            lock(&self.inner.clocks).set(peer, (off != 0).then_some(off));
         }
         if hello.supports(pb_protocol::CAP_DISCOVERY2) {
             lock(&self.inner.marks).mark(peer);
@@ -435,7 +435,7 @@ impl Node {
     }
 
     /// The windows accepted from `peer`: this clock's and its neighbours, and the same around the peer's clock when
-    /// its last `Hello` showed it far off.
+    /// its last `Hello` showed it in another window.
     fn windows_for(&self, peer: &PeerId) -> Vec<u64> {
         let theirs = lock(&self.inner.clocks).get(peer);
         std::iter::once(0)

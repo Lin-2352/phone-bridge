@@ -323,7 +323,7 @@ impl Marks {
 }
 
 /// How far each peer's clock is from this one, in 30-minute windows, as its last `Hello` said: what keeps two
-/// devices recognising each other's probes when their clocks disagree. Only peers more than one window off are kept.
+/// devices recognising each other's probes when their clocks disagree. Only peers in another window are kept.
 #[derive(Default)]
 pub struct Clocks {
     offsets: Vec<(PeerId, i64)>,

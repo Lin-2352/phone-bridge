@@ -6921,6 +6921,22 @@ async fn a_peer_with_a_clock_three_windows_off_is_still_found() {
     let _ = std::fs::remove_file(file);
 }
 
+/// One window apart counts too: the peer's own neighbours then reach two windows from this clock.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_clock_one_window_off_is_remembered() {
+    let (pc, mut pc_ev, _) = node(173, "PC").await;
+    let (phone, _pev, _) = node(174, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let id = phone.peer_id();
+    let now = crate::discovery::test_window();
+    let mut hello = pb_protocol::Hello::new("Phone", pb_protocol::local_capabilities());
+    hello.unix_time = (now - 1) * 1800 + 900;
+    pc.note_peer_capabilities(id, &hello);
+    let tag = crate::discovery::test_tag_at(&id, now - 2);
+    assert_eq!(pc.peer_for_tag(&tag), Some(id));
+}
+
 /// A session tells each end the other's clock.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hello_carries_the_time() {
