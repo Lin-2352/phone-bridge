@@ -1241,7 +1241,10 @@ pub fn wash(c: &Canvas, r: &RectF, radius: f32, alpha: f32) {
         return;
     }
     if c.p.hc {
-        return round_rect(c, r, None, Some(c.p.text), radius, false);
+        // A second line inside the edge: it shows on any of the theme's fills, outlined or not.
+        let d = 2.0 * c.s;
+        let inner = rectf(r.left + d, r.top + d, r.right - d, r.bottom - d);
+        return round_rect(c, &inner, None, Some(c.p.text), radius, false);
     }
     let q = D2D1_ROUNDED_RECT {
         rect: *r,
@@ -1328,8 +1331,10 @@ pub fn round_rect(
         }
     };
     // A high-contrast theme has no tints: the shape's edge stands for one.
+    // And a theme may give its button face the window's own colour, so what is filled with it has an edge.
     let (fill, stroke) = match fill {
         Some((rgb, alpha)) if c.p.hc && alpha < 1.0 => (None, stroke.or(Some(rgb))),
+        Some((rgb, _)) if c.p.hc && rgb == c.p.hover => (fill, stroke.or(Some(c.p.text))),
         _ => (fill, stroke),
     };
     // SAFETY: drawing calls inside the surface's BeginDraw/EndDraw.

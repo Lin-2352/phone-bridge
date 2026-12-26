@@ -449,6 +449,27 @@ pub fn close() {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn high_contrast_uses_only_windows_colours() {
+        use std::time::{Duration, Instant};
+        *super::CURRENT.lock().unwrap() = Some(super::Shown {
+            hwnd: 0,
+            matrix: super::qr::encode("relay-review-only").unwrap(),
+            shown_at: Instant::now(),
+            refresh_in: Duration::from_secs(30),
+            closes_at: Instant::now() + Duration::from_secs(120),
+        });
+        // The code stays black on white in every theme, so that the phone's camera reads it.
+        crate::d2d::assert_windows_colours_but(
+            crate::look::SurfaceKind::Qr,
+            "pairing-code",
+            (460, 536),
+            &[0xFF_FFFF, 0x00_0000],
+            |c, area| super::draw(c, area),
+        );
+        *super::CURRENT.lock().unwrap() = None;
+    }
+
+    #[test]
     #[ignore]
     fn write_qr_window_pngs() {
         use std::time::{Duration, Instant};

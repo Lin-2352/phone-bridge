@@ -107,6 +107,10 @@ pub fn draw(
     for (r, ht, glyph) in buttons {
         let is_close = ht == HTCLOSE;
         let (fill, mut glyph_rgb) = match (pressed == Some(ht), hover == Some(ht)) {
+            // A high-contrast theme: its own highlight, for Close too.
+            (down, over) if c.p.hc && (down || over && pressed.is_none()) => {
+                (Some((c.p.primary, 1.0)), c.p.on_primary)
+            }
             (true, _) if is_close => (Some((CLOSE_RED, 0.8)), 0xFFFFFF),
             (_, true) if is_close && pressed.is_none() => (Some((CLOSE_RED, 1.0)), 0xFFFFFF),
             (true, _) => (Some((c.p.text, 0.16)), c.p.text),

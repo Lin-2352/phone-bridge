@@ -964,21 +964,25 @@ const HINTED: [&str; 6] = [
 /// What is wrong with the pictures whose name passes `keep`: a light that crowds its words, leaves its card or
 /// lies on a neighbour, and words that are cut. Rows cut by the window's bottom edge are not judged there.
 fn faults(keep: impl Fn(&str) -> bool) -> Vec<String> {
+    // Tall, so that everything below the fold is laid out too.
+    faults_at(
+        &[
+            (640.0, 480.0, 1.0),
+            (640.0, 2400.0, 1.0),
+            (1000.0, 700.0, 1.0),
+            (1000.0, 2400.0, 1.0),
+            (640.0, 2400.0, 1.5),
+            (1000.0, 2400.0, 1.5),
+        ],
+        keep,
+    )
+}
+
+fn faults_at(sizes: &[(f32, f32, f32)], keep: impl Fn(&str) -> bool) -> Vec<String> {
     use crate::fluent::seen::{record, Ink};
     let mut bad = std::collections::BTreeSet::new();
     for look in [crate::look::Look::Native, crate::look::Look::Relay] {
-        // Tall, so that everything below the fold is laid out too.
-        for k in cases(
-            look,
-            &[
-                (640.0, 480.0, 1.0),
-                (640.0, 2400.0, 1.0),
-                (1000.0, 700.0, 1.0),
-                (1000.0, 2400.0, 1.0),
-                (640.0, 2400.0, 1.5),
-                (1000.0, 2400.0, 1.5),
-            ],
-        ) {
+        for k in cases(look, sizes) {
             if !keep(&k.name) {
                 continue;
             }
@@ -1246,4 +1250,21 @@ fn an_empty_transfers_page_says_its_whole_hint() {
 fn every_highlight_has_room_and_stays_in_its_card() {
     let bad = faults(|_| true);
     assert!(bad.is_empty(), "{} faults: {bad:#?}", bad.len());
+}
+
+/// Windows' text size at 150 and 225 % in the narrowest window, 640 pixels wide at 100 % scaling: nothing of Relay's
+/// own is cut, leaves its place or lies on a neighbour. `large-*.png` show each page.
+#[test]
+fn every_page_fits_640_px_at_large_text() {
+    // A case's size is in the units its scale multiplies, so the window's 640 px are divided by the text size.
+    let at = |h: f32, t: f32| (640.0 / t, h / t, t);
+    let shown = [at(480.0, 1.5), at(480.0, 2.25)];
+    for k in cases(crate::look::Look::Relay, &shown) {
+        let px = picture(&k, false);
+        let file = crate::d2d::eyes_dir().join(format!("large-{}.png", k.name));
+        crate::d2d::write_png(&file, k.w.round() as u32, k.h.round() as u32, &px);
+    }
+    let sizes = [shown[0], at(2400.0, 1.5), shown[1], at(3600.0, 2.25)];
+    let bad = faults_at(&sizes, |_| true);
+    assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
 }

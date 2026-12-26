@@ -55,7 +55,7 @@ use windows::{
                 PM_QS_INPUT, PM_REMOVE, SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE,
                 SIZE_RESTORED, SM_CXDRAG, SM_CXFRAME, SM_CXPADDEDBORDER, SM_CYDRAG,
                 SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_RESTORE,
-                GetWindowPlacement, SW_SHOW, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
+                GetWindowPlacement, IsWindowVisible, SW_SHOW, SW_SHOWMAXIMIZED, WINDOWPLACEMENT, WPF_RESTORETOMAXIMIZED, WM_ACTIVATE, WM_CAPTURECHANGED, WM_COMMAND, WM_CONTEXTMENU, WM_DESTROY,
                 WM_DPICHANGED, WM_DROPFILES, WM_ERASEBKGND, WM_EXITSIZEMOVE, WM_GETMINMAXINFO,
                 WM_GETOBJECT, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE,
                 WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK,
@@ -3118,6 +3118,7 @@ fn arrow_key(hwnd: HWND, vk: u16) -> bool {
             return true;
         }
         Some(Out::Cleared) => {
+            save_rect(hwnd);
             // A closed panel gives the message box back.
             fit_scroll(hwnd);
             sync_search(hwnd);
@@ -3273,6 +3274,12 @@ fn toggle_side(hwnd: HWND) {
 
 /// A click, Enter or Space on `t`.
 fn activate(hwnd: HWND, t: Target) {
+    run_target(hwnd, t);
+    // A Settings page opened or left is kept at once.
+    save_rect(hwnd);
+}
+
+fn run_target(hwnd: HWND, t: Target) {
     if t == Target::Fold {
         toggle_side(hwnd);
         return;
@@ -4231,11 +4238,15 @@ fn save_rect(hwnd: HWND) {
     ) else {
         return;
     };
-    let maximized = is_maximized(hwnd);
+    // Not yet on screen, it is not yet maximised: what was saved stands.
+    // SAFETY: plain query on our own window.
+    let maximized = unsafe { IsWindowVisible(hwnd) }
+        .as_bool()
+        .then(|| is_maximized(hwnd));
     let moved = host.settings.lock().is_ok_and(|mut s| {
         let before = s.clone();
         s.main_window_rect = rect.or(s.main_window_rect);
-        s.window_maximized = maximized;
+        s.window_maximized = maximized.unwrap_or(s.window_maximized);
         s.last_page = format!("{page:?}");
         s.last_settings = format!("{sub:?}");
         s.settings_open = open;
@@ -4534,6 +4545,13 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_SIZE => {
             if wparam.0 == SIZE_RESTORED as usize {
                 note_normal(hwnd);
+            }
+            // Maximised or back: kept at once. A drag of an edge sends the same, so only on a change.
+            let kept = HOST
+                .get()
+                .and_then(|h| h.settings.lock().ok().map(|s| s.window_maximized));
+            if kept.is_some_and(|k| k != is_maximized(hwnd)) {
+                save_rect(hwnd);
             }
             // Back from the taskbar: the tray's one-second refresh stopped while it was minimized.
             if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
@@ -5509,7 +5527,9 @@ pub fn refresh() {
             pages::transfers::set_selection(model.transfers.selected.clone());
         }
         let changed = st.model != model;
-        if st.page == Page::Home {
+        // Another phone's conversation coming into view is nothing that arrived.
+        let shown = |m: &Model| m.home.phone.as_ref().and_then(|p| p.id);
+        if st.page == Page::Home && shown(&st.model) == shown(&model) {
             let now = crate::timeline::now_unix();
             said = arrived(&st.model.home.recent, &model.home.recent, now);
         }
@@ -5580,6 +5600,12 @@ mod tests {
             if let Some(sub) = sub {
                 (snap.model.settings.sub, snap.model.settings.open) = (sub, true);
             }
+            // The title bar's Close under the pointer, and held, on the first two pictures.
+            (snap.cap_hover, snap.cap_pressed) = match page {
+                Page::Home => (Some(HTCLOSE), None),
+                Page::Devices => (Some(HTCLOSE), Some(HTCLOSE)),
+                _ => (None, None),
+            };
             let name = match sub {
                 Some(s) => format!("main-settings-{s:?}"),
                 None => format!("main-{page:?}"),

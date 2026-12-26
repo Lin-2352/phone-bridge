@@ -1391,6 +1391,18 @@ pub(crate) fn assert_windows_colours(
     (w, h): (u32, u32),
     paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
 ) {
+    assert_windows_colours_but(kind, name, (w, h), &[], paint);
+}
+
+/// As `assert_windows_colours`, for a picture that also holds `also`, which no theme may change.
+#[cfg(test)]
+pub(crate) fn assert_windows_colours_but(
+    kind: crate::look::SurfaceKind,
+    name: &str,
+    (w, h): (u32, u32),
+    also: &[u32],
+    paint: impl FnOnce(&mut fluent::Canvas, fluent::RectF),
+) {
     let shot = Shot {
         look: crate::look::Look::Relay,
         dark: false,
@@ -1413,7 +1425,7 @@ pub(crate) fn assert_windows_colours(
     write_png(&eyes_dir().join(format!("hc-{name}.png")), w, h, &img);
     let mut bad: Vec<String> = used
         .iter()
-        .filter(|(rgb, a)| *a > 0.0 && (*a < 1.0 || !own.contains(rgb)))
+        .filter(|(rgb, a)| *a > 0.0 && (*a < 1.0 || !own.contains(rgb) && !also.contains(rgb)))
         .map(|(rgb, a)| format!("{rgb:06X}@{a}"))
         .collect();
     bad.sort();
