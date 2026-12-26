@@ -89,6 +89,7 @@ class MainActivity : FragmentActivity() {
         tabRequest.intValue = savedInstanceState?.getInt(TAB_REQUEST) ?: 0
         if (savedInstanceState == null) requestedTab.value = startTab(intent, debuggable)
         transfersRequest.intValue = savedInstanceState?.getInt(SHOW_TRANSFERS) ?: if (intent.hasExtra(SHOW_TRANSFERS)) 1 else 0
+        if (savedInstanceState == null) cancelFilesNote(this, intent)
         Timeline.init(this)
         ThemeChoice.loadFrom(prefs)
         Bridge.allowControl.value = prefs.allowControl
@@ -175,6 +176,7 @@ class MainActivity : FragmentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.hasExtra(SHOW_TRANSFERS)) transfersRequest.intValue++
+        cancelFilesNote(this, intent)
         // Only an explicit `tab` moves the bar: other re-launches (notification, pairing) keep the tab.
         if (debuggable && intent.hasExtra(TAB_EXTRA)) {
             requestedTab.value = startTab(intent, debuggable)

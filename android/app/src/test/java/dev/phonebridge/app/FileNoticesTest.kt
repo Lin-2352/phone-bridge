@@ -51,4 +51,16 @@ class FileNoticesTest {
         send(notes, "Desk PC", 3)
         assertEquals(listOf("Desk PC sent picture 3.jpg"), titles())
     }
+
+    /** An action button does not take its notice away by itself, as a tap on the notice does. */
+    @Test
+    fun open_takes_the_many_files_notice_away() {
+        nm.cancelAll()
+        val notes = EventNotes(ctx)
+        send(notes, "Pixel 8", 1)
+        send(notes, "Pixel 8", 2)
+        val open = nm.activeNotifications.single().notification.actions.single().actionIntent
+        cancelFilesNote(ctx, org.robolectric.Shadows.shadowOf(open).savedIntent)
+        assertEquals(emptyList<String>(), titles())
+    }
 }

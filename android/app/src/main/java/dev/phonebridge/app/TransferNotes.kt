@@ -15,6 +15,14 @@ import uniffi.pb_ffi.PbEvent
 /** On an intent for [MainActivity]: open the Transfers screen. */
 const val SHOW_TRANSFERS = "transfers"
 
+/** An action button does not clear its notice by itself: Open names the one to take away. */
+fun cancelFilesNote(ctx: Context, intent: Intent) {
+    val tag = intent.getStringExtra(FILES_NOTE_TAG) ?: return
+    ctx.getSystemService(NotificationManager::class.java).cancel(tag, FILES_ID)
+}
+
+private const val FILES_NOTE_TAG = "files_note"
+
 /** The quiet progress notification of each direction: what the Transfers list says, in one line. */
 object TransferNotes {
     /** Draws the list as it is now, so two files at once and a retry read right, and an ended one leaves. */
@@ -58,10 +66,12 @@ object TransferNotes {
         show(ctx, incoming = true)
     }
 
-    /** Relay with its Transfers screen open. */
-    fun open(ctx: Context): PendingIntent = PendingIntent.getActivity(
-        ctx, 62,
-        Intent(ctx, MainActivity::class.java).putExtra(SHOW_TRANSFERS, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+    /** Relay with its Transfers screen open; [filesTag] is the files notice that goes then. */
+    fun open(ctx: Context, filesTag: String? = null): PendingIntent = PendingIntent.getActivity(
+        // A request code of its own for each PC, or one PC's extra would overwrite another's.
+        ctx, filesTag?.hashCode() ?: 62,
+        Intent(ctx, MainActivity::class.java).putExtra(SHOW_TRANSFERS, true).putExtra(FILES_NOTE_TAG, filesTag)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
         PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
     )
 }

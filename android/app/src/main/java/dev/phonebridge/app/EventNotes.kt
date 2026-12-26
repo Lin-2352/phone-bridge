@@ -22,7 +22,7 @@ internal const val OFFER_EXTRA = "dev.phonebridge.app.offer"
 private const val UNSAVED_ID = 1
 
 /** Under "files:<PC>" as tag, for the same reason. */
-private const val FILES_ID = 2
+internal const val FILES_ID = 2
 private const val FILES_COUNT = "dev.phonebridge.app.files.count"
 private const val FILES_BYTES = "dev.phonebridge.app.files.bytes"
 private const val FILES_PHOTOS = "dev.phonebridge.app.files.photos"
@@ -53,7 +53,7 @@ internal class EventNotes(private val ctx: Context) {
         val batch = Batch(before.count + 1, before.bytes + size.toLong(), before.photos && mime.startsWith("image/"), now)
         batches[from] = batch
         val many = batch.count > 1
-        val open = if (many) TransferNotes.open(ctx) else PendingIntent.getActivity(
+        val open = if (many) TransferNotes.open(ctx, tag) else PendingIntent.getActivity(
             ctx, tag.hashCode(),
             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
