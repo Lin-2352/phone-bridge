@@ -254,6 +254,59 @@ mod tests {
         }
     }
 
+    /// The main window: on every page, with something in every list, and on every Settings page, a screen reader
+    /// gets every control that takes the pointer, each with a name; the side bar's entries too.
+    #[test]
+    fn the_screen_reader_names_every_control_on_every_page_of_the_main_window() {
+        let nav: Vec<NavItem> = Page::ALL
+            .iter()
+            .enumerate()
+            .map(|(k, p)| NavItem {
+                id: k as u32 + 1,
+                label: p.label(),
+                desc: pages::nav_desc(*p, false),
+                rect: rectf(0.0, k as f32 * 70.0, 80.0, k as f32 * 70.0 + 64.0),
+                current: k == 0,
+            })
+            .collect();
+        let r = rectf(0.0, 0.0, 900.0, 4000.0);
+        let check = |page: Page, m: &Model| {
+            let hits = pages::layout(page, r, r, 1.0, m);
+            let t = tree(&nav, page, &hits, 100, m);
+            assert_eq!(
+                t.len(),
+                nav.len() + hits.len(),
+                "{page:?}: a control has no name"
+            );
+            assert!(
+                t.iter().all(|n| !n.name.trim().is_empty()),
+                "{page:?}: {t:?}"
+            );
+            t
+        };
+        let mut m = crate::review_samples::main_model();
+        for page in Page::ALL {
+            check(page, &m);
+        }
+        for (sub, title) in crate::settings_groups::pages() {
+            m.settings.sub = sub;
+            let t = check(Page::Settings, &m);
+            assert!(t.iter().any(|n| n.name == title), "no link to {title}");
+        }
+        // The About page's copy button is the one thing on a Settings page to copy.
+        m.settings.sub = crate::settings_groups::Page::About;
+        let about = check(Page::Settings, &m);
+        for name in [
+            "Copy details for a report",
+            "Read what's new",
+            "Open licences",
+        ] {
+            assert!(about.iter().any(|n| n.name == name), "{name}");
+        }
+        let fold = pages::fold_desc(false);
+        assert!(!fold.name.is_empty() && !fold.hint.is_empty());
+    }
+
     #[test]
     fn nav_comes_first_and_ids_are_unique_and_named() {
         let m = Model {
