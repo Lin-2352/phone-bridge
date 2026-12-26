@@ -294,4 +294,23 @@ class OutgoingShareTest {
         assertEquals(listOf("a"), asked)
         assertTrue(Transfers.items.toList().none { it.retry })
     }
+
+    @Test fun after_a_cancel_on_either_side_the_retry_is_a_new_batch() {
+        knowsBatches = true
+        for (reason in listOf("the other device cancelled the transfer", null)) {
+            Transfers.items.clear()
+            batches.clear()
+            asked.clear()
+            // null: Cancel on this phone's notification while the first file goes.
+            answer = { name -> reason?.takeIf { name == "a" } ?: if (reason == null) { OutgoingShare.cancelAll(); "transfer cancelled" } else null }
+            val files = send("a", "b")
+            val first = batches.first()!!.id
+            answer = { null }
+            batches.clear()
+            asked.clear()
+            OutgoingShare.retry(app, longArrayOf(files[0].id))
+            waitFor { asked.size == 1 && states().none { it == TransferState.Waiting } }
+            assertTrue("$reason", batches.singleOrNull()?.id != first)
+        }
+    }
 }

@@ -201,6 +201,8 @@ object OutgoingShare {
         var away: String? = null
         // Batches the PC said no to, or has no room for, with why: their other files are not offered.
         val over = HashMap<ULong, String>()
+        // Batches someone cancelled: what is sent again is a new question.
+        val cut = HashSet<ULong>()
         for (f in files) {
             if (!waiting.remove(f.id, mine.getValue(f.id))) {
                 // Cancelled while it waited: its row has ended and offers Retry (which may be under way again).
@@ -226,6 +228,8 @@ object OutgoingShare {
             f.batch?.let { b ->
                 // A PC without batches answers about each file by itself: its no is about that one alone.
                 if (("the other device declined" in reason || NO_ROOM in reason) && node.peerSupports(peer.id, "batch")) over[b.id] = reason
+                // Cancelled on the PC, or by this phone's notification (every file): not by one row's Cancel.
+                if ("the other device cancelled the transfer" in reason || cancelled[f.id] == true) cut += b.id
             }
             val p = sendProblem(reason, pc, f.name, LanRoute.fact)
             val stopped = isCancelled(reason)
@@ -246,7 +250,7 @@ object OutgoingShare {
             tell = tell || cancelled[f.id] != false
         }
         // Sending these again is a new question: the old batch stays answered on the PC.
-        files.filter { it.batch?.id in over }.forEach { it.batch = null }
+        files.filter { it.batch?.id in over || it.batch?.id in cut }.forEach { it.batch = null }
         TransferNotes.show(app, incoming = false)
         if (tell) notifyFailed(app, note, batchNote(files.size, failed, allCancelled, pc), retryable)
     }
@@ -308,11 +312,7 @@ object OutgoingShare {
     /** Cancel on the notification: everything this phone is sending. */
     fun cancelAll() {
         Transfers.items.toList().filter { it.outgoing && (it.state == TransferState.Waiting || it.state == TransferState.Running) }
-            .forEach {
-                cancelled[it.transfer] = true
-                waiting[it.transfer]?.file?.batch = null
-                endWaiting(it.transfer)
-            }
+            .forEach { cancelled[it.transfer] = true; endWaiting(it.transfer) }
         Bridge.node?.cancelTransfers(incoming = false)
     }
 
