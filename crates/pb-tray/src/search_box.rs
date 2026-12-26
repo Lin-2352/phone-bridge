@@ -241,7 +241,7 @@ unsafe extern "system" fn subclass(
                 if crate::main_window::is_window_shortcut(
                     wparam.0 as u16,
                     GetKeyState(0x11) < 0,
-                    msg == WM_SYSKEYDOWN,
+                    GetKeyState(0x12) < 0,
                 ) =>
             {
                 if let Ok(parent) = GetParent(hwnd) {

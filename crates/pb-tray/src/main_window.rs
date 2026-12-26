@@ -2609,11 +2609,53 @@ pub(crate) fn is_window_shortcut(vk: u16, ctrl: bool, alt: bool) -> bool {
     key.is_some_and(|k| !matches!(k, Shortcut::Rename | Shortcut::Delete))
 }
 
+/// The phone F2 renames: the one with the focus, else the default one.
+fn rename_of(page: Page, focused: Option<u32>, m: &pages::devices::DevicesModel) -> Option<usize> {
+    let on_row = focused.and_then(|id| {
+        pages::combined::menu_phone(page, id, m)
+            .or_else(|| pages::devices::phone_of_hit(id).filter(|_| page == Page::Devices))
+    });
+    let k = on_row.or(m.default).unwrap_or(0);
+    (k < m.devices.len()).then_some(k)
+}
+
+/// The files of a drop, and the drop's memory given back.
+fn dropped_files(drop: HDROP) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    // SAFETY: the HDROP is the caller's own; each name is read into a buffer of the size the shell reported,
+    // then the handle is released with DragFinish.
+    unsafe {
+        let n = DragQueryFileW(drop, u32::MAX, None);
+        for i in 0..n {
+            let len = DragQueryFileW(drop, i, None) as usize;
+            let mut buf = vec![0u16; len + 1];
+            DragQueryFileW(drop, i, Some(&mut buf));
+            files.push(std::path::PathBuf::from(String::from_utf16_lossy(
+                &buf[..len],
+            )));
+        }
+        DragFinish(drop);
+    }
+    files
+}
+
 /// Does what a shortcut says; false when this press is none of them.
-fn shortcut_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool) -> bool {
+fn shortcut_key(hwnd: HWND, vk: u16, lparam: isize) -> bool {
+    // SAFETY: plain keyboard state queries. Alt is asked too: AltGr arrives as Ctrl and Alt, and types.
+    let (ctrl, alt) = unsafe { (GetKeyState(0x11) < 0, GetKeyState(0x12) < 0) };
     let Some(key) = Shortcut::of(vk, ctrl, alt) else {
         return false;
     };
+    // Held down: once, not a file picker for every repeat.
+    if is_key_repeat(lparam) {
+        return true;
+    }
+    // An open name field ends here, so it is not carried to another page.
+    if key != Shortcut::Rename && RENAME.with(|n| n.borrow().is_some()) {
+        // SAFETY: focus to our own window; the field's EN_KILLFOCUS does the rest.
+        let _ = unsafe { SetFocus(Some(hwnd)) };
+        RENAME.with(|n| n.borrow_mut().take());
+    }
     match key {
         Shortcut::Search => {
             with(hwnd, |st| {
@@ -2657,14 +2699,11 @@ fn shortcut_key(hwnd: HWND, vk: u16, ctrl: bool, alt: bool) -> bool {
         Shortcut::Rename => {
             let k = with(hwnd, |st| {
                 let focused = st.focus.and_then(target_of).and_then(|t| match t {
-                    Target::Hit(id) if st.page == Page::Devices => pages::devices::phone_of_hit(id),
+                    Target::Hit(id) => Some(id),
                     _ => None,
                 });
-                let k = focused.or(st.model.devices.default).unwrap_or(0);
-                (k < st.model.devices.devices.len()).then(|| {
-                    switch(st, Page::Devices);
-                    k
-                })
+                let k = rename_of(st.page, focused, &st.model.devices);
+                k.inspect(|_| switch(st, Page::Devices))
             });
             if let Some(k) = k.flatten() {
                 perform(hwnd, Some(pages::Action::StartRename(k)));
@@ -2980,6 +3019,8 @@ fn rebuild_timeline(st: &mut State, exp: &pages::timeline_view::Expansion) {
     let keys = shown.row_keys();
     st.sel.retain(|k| keys.contains(k));
     shown.selected = st.sel.clone();
+    // The base list's "10 min ago" is as old as the base.
+    shown.retime(crate::timeline::now_unix());
     st.model.timeline = Arc::new(shown);
     // A popup whose row went away goes too (review focus 2): Details when the row is deleted, the
     // row menu when its row is no longer drawn. Closing is posted: this runs inside a borrow.
@@ -3243,6 +3284,8 @@ fn perform(hwnd: HWND, action: Option<pages::Action>) {
                 repaint(hwnd);
             }
         }
+        // One row taken off the list has the same Undo as several.
+        Some(pages::Action::TransferDismiss(id)) => delete_transfers(hwnd, vec![id], Vec::new()),
         Some(a) => {
             if let Some(host) = HOST.get() {
                 (host.act)(a);
@@ -4362,6 +4405,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
                 crate::ui::wake_timeline();
             }
+            // Stops the time-ago timer when minimised, starts it again when restored.
+            keep_time(hwnd);
             fit_scroll(hwnd);
             sync_search(hwnd);
             // SAFETY: synchronous repaint of our own window.
@@ -4788,22 +4833,15 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // inside its group (the nav rail, or the page); Left / Right fold a
         // Timeline day; Esc drops the ring.
         // SAFETY: a plain keyboard state query.
-        WM_KEYDOWN if list_key(hwnd, wparam.0 as u16, unsafe { GetKeyState(0x11) } < 0) => {
-            LRESULT(0)
-        }
-        // SAFETY: a plain keyboard state query.
         WM_KEYDOWN
-            if shortcut_key(
-                hwnd,
-                wparam.0 as u16,
-                unsafe { GetKeyState(0x11) } < 0,
-                false,
-            ) =>
+            if !is_key_repeat(lparam.0)
+                && list_key(hwnd, wparam.0 as u16, unsafe { GetKeyState(0x11) } < 0) =>
         {
             LRESULT(0)
         }
+        WM_KEYDOWN if shortcut_key(hwnd, wparam.0 as u16, lparam.0) => LRESULT(0),
         // Alt+Left comes as a system key.
-        WM_SYSKEYDOWN if shortcut_key(hwnd, wparam.0 as u16, false, true) => LRESULT(0),
+        WM_SYSKEYDOWN if shortcut_key(hwnd, wparam.0 as u16, lparam.0) => LRESULT(0),
         WM_KEYDOWN if arrow_key(hwnd, wparam.0 as u16) => LRESULT(0),
         WM_KEYDOWN if scroll_key(wparam.0 as u16) => {
             let key = wparam.0 as u16;
@@ -4982,22 +5020,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DROPFILES => {
-            let drop = HDROP(wparam.0 as *mut _);
-            let mut files = Vec::new();
-            // SAFETY: the HDROP comes from the shell for this message; each name is read into a
-            // buffer of the size the shell reported, then the handle is released with DragFinish.
-            unsafe {
-                let n = DragQueryFileW(drop, u32::MAX, None);
-                for i in 0..n {
-                    let len = DragQueryFileW(drop, i, None) as usize;
-                    let mut buf = vec![0u16; len + 1];
-                    DragQueryFileW(drop, i, Some(&mut buf));
-                    files.push(std::path::PathBuf::from(String::from_utf16_lossy(
-                        &buf[..len],
-                    )));
-                }
-                DragFinish(drop);
-            }
+            let files = dropped_files(HDROP(wparam.0 as *mut _));
             if let (false, Some(host)) = (files.is_empty(), HOST.get()) {
                 (host.act)(pages::Action::DropFiles(files));
             }
@@ -7673,6 +7696,8 @@ mod tests {
             let (vk, ctrl, alt) = press(key.words());
             assert_eq!(Shortcut::of(vk, ctrl, alt), Some(key), "{}", key.words());
         }
+        // AltGr is Ctrl and Alt together: it types.
+        assert_eq!(Shortcut::of(0x34, true, true), None);
         // Every hint that names one of them.
         for page in Page::ALL {
             assert_eq!(nav_hint(page, false).keys, Shortcut::Go(page).words());
@@ -7691,6 +7716,32 @@ mod tests {
         };
         assert_eq!(keys_of(Page::Home, "Send files"), "Ctrl+O");
         assert_eq!(keys_of(Page::Devices, "Rename"), "F2");
+    }
+
+    #[test]
+    fn f2_renames_the_phone_that_has_the_focus() {
+        let m = crate::review_samples::main_model();
+        let side = pages::combined::side_layout(rectf(0.0, 0.0, 200.0, 400.0), 1.0, &m.devices);
+        let default = m.devices.default.unwrap_or(0);
+        let other = 1 - default;
+        assert_eq!(
+            rename_of(Page::Home, Some(side[other].id), &m.devices),
+            Some(other)
+        );
+        assert_eq!(rename_of(Page::Timeline, None, &m.devices), Some(default));
+    }
+
+    #[test]
+    fn files_dropped_anywhere_on_the_window_are_read() {
+        std::thread::spawn(|| {
+            // SAFETY: OLE on this test's own thread.
+            unsafe { windows::Win32::System::Ole::OleInitialize(None) }.expect("OLE");
+            let file = concat!(env!("CARGO_MANIFEST_DIR"), "\\Cargo.toml");
+            let dropped = crate::drag_out::tests_hdrop(file);
+            assert_eq!(dropped_files(dropped), [std::path::PathBuf::from(file)]);
+        })
+        .join()
+        .unwrap();
     }
 
     #[test]

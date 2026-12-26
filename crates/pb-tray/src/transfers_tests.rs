@@ -786,3 +786,21 @@ fn removed_rows_come_back_with_one_undo() {
     let names: Vec<String> = r.rows(now).into_iter().map(|x| x.name).collect();
     assert_eq!(names, ["a", "b", "c"]);
 }
+
+#[test]
+fn a_failed_row_says_why_and_offers_retry() {
+    let now = Instant::now();
+    let mut r = Registry::new();
+    let (a, _) = r.add(nt(Dir::Send, "a", None), now);
+    r.fail(
+        a,
+        Failure {
+            title: "Pixel 8 declined a".into(),
+            hint: "Send it again".into(),
+        },
+        now,
+    );
+    let row = &r.rows(now)[0];
+    assert_eq!(row.status_line(), "Pixel 8 declined a. Send it again");
+    assert!(row.can_retry);
+}
