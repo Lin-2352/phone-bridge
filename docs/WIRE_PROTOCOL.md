@@ -91,6 +91,9 @@ Close code 507 (`no space`): the receiver's disk is full. It is sent only to a s
 ### Ring and lock (capabilities `ring`, `lock-pc`)
 `Ring { on }` (control tag 31) goes from the PC to a phone that lists `ring`; `LockPc {}` (tag 32) from the phone to a PC that lists `lock-pc`. Each is sent on its own session and confirmed by how the reader closes (see "How a send is confirmed"): 200 done, 406 not allowed there. Both are off until the person allows them for that device.
 
+### Start from the phone (capability `start-here`)
+`StartHere { kind }` (control tag 33) goes from the phone to a PC that lists `start-here`: `kind` 1 screen, 2 camera, 3 phone audio, 4 PC audio; 0 and unknown values are refused. It goes on its own session, confirmed like `Ring`: 200 the PC took it up, 406 it cannot (unknown kind, that share already asking or running, the other audio direction on). The PC then does what its own start button does, so the request that follows is the ordinary `ScreenStart`, `CameraStart` or `AudioStart`, and PC audio still asks on the PC. The phone remembers its own tap for 15 seconds: the first matching request from that PC is marked as asked for, so Relay's own question is skipped. Nothing on the wire sets that mark.
+
 ### Local second-instance requests (Windows only)
 `pb-tray --send <files>` / `--pair` / `--send-clipboard` reach the running tray over the named pipe `\\.\pipe\PhoneBridgeTray-<user>` (remote clients rejected; ACL: this user by SID and SYSTEM only). Lines: verb, then one path per line.
 

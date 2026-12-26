@@ -63,6 +63,9 @@ pub const CAP_RING: &str = "ring";
 /// The peer can be asked to lock its screen (`LockPc`).
 pub const CAP_LOCK_PC: &str = "lock-pc";
 
+/// The PC can be asked by the phone to start a screen, camera or audio share (`StartHere`).
+pub const CAP_START_HERE: &str = "start-here";
+
 /// Names kept for features not built yet. A build advertises one only once it implements it.
 /// The other planned features (unlock gate, Disconnect everything, pairing limits, quotas,
 /// several devices, history, drag-and-drop) change nothing on the wire.
@@ -81,6 +84,7 @@ pub fn local_capabilities() -> Vec<String> {
         CAP_BATCH.into(),
         CAP_RING.into(),
         CAP_LOCK_PC.into(),
+        CAP_START_HERE.into(),
     ]
 }
 

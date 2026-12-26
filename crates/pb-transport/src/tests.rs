@@ -7039,3 +7039,34 @@ async fn a_ring_and_a_lock_are_answered_yes_or_no() {
     assert!(matches!(locked, Err(Error::Declined)), "{locked:?}");
     assert!(matches!(got, Some(ControlMsg::LockPc(_))), "{got:?}");
 }
+
+/// Task 6.5: a phone's start reaches the PC as one message, answered yes or no; an older PC lists no capability.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_start_from_the_phone_is_answered_and_an_older_pc_is_not_asked() {
+    use pb_protocol::control::{ControlMsg, StartHere, StartKind};
+    let (pc, mut pc_ev, _) = node(175, "PC").await;
+    let (phone, _pev, _) = node(176, "Phone").await;
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok(), "{h:?} {j:?}");
+    let pcid = pc.peer_id();
+    for yes in [true, false] {
+        let pc_side = async {
+            let mut s = pc_ev.sessions.recv().await.unwrap();
+            let got = s.recv().await.unwrap();
+            if yes {
+                s.close_taken();
+            } else {
+                s.close_declined();
+            }
+            got
+        };
+        let (answer, got) = tokio::join!(phone.start_here(&pcid, StartKind::Camera), pc_side);
+        assert_eq!(answer.is_ok(), yes, "{answer:?}");
+        let kind = StartKind::Camera as i32;
+        assert_eq!(got, Some(ControlMsg::StartHere(StartHere { kind })));
+    }
+    assert!(phone.peer_supports(&pcid, pb_protocol::CAP_START_HERE));
+    let old = pb_protocol::Hello::new("PC", vec!["clipboard".into()]);
+    phone.note_peer_capabilities(pcid, &old);
+    assert!(!phone.peer_supports(&pcid, pb_protocol::CAP_START_HERE));
+}

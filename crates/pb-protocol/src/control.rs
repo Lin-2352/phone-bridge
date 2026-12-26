@@ -18,7 +18,7 @@ pub const MAX_CLIPBOARD_IMAGE: usize = 10 * 1024 * 1024;
 pub struct Control {
     #[prost(
         oneof = "ControlMsg",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
     )]
     pub msg: Option<ControlMsg>,
 }
@@ -126,6 +126,10 @@ pub enum ControlMsg {
     /// Phone -> PC, to a PC with `lock-pc`: lock the PC's screen. Closed with 200 or 406 like `Ring`.
     #[prost(message, tag = "32")]
     LockPc(LockPc),
+    /// Phone -> PC, to a PC with `start-here`: the person at the phone tapped a start; ask this phone for it as
+    /// the PC's own button would. Closed with 200 (taken up) or 406.
+    #[prost(message, tag = "33")]
+    StartHere(StartHere),
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -136,6 +140,23 @@ pub struct Ring {
 
 #[derive(Clone, PartialEq, Message)]
 pub struct LockPc {}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct StartHere {
+    #[prost(enumeration = "StartKind", tag = "1")]
+    pub kind: i32,
+}
+
+/// What a `StartHere` asks for. 0 and unknown values are refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, prost::Enumeration)]
+#[repr(i32)]
+pub enum StartKind {
+    Unspecified = 0,
+    Screen = 1,
+    Camera = 2,
+    PhoneAudio = 3,
+    PcAudio = 4,
+}
 
 /// Most files one batch may hold.
 pub const MAX_BATCH_FILES: u32 = 5000;
@@ -1049,6 +1070,9 @@ mod tests {
             ControlMsg::Offer(offer.clone()),
             ControlMsg::Ring(Ring { on: true }),
             ControlMsg::LockPc(LockPc {}),
+            ControlMsg::StartHere(StartHere {
+                kind: StartKind::PcAudio as i32,
+            }),
         ] {
             let c = Control::from(m.clone());
             let back = Control::decode(c.encode_to_vec().as_slice()).unwrap();
@@ -1067,7 +1091,12 @@ mod tests {
                 .id,
             1
         );
-        for cap in [crate::CAP_BATCH, crate::CAP_RING, crate::CAP_LOCK_PC] {
+        for cap in [
+            crate::CAP_BATCH,
+            crate::CAP_RING,
+            crate::CAP_LOCK_PC,
+            crate::CAP_START_HERE,
+        ] {
             assert!(crate::local_capabilities().contains(&cap.to_string()));
         }
     }

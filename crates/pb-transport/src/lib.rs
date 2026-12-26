@@ -714,6 +714,17 @@ impl Node {
         self.request(peer, pb_protocol::CAP_LOCK_PC, msg).await
     }
 
+    /// Ask a PC to start a share of this phone's screen, camera or audio, or of its own audio, as its own button
+    /// does. [`Error::Declined`] when it cannot right now.
+    pub async fn start_here(
+        &self,
+        peer: &PeerId,
+        kind: pb_protocol::control::StartKind,
+    ) -> Result<(), Error> {
+        let msg = ControlMsg::StartHere(pb_protocol::control::StartHere { kind: kind as i32 });
+        self.request(peer, pb_protocol::CAP_START_HERE, msg).await
+    }
+
     /// One message on its own session, to a peer that lists `cap`, answered by how the reader closes.
     async fn request(&self, peer: &PeerId, cap: &str, msg: ControlMsg) -> Result<(), Error> {
         let s = self.connect(peer).await?;
