@@ -943,7 +943,7 @@ The owner's words that day: "there is still no ios style frosted glass look in b
 
 **PC drawing cost with glass** (95th percentile, before the corner change): at 1250x875 Home 1.16 ms, History 1.75, Settings 1.18, a new width each frame 2.10; at 2560x1528 1.71, 2.27, 1.24 and 3.31. The limit is 4 ms.
 
-**PC memory is over the 80 MB budget, open.** `window_memory`, Relay look: 68 to 71 MB at rest at the default size, 98 maximised, 77 to 80 after going back, 115 to 125 after a drag, peak 203 while dragging. The commit before the empty-page panes measured much the same (114.6 after a drag), so today's later work did not cause it; an earlier run the same day read 79 after a drag, so either the glass or the machine did. Native stays at or under 72 MB.
+**PC memory is over the 80 MB budget** (read again on 2026-12-26, see "PC memory at rest" below). `window_memory`, Relay look: 68 to 71 MB at rest at the default size, 98 maximised, 77 to 80 after going back, 115 to 125 after a drag, peak 203 while dragging. The commit before the empty-page panes measured much the same (114.6 after a drag), so today's later work did not cause it; an earlier run the same day read 79 after a drag, so either the glass or the machine did. Native stays at or under 72 MB.
 
 **Corners.** Relay look: capsules for what is pressed or typed in, 12 for rows and tiles, 20 for panes, on both apps. Ruling: one helper each (`control_radius`, `row_radius`, `pane_radius`, `shape_radius`) rather than a number per site; Native keeps what it had. Icons are centred by their ink, in whole pixels, and the send plane leans 1 px right; before, some sat 0.6 to 0.9 px up and left at 125 and 150 %.
 
@@ -971,3 +971,30 @@ So EcoQoS makes drawing about 4.6 times slower, and exempting the drawing thread
 with a registered window is now exempt while the window is open (tray window, menus, dialogs, hint and pairing
 windows too), and so is the phone-screen decoder. With no window open the process is under EcoQoS as before.
 Not measured: idle CPU before and after (`scripts/pc-budget.ps1`), and the running app.
+
+## PC memory at rest (2026-12-26, task 6.2)
+
+`window_memory` (spike profile, mains, Balanced plan, hidden test window; the adapter was not printed, the NVIDIA
+RTX 4060 is assumed). Relay look, private MB at rest:
+
+| State | Before, read after 1.5 s | Before, read after 6 s (3 runs) | Driver threads off, 6 s (4 runs) |
+|---|---|---|---|
+| Default size, 1250x875 | 67 to 72 | 68.4 to 68.8 | 63.1 to 64.4 |
+| After a drag to 2440x1351 | 79 to 144 | 80.1 to 80.8 | 74.1 to 76.2 |
+| Maximised, 2560x1528 | 81 to 103 | 82.9 to 83.6 | 76.8 to 78.1 |
+| Back at the default size | 70 to 87 | 70.6 to 71.7 | 64.1 to 67.2 |
+
+- **The 115 to 125 MB after a drag was read too early.** The driver frees what a resize left behind within a few
+  seconds, with no call from Relay. The test now rests 6 s and draws the Relay look first.
+- **Fixed: the GPU is asked to start no driver threads** (`D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS`;
+  WARP keeps them). 4 to 6 MB less, which puts every state at rest under 80. Microsoft calls the flag not for general
+  use, so it is measured: `frame_cost` with it off and on, taken in turn, summed over 40 cases "until shown": 56.9 and
+  55.5 ms (one case over 4 ms at p95 in each) while the PC ran fast; 275 to 304 ms off and 290 to 295 ms on while it
+  ran slow. The slow spells come and go by themselves, so compare runs taken in turn, never one block after another.
+- **Ruled out: flushing the D3D context before `Trim`, and arming the rest timer again after letting go at once.** At
+  rest after 6 s neither is needed, and after 1.5 s the figure after a drag stayed at 79 to 144.
+- **Still open: the peaks.** While the edge is dragged the process reaches 183 to 196 MB (203 to 210 before), and 117 to
+  125 MB while the window is first drawn maximised; both are over the 80 MB ceiling and the drag is over the accepted
+  start-up peak of about 120. Not tried: during an edge drag a full glass lens is built at every width
+  (`still::moving` is set only for the side bar's slide).
+- Native, same build: 57 to 70 MB at rest.
