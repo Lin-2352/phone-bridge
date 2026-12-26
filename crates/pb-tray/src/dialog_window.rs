@@ -807,7 +807,7 @@ fn frame_size(s: f32, client_h: i32) -> (i32, i32) {
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             false,
             WS_EX_APPWINDOW | WS_EX_TOPMOST,
-            (s * 96.0).round() as u32,
+            (s / fluent::text_scale() * 96.0).round() as u32,
         )
     };
     (r.right - r.left, r.bottom - r.top)
@@ -1125,7 +1125,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         WM_DPICHANGED => {
             // SAFETY: lParam is the suggested RECT Windows passes for this message.
             let sug = unsafe { *(lparam.0 as *const RECT) };
-            let s = ((wparam.0 >> 16) & 0xffff).max(96) as f32 / 96.0;
+            let s = ((wparam.0 >> 16) & 0xffff).max(96) as f32 / 96.0 * fluent::text_scale();
             fit_within(pointer_work_area(), s);
             let lay = STATE.with(|st| {
                 let mut st = st.borrow_mut();

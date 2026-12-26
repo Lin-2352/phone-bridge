@@ -55,6 +55,11 @@ const CLASS: PCWSTR = w!("RelayTransfers");
 const TIMER: usize = 1;
 const WM_POKE: u32 = WM_APP + 7;
 const WIDTH: i32 = 440;
+
+/// Windows' text size grows this window while it still fits on its screen.
+fn own_scale(hwnd: HWND) -> f32 {
+    fluent::scale_on_screen(hwnd, (WIDTH, 480))
+}
 const MARGIN: i32 = 16;
 /// Between one file's buttons and the next file's name.
 const ROW_GAP: i32 = 20;
@@ -154,7 +159,7 @@ fn sync_hint(hwnd: HWND) {
         return;
     };
     let rows = shown_rows();
-    let (layouts, _) = layout(fluent::scale(hwnd), &rows);
+    let (layouts, _) = layout(own_scale(hwnd), &rows);
     let at = rows.iter().zip(&layouts).find_map(|(row, l)| {
         l.buttons
             .iter()
@@ -464,7 +469,7 @@ impl Spoken {
     fn now(hwnd: HWND) -> Spoken {
         Spoken {
             rows: shown_rows(),
-            s: fluent::scale(hwnd),
+            s: own_scale(hwnd),
             hwnd: hwnd.0 as isize,
         }
     }
@@ -654,7 +659,7 @@ fn place(hwnd: HWND, opening: bool) {
     if being_dragged() && !opening {
         return;
     }
-    let s = fluent::scale(hwnd);
+    let s = own_scale(hwnd);
     let (_, ch) = layout(s, &shown_rows());
     let mut r = rect(0, 0, px(s, WIDTH), ch.max(px(s, 60)));
     // SAFETY: plain computations and a move of our own window.
@@ -664,7 +669,7 @@ fn place(hwnd: HWND, opening: bool) {
             WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU,
             false,
             WS_EX_TOPMOST | WS_EX_TOOLWINDOW,
-            (s * 96.0).round() as u32,
+            (s / fluent::text_scale() * 96.0).round() as u32,
         );
         let (w, h) = (r.right - r.left, r.bottom - r.top);
         let work = match where_for(opening) {
@@ -795,7 +800,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             place(hwnd, false);
             settle(&shown_rows(), 0);
             if let Some(p) = client_pt(hwnd) {
-                let (l, _) = layout(fluent::scale(hwnd), &shown_rows());
+                let (l, _) = layout(own_scale(hwnd), &shown_rows());
                 point_at(hwnd, target(&shown_rows(), &l, p.x, p.y));
             }
             repaint();
@@ -807,7 +812,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 ((lparam.0 >> 16) & 0xffff) as i16 as i32,
             );
             let rows = shown_rows();
-            let (l, _) = layout(fluent::scale(hwnd), &rows);
+            let (l, _) = layout(own_scale(hwnd), &rows);
             point_at(hwnd, target(&rows, &l, x, y));
             let mut t = TRACKMOUSEEVENT {
                 cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -850,7 +855,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 ((lparam.0 >> 16) & 0xffff) as i16 as i32,
             );
             let rows = shown_rows();
-            let (l, _) = layout(fluent::scale(hwnd), &rows);
+            let (l, _) = layout(own_scale(hwnd), &rows);
             let h = target(&rows, &l, x, y).filter(|(id, _)| settle(&rows, *id));
             UI.with(|u| {
                 let mut u = u.borrow_mut();
@@ -875,7 +880,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             // SAFETY: release our own capture.
             let _ = unsafe { ReleaseCapture() };
             let rows = shown_rows();
-            let (l, _) = layout(fluent::scale(hwnd), &rows);
+            let (l, _) = layout(own_scale(hwnd), &rows);
             let up = target(&rows, &l, x, y);
             if let Some((id, a)) = down.filter(|d| Some(*d) == up) {
                 if let Some(row) = rows.iter().find(|r| r.id == id) {

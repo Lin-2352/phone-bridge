@@ -61,6 +61,11 @@ const CLASS: PCWSTR = w!("PhoneBridgeFlyout");
 use crate::pages::home::Quick;
 const W: i32 = 360;
 const H: i32 = 308;
+
+/// Windows' text size grows this window while it still fits on its screen.
+fn own_scale(hwnd: HWND) -> f32 {
+    fluent::scale_on_screen(hwnd, (W, H))
+}
 /// Logical width of the "Open Relay" button.
 const OPEN_W: i32 = 88;
 /// A tile; three make the 328 between the margins with 8 px gaps.
@@ -795,7 +800,7 @@ fn hit_at(l: &Layout, m: &Model, x: i32, y: i32) -> Option<Hit> {
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<Hit> {
     let g = CURRENT.lock().ok()?;
     let m = &g.as_ref()?.model;
-    hit_at(&layout(fluent::scale(hwnd)), m, x, y)
+    hit_at(&layout(own_scale(hwnd)), m, x, y)
 }
 
 /// Where each eased value is heading: hovered and pressed targets are 1.
@@ -940,7 +945,7 @@ fn sync_hint(hwnd: HWND) {
     });
     crate::hint::over(
         hwnd,
-        target.map(|(h, d)| (h.slot() as u64, rect_of(&layout(fluent::scale(hwnd)), h), d)),
+        target.map(|(h, d)| (h.slot() as u64, rect_of(&layout(own_scale(hwnd)), h), d)),
     );
 }
 
@@ -1016,7 +1021,7 @@ impl Spoken {
         let st = g.as_ref().filter(|s| s.hwnd == hwnd.0 as isize)?;
         Some(Spoken {
             model: st.model.clone(),
-            s: fluent::scale(hwnd),
+            s: own_scale(hwnd),
             hwnd: st.hwnd,
         })
     }
@@ -1225,11 +1230,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                     let pressed = st.pressed.take();
                     // A dimmed tile ignores the click, and so does a release
                     // away from where the press started.
-                    target = release_target(
-                        pressed,
-                        hit_at(&layout(fluent::scale(hwnd)), &st.model, x, y),
-                    )
-                    .filter(|&h| clickable(&st.model, h));
+                    target =
+                        release_target(pressed, hit_at(&layout(own_scale(hwnd)), &st.model, x, y))
+                            .filter(|&h| clickable(&st.model, h));
                 }
             }
             animate(hwnd);
@@ -1379,8 +1382,18 @@ pub fn toggle(model: Model, on_action: Box<dyn Fn(Action) + Send>) {
         // Sized at the scale of the monitor it opens on (the tray icon's,
         // or where it was dragged), not the one Windows made it on.
         let anchor = last.map_or(pt, |(x, y)| POINT { x, y });
-        let s =
-            monitor_scale(anchor).map_or_else(|| fluent::scale(hwnd), |d| d * fluent::text_scale());
+        let s = monitor_scale(anchor).map_or_else(
+            || own_scale(hwnd),
+            |d| match work_area(anchor.x, anchor.y) {
+                Some(wa) => fluent::zoomed(
+                    d,
+                    fluent::text_scale(),
+                    (W as f32, H as f32),
+                    ((wa.right - wa.left) as f32, (wa.bottom - wa.top) as f32),
+                ),
+                None => d,
+            },
+        );
         let (w, h) = (px(s, W), px(s, H));
         // Above-left of the tray icon, like Windows' own flyouts, unless the
         // user dragged it somewhere this session.
@@ -1731,7 +1744,7 @@ mod tests {
                     let _ = acted.send(a);
                 }),
             });
-            let l = layout(fluent::scale(hwnd));
+            let l = layout(own_scale(hwnd));
             let r = l.tiles[tile_index(TileKind::Clipboard)];
             let at = LPARAM((((r.top + 4) as isize) << 16) | (r.left + 4) as isize);
             wndproc(hwnd, WM_LBUTTONDOWN, WPARAM(0), at);

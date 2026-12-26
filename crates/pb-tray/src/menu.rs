@@ -43,6 +43,11 @@ use crate::{
 const WM_MOUSELEAVE: u32 = 0x02A3;
 const CLASS: PCWSTR = w!("PhoneBridgeMenu");
 const W: i32 = 296;
+
+/// Windows' text size grows this window while it still fits on its screen.
+fn own_scale(hwnd: HWND) -> f32 {
+    fluent::scale_on_screen(hwnd, (W, 560))
+}
 const ITEM: i32 = 36;
 /// A row that also says why it is off.
 const ITEM_REASON: i32 = 52;
@@ -197,7 +202,7 @@ impl Spoken {
             hwnd: st.hwnd,
             owner: st.owner,
             items: st.items.clone(),
-            s: fluent::scale(hwnd),
+            s: own_scale(hwnd),
         })
     }
 }
@@ -412,7 +417,7 @@ fn draw(c: &mut Canvas, items: &[Item], hover: Option<usize>, down: bool) {
 fn hit(hwnd: HWND, x: i32, y: i32) -> Option<usize> {
     let g = CURRENT.lock().ok()?;
     let st = g.as_ref()?;
-    let s = fluent::scale(hwnd);
+    let s = own_scale(hwnd);
     rows(s, &st.items)
         .iter()
         .position(|r| fluent::inside(r, x, y))
@@ -645,7 +650,7 @@ pub fn show_at(owner: HWND, items: Vec<Item>, anchor: Anchor, from_keys: bool) {
             }
         }
         let _ = SetWindowPos(hwnd, None, pt.x, pt.y, 1, 1, SWP_NOACTIVATE | SWP_NOZORDER);
-        let s = fluent::scale(hwnd);
+        let s = own_scale(hwnd);
         let (w, h) = (px(s, W), height(s, &items));
         let hover = if from_keys {
             navigate(&items, None, Nav::First)

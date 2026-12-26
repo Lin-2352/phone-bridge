@@ -4705,6 +4705,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
         // Windows switched light/dark (or accent): repaint the themed windows.
         WM_TEXT_SCALE => {
             crate::main_window::text_scale_changed();
+            // The open transfer card takes its new size; the other windows do when next opened.
+            crate::transfer_window::poke();
             LRESULT(0)
         }
         WM_SETTINGCHANGE => {
