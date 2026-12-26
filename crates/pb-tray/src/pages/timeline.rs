@@ -194,7 +194,6 @@ const FILTER_BASE: u32 = ALL_ID - 16;
 /// With rows ticked, the filter line holds these two instead.
 const SEL_SHOW: u32 = FILTER_BASE + 8;
 const SEL_DELETE: u32 = FILTER_BASE + 9;
-/// What they click as: days before 1970, like the filters.
 
 /// "3 selected", Show in folder, Delete.
 fn selection_rects(r: RectF, s: f32, relay: bool) -> [RectF; 3] {
