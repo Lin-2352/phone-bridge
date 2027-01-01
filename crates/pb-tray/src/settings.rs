@@ -83,6 +83,10 @@ pub struct Settings {
     pub screen_sharp: bool,
     /// Record what moved in the PC timeline (metadata only).
     pub keep_history: bool,
+    /// Show message text without asking.
+    pub show_text: bool,
+    /// "Keep message text for": 0 until Relay closes, 1 7 days, 2 30 days, 3 forever.
+    pub keep_text: u8,
     /// Write the day-by-day structured logs (metadata only).
     pub keep_logs: bool,
     /// Do not ask on this PC before playing its audio on the phone. Off by
@@ -171,6 +175,8 @@ impl Default for Settings {
             screen_touch: true,
             screen_sharp: false,
             keep_history: true,
+            show_text: false,
+            keep_text: 1,
             audio_skip_confirm_pc_to_phone: false,
             keep_logs: true,
             paused: false,
@@ -424,6 +430,10 @@ impl Settings {
                 "screen_touch" => s.screen_touch = parse_bool(v).unwrap_or(s.screen_touch),
                 "screen_sharp" => s.screen_sharp = parse_bool(v).unwrap_or(s.screen_sharp),
                 "keep_history" => s.keep_history = parse_bool(v).unwrap_or(s.keep_history),
+                "show_text" => s.show_text = parse_bool(v).unwrap_or(s.show_text),
+                "keep_text" => {
+                    s.keep_text = v.parse().ok().filter(|k| *k <= 3).unwrap_or(s.keep_text)
+                }
                 "keep_logs" => s.keep_logs = parse_bool(v).unwrap_or(s.keep_logs),
                 "audio_skip_confirm_pc_to_phone" => {
                     s.audio_skip_confirm_pc_to_phone =
@@ -474,13 +484,24 @@ impl Settings {
     /// Whether this action asks for Hello now: the gate is on and, for an area, its own switch is on.
     pub fn gate_on(&self, g: crate::unlock::Guarded) -> bool {
         use crate::unlock::Guarded as G;
-        self.unlock_gate
-            && match g {
-                G::AllowFile => self.gate_files,
-                G::AllowAudio => self.gate_audio,
-                G::AllowControl => self.gate_control,
-                _ => true,
-            }
+        // Showing message text asks with the gate off too.
+        g == G::ShowText
+            || self.unlock_gate
+                && match g {
+                    G::AllowFile => self.gate_files,
+                    G::AllowAudio => self.gate_audio,
+                    G::AllowControl => self.gate_control,
+                    _ => true,
+                }
+    }
+
+    pub fn text_keep(&self) -> crate::timeline::Keep {
+        // A file that couldn't be read says nothing about what to delete.
+        if self.save_blocked {
+            crate::timeline::Keep::Forever
+        } else {
+            crate::timeline::Keep::from_index(self.keep_text)
+        }
     }
 
     pub fn save(&self, path: &Path) -> std::io::Result<()> {
@@ -540,6 +561,10 @@ gate_control={}
             self.screen_touch,
             self.screen_sharp,
             self.keep_history
+        );
+        text += &format!(
+            "show_text={}\nkeep_text={}\n",
+            self.show_text, self.keep_text
         );
         text += &format!(
             "keep_logs={}\naudio_skip_confirm_pc_to_phone={}\npaused={}\npause_until={}\nauto_copy_shared_text={}\ntoast_show_text={}\nannounce_received={}\nfollow_removal={}\nopen_links_now={}\nallow_shortcut_files={}\nlog_dir={}\n",
@@ -1320,6 +1345,8 @@ pause_until=soon
             screen_touch: false,
             screen_sharp: true,
             keep_history: false,
+            show_text: true,
+            keep_text: 3,
             keep_logs: false,
             audio_skip_confirm_pc_to_phone: true,
             paused: true,

@@ -998,8 +998,9 @@ fn faults_at(sizes: &[(f32, f32, f32)], keep: impl Fn(&str) -> bool) -> Vec<Stri
                     s: t, cut: true, ..
                 } = i
                 {
-                    // What the phone sent is cut on Home as any preview is.
-                    let preview = k.name.starts_with("Home") && t.starts_with("The train gets in");
+                    // What the phone sent is cut on Home and in History as any preview is.
+                    let preview =
+                        !k.name.starts_with("Settings") && t.starts_with("The train gets in");
                     if !(preview || k.name.starts_with("Settings") && HINTED.contains(&t.as_str()))
                     {
                         bad.insert(format!("{}: \"{t}\" is cut", k.name));

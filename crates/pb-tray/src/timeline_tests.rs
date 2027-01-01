@@ -76,7 +76,7 @@ fn keeps_newest_1000_and_drops_older_than_30_days() {
     };
     let mut v: Vec<Entry> = (0..1150).map(|i| mk(now - 10 - i)).collect();
     v.extend((0..50).map(|i| mk(now - 31 * 86400 - i)));
-    prune(&mut v, now);
+    prune(&mut v, now, Keep::Week);
     assert_eq!(v.len(), 1000);
     assert_eq!(v[0].at, now - 10);
     assert_eq!(v[999].at, now - 10 - 999);
@@ -128,27 +128,128 @@ fn png_dimensions_come_from_the_header() {
     assert_eq!(clip_image_entry("p", Dir::ToPc, b"junk").dims, None);
 }
 
-#[test]
-fn what_was_said_is_read_until_relay_closes_and_never_written() {
-    let d = tmpdir("said");
-    let mut s = Store::open(&d, Box::new(Plain));
-    let say = |t: &str| clip_text_entry("p", Dir::ToPhone, t, false).saying(t);
-    s.add(say("meet at five"));
-    assert_eq!(s.entries()[0].said.as_deref(), Some("meet at five"));
-    s.flush();
-    let file = std::fs::read(d.join(FILE)).unwrap();
-    assert!(
-        !file.windows(4).any(|w| w == b"meet"),
-        "the text reached the disk"
-    );
-    for _ in 0..SAID_MAX {
-        s.add(say("x"));
+/// A sealer whose output never holds the plain words, like DPAPI's.
+struct Flip;
+
+impl SeedWrapper for Flip {
+    fn wrap(&self, p: &[u8]) -> io::Result<Vec<u8>> {
+        Ok(p.iter().map(|b| b ^ 0x55).collect())
     }
-    let kept = |s: &Store| s.entries().iter().filter(|e| e.said.is_some()).count();
-    assert_eq!(kept(&s), SAID_MAX, "the oldest is let go");
-    let long = "y".repeat(SAID_BYTES);
-    s.add(say(&long));
-    assert_eq!(kept(&s), 1, "and by size too");
+    fn unwrap(&self, s: &[u8]) -> io::Result<Vec<u8>> {
+        match s.first() {
+            // Not a sealed text: stands for a blob DPAPI refuses.
+            Some(0) => Err(io::Error::other("no")),
+            _ => self.wrap(s),
+        }
+    }
+}
+
+fn said(at: u64, text: &str) -> Entry {
+    let mut e = clip_text_entry("Pixel 8", Dir::ToPhone, text, false).saying(text);
+    e.at = at;
+    e
+}
+
+#[test]
+fn a_text_sent_on_purpose_is_sealed_on_its_entry_and_loads_again() {
+    let d = tmpdir("kept");
+    let mut s = Store::open(&d, Box::new(Flip));
+    s.add(said(now_unix(), "meet at five"));
+    assert_eq!(s.entries()[0].said, None, "the history holds no plain text");
+    s.flush();
+    let mut s = Store::open(&d, Box::new(Flip));
+    let id = s.entries()[0].id;
+    assert_eq!(s.open_text(id).as_deref(), Some("meet at five"));
+    s.clear();
+    assert!(s.entries().is_empty() && !d.join(FILE).exists());
+}
+
+#[test]
+fn a_text_that_does_not_open_is_dropped_and_its_entry_stays() {
+    let d = tmpdir("refused");
+    let mut s = Store::open(&d, Box::new(Flip));
+    s.add(said(now_unix(), "U")); // 'U' ^ 0x55 = 0, which Flip refuses
+    let id = s.entries()[0].id;
+    assert_eq!(s.open_text(id), None);
+    assert_eq!(s.entries().len(), 1);
+    assert_eq!(s.entries()[0].kept, None);
+    // A damaged column loses the text, not the line.
+    let v = parse(b"tl1\nT\tc\t5\tPixel 8\t\t\t\t1\t\t\t\t\tzz\n").unwrap();
+    assert_eq!((v[0].kept.clone(), v[0].peer_id.clone()), (None, None));
+}
+
+#[test]
+fn a_kept_text_holds_its_entry_for_its_own_time() {
+    let now = 100 * 24 * 3600;
+    let day = 24 * 3600;
+    let mut plain = said(now - 40 * day, "old");
+    plain.said = None;
+    let text = |age: u64| {
+        let mut e = said(now - age * day, "x");
+        e.said = None;
+        e.kept = Some(vec![1u8; 10].into());
+        e
+    };
+    let left = |keep| {
+        let mut v = vec![plain.clone(), text(40), text(8), text(1)];
+        prune(&mut v, now, keep);
+        let texts = v.iter().filter(|e| e.kept.is_some()).count();
+        (v.len(), texts)
+    };
+    assert_eq!(
+        left(Keep::Forever),
+        (3, 3),
+        "a 40 day old text keeps its entry"
+    );
+    assert_eq!(left(Keep::UntilClose), (3, 3));
+    assert_eq!(left(Keep::Month), (2, 2));
+    assert_eq!(
+        left(Keep::Week),
+        (2, 1),
+        "the entry stays 30 days without its text"
+    );
+
+    // The newest 5,000; older ones fall back to the plain rule.
+    let mut v: Vec<Entry> = (0..TEXT_MAX + 2).map(|_| text(40)).collect();
+    v.push(text(1));
+    prune(&mut v, now, Keep::Forever);
+    assert_eq!(v.len(), TEXT_MAX);
+    assert_eq!(v[0].at, now - day);
+    let mut big = vec![text(1), text(2)];
+    big[0].kept = Some(vec![1u8; TEXT_BYTES].into());
+    prune(&mut big, now, Keep::Forever);
+    assert_eq!(
+        big.iter().filter(|e| e.kept.is_some()).count(),
+        1,
+        "8 MB in all"
+    );
+}
+
+#[test]
+fn a_shorter_choice_and_a_pc_with_no_lock_take_the_text_off_the_disk() {
+    let d = tmpdir("shorter");
+    let mut s = Store::open(&d, Box::new(Flip));
+    let on_disk = |d: &std::path::Path| {
+        let b = std::fs::read(d.join(FILE)).unwrap();
+        let v = parse(&Flip.unwrap(&b).unwrap()).unwrap();
+        v.iter().filter(|e| e.kept.is_some()).count()
+    };
+    s.add(said(now_unix() - 8 * 24 * 3600, "last week"));
+    s.add(said(now_unix(), "today"));
+    s.flush();
+    assert_eq!(on_disk(&d), 2);
+    s.set_keep(Keep::Week);
+    assert_eq!(on_disk(&d), 1);
+    s.set_keep(Keep::UntilClose);
+    assert_eq!(on_disk(&d), 0);
+    assert!(
+        s.entries()[0].kept.is_some(),
+        "still readable until Relay closes"
+    );
+    s.set_keep(Keep::Forever);
+    s.set_lock(false);
+    assert_eq!(on_disk(&d), 0, "no lock: memory only");
+    assert!(s.entries()[0].kept.is_some());
 }
 
 #[test]
@@ -579,4 +680,35 @@ fn delete_removes_the_selection_with_one_undo() {
     assert_eq!((s.entries().len(), count, hidden.len()), (1, 3, 3));
     s.restore_removed();
     assert_eq!(s.entries().len(), 4, "one undo brings all of them back");
+}
+
+/// Not a check: `cargo test -p pb-tray -- --ignored --nocapture at_the_limit` prints what a full history costs.
+#[cfg(windows)]
+#[test]
+#[ignore]
+fn save_and_load_at_the_limit() {
+    let d = tmpdir("limit");
+    let dpapi = || Box::new(pb_platform_win::Dpapi);
+    let mut s = Store::open(&d, dpapi());
+    // 5,000 texts whose sealed forms come to just under 8 MB.
+    let text = "y".repeat(1400);
+    for i in 0..TEXT_MAX {
+        s.add(said(now_unix() - i as u64, &text));
+    }
+    let kept = s.entries().iter().filter(|e| e.kept.is_some()).count();
+    let t = Instant::now();
+    let plain = encode(s.entries());
+    let encoded = t.elapsed();
+    s.dirty = true;
+    let t = Instant::now();
+    s.flush();
+    let saved = t.elapsed();
+    let t = Instant::now();
+    let s = Store::open(&d, dpapi());
+    let loaded = t.elapsed();
+    println!(
+        "{kept} texts, {} bytes: encode {encoded:?}, save {saved:?}, load {loaded:?}, {} entries back",
+        plain.len(),
+        s.entries().len()
+    );
 }

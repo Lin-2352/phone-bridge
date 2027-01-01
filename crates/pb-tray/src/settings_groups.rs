@@ -60,6 +60,8 @@ pub const OPTIONS: &[&str] = &[
     "Play PC audio without asking",
     "Keep history",
     "Clear history",
+    "Show message text",
+    "Keep message text for",
     "Keep logs",
     "Log folder",
     "Clear all logs",
@@ -123,7 +125,10 @@ pub fn page_of(option: &str) -> Page {
         | "Keep received text in clipboard history"
         | "Copy shared text automatically"
         | "Open links from the phone right away"
-        | "Show shared text in notifications" => Page::Clipboard,
+        | "Show shared text in notifications"
+        | "Show message text"
+        | "Keep message text for"
+        | "Message text stays in memory" => Page::Clipboard,
         "Show phone notifications"
         | "Content"
         | "Show on the lock screen"

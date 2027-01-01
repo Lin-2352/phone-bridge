@@ -426,8 +426,8 @@ fn look_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 2] {
     right_segments(card, s, 128.0, relay)
 }
 
-/// The three choice buttons across the card's lower half.
-fn choice_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
+/// The `n` choice buttons across the card's lower half.
+fn choice_buttons(card: RectF, s: f32, relay: bool, n: usize) -> Vec<RectF> {
     let (l, rr) = inner(card, s);
     let (gap, h) = if relay {
         (SPACE[1], BUTTON_H)
@@ -435,12 +435,14 @@ fn choice_buttons(card: RectF, s: f32, relay: bool) -> [RectF; 3] {
         (6.0, 34.0)
     };
     let end = rr + gap * s;
-    let seg = (end - l) / 3.0;
+    let seg = (end - l) / n as f32;
     let t = card.top + 50.0 * s;
-    std::array::from_fn(|k| {
-        let x = l + seg * k as f32;
-        rectf(x, t, (x + seg - gap * s).max(x), t + h * s)
-    })
+    (0..n)
+        .map(|k| {
+            let x = l + seg * k as f32;
+            rectf(x, t, (x + seg - gap * s).max(x), t + h * s)
+        })
+        .collect()
 }
 
 /// Include, left of the Share clipboard switch.
@@ -506,9 +508,9 @@ fn controls(row: &Row, card: RectF, s: f32, m: &Model) -> Vec<(SAction, RectF)> 
                 .chain([(SAction::Toggle(*k), card)])
                 .collect()
         }
-        Row::Choice(k, ..) => one_of(
+        Row::Choice(k, _, labels) => one_of(
             &|i| SAction::Choice(*k, i),
-            &choice_buttons(card, s, m.relay),
+            &choice_buttons(card, s, m.relay, labels.len()),
         ),
         Row::App(i) if *i < m.apps.len() => vec![(SAction::Mute(*i), card)],
         Row::App(_) => Vec::new(),
@@ -691,9 +693,11 @@ fn control(id: u32, m: &SettingsModel) -> Option<(super::Desc, Action)> {
                 ChoiceKey::Content => "How much of each notification this PC shows",
                 ChoiceKey::Sound => "How phone notifications alert you",
                 ChoiceKey::NoteTime => "How long Relay's own notifications stay",
+                ChoiceKey::KeepText => "How long a message's text is saved on this PC",
             };
             let off = (!rm.choice_on(*key)).then_some(match key {
                 ChoiceKey::NoteTime => "Turn on Remove automatically first",
+                ChoiceKey::KeepText => "Without Windows Hello it is never saved",
                 _ => NOTIFY_OFF,
             });
             one_of(title, labels[usize::from(*k)], rm.choice(*key) == *k, hint).off(off)
@@ -919,7 +923,10 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
             let on = m.choice_on(*k);
             let rgb = if on { p.text } else { p.text2 };
             text(c, Font::Body, title, t, rgb, Align::Left);
-            for (i, b) in choice_buttons(card, s, m.relay).iter().enumerate() {
+            for (i, b) in choice_buttons(card, s, m.relay, labels.len())
+                .iter()
+                .enumerate()
+            {
                 if on {
                     fluent::button(c, *b, labels[i], m.choice(*k) == i as u8);
                 } else {
@@ -1061,7 +1068,9 @@ fn draw_row(c: &Canvas, row: &Row, card: RectF, m: &Model, motion: &Moving, grou
             let b = right_button(card, s, 100.0, 18.0);
             let right = left_of(il, b.left, s);
             two_lines(c, card, il, right, title, sub, p.text);
-            fluent::button(c, b, label, false);
+            let copied = *item == crate::about::Item::Details && crate::copied::is("");
+            let label = if copied { crate::copied::WORD } else { label };
+            crate::copied::button(c, b, label);
         }
     }
 }
@@ -1442,8 +1451,13 @@ mod tests {
             set(SAction::CheckUpdates),
         ];
         use crate::settings_rows::ChoiceKey;
-        for k in [ChoiceKey::Content, ChoiceKey::Sound, ChoiceKey::NoteTime] {
-            want.extend((0..3).map(|i| set(SAction::Choice(k, i))));
+        for (k, n) in [
+            (ChoiceKey::Content, 3),
+            (ChoiceKey::Sound, 3),
+            (ChoiceKey::NoteTime, 3),
+            (ChoiceKey::KeepText, 4),
+        ] {
+            want.extend((0..n).map(|i| set(SAction::Choice(k, i))));
         }
         for k in [
             Key::Share,

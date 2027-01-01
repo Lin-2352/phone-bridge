@@ -110,6 +110,8 @@ pub struct RowModel {
     pub file: Option<String>,
     /// The text itself, for one sent on purpose since Relay started.
     pub said: Option<Arc<str>>,
+    /// A kept text that may not show: the row has the eye.
+    pub hidden: bool,
     pub link: bool,
     /// Which phone, as hex.
     pub peer_id: Option<String>,
@@ -357,6 +359,7 @@ pub fn hit_ids(key: u32) -> [u32; 4] {
 /// still holds the text (it is never written down).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RowAct {
+    Reveal,
     Open,
     Show,
     Copy,
@@ -370,6 +373,7 @@ pub enum RowAct {
 impl RowAct {
     pub fn label(self) -> &'static str {
         match self {
+            RowAct::Reveal => "Show text",
             RowAct::Open => "Open",
             RowAct::Show => "Show in folder",
             RowAct::Copy => "Copy",
@@ -385,7 +389,9 @@ impl RowAct {
 /// The menu entries for a row, in order.
 pub fn row_actions(x: &RowModel) -> Vec<RowAct> {
     let mut v = Vec::new();
-    if x.file.is_some() {
+    if x.hidden {
+        v.push(RowAct::Reveal);
+    } else if x.file.is_some() {
         v.extend([RowAct::Open, RowAct::Show, RowAct::CopyPath]);
     } else if let Some(t) = &x.said {
         v.extend([RowAct::Copy, RowAct::SendAgain]);
@@ -406,6 +412,12 @@ pub const FILE_GONE: &str = "This file was moved or deleted, so it cannot be ope
 pub fn why_not(x: &RowModel, present: bool) -> Option<String> {
     use crate::app_name::APP_NAME;
     let keeps = |what: &str| format!("{APP_NAME} keeps only {what}");
+    if x.hidden {
+        return Some("Press the eye to show this text.".to_owned());
+    }
+    if x.said.is_some() {
+        return Some("A message has no file to open. Use Copy.".to_owned());
+    }
     Some(match (x.kind, &x.file) {
         (_, Some(_)) if present => return None,
         (_, Some(_)) => FILE_GONE.to_owned(),
@@ -428,6 +440,27 @@ pub fn details(x: &RowModel, present: bool) -> String {
         s.push_str(&format!("\nSaved to: {p}"));
     }
     s
+}
+
+/// The row's first line: the message itself while it may show, else what passed.
+fn heading(x: &RowModel) -> std::borrow::Cow<'_, str> {
+    match &x.said {
+        Some(t) => one_line(t).into(),
+        None => x.title.as_str().into(),
+    }
+}
+
+/// A text as one line: its first 40 words.
+pub fn one_line(t: &str) -> String {
+    t.split_whitespace().take(40).collect::<Vec<_>>().join(" ")
+}
+
+/// A message row's button, left of "...": the eye while hidden, else Copy.
+fn text_button(row: RectF, s: f32, relay: bool, hidden: bool) -> RectF {
+    let more = more_rect(row, s, relay);
+    let w = if hidden { MORE_W } else { 96.0 };
+    let r = (more.left - SPACE[1] * s).max(row.left);
+    rectf((r - w * s).max(row.left), more.top, r, more.bottom)
 }
 
 /// Whether `row` matches a search: every word in the query appears in the
@@ -505,6 +538,7 @@ pub fn row(e: &Entry, tz_offset_s: i64) -> RowModel {
             _ => None,
         },
         said: e.said.clone(),
+        hidden: e.kept.is_some() && e.said.is_none(),
         link: timeline::was_link(e.id) || e.said.as_deref().is_some_and(is_link),
         peer_id: e.peer_id.clone(),
         full: None,
@@ -898,6 +932,12 @@ pub fn layout_with(
                 });
             }
         }
+        if x.file.is_none() && (x.hidden || x.said.is_some()) {
+            hits.push(Hit {
+                id: open_id(x.key),
+                r: text_button(item_rect(r, s, m, k), s, m.relay, x.hidden),
+            });
+        }
         hits.push(Hit {
             id: more_id(x.key),
             r: more_rect(item_rect(r, s, m, k), s, m.relay),
@@ -1028,10 +1068,31 @@ fn draw_item(
         Item::Day(d) => day_header(c, ir, d, relay, turn),
         Item::Row(x) if x.file.is_none() => {
             let more = more_rect(ir, s, relay);
-            let text_r = rectf(ir.left, ir.top, more.left, ir.bottom);
+            let button =
+                (x.hidden || x.said.is_some()).then(|| text_button(ir, s, relay, x.hidden));
+            let text_r = rectf(
+                ir.left,
+                ir.top,
+                button.map_or(more.left, |b| b.left),
+                ir.bottom,
+            );
             let meta = line(x, true, drawn_room(text_r, s, relay), s);
-            widgets::row(c, text_r, glyph(x.kind), &x.title, &meta, "", relay);
+            widgets::row(c, text_r, glyph(x.kind), &heading(x), &meta, "", relay);
             more_button(c, more);
+            match (button, &x.said) {
+                (Some(b), Some(t)) => {
+                    let word = if crate::copied::is(t) {
+                        crate::copied::WORD
+                    } else {
+                        "Copy"
+                    };
+                    crate::copied::button(c, b, word);
+                }
+                (Some(b), None) => {
+                    fluent::button_of(c, b, Some('\u{E7B3}'), "", fluent::ButtonKind::Plain)
+                }
+                _ => {}
+            }
         }
         Item::Row(x) => {
             let present = present(x);
@@ -1338,19 +1399,26 @@ pub fn describe(hit: &Hit, m: &TimelineModel) -> Option<super::Desc> {
             d
         }
         Control::Row(x) => {
-            let mut d = Desc::new(format!("{}, {}", x.title, x.meta), Role::Item)
+            let mut d = Desc::new(format!("{}, {}", heading(x), x.meta), Role::Item)
                 .hint("Opens the file, or shows details if it cannot open")
                 .keys("Enter");
             d.selected = m.selected.contains(&x.key);
             d
         }
+        Control::Open(x) if x.hidden => button(format!("Show text, {}", x.meta))
+            .title("Show text")
+            .hint("Shows this message for 60 seconds")
+            .icon_only(),
+        Control::Open(x) if x.file.is_none() => button("Copy the text".into())
+            .title("Copy")
+            .hint("Puts this text on this PC's clipboard"),
         Control::Open(x) => button(format!("Open {}", x.title))
             .title("Open")
             .hint("Opens the file"),
         Control::ShowInFolder(x) => button(format!("Show {} in folder", x.title))
             .title("Show in folder")
             .hint("Opens the folder with this file selected"),
-        Control::More(x) => button(format!("More actions for {}", x.title))
+        Control::More(x) => button(format!("More actions for {}", heading(x)))
             .title("More actions")
             .hint("Copy path, details or delete")
             .keys("Menu key, Shift+F10")
@@ -1426,7 +1494,11 @@ pub fn click_with(
             Some(p) if state(p) != FileState::Missing => Action::OpenFile(p.clone()),
             _ => Action::TimelineDetails(x.key),
         },
-        Control::Open(x) => Action::OpenFile(x.file.clone()?),
+        Control::Open(x) if x.hidden => Action::Reveal(x.key),
+        Control::Open(x) => match &x.file {
+            Some(p) => Action::OpenFile(p.clone()),
+            None => Action::CopyText(x.said.as_deref()?.to_owned()),
+        },
         Control::ShowInFolder(x) => Action::ShowInFolder(x.file.clone()?),
         Control::More(x) => Action::TimelineMenu(x.key),
     })
@@ -1514,6 +1586,36 @@ pub mod files {
 #[cfg(test)]
 #[path = "timeline_days_tests.rs"]
 mod days_tests;
+
+#[cfg(test)]
+mod eye_tests {
+    use super::*;
+
+    #[test]
+    fn a_hidden_message_has_the_eye_and_a_shown_one_has_copy() {
+        let mut e = crate::timeline::clip_text_entry("Pixel 8", Dir::ToPc, "meet at five", false);
+        e.kept = Some(vec![1].into());
+        let hidden = row(&e, 0);
+        assert!(hidden.hidden);
+        assert_eq!(hidden.title, "Text, 12 characters");
+        assert_eq!(heading(&hidden), "Text, 12 characters");
+        assert_eq!(
+            row_actions(&hidden),
+            [RowAct::Reveal, RowAct::Details, RowAct::Delete]
+        );
+        assert!(!details(&hidden, true).contains("meet"));
+
+        e.said = Some("meet at\nfive".into());
+        let shown = row(&e, 0);
+        assert!(!shown.hidden);
+        assert_eq!(heading(&shown), "meet at five");
+        assert!(row_actions(&shown).contains(&RowAct::Copy));
+        assert!(
+            !details(&shown, true).contains("meet"),
+            "Details outlives the 60 s"
+        );
+    }
+}
 
 #[cfg(test)]
 mod tests {

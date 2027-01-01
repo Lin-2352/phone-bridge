@@ -55,6 +55,8 @@ mod contact_line;
 #[cfg(windows)]
 mod control;
 #[cfg(windows)]
+mod copied;
+#[cfg(windows)]
 mod core;
 #[cfg(windows)]
 mod d2d;
@@ -86,6 +88,8 @@ mod frost;
 mod hint;
 #[cfg(windows)]
 mod ipc;
+#[cfg(windows)]
+mod kept;
 #[cfg(windows)]
 mod lens;
 #[cfg(windows)]
@@ -555,15 +559,23 @@ fn main() {
         }
     }
     {
-        let keep = settings.lock().map(|s| s.keep_history).unwrap_or(true);
+        let (keep, keep_text) = settings
+            .lock()
+            .map(|s| (s.keep_history, s.text_keep()))
+            .unwrap_or((true, timeline::Keep::Forever));
         let tl_log = log.clone();
         timeline::init(
             &opts.dir,
             Box::new(pb_platform_win::Dpapi),
             keep,
+            keep_text,
             move |m| tl_log.line(m),
         );
+        // Tells the history whether this PC has a lock (off this thread: it asks Windows Hello).
+        std::thread::spawn(unlock::current_availability);
     }
+    let show_text = settings.lock().is_ok_and(|s| s.show_text);
+    kept::with(|k| k.set_all(show_text));
     let hwnd = match ui::create(
         cmd_tx.clone(),
         peers.clone(),

@@ -287,6 +287,9 @@ fn picture_of(e: &timeline::Entry) -> Option<&str> {
     (e.kind == timeline::Kind::File && is_picture(path)).then_some(path)
 }
 
+/// The eye's name.
+const EYE: &str = "Show text";
+
 /// The conversation's rows, oldest first, each with its height (logical px).
 fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
     use super::timeline::{day_label, local_day};
@@ -305,7 +308,7 @@ fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
             list.push((16.0, Row::Day(day_label(day, today))));
             last_day = Some(day);
         }
-        let buttons = e.path.is_some() || e.said.is_some();
+        let buttons = e.path.is_some() || e.said.is_some() || e.kept.is_some();
         let mut h = if buttons { 100.0 } else { 60.0 };
         if picture_of(e).is_some() {
             h += PICTURE.1 + SPACE[1];
@@ -412,12 +415,23 @@ fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
             }
             Row::Entry(k) => {
                 let e = &m.recent[*k];
-                if e.path.is_some() || e.said.is_some() {
+                if e.path.is_some() || e.said.is_some() || e.kept.is_some() {
                     let key = super::timeline::entry_key(e) & KEY;
                     let (x, y) = (r.left + SPACE[2] * s, r.bottom - (SPACE[2] + BUTTON_H) * s);
                     let first = rectf(x, y, x + 72.0 * s, y + BUTTON_H * s);
                     if e.path.is_none() {
-                        buttons.push((COPY | key, first, "Copy"));
+                        match &e.said {
+                            // The eye: a square button, its words for screen readers only.
+                            None => {
+                                let eye = rectf(x, y, x + BUTTON_H * s, first.bottom);
+                                buttons.push((COPY | key, eye, EYE));
+                            }
+                            Some(t) if crate::copied::is(t) => {
+                                let wide = rectf(x, y, x + 96.0 * s, first.bottom);
+                                buttons.push((COPY | key, wide, crate::copied::WORD));
+                            }
+                            Some(_) => buttons.push((COPY | key, first, "Copy")),
+                        }
                     } else {
                         let x = first.right + SPACE[1] * s;
                         buttons.push((OPEN | key, first, "Open"));
@@ -789,12 +803,24 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             )
         }
         id => match id & !KEY {
-            COPY => (
-                d("Copy the text")
-                    .title("Copy")
-                    .hint("Puts this text on this PC's clipboard"),
-                Action::CopyText(entry(m, id)?.said.as_deref()?.to_owned()),
-            ),
+            COPY => {
+                let e = entry(m, id)?;
+                match &e.said {
+                    Some(t) => (
+                        d("Copy the text")
+                            .title("Copy")
+                            .hint("Puts this text on this PC's clipboard"),
+                        Action::CopyText(t.to_string()),
+                    ),
+                    None => (
+                        d(EYE)
+                            .title(EYE)
+                            .hint("Shows this message for 60 seconds")
+                            .icon_only(),
+                        Action::Reveal(e.id),
+                    ),
+                }
+            }
             CANCEL => {
                 let f = m.moving.iter().find(|f| same(f.id))?;
                 (
@@ -1428,13 +1454,9 @@ fn panel(c: &mut Canvas, r: RectF, m: &HomeModel) {
 
 /// A kept text is its own title, on one line; else what passed, in words.
 fn bubble_title(e: &timeline::Entry) -> String {
-    e.said.as_deref().map_or_else(
-        || timeline::summary(e),
-        |t| {
-            let words: Vec<&str> = t.split_whitespace().take(40).collect();
-            words.join(" ")
-        },
-    )
+    e.said
+        .as_deref()
+        .map_or_else(|| timeline::summary(e), super::timeline::one_line)
 }
 
 /// The title of the bubble a button stands in, if the bubble cuts it off.
@@ -1606,7 +1628,11 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
     }
     if !matches!(x.row, Row::SeeAll) {
         for (_, b, word) in &x.buttons {
-            fluent::button(c, *b, word, false);
+            if *word == EYE {
+                fluent::button_of(c, *b, Some('\u{E7B3}'), "", fluent::ButtonKind::Plain);
+            } else {
+                crate::copied::button(c, *b, word);
+            }
         }
     }
 }

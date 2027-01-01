@@ -31,6 +31,18 @@ pub fn availability(build: u32, remote_session: bool, hello: HelloState) -> Gate
     }
 }
 
+/// Whether this PC has a lock Relay can ask for; without one, message text is never saved. A passing state
+/// (Remote Desktop, a busy or silent Hello) is still a lock, so nothing is deleted for it.
+pub fn has_lock(a: GateAvailability) -> bool {
+    !matches!(
+        a,
+        GateAvailability::OldWindows
+            | GateAvailability::NoHello(
+                HelloState::NotConfigured | HelloState::DisabledByPolicy | HelloState::Unavailable
+            )
+    )
+}
+
 /// The line the settings row shows under the switch (in English; strings move with the PC's strings table).
 pub fn reason_text(a: &GateAvailability) -> &'static str {
     match a {
@@ -90,6 +102,8 @@ pub enum Guarded {
     ConfirmPairing,
     Unpair,
     GateOff,
+    /// Showing a message's text: asked with the gate off too ([`crate::settings::Settings::gate_on`]).
+    ShowText,
 }
 
 /// What to do for a guarded action.
@@ -248,11 +262,13 @@ pub fn would_prompt(enabled: bool) -> bool {
 #[cfg(windows)]
 /// Whether the gate can run on this PC right now (asks Windows: call it off the window thread).
 pub fn current_availability() -> GateAvailability {
-    availability(
+    let a = availability(
         crate::fluent::os_build(),
         crate::fluent::remote_session(),
         pb_platform_win::hello::hello_state(),
-    )
+    );
+    crate::timeline::with(|t| t.set_lock(has_lock(a)));
+    a
 }
 
 #[cfg(windows)]
@@ -436,6 +452,26 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_eye_asks_with_the_gate_off_and_a_pc_with_no_lock_reveals_directly() {
+        let off = crate::settings::Settings {
+            unlock_gate: false,
+            ..Default::default()
+        };
+        assert!(off.gate_on(Guarded::ShowText));
+        assert!(!off.gate_on(Guarded::Unpair));
+        assert_eq!(
+            step_for(GateAvailability::Available, Guarded::ShowText),
+            GateStep::Prompt
+        );
+        let none = GateAvailability::NoHello(HelloState::NotConfigured);
+        assert_eq!(step_for(none, Guarded::ShowText), GateStep::ProceedNoGate);
+        assert!(!has_lock(none) && !has_lock(GateAvailability::OldWindows));
+        assert!(has_lock(GateAvailability::Available));
+        assert!(has_lock(GateAvailability::RemoteDesktop));
+        assert!(has_lock(GateAvailability::NoHello(HelloState::DeviceBusy)));
+    }
+
     /// A busy Hello is not "this PC has no Hello": letting the action through would skip the gate. A PC without Hello
     /// still goes ahead, or its owner could never turn the gate off.
     #[test]
@@ -480,7 +516,7 @@ mod tests {
         assert!(reason_text(&failed).contains("did not answer"));
     }
 
-    const EVERY_GUARDED: [Guarded; 8] = [
+    const EVERY_GUARDED: [Guarded; 9] = [
         Guarded::AllowFile,
         Guarded::AllowAudio,
         Guarded::AllowControl,
@@ -489,6 +525,7 @@ mod tests {
         Guarded::ConfirmPairing,
         Guarded::Unpair,
         Guarded::GateOff,
+        Guarded::ShowText,
     ];
 
     fn every_availability() -> Vec<GateAvailability> {

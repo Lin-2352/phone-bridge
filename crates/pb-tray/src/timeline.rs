@@ -1,6 +1,7 @@
-//! The PC timeline: a metadata-only record of what moved between this PC and
-//! its phones. Never stored: clipboard text, picture bytes, file contents,
-//! notification titles or bodies. Notifications keep the app name only.
+//! The PC timeline: a record of what moved between this PC and its phones.
+//! Never stored: copied text that was not sent on purpose, picture bytes, file
+//! contents, notification titles or bodies. Notifications keep the app name
+//! only. A text sent on purpose is kept sealed on its own entry.
 //!
 //! The file is `timeline.sealed` in the tray dir, `wrap(encode(entries))` with
 //! the same sealing the identity uses. Rewrites are atomic and at most once a
@@ -20,6 +21,38 @@ pub const FILE: &str = "timeline.sealed";
 const HEADER: &str = "tl1";
 pub const MAX_ENTRIES: usize = 1000;
 pub const MAX_AGE_SECS: u64 = 30 * 24 * 3600;
+/// How many kept texts, and how many bytes of them sealed (that is what every save rewrites).
+pub const TEXT_MAX: usize = 5000;
+pub const TEXT_BYTES: usize = 8 << 20;
+
+/// "Keep message text for".
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    UntilClose,
+    Week,
+    Month,
+    Forever,
+}
+
+impl Keep {
+    /// As saved in settings.txt; anything unknown is the default, 7 days.
+    pub fn from_index(i: u8) -> Keep {
+        match i {
+            0 => Keep::UntilClose,
+            2 => Keep::Month,
+            3 => Keep::Forever,
+            _ => Keep::Week,
+        }
+    }
+
+    fn secs(self) -> Option<u64> {
+        match self {
+            Keep::Week => Some(7 * 24 * 3600),
+            Keep::Month => Some(MAX_AGE_SECS),
+            Keep::UntilClose | Keep::Forever => None,
+        }
+    }
+}
 const WRITE_EVERY: Duration = Duration::from_secs(1);
 
 /// How long to wait before the next write after `failures` failed ones
@@ -67,8 +100,11 @@ pub struct Entry {
     pub chars: Option<u32>,
     pub dims: Option<(u32, u32)>,
     pub app: Option<String>,
-    /// A text sent on purpose, readable until Relay closes: in memory only, never written.
+    /// A text sent on purpose, as plain text: on an entry just made, and on a screen's copy while it may show.
+    /// [`Store::add`] seals it into `kept`.
     pub said: Option<std::sync::Arc<str>>,
+    /// The same text sealed: what the history holds and writes.
+    pub kept: Option<std::sync::Arc<[u8]>>,
 }
 
 /// Two entries are the same record whatever row each is.
@@ -79,6 +115,7 @@ impl PartialEq for Entry {
         ) == (o.kind, o.dir, o.at, &o.peer, &o.name, &o.path)
             && (self.size, self.chars, self.dims, &self.app, &self.said)
                 == (o.size, o.chars, o.dims, &o.app, &o.said)
+            && self.kept == o.kept
             && self.peer_id == o.peer_id
     }
 }
@@ -112,12 +149,9 @@ fn blank(kind: Kind, dir: Dir, peer: &str) -> Entry {
         dims: None,
         app: None,
         said: None,
+        kept: None,
     }
 }
-
-/// How much of what was said is kept: this many texts and this many bytes of them.
-pub const SAID_MAX: usize = 200;
-pub const SAID_BYTES: usize = 1 << 20;
 
 impl Entry {
     /// This entry with the text itself, for one that was sent on purpose.
@@ -136,7 +170,7 @@ pub fn file_entry(peer: &str, dir: Dir, name: &str, size: u64, path: Option<&Pat
     }
 }
 
-/// Which copied texts were one web address (by entry id): in memory only, like `said`. The text is not kept.
+/// Which texts were one web address (by entry id), so History can tell without opening them.
 static LINKS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
 
 pub fn was_link(id: u32) -> bool {
@@ -157,14 +191,49 @@ pub fn clip_text_entry(peer: &str, dir: Dir, text: &str, sensitive: bool) -> Ent
         ..blank(Kind::ClipText, dir, peer)
     };
     if !sensitive && is_link(text) {
-        if let Ok(mut v) = LINKS.lock() {
-            if v.len() >= MAX_ENTRIES {
-                v.remove(0);
-            }
-            v.push(entry.id);
-        }
+        note_link(entry.id);
     }
     entry
+}
+
+fn note_link(id: u32) {
+    if let Ok(mut v) = LINKS.lock() {
+        if v.len() >= MAX_ENTRIES + TEXT_MAX {
+            v.remove(0);
+        }
+        v.push(id);
+    }
+}
+
+/// The sealed text's column: `l` for a web address or `t`, then the bytes in hex.
+fn kept_column(link: bool, sealed: &[u8]) -> String {
+    use std::fmt::Write;
+    let mut o = String::with_capacity(1 + sealed.len() * 2);
+    o.push(if link { 'l' } else { 't' });
+    for b in sealed {
+        let _ = write!(o, "{b:02x}");
+    }
+    o
+}
+
+fn parse_kept(f: &str) -> Option<(bool, std::sync::Arc<[u8]>)> {
+    let link = match f.as_bytes().first()? {
+        b'l' => true,
+        b't' => false,
+        _ => return None,
+    };
+    let hex = f.as_bytes().get(1..)?;
+    if hex.is_empty() || hex.len() % 2 != 0 {
+        return None;
+    }
+    let digit = |c: u8| (c as char).to_digit(16);
+    let bytes: Option<Vec<u8>> = hex
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|p| Some((digit(p[0])? * 16 + digit(p[1])?) as u8))
+        .collect();
+    Some((link, bytes?.into()))
 }
 
 /// Keeps the PNG's size and dimensions (IHDR), never its bytes.
@@ -269,9 +338,16 @@ fn parse_opt_n<T: std::str::FromStr>(f: &str) -> Result<Option<T>, String> {
 }
 
 /// `tl1` header, then one tab-separated line per entry:
-/// kind, dir, at, peer, name, size, path, chars, width, height, app, then the phone's id when it is known.
-/// Going back: a Relay from before the id column skips the lines that have it, and drops them at its next write.
+/// kind, dir, at, peer, name, size, path, chars, width, height, app, then the phone's id when it is known, then the
+/// sealed text when one is kept (the id column is then there too, empty if unknown).
+/// Going back: a Relay from before a column skips the lines that have it, and drops them at its next write.
+#[cfg(test)]
 pub fn encode(v: &[Entry]) -> Vec<u8> {
+    encode_with(v, true)
+}
+
+/// `texts`: whether the sealed texts are written too.
+fn encode_with(v: &[Entry], texts: bool) -> Vec<u8> {
     let mut o = String::from(HEADER);
     o.push('\n');
     for e in v {
@@ -300,9 +376,14 @@ pub fn encode(v: &[Entry]) -> Vec<u8> {
             opt_s(&e.app),
         ];
         o.push_str(&cols.join("\t"));
-        if let Some(id) = &e.peer_id {
+        let kept = e.kept.as_deref().filter(|_| texts);
+        if e.peer_id.is_some() || kept.is_some() {
             o.push('\t');
-            o.push_str(&esc(id));
+            o.push_str(&esc(e.peer_id.as_deref().unwrap_or_default()));
+        }
+        if let Some(k) = kept {
+            o.push('\t');
+            o.push_str(&kept_column(was_link(e.id), k));
         }
         o.push('\n');
     }
@@ -341,7 +422,7 @@ pub fn parse_lossy(b: &[u8]) -> Result<(Vec<Entry>, Vec<String>), String> {
 
 fn parse_line(line: &str) -> Result<Entry, String> {
     let f: Vec<&str> = line.split('\t').collect();
-    if !(11..=12).contains(&f.len()) {
+    if !(11..=13).contains(&f.len()) {
         return Err("wrong field count".into());
     }
     let kind = match f[0] {
@@ -362,13 +443,25 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         (None, None) => None,
         _ => return Err("half a size".into()),
     };
+    let id = next_id();
+    // A text column that does not read is dropped; the entry stays.
+    let kept = f.get(12).and_then(|k| parse_kept(k)).map(|(link, k)| {
+        if link {
+            note_link(id);
+        }
+        k
+    });
     Ok(Entry {
-        id: next_id(),
+        id,
         kind,
         dir,
         at: f[2].parse().map_err(|_| "bad time".to_string())?,
         peer: unesc(f[3])?,
-        peer_id: f.get(11).map(|id| unesc(id)).transpose()?,
+        peer_id: f
+            .get(11)
+            .filter(|id| !id.is_empty())
+            .map(|id| unesc(id))
+            .transpose()?,
         name: parse_opt_s(f[4])?,
         size: parse_opt_n(f[5])?,
         path: parse_opt_s(f[6])?,
@@ -376,6 +469,7 @@ fn parse_line(line: &str) -> Result<Entry, String> {
         dims,
         app: parse_opt_s(f[10])?,
         said: None,
+        kept,
     })
 }
 
@@ -393,12 +487,27 @@ mod peer_id_tests {
     }
 }
 
-/// Drops entries older than 30 days, then keeps the newest 1,000 (newest first).
-pub fn prune(v: &mut Vec<Entry>, now: u64) {
+/// Newest first. An entry with a kept text stays until that text's own time is up (`keep`), the newest
+/// [`TEXT_MAX`] or [`TEXT_BYTES`] of them; then its text goes. Every other entry: 30 days and the newest 1,000.
+pub fn prune(v: &mut Vec<Entry>, now: u64, keep: Keep) {
     let oldest = now.saturating_sub(MAX_AGE_SECS);
-    v.retain(|e| e.at >= oldest);
+    let first_text = keep.secs().map_or(0, |s| now.saturating_sub(s));
     v.sort_by_key(|e| std::cmp::Reverse(e.at)); // stable: ties keep their order
-    v.truncate(MAX_ENTRIES);
+    let (mut texts, mut bytes, mut others, mut full) = (0, 0, 0, false);
+    v.retain_mut(|e| {
+        if let Some(k) = &e.kept {
+            full |= texts >= TEXT_MAX || bytes + k.len() > TEXT_BYTES;
+            if !full && e.at >= first_text {
+                texts += 1;
+                bytes += k.len();
+                return true;
+            }
+            e.kept = None;
+        }
+        let stays = e.at >= oldest && others < MAX_ENTRIES;
+        others += usize::from(stays);
+        stays
+    });
 }
 
 fn human_size(n: u64) -> String {
@@ -532,6 +641,9 @@ pub struct Store {
     wrapper: Box<dyn SeedWrapper>,
     entries: Vec<Entry>,
     enabled: bool,
+    keep: Keep,
+    /// This PC has a lock; without one no text is written.
+    lock: bool,
     /// The file could not be read (not just unsealed): never overwrite it this session.
     write_locked: bool,
     dirty: bool,
@@ -559,6 +671,9 @@ impl Store {
             wrapper: w,
             entries: Vec::new(),
             enabled: true,
+            // Nothing is dropped before the settings are in (`set_keep`).
+            keep: Keep::Forever,
+            lock: true,
             write_locked: false,
             dirty: false,
             version: 0,
@@ -586,7 +701,7 @@ impl Store {
                             ));
                         }
                         s.entries = v;
-                        prune(&mut s.entries, now_unix());
+                        prune(&mut s.entries, now_unix(), Keep::Forever);
                     }
                     Err(e) => {
                         // Keep the old file for a build that can read it; never delete history.
@@ -654,22 +769,23 @@ impl Store {
         }
     }
 
-    pub fn add(&mut self, e: Entry) {
+    pub fn add(&mut self, mut e: Entry) {
         if !self.enabled {
             return;
         }
-        self.entries.insert(0, e);
-        prune(&mut self.entries, now_unix());
-        let (mut texts, mut bytes) = (0, 0);
-        for e in &mut self.entries {
-            if let Some(t) = &e.said {
-                texts += 1;
-                bytes += t.len();
-                if texts > SAID_MAX || bytes > SAID_BYTES {
-                    e.said = None;
+        if let Some(text) = e.said.take() {
+            match self.wrapper.wrap(text.as_bytes()) {
+                Ok(sealed) => {
+                    if is_link(&text) && !was_link(e.id) {
+                        note_link(e.id);
+                    }
+                    e.kept = Some(sealed.into());
                 }
+                Err(err) => (self.log)(&format!("TIMELINE couldn't keep a text: {err}")),
             }
         }
+        self.entries.insert(0, e);
+        prune(&mut self.entries, now_unix(), self.keep);
         self.dirty = true;
         self.version += 1;
     }
@@ -744,7 +860,7 @@ impl Store {
         self.seq += 1;
         let r = self
             .wrapper
-            .wrap(&encode(&self.entries))
+            .wrap(&encode_with(&self.entries, self.writes_texts()))
             .and_then(|sealed| match self.behind.as_ref().filter(|_| may_wait) {
                 Some(tx) => {
                     self.unsure = true;
@@ -773,6 +889,52 @@ impl Store {
         }
     }
 
+    fn writes_texts(&self) -> bool {
+        self.lock && self.keep != Keep::UntilClose
+    }
+
+    /// "Keep message text for" changed: a shorter choice deletes at once, from disk too.
+    pub fn set_keep(&mut self, keep: Keep) {
+        if self.keep == keep {
+            return;
+        }
+        self.keep = keep;
+        prune(&mut self.entries, now_unix(), keep);
+        self.rewrite();
+    }
+
+    /// Whether this PC has a lock.
+    pub fn set_lock(&mut self, lock: bool) {
+        if self.lock != lock {
+            self.lock = lock;
+            self.rewrite();
+        }
+    }
+
+    fn rewrite(&mut self) {
+        self.version += 1;
+        if self.entries.iter().any(|e| e.kept.is_some()) {
+            self.dirty = true;
+            self.flush();
+        }
+    }
+
+    /// The kept text of the entry `id`. One that does not open is dropped; the entry stays.
+    pub fn open_text(&mut self, id: u32) -> Option<std::sync::Arc<str>> {
+        let e = self.entries.iter_mut().find(|e| e.id == id)?;
+        let opened = self.wrapper.unwrap(e.kept.as_deref()?);
+        match opened.ok().and_then(|b| String::from_utf8(b).ok()) {
+            Some(t) => Some(t.into()),
+            None => {
+                e.kept = None;
+                self.dirty = true;
+                self.version += 1;
+                (self.log)("TIMELINE a kept text would not open and was dropped");
+                None
+            }
+        }
+    }
+
     /// Removes the entries `gone` says yes to (the Timeline's delete);
     /// returns how many.
     pub fn remove_where(&mut self, gone: impl Fn(&Entry) -> bool) -> usize {
@@ -795,7 +957,7 @@ impl Store {
             return;
         }
         self.entries.append(&mut self.removed);
-        prune(&mut self.entries, now_unix());
+        prune(&mut self.entries, now_unix(), self.keep);
         self.dirty = true;
         self.version += 1;
     }
@@ -840,10 +1002,12 @@ pub fn init(
     dir: &Path,
     w: Box<dyn SeedWrapper>,
     keep_history: bool,
+    keep_text: Keep,
     log: impl Fn(&str) + Send + 'static,
 ) {
     let mut s = Store::open(dir, w);
     s.set_logger(log);
+    s.set_keep(keep_text);
     s.set_enabled(keep_history);
     s.write_in_background();
     *STORE.lock().unwrap_or_else(|p| p.into_inner()) = Some(s);

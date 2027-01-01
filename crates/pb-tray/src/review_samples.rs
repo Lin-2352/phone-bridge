@@ -35,6 +35,7 @@ fn entry(kind: timeline::Kind, dir: Dir, name: Option<&str>, size: Option<u64>, 
         dims: None,
         app: None,
         said: None,
+        kept: None,
     }
 }
 

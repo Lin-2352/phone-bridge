@@ -51,11 +51,13 @@ pub enum Key {
     GateControl,
     /// Hint cards on buttons.
     Hints,
+    /// "Show message text".
+    ShowText,
 }
 
 impl Key {
     /// Every setting a switch shows.
-    pub const SWITCHES: [Key; 31] = [
+    pub const SWITCHES: [Key; 32] = [
         Key::Share,
         Key::ShareImages,
         Key::Passwords,
@@ -87,6 +89,7 @@ impl Key {
         Key::GateAudio,
         Key::GateControl,
         Key::Hints,
+        Key::ShowText,
     ];
 
     /// Flips a switch that is one stored value and returns what it is now. None: the switch does more than that
@@ -110,6 +113,7 @@ impl Key {
             Key::NotifyQuietMirror => &mut s.notify_quiet_mirroring,
             Key::KeepLogs => &mut s.keep_logs,
             Key::Hints => &mut s.hints,
+            Key::ShowText => &mut s.show_text,
             Key::AudioSkipConfirm => &mut s.audio_skip_confirm_pc_to_phone,
             Key::UnlockGate => &mut s.unlock_gate,
             Key::GateFiles => &mut s.gate_files,
@@ -170,6 +174,9 @@ pub fn asks_hello(s: &Settings, a: &Action) -> Option<(Guarded, &'static str)> {
         Action::Toggle(Key::AudioSkipConfirm) if !s.audio_skip_confirm_pc_to_phone => {
             Some((Guarded::AlwaysAllow, "Play PC audio without asking"))
         }
+        Action::Toggle(Key::ShowText) if !s.show_text => {
+            Some((Guarded::ShowText, "Show message text"))
+        }
         Action::Toggle(Key::UnlockGate) if s.unlock_gate => {
             Some((Guarded::GateOff, "Turn off the unlock gate"))
         }
@@ -196,6 +203,8 @@ pub enum ChoiceKey {
     Sound,
     /// How long Relay's own toasts stay.
     NoteTime,
+    /// How long a message's text is kept.
+    KeepText,
 }
 
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -266,6 +275,11 @@ pub struct Model {
     /// The Updates row's second line, and whether its button now opens the release page.
     pub update_note: String,
     pub update_open: bool,
+    pub show_text: bool,
+    /// "Keep message text for", as saved.
+    pub keep_text: u8,
+    /// This PC has no lock, so message text is never saved.
+    pub no_lock: bool,
 }
 
 impl Model {
@@ -307,6 +321,8 @@ impl Model {
             keep_history: s.keep_history,
             keep_logs: s.keep_logs,
             hints: s.hints,
+            show_text: s.show_text,
+            keep_text: s.keep_text,
             audio_skip_confirm: s.audio_skip_confirm_pc_to_phone,
             notify: s.notify_enabled,
             notify_lock: s.notify_lock_screen,
@@ -353,6 +369,7 @@ impl Model {
             Key::KeepHistory => self.keep_history,
             Key::KeepLogs => self.keep_logs,
             Key::Hints => self.hints,
+            Key::ShowText => self.show_text,
             Key::AudioSkipConfirm => self.audio_skip_confirm,
             Key::UnlockGate => self.unlock_gate,
             Key::GateFiles => self.gate_files,
@@ -373,6 +390,9 @@ impl Model {
             ChoiceKey::Content => self.content,
             ChoiceKey::Sound => self.sound,
             ChoiceKey::NoteTime => self.note_expire_after,
+            // No lock: it stays in memory, whatever was chosen.
+            ChoiceKey::KeepText if self.no_lock => 0,
+            ChoiceKey::KeepText => self.keep_text,
         }
     }
 
@@ -381,6 +401,7 @@ impl Model {
         match k {
             ChoiceKey::Content | ChoiceKey::Sound => self.notify,
             ChoiceKey::NoteTime => self.note_expire,
+            ChoiceKey::KeepText => !self.no_lock,
         }
     }
 }
@@ -430,7 +451,7 @@ pub enum Row {
     Toggle(Key, &'static str, &'static str),
     /// Words with no control: a title and a line under it.
     Note(&'static str, &'static str),
-    Choice(ChoiceKey, &'static str, [&'static str; 3]),
+    Choice(ChoiceKey, &'static str, &'static [&'static str]),
     /// A phone app, by index into `Model::apps`.
     App(usize),
     Folder,
@@ -501,6 +522,16 @@ pub fn rows(m: &Model) -> Vec<Row> {
             "Show shared text in notifications",
             "Windows keeps notifications on disk; off shows only who sent it",
         ),
+        Row::Toggle(
+            Key::ShowText,
+            "Show message text",
+            "Off shows the length, with an eye to read it",
+        ),
+        Row::Choice(
+            ChoiceKey::KeepText,
+            "Keep message text for",
+            &["Until closed", "7 days", "30 days", "Forever"],
+        ),
         Row::Header("Phone notifications"),
         Row::Toggle(
             Key::Notify,
@@ -510,7 +541,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Choice(
             ChoiceKey::Content,
             "Content",
-            ["Full", "Hide when locked", "Sender only"],
+            &["Full", "Hide when locked", "Sender only"],
         ),
         Row::Toggle(
             Key::NotifyLock,
@@ -520,7 +551,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Choice(
             ChoiceKey::Sound,
             "Sound and pop-ups",
-            ["Follow phone", "Always alert", "Always quiet"],
+            &["Follow phone", "Always alert", "Always quiet"],
         ),
         Row::Toggle(
             Key::NotifyClear,
@@ -551,7 +582,7 @@ pub fn rows(m: &Model) -> Vec<Row> {
         Row::Choice(
             ChoiceKey::NoteTime,
             "Remove them after",
-            ["30 seconds", "2 minutes", "10 minutes"],
+            &["30 seconds", "2 minutes", "10 minutes"],
         ),
     ];
     v.extend([
@@ -663,6 +694,21 @@ pub fn rows(m: &Model) -> Vec<Row> {
     v.push(Row::About);
     v.push(Row::Updates);
     v.extend(crate::about::ITEMS.map(Row::Extra));
+    if m.no_lock {
+        // Under the choice it explains.
+        if let Some(i) = v
+            .iter()
+            .position(|r| matches!(r, Row::Choice(ChoiceKey::KeepText, ..)))
+        {
+            v.insert(
+                i + 1,
+                Row::Note(
+                    "Message text stays in memory",
+                    "Without Windows Hello it is never saved",
+                ),
+            );
+        }
+    }
     v
 }
 
@@ -891,7 +937,7 @@ mod tests {
                 );
             }
         }
-        assert_eq!(flipped, 23);
+        assert_eq!(flipped, 24);
     }
 
     /// Each of these lets a phone do more, or makes Relay ask less. The way back never asks.
@@ -921,6 +967,7 @@ mod tests {
             gate_files: false,
             gate_audio: false,
             gate_control: false,
+            show_text: true,
             ..Settings::default()
         };
         let asking = |s: &Settings| {
@@ -943,6 +990,7 @@ mod tests {
                 (Key::Lock, Guarded::AlwaysAllow),
                 (Key::OpenLinks, Guarded::AlwaysAllow),
                 (Key::Share, Guarded::AlwaysAllow),
+                (Key::ShowText, Guarded::ShowText),
                 (Key::UnlockGate, Guarded::GateOff),
             ]
         );

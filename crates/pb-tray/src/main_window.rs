@@ -1214,6 +1214,29 @@ fn current() -> Option<HWND> {
     STATE.with(|cell| cell.borrow().as_ref().map(|st| HWND(st.hwnd as *mut _)))
 }
 
+/// Says `words` to a screen reader.
+pub fn announce(words: &str) {
+    if let Some(h) = current() {
+        crate::uia::announce(h, words);
+    }
+}
+
+/// Draws the window again: something it reads outside its model changed.
+pub fn invalidate() {
+    if let Some(h) = current() {
+        repaint(h);
+    }
+}
+
+/// Relay leaves the screen: what the eye showed is hidden, and drawn so before Windows takes the window's picture.
+fn hide_texts(hwnd: HWND) {
+    if crate::kept::with(|k| k.hide()) {
+        refresh();
+        // SAFETY: paints our own window now.
+        let _ = unsafe { windows::Win32::Graphics::Gdi::UpdateWindow(hwnd) };
+    }
+}
+
 pub fn is_open() -> bool {
     current().is_some()
 }
@@ -2249,6 +2272,7 @@ fn sync_hint(hwnd: HWND) {
 const ROW_COPY: usize = 0x5201;
 const ROW_DETAILS: usize = 0x5202;
 const ROW_DELETE: usize = 0x5203;
+const ROW_REVEAL: usize = 0x5215;
 const ROW_OPEN: usize = 0x5210;
 const ROW_SHOW: usize = 0x5211;
 const ROW_COPY_TEXT: usize = 0x5212;
@@ -2263,6 +2287,7 @@ fn row_act_id(a: pages::timeline::RowAct) -> usize {
     match a {
         RowAct::Open => ROW_OPEN,
         RowAct::Show => ROW_SHOW,
+        RowAct::Reveal => ROW_REVEAL,
         RowAct::Copy => ROW_COPY_TEXT,
         RowAct::SendAgain => ROW_SEND,
         RowAct::OpenLink => ROW_LINK,
@@ -2278,6 +2303,7 @@ fn row_act_of(id: usize) -> Option<pages::timeline::RowAct> {
     match id {
         ROW_OPEN => Some(RowAct::Open),
         ROW_SHOW => Some(RowAct::Show),
+        ROW_REVEAL => Some(RowAct::Reveal),
         ROW_COPY_TEXT => Some(RowAct::Copy),
         ROW_SEND => Some(RowAct::SendAgain),
         ROW_LINK => Some(RowAct::OpenLink),
@@ -2311,6 +2337,7 @@ fn row_menu_items(acts: &[pages::timeline::RowAct]) -> Vec<crate::menu::Item> {
             let glyph = match a {
                 RowAct::Open => '\u{E8E5}',
                 RowAct::Show => '\u{E838}',
+                RowAct::Reveal => '\u{E7B3}',
                 RowAct::Copy => '\u{E8C8}',
                 RowAct::SendAgain => '\u{E724}',
                 RowAct::OpenLink => '\u{E71B}',
@@ -2584,6 +2611,7 @@ fn row_act(hwnd: HWND, key: u32, act: pages::timeline::RowAct) {
                 tell(pages::Action::ShowInFolder(p));
             }
         }
+        RowAct::Reveal => tell(pages::Action::Reveal(key)),
         RowAct::Copy => {
             if let Some(t) = said {
                 tell(pages::Action::CopyText(t));
@@ -4591,6 +4619,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
                 crate::ui::wake_timeline();
             }
+            if wparam.0 == windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
+                hide_texts(hwnd);
+            }
             // Stops the time-ago timer when minimised, starts it again when restored.
             keep_time(hwnd);
             if wparam.0 != windows::Win32::UI::WindowsAndMessaging::SIZE_MINIMIZED as usize {
@@ -5206,6 +5237,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::kept::with(|k| k.hide());
             log_scroll(with(hwnd, |st| st.pace.end()).flatten());
             pictures::clear();
             // An open Details closes with the window.

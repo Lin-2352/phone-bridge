@@ -188,6 +188,8 @@ pub enum Action {
     TimelineDetails(u32),
     /// Put this text on the clipboard (a row's path); not shared with the phone.
     CopyText(String),
+    /// The eye on a message: its entry's id.
+    Reveal(u32),
 }
 
 /// What a row or a phone's menu asks of one phone.

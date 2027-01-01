@@ -911,13 +911,28 @@ fn page_action(a: crate::pages::Action) {
         | Action::TimelineMenu(_)
         | Action::TimelineDetails(_) => {}
         Action::CopyText(t) => match set_clipboard_own(HWND(raw as *mut _), &t, false) {
-            Ok(()) => st.log.line("CLIPBOARD text written to this PC's clipboard"),
+            Ok(()) => {
+                st.log.line("CLIPBOARD text written to this PC's clipboard");
+                crate::copied::done(&t);
+                crate::main_window::refresh();
+            }
             Err(e) => {
                 st.log.line(&format!("CLIPBOARD text write failed: {e}"));
                 balloon(HWND(raw as *mut _), "Relay", "Couldn't set the clipboard");
             }
         },
         Action::Flyout(f) => flyout_action(raw, &st.cmds, f),
+        // Asks with the unlock gate off too; without Windows Hello the text shows directly.
+        Action::Reveal(id) => {
+            let asked = crate::kept::with(|k| k.leaves());
+            crate::unlock::guard(
+                crate::unlock::Guarded::ShowText,
+                true,
+                let_hello_come_forward().unwrap_or(raw),
+                "Show message text".into(),
+                move |ok| crate::kept::answered(ok, id, asked, redraw),
+            );
+        }
         // The same path as the hotkey and IPC: private clips are refused.
         Action::SendClipboard => post_command(raw, ID_SEND_CLIPBOARD),
         // The window holds the draft and sends it as `SendText`.
@@ -1087,6 +1102,14 @@ fn post_settings_action(raw: isize) {
             LPARAM(0),
         )
     };
+}
+
+/// Draws the pages again after a worker changed what they may show.
+fn redraw() {
+    let raw = TRAY_HWND.load(std::sync::atomic::Ordering::Relaxed);
+    if raw != 0 {
+        post_settings_action(raw);
+    }
 }
 
 /// Open or Show in folder on a Timeline file, on a worker thread so a slow
@@ -1277,7 +1300,7 @@ fn paired_ids(st: &State) -> Vec<String> {
 
 /// What the Timeline model was built from: the store's version, history
 /// on, the local day and the time zone.
-type TimelineKey = (u64, bool, i64, i64, bool);
+type TimelineKey = (u64, bool, i64, i64, bool, u64);
 /// The last Timeline model and the entries it was built from, with their key.
 type TimelineCache = Option<(
     TimelineKey,
@@ -1302,19 +1325,20 @@ fn timeline_model(
     let mut cache = TIMELINE_MODEL.lock().unwrap_or_else(|p| p.into_inner());
     let cached = cache.as_ref().map(|(k, _, _)| *k);
     let mut fresh = None;
+    let shown = crate::kept::with(|k| k.generation());
     crate::timeline::with(|t| {
-        let key = (t.version(), history_on, today, tz, relay);
+        let key = (t.version(), history_on, today, tz, relay, shown);
         if cached != Some(key) {
             fresh = Some((key, t.entries().to_vec()));
         }
     });
-    if let Some((key, entries)) = fresh {
+    if let Some((key, mut entries)) = fresh {
+        crate::kept::fill(&mut entries, redraw);
         let mut m = crate::pages::timeline::build(&entries, history_on, now, tz);
         m.relay = relay;
         let m = Arc::new(m);
         // Kept for Home's conversation: no more than it can show of each phone, not the whole history again.
         let mut held = std::collections::HashMap::<(Option<String>, String), usize>::new();
-        let mut entries = entries;
         entries.retain(|e| {
             let n = held.entry((e.peer_id.clone(), e.peer.clone())).or_default();
             *n += 1;
@@ -3404,6 +3428,7 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         relay: crate::fluent::look() == crate::look::Look::Relay,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
+        no_lock: !crate::unlock::has_lock(avail),
         control_taken: CONTROL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
         pull_taken: PULL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
         sendto: facts.sendto,
@@ -3588,7 +3613,10 @@ fn about(hwnd: HWND, st: &State, item: crate::about::Item) {
                 return;
             };
             match set_clipboard_own(hwnd, &report, false) {
-                Ok(()) => pill("Details copied", 3),
+                Ok(()) => {
+                    pill("Details copied", 3);
+                    crate::copied::done("");
+                }
                 Err(e) => pill(&format!("Couldn't copy the details: {e}"), 5),
             }
         }
@@ -3616,7 +3644,9 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         .ok()
         .and_then(|s| crate::settings_rows::asks_hello(&s, &a));
     if let Some((what, message)) = asks {
-        let enabled = st.settings.lock().map(|s| s.unlock_gate).unwrap_or(false);
+        // Showing message text asks with the gate off too.
+        let enabled = what == crate::unlock::Guarded::ShowText
+            || st.settings.lock().map(|s| s.unlock_gate).unwrap_or(false);
         if crate::unlock::would_prompt(enabled) {
             let raw = hwnd.0 as isize;
             let again = a.clone();
@@ -3644,6 +3674,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         let flipped = st.settings.lock().ok().and_then(|mut s| k.flip(&mut s));
         if let Some(on) = flipped {
             match k {
+                Key::ShowText => crate::kept::with(|k| k.set_all(on)),
                 Key::NoteExpire => apply_note_expiry(st),
                 Key::FollowRemoval => {
                     let _ = st.cmds.send(Cmd::FollowRemoval(on));
@@ -3697,7 +3728,12 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 ChoiceKey::Content => s.notify_content = i.min(2),
                 ChoiceKey::Sound => s.notify_sound = i.min(2),
                 ChoiceKey::NoteTime => s.note_expire_after = i.min(2),
+                ChoiceKey::KeepText => s.keep_text = i.min(3),
             });
+            if k == ChoiceKey::KeepText {
+                let keep = crate::timeline::Keep::from_index(i);
+                crate::timeline::with(|t| t.set_keep(keep));
+            }
             apply_note_expiry(st);
             save_settings(st);
         }
@@ -3757,6 +3793,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
                 move |yes| {
                     if yes {
                         crate::timeline::with(|t| t.clear());
+                        crate::kept::with(|k| k.forget());
                         // The Timeline page shows it now.
                         post_settings_action(raw);
                     }
@@ -4561,6 +4598,8 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM)
                 WTS_SESSION_LOCK => {
                     notify_ui().locked = true;
                     kill_timer(hwnd, TIMER_CLIP_RETRY);
+                    // Texts the eye showed are hidden again.
+                    crate::kept::with(|k| k.hide());
                     // Locking the session ends the 60 s after an unlock: the next guarded action asks again.
                     crate::unlock::reset_grace();
                     // The lock screen takes the keys and the mouse, so releases there never reach the phone.
