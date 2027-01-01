@@ -69,6 +69,7 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
             return
         }
         val ask = window(ScreenConsentActivity::class.java, e.id, e.peerName, peerId)
+            .putExtra("armed", tapped(e.armed))
             .putExtra("maxLong", e.maxLongSide.toInt())
             .putExtra("sharp", e.sharp)
             .putExtra("dim", e.dim)
@@ -86,6 +87,7 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         }
         if (e.resume && CameraShare.resume(e.id)) return
         val ask = window(CameraConsentActivity::class.java, e.id, e.peerName, peerId)
+            .putExtra("armed", tapped(e.armed))
             .putExtra("lens", e.lens.toInt())
             .putExtra("width", e.width.toInt())
             .putExtra("height", e.height.toInt())
@@ -167,6 +169,7 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
             }
         }
         val ask = window(AudioConsentActivity::class.java, e.id, e.peerName, audioPeer)
+            .putExtra("armed", tapped(e.armed))
             .putExtra("source", e.source.toInt())
             .putExtra("rate", e.sampleRate.toInt())
             .putExtra("channels", e.channels.toInt())
@@ -271,6 +274,9 @@ internal class PcAsks(private val svc: PbService, private val notes: EventNotes)
         blockNoted[key] = now
         return true
     }
+
+    /** The tap counts only if the phone was unlocked when the request came: a window opened locked stays a question. */
+    private fun tapped(armed: Boolean) = armed && !svc.keyguardLocked()
 
     private fun paired(peerId: String) = askPeerId(peerId, Bridge.node?.peers()?.map { it.id }.orEmpty())
 

@@ -1,6 +1,7 @@
 package dev.phonebridge.app
 
 import dev.phonebridge.app.devices.declineOnClose
+import dev.phonebridge.app.devices.tapAnswers
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import android.Manifest
@@ -85,9 +86,25 @@ class AudioConsentActivity : FragmentActivity() {
         val prefs = Prefs(this)
         useHelper = chooseCapture(source, prefs.audioSilencePhone, HelperAudio.alive(this)) == CaptureKind.HELPER
         // The helper needs neither Android's prompt nor the recording permission: only Relay's own question remains.
-        val all = consentSteps(source, dev.phonebridge.app.devices.consentStep(prefs.pcAllow(a.peerId, dev.phonebridge.app.devices.ConsentKind.Audio), keyguardLocked()) == dev.phonebridge.app.devices.ConsentStep.AutoAllow, has || useHelper)
+        val perm = prefs.pcAllow(a.peerId, dev.phonebridge.app.devices.ConsentKind.Audio)
+        val always = dev.phonebridge.app.devices.consentStep(perm, keyguardLocked()) == dev.phonebridge.app.devices.ConsentStep.AutoAllow
+        // The microphone asks every time, whatever was tapped.
+        val tapped = !always && source == AudioSource.PLAYBACK && tapAnswers(perm, keyguardLocked(), i.getBooleanExtra("armed", false))
+        val all = consentSteps(source, always || tapped, has || useHelper)
         steps.addAll(if (useHelper) all.filter { it != ConsentStep.PROJECTION } else all)
-        next()
+        if (!tapped) {
+            next()
+        } else {
+            // Posted: the unlock can only be asked once the window is started. Not unlocked brings the question.
+            main.post {
+                gated(Guarded.AllowDecision, "Allow audio sharing", onDenied = {
+                    if (!finished) {
+                        steps.addFirst(ConsentStep.RELAY_DIALOG)
+                        next()
+                    }
+                }) { if (!finished) next() }
+            }
+        }
         main.postDelayed({ if (!finished && asking) refuse(AudioReason.DECLINED) }, left)
     }
 

@@ -4,6 +4,7 @@ import dev.phonebridge.app.devices.ConsentKind
 import dev.phonebridge.app.devices.ConsentStep
 import dev.phonebridge.app.devices.consentStep
 import dev.phonebridge.app.devices.declineOnClose
+import dev.phonebridge.app.devices.tapAnswers
 import dev.phonebridge.app.security.gated
 import dev.phonebridge.app.security.Guarded
 import dev.phonebridge.app.ui.RelayTheme
@@ -104,11 +105,13 @@ class CameraConsentActivity : FragmentActivity() {
             decline()
             return
         }
-        if (consentStep(Prefs(this).pcAllow(peerId, ConsentKind.Camera), keyguardLocked()) == ConsentStep.AutoAllow) {
+        val perm = Prefs(this).pcAllow(peerId, ConsentKind.Camera)
+        if (consentStep(perm, keyguardLocked()) == ConsentStep.AutoAllow) {
             ensurePermission()
             return
         }
-        asking = true
+        val tapped = tapAnswers(perm, keyguardLocked(), i.getBooleanExtra("armed", false))
+        asking = !tapped
         setContent {
             RelayTheme {
                 if (asking) {
@@ -125,6 +128,8 @@ class CameraConsentActivity : FragmentActivity() {
             }
         }
         main.postDelayed({ if (!answered) decline() }, left)
+        // Posted: the unlock can only be asked once the window is started. Not unlocked leaves the question up.
+        if (tapped) main.post { gated(Guarded.AllowDecision, "Allow the camera", onDenied = { asking = true }) { allow(always = false) } }
     }
 
     private fun allow(always: Boolean) {

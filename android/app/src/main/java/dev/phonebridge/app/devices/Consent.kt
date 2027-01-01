@@ -37,6 +37,13 @@ fun consentStep(perm: Allow, keyguardLocked: Boolean): ConsentStep = when (perm)
     Allow.Ask -> ConsentStep.Ask
 }
 
+/**
+ * Whether the person's own tap (an `armed` request) answers Relay's question, as "Allow once" would. Never stays
+ * refused and a locked phone still asks; the unlock gate and Android's own prompts are not Relay's question.
+ */
+fun tapAnswers(perm: Allow, keyguardLocked: Boolean, armed: Boolean): Boolean =
+    armed && !keyguardLocked && perm != Allow.Never
+
 /** The three answers every Relay question offers (ruling P5). "Allow once" answers only this request and is never stored. */
 const val ANSWER_DENY = "Deny"
 const val ANSWER_ALLOW_ONCE = "Allow once"
