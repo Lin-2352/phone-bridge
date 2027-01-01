@@ -104,15 +104,17 @@ class WidgetSurfaceTest {
         assertTrue("$narrow", narrow.all { it.width >= 48f && it.height >= 48f && !it.cut })
     }
 
+    /** A send tap is how a killed Relay is started again, so the send buttons stay while it is off. */
     @Test
-    fun off_offers_only_turn_on() {
+    fun off_keeps_the_send_buttons_and_offers_turn_on() {
         Bridge.running.value = false
         for (width in listOf(110.dp, 160.dp, 240.dp)) {
-            for ((height, least) in listOf(64.dp to 32f, 84.dp to 48f)) {
+            for (height in listOf(64.dp, 84.dp)) {
                 for (font in listOf(1f, 1.3f, 2f)) {
                     val found = targets(DpSize(width, height), font).drop(1)
-                    assertEquals("$width x $height at $font: $found", listOf("Turn on Relay"), found.map { it.name })
-                    assertTrue("$width x $height at $font: $found", found.all { it.height >= least && it.width >= 48f && !it.cut })
+                    val power = if (width >= 160.dp) listOf("Turn on Relay") else emptyList()
+                    assertEquals("$width x $height at $font: $found", listOf("Send clipboard", "Send file") + power, found.map { it.name })
+                    assertTrue("$width x $height at $font: $found", found.all { it.width >= 48f && !it.cut })
                 }
             }
         }

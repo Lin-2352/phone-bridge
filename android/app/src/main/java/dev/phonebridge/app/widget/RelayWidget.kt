@@ -70,7 +70,8 @@ class TurnOff : ActionCallback {
 
 /**
  * The 2 x 1 home-screen widget: the connection state (tap opens the app) over "Send clipboard",
- * "Send file" and "Turn off"; while Relay is off, over "Turn on" alone. State is read from [Bridge] at render time (never the node), so a process without the
+ * "Send file" and, where it fits, a power button: filled while Relay runs (tap turns it off), pale while not
+ * (tap turns it on). State is read from [Bridge] at render time (never the node), so a process without the
  * service renders "Relay is off".
  */
 class RelayWidget : GlanceAppWidget() {
@@ -109,8 +110,8 @@ class RelayWidget : GlanceAppWidget() {
         val several = Bridge.node?.peers().orEmpty().size > 1
         val chooser = chooserIsButton(LocalSize.current.width.value, several)
         val running = Bridge.running.value
-        val off = offIsButton(LocalSize.current.width.value, several)
-        val words = LocalSize.current.width >= (WORDS_DP * font).dp + (if (chooser) SIDE else 0.dp) + (if (off) SIDE else 0.dp)
+        val power = powerIsButton(LocalSize.current.width.value, several)
+        val words = LocalSize.current.width >= (WORDS_DP * font).dp + (if (chooser) SIDE else 0.dp) + (if (power) SIDE else 0.dp)
         // The line grows with large text up to 1.3 times: past that it would leave the buttons nothing.
         val line = (if (small) 11f else 13f) * minOf(font, 1.3f) / font
         val pad = if (small) 0.dp else Spacing.xs
@@ -131,50 +132,46 @@ class RelayWidget : GlanceAppWidget() {
             )
             Spacer(GlanceModifier.height(pad))
             Row(GlanceModifier.fillMaxWidth().defaultWeight()) {
-                if (!running) {
-                    // The tile's own way in: a start from an activity, which also opens Relay if its keys are lost.
-                    WidgetButton(
-                        "Turn on", null, true,
-                        actionStartActivity(Intent(ctx, StarterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
-                        GlanceModifier.defaultWeight(), "Turn on $APP_NAME",
-                    )
-                } else {
-                    // Started exactly as the Quick Settings tile does: the activity reads the clipboard once focused.
-                    WidgetButton(
-                        "Send clipboard", R.drawable.ic_glyph_clipboard, words,
-                        actionStartActivity(Intent(ctx, SendClipboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
-                        GlanceModifier.defaultWeight(),
-                    )
+                // Started exactly as the Quick Settings tile does: the activity reads the clipboard once focused.
+                WidgetButton(
+                    "Send clipboard", R.drawable.ic_glyph_clipboard, words,
+                    actionStartActivity(Intent(ctx, SendClipboardActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
+                    GlanceModifier.defaultWeight(),
+                )
+                Spacer(GlanceModifier.width(Spacing.xs))
+                WidgetButton(
+                    "Send file", R.drawable.ic_glyph_file, words,
+                    actionStartActivity(Intent(ctx, PickFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
+                    GlanceModifier.defaultWeight(),
+                )
+                if (chooser) {
                     Spacer(GlanceModifier.width(Spacing.xs))
+                    Box(
+                        GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+                            .semantics { contentDescription = "Choose PC" }
+                            .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text("PC \u25be", style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
+                    }
+                }
+                if (power) {
+                    Spacer(GlanceModifier.width(Spacing.xs))
+                    // On from an activity, as the tile does: it also opens Relay if its keys are lost.
                     WidgetButton(
-                        "Send file", R.drawable.ic_glyph_file, words,
-                        actionStartActivity(Intent(ctx, PickFileActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
-                        GlanceModifier.defaultWeight(),
+                        "Power", R.drawable.ic_glyph_power, false,
+                        if (running) actionRunCallback<TurnOff>() else actionStartActivity(Intent(ctx, StarterActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)),
+                        GlanceModifier.width(48.dp), if (running) "Turn off $APP_NAME" else "Turn on $APP_NAME", filled = running,
                     )
-                    if (chooser) {
-                        Spacer(GlanceModifier.width(Spacing.xs))
-                        Box(
-                            GlanceModifier.width(48.dp).fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
-                                .semantics { contentDescription = "Choose PC" }
-                                .clickable(actionStartActivity(Intent(ctx, dev.phonebridge.app.ChoosePcActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text("PC \u25be", style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium), maxLines = 1)
-                        }
-                    }
-                    if (off) {
-                        Spacer(GlanceModifier.width(Spacing.xs))
-                        WidgetButton("Turn off", R.drawable.ic_glyph_power, false, actionRunCallback<TurnOff>(), GlanceModifier.width(48.dp), "Turn off $APP_NAME")
-                    }
                 }
             }
         }
     }
 
     @Composable
-    private fun WidgetButton(label: String, glyph: Int?, words: Boolean, action: Action, modifier: GlanceModifier, said: String = label) {
+    private fun WidgetButton(label: String, glyph: Int, words: Boolean, action: Action, modifier: GlanceModifier, said: String = label, filled: Boolean = false) {
         Box(
-            modifier.fillMaxHeight().background(GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
+            modifier.fillMaxHeight().background(if (filled) GlanceTheme.colors.primary else GlanceTheme.colors.primaryContainer).cornerRadius(CAPSULE)
                 .semantics { contentDescription = said }
                 .clickable(action),
             contentAlignment = Alignment.Center,
@@ -185,8 +182,8 @@ class RelayWidget : GlanceAppWidget() {
                     style = TextStyle(color = GlanceTheme.colors.onPrimaryContainer, fontSize = 12.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center),
                     maxLines = 2,
                 )
-            } else if (glyph != null) {
-                Image(ImageProvider(glyph), contentDescription = null, modifier = GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(GlanceTheme.colors.onPrimaryContainer))
+            } else {
+                Image(ImageProvider(glyph), contentDescription = null, modifier = GlanceModifier.size(24.dp), colorFilter = ColorFilter.tint(if (filled) GlanceTheme.colors.onPrimary else GlanceTheme.colors.onPrimaryContainer))
             }
         }
     }

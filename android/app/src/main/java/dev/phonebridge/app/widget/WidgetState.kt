@@ -13,8 +13,8 @@ fun widgetLabel(running: Boolean, pcName: String?, link: LinkState?, starting: B
 /** Three buttons of 48 dp with their gaps need 160 dp; narrower, the default PC is picked inside Relay. */
 fun chooserIsButton(widthDp: Float, several: Boolean): Boolean = several && widthDp >= 160
 
-/** "Turn off" is one more 48 dp button, beside the chooser if there is one; narrower, the tile and Relay turn it off. */
-fun offIsButton(widthDp: Float, several: Boolean): Boolean = widthDp >= if (chooserIsButton(widthDp, several)) 212 else 160
+/** The power button is one more 48 dp button, beside the chooser if there is one; narrower, the tile does it. */
+fun powerIsButton(widthDp: Float, several: Boolean): Boolean = widthDp >= if (chooserIsButton(widthDp, several)) 212 else 160
 
 /** The widget's line, as this process knows it now. */
 fun widgetLine(ctx: android.content.Context): String = dev.phonebridge.app.Bridge.status(ctx).line
