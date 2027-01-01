@@ -365,8 +365,13 @@ class OutgoingShareTest {
         runBlocking { OutgoingShare.send(app, node, pc, files) }
         answer = { null }
         asked.clear()
+        // The PC takes a one-byte file at once: held here, so the send cannot be over before the tap. The tap reaches a
+        // node that does not know the file yet, the moment a Cancel used to be lost.
+        val tapped = java.util.concurrent.CountDownLatch(1)
+        beforeKnown = { tapped.await(5, java.util.concurrent.TimeUnit.SECONDS) }
         OutgoingShare.resume(app, longArrayOf(files[0].id))
         OutgoingShare.cancel(files[0].id)
+        tapped.countDown()
         waitFor { states() == listOf(TransferState.Cancelled) }
     }
 

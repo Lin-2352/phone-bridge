@@ -143,13 +143,17 @@ class TransferFeedTest {
         val done = java.util.concurrent.atomic.AtomicBoolean()
         var fewest = Int.MAX_VALUE
         // As Compose reads while it builds a screen: from a snapshot of all state.
+        val reading = java.util.concurrent.CountDownLatch(1)
         val screen = Thread {
             while (!done.get()) {
                 val shot = Snapshot.takeSnapshot()
                 shot.enter { fewest = minOf(fewest, Transfers.items.size) }
                 shot.dispose()
+                reading.countDown()
             }
         }.apply { start() }
+        // A thread that is slow to start would see none of the writes.
+        reading.await()
         repeat(20_000) { Transfers.feed(progress(2L + it, total = 1_000_000)) }
         done.set(true)
         screen.join()
