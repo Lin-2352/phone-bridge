@@ -105,6 +105,7 @@ import dev.phonebridge.app.ui.timeline.EntryDetails
 import dev.phonebridge.app.ui.timeline.EntryRow
 import dev.phonebridge.app.ui.timeline.keyedEntries
 import dev.phonebridge.app.ui.timeline.rememberEntryHandler
+import dev.phonebridge.app.ui.timeline.shownEntries
 import dev.phonebridge.app.widget.sendPickedFiles
 import dev.phonebridge.app.WhyNot
 import dev.phonebridge.app.WHY_NOT_TITLE
@@ -219,7 +220,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
         if (uris.isNotEmpty()) sendPickedFiles(ctx, uris)
     }
 
-    val timeline by Timeline.entries.collectAsState()
+    val timeline = shownEntries()
     val historyOn by Timeline.historyOn.collectAsState()
     // Keyed as in History, so an open menu or Details stays with its entry when a new one arrives (C1.5).
     val keyed = remember(timeline) { keyedEntries(timeline) }

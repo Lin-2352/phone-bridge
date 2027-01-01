@@ -11,11 +11,10 @@ import uniffi.pb_ffi.KeyWrapper
 import uniffi.pb_ffi.PbException
 
 /**
- * Seals the identity seed with a non-exportable AES-256-GCM key in the
+ * Seals the identity seed (or, under another [alias], the key for kept message text) with a non-exportable AES-256-GCM key in the
  * Android Keystore. Blob format: 12-byte IV || ciphertext+tag.
  */
-class KeystoreWrapper : KeyWrapper {
-    private val alias = ALIAS
+class KeystoreWrapper(private val alias: String = ALIAS) : KeyWrapper {
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

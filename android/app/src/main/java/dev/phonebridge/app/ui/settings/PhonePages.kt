@@ -72,6 +72,10 @@ import dev.phonebridge.app.ui.rememberLiteSignals
 import dev.phonebridge.app.updateNote
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import dev.phonebridge.app.KeepText
+import dev.phonebridge.app.SHOW_TEXT
+import dev.phonebridge.app.Texts
+import androidx.compose.foundation.layout.Column
 
 /** Said under a switch that needs a PC, before there is one. */
 internal const val PAIR_FIRST = "Pair a PC first"
@@ -183,6 +187,46 @@ internal fun ClipboardPage(say: Say) {
             onChecked = { v -> ctx.flipSwitch(SwitchKey.PasswordsAndCodes, v) { sens = v; prefs.sendSensitive = v } },
             switchEnabled = clipAny,
         )
+    }
+    MessageText()
+}
+
+/** "Show message text" and how long a text sent on purpose is kept (7.1), in the PC's words. */
+@Composable
+private fun MessageText() {
+    val ctx = LocalContext.current
+    val resumed = LocalResumeCount.current
+    val prefs = remember { Prefs(ctx) }
+    val secure = remember(resumed) { dev.phonebridge.app.Timeline.hasLock(ctx) }
+    var keep by remember(resumed) { mutableStateOf(prefs.keepText) }
+    SectionHeader("Message text")
+    RelayCard {
+        RelayRow(
+            title = SHOW_TEXT,
+            supporting = "Off shows the length, with an eye to read it",
+            checked = Texts.all,
+            onChecked = { on ->
+                val apply = { prefs.showText = on; Texts.showAll(on) }
+                // Turning it on asks for the unlock, as the eye does; off never asks.
+                if (on) Texts.ask(ctx, apply) else apply()
+            },
+        )
+        RowDivider()
+        Column(Modifier.fillMaxWidth().sought("Keep message text for").padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
+            Text("Keep message text for", style = MaterialTheme.typography.bodyLarge)
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = Spacing.sm)) {
+                KeepText.entries.forEachIndexed { i, k ->
+                    RelaySegmentedButton(
+                        // Without a screen lock nothing is saved, whatever was chosen before.
+                        selected = k == if (secure) keep else KeepText.Closed,
+                        onClick = { if (secure) { keep = k; dev.phonebridge.app.Timeline.setKeep(ctx, k) } },
+                        shape = SegmentedButtonDefaults.itemShape(i, KeepText.entries.size),
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) { Text(k.label) }
+                }
+            }
+        }
+        if (!secure) Note("Message text stays in memory. Without a screen lock it is never saved.")
     }
 }
 

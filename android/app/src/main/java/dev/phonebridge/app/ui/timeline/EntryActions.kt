@@ -12,15 +12,23 @@ import java.time.ZoneId
 /** Start of every "nothing to open" line for content the timeline deliberately does not store. */
 val APP_KEEPS = "$APP_NAME keeps only"
 
-/** What a timeline row can do. The timeline stores metadata only, so text, links and pictures cannot be copied or reopened. */
-enum class EntryAction { Open, ShareAgain, CopyText, CopyName, Details, Delete }
+/** What a timeline row can do. A text or link can be used only while it is shown; a picture is never kept. */
+enum class EntryAction { Open, ShareAgain, ShowText, CopyText, SendAgain, OpenLink, CopyName, Details, Delete }
+
+/** Whether [text] is one web address, the only kind of text Relay opens. */
+fun isWebLink(text: String): Boolean = text.trim().let { t -> t.none(Char::isWhitespace) && (t.startsWith("http://", true) || t.startsWith("https://", true)) }
 
 fun entryActions(e: TlEntry): List<EntryAction> = buildList {
     if (isOpenable(e)) {
         add(EntryAction.Open)
         add(EntryAction.ShareAgain)
     }
-    if (e.said != null) add(EntryAction.CopyText)
+    if (e.hidden) add(EntryAction.ShowText)
+    e.said?.let {
+        add(EntryAction.CopyText)
+        add(EntryAction.SendAgain)
+        if (isWebLink(it)) add(EntryAction.OpenLink)
+    }
     if (e.kind == TlKind.File && !e.name.isNullOrEmpty()) add(EntryAction.CopyName)
     add(EntryAction.Details)
     add(EntryAction.Delete)
@@ -32,6 +40,8 @@ private fun isUnsaved(uri: String?) = uri != null && uri.startsWith("file://") &
 /** The message for tapping a row that cannot open, or null when a tap opens it. */
 fun tapHint(e: TlEntry): String? = when {
     isOpenable(e) -> null
+    e.hidden -> "Press the eye to show this text."
+    e.said != null -> "A message has no file to open. Use Copy."
     e.kind == TlKind.File -> when {
         e.dir == TlDir.ToPc -> "Sent files are not kept here, so they cannot be reopened."
         // The row of a failed save points into the app's own incoming folder, which no other app can see. The

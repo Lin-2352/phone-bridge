@@ -112,6 +112,11 @@ class MainActivity : FragmentActivity() {
             dev.phonebridge.app.audio.VolumeJobs.shared.submit { PhoneSpeaker.restore(app) }
         }
         setContent {
+            // A text the eye opened stays out of the Recents picture; it is let back in once none is open.
+            if (android.os.Build.VERSION.SDK_INT >= 33) {
+                val eyeOpen = Texts.eyeOpen
+                androidx.compose.runtime.LaunchedEffect(eyeOpen) { setRecentsScreenshotEnabled(!eyeOpen) }
+            }
             RelayTheme {
                 val dark = isDark()
                 LaunchedEffect(dark) {
@@ -150,9 +155,12 @@ class MainActivity : FragmentActivity() {
         PbService.instance?.lookAtNetwork()
         Bridge.uiVisible.incrementAndGet()
         Bridge.refreshActivity()
+        Timeline.expire()
     }
 
     override fun onStop() {
+        // A turn of the phone is not leaving.
+        if (!isChangingConfigurations) Texts.hide()
         Bridge.uiVisible.updateAndGet { (it - 1).coerceAtLeast(0) }
         Bridge.refreshActivity()
         super.onStop()

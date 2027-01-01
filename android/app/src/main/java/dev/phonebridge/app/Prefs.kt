@@ -525,6 +525,16 @@ class Prefs(context: Context) {
         }
     }
 
+    /** "Show message text": kept texts are on screen without the eye. Off by default. */
+    var showText: Boolean
+        get() = sp.getBoolean("show_text", false)
+        set(v) = sp.edit().putBoolean("show_text", v).apply()
+
+    /** "Keep message text for", as chosen; without a screen lock nothing is written whatever this says. */
+    var keepText: KeepText
+        get() = KeepText.entries.getOrElse(sp.getInt("keep_text", KeepText.Week.ordinal)) { KeepText.Week }
+        set(v) = sp.edit().putInt("keep_text", v.ordinal).apply()
+
     /** "Keep history": record the Timeline (metadata only). Off deletes it. On by default. */
     var keepHistory: Boolean
         get() = sp.getBoolean("keep_history", true)

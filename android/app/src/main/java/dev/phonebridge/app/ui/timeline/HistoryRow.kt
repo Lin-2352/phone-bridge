@@ -1,8 +1,6 @@
 package dev.phonebridge.app.ui.timeline
 
 import dev.phonebridge.app.ui.components.bigText
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.text.format.DateFormat
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -23,6 +21,15 @@ import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.LocalContentColor
+import dev.phonebridge.app.Bridge
+import dev.phonebridge.app.OutgoingShare
+import dev.phonebridge.app.Texts
+import dev.phonebridge.app.deliverText
+import dev.phonebridge.app.ui.components.COPY_FAILED
+import dev.phonebridge.app.ui.components.CopyButton
+import dev.phonebridge.app.ui.components.copyText
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -128,18 +135,46 @@ class EntryHandler internal constructor(
         when (a) {
             EntryAction.Open -> tap(key, e)
             EntryAction.ShareAgain -> share(key, e)
-            EntryAction.CopyText -> {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("text", e.said.orEmpty()))
-                say("Copied")
-            }
-            EntryAction.CopyName -> {
-                val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                cm.setPrimaryClip(ClipData.newPlainText("file name", e.name.orEmpty()))
-                say("File name copied")
-            }
+            EntryAction.ShowText -> show(e)
+            EntryAction.CopyText -> say(if (copyText(ctx, "text", e.said.orEmpty())) "Copied" else COPY_FAILED)
+            EntryAction.SendAgain -> sendAgain(e)
+            EntryAction.OpenLink -> openLink(e.said.orEmpty())
+            EntryAction.CopyName -> say(if (copyText(ctx, "file name", e.name.orEmpty())) "File name copied" else COPY_FAILED)
             EntryAction.Details -> checkedDetails(key, e)
-            EntryAction.Delete -> if (Timeline.remove(e)) say("Removed from history", "Undo") { Timeline.restore(e) }
+            EntryAction.Delete -> Timeline.take(e)?.let { gone -> say("Removed from history", "Undo") { Timeline.restore(gone) } }
+        }
+    }
+
+    /** The eye: the unlock, then this one text for a minute. [e] is the screen's hidden copy. */
+    fun show(e: TlEntry) {
+        Texts.ask(ctx) {
+            val stored = Timeline.entries.value.firstOrNull { Texts.screen(it) == e } ?: return@ask
+            val asked = Texts.leaves
+            Bridge.scope.launch(Dispatchers.Main) {
+                val text = Timeline.openText(stored)
+                if (text == null) say("This text cannot be opened") else Texts.reveal(stored, text, asked)
+            }
+        }
+    }
+
+    private fun sendAgain(e: TlEntry) {
+        val text = e.said ?: return
+        // Only to the PC the row names: another one would be a message sent to the wrong place.
+        val id = Bridge.pcs.value.peers.firstOrNull { Bridge.shownName(it.id, it.name) == e.peer }?.id
+            ?: return say("${e.peer} is not paired any more")
+        val app = ctx.applicationContext
+        Bridge.scope.launch {
+            val to = OutgoingShare.target(app, id) ?: return@launch say("Not connected")
+            deliverText(app, to.first, to.second, text, isLink = e.kind == TlKind.Link) { say(it) }
+        }
+    }
+
+    private fun openLink(link: String) {
+        val view = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(link.trim()))
+        try {
+            ctx.startActivity(view.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (e: android.content.ActivityNotFoundException) {
+            say("No app can open this link")
         }
     }
 
@@ -148,7 +183,7 @@ class EntryHandler internal constructor(
     }
 
     fun deleteAll(entries: List<TlEntry>) {
-        val gone = entries.filter { Timeline.remove(it) }
+        val gone = entries.mapNotNull { Timeline.take(it) }
         if (gone.isNotEmpty()) say("Removed ${itemCountText(gone.size)} from history", "Undo") { gone.forEach { Timeline.restore(it) } }
     }
 
@@ -249,10 +284,19 @@ internal fun kindTint(k: TlKind) = when (k) {
 internal fun actionLabel(a: EntryAction) = when (a) {
     EntryAction.Open -> "Open"
     EntryAction.ShareAgain -> "Share again"
+    EntryAction.ShowText -> "Show text"
     EntryAction.CopyText -> "Copy"
+    EntryAction.SendAgain -> "Send again"
+    EntryAction.OpenLink -> "Open link"
     EntryAction.CopyName -> "Copy file name"
     EntryAction.Details -> "Details"
     EntryAction.Delete -> "Delete"
+}
+
+/** What opens a hidden text. */
+@Composable
+internal fun EyeButton(tint: Color, onClick: () -> Unit) {
+    IconButton(onClick = onClick, modifier = Modifier.size(48.dp)) { Icon(Icons.Filled.Visibility, "Show text", tint = tint) }
 }
 
 /**
@@ -331,6 +375,8 @@ fun EntryRow(
             // With large text the time takes a line of its own: beside the PC's name neither fitted.
             if (bigText()) Text(time, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
+        if (e.hidden) EyeButton(LocalContentColor.current) { onAction(EntryAction.ShowText) }
+        e.said?.let { said -> CopyButton({ copyText(ctx, "text", said) }) }
         Box {
             IconButton(onClick = { menu = true }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.MoreVert, "Actions for ${summary(e)}")

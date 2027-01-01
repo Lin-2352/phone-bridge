@@ -26,6 +26,8 @@ val settingEntries: List<SettingEntry> = listOf(
     SettingEntry(Group.Clipboard, "Passwords and codes", "Whether text marked sensitive is sent"),
     SettingEntry(Group.Clipboard, "Share copied images", "Put pictures copied on your PC on this phone's clipboard"),
     SettingEntry(Group.Clipboard, "Send new screenshots to PC", "Each screenshot you take is copied to your PC's clipboard"),
+    SettingEntry(Group.Clipboard, "Show message text", "Off shows the length, with an eye to read it"),
+    SettingEntry(Group.Clipboard, "Keep message text for", "Until closed, 7 days, 30 days or forever"),
     SettingEntry(Group.Files, "Accept from my devices automatically", "Only paired devices can send"),
     SettingEntry(Group.Files, "Send without confirming", "Files and text you share to a PC go straight there"),
     SettingEntry(Group.Files, "Save files to", "Choose the folder for received files"),

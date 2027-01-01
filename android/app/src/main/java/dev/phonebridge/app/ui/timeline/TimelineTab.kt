@@ -120,7 +120,7 @@ fun TimelineTab() {
     val ctx = LocalContext.current
     val snack = remember { SnackbarHostState() }
     val handler = rememberEntryHandler(snack)
-    val entries by Timeline.entries.collectAsState()
+    val entries = shownEntries()
     val historyOn by Timeline.historyOn.collectAsState()
     var confirmOff by rememberSaveable { mutableStateOf(false) }
     var confirmClear by rememberSaveable { mutableStateOf(false) }

@@ -54,7 +54,7 @@ fun Context.flipSwitch(key: SwitchKey, on: Boolean, apply: () -> Unit) {
 }
 
 /** The activity behind a (possibly wrapped) context, or null. */
-private fun Context.fragmentActivity(): FragmentActivity? {
+internal fun Context.fragmentActivity(): FragmentActivity? {
     var c: Context? = this
     while (c != null) {
         if (c is FragmentActivity) return c

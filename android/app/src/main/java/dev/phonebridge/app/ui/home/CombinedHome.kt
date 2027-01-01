@@ -32,6 +32,13 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.saveable.rememberSaveable
+import dev.phonebridge.app.ui.components.CopyButton
+import dev.phonebridge.app.ui.components.copyText
+import dev.phonebridge.app.ui.timeline.EyeButton
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -114,6 +121,7 @@ import dev.phonebridge.app.Spacing
 import dev.phonebridge.app.TlDir
 import dev.phonebridge.app.TlEntry
 import dev.phonebridge.app.headline
+import dev.phonebridge.app.summary
 import dev.phonebridge.app.heroPc
 import dev.phonebridge.app.setBridgeEnabled
 import dev.phonebridge.app.ui.LocalResumeCount
@@ -215,6 +223,7 @@ fun CombinedHome(
         val zone = ZoneId.systemDefault()
         val list = rememberLazyListState()
         OnTabAgain { list.animateScrollToItem(0) }
+        val scope = rememberCoroutineScope()
         FollowNewest(list, listOf(keyed.firstOrNull()?.first, Outbox.items.lastOrNull()?.id, why != null) + sessions.map { it.kind })
         Box(Modifier.fillMaxWidth().weight(1f)) {
         LazyColumn(
@@ -253,7 +262,7 @@ fun CombinedHome(
                 itemsIndexed(entries, key = { _, e -> keys.getValue(e) }, contentType = { _, _ -> "message" }) { i, e ->
                     val ends = endsRun(e, entries.getOrNull(i - 1))
                     // The list runs upwards: under the last of a group, a newer one starts further off.
-                    Message(keys.getValue(e), e, ends, zone, handler, glides().then(if (ends && i > 0) Modifier.padding(bottom = Spacing.sm) else Modifier))
+                    Message(keys.getValue(e), e, ends, zone, handler, { by -> scope.launch { list.scrollBy(by) } }, glides().then(if (ends && i > 0) Modifier.padding(bottom = Spacing.sm) else Modifier))
                 }
                 item(key = "day-$day", contentType = "day") {
                     Box(glides().fillMaxWidth().padding(vertical = Spacing.sm), Alignment.Center) {
@@ -264,7 +273,6 @@ fun CombinedHome(
         }
         val away by remember(list) { derivedStateOf { list.canScrollBackward } }
         if (away) {
-            val scope = rememberCoroutineScope()
             FilledIconButton(
                 onClick = { scope.launch { list.animateScrollToItem(0) } },
                 modifier = Modifier.align(Alignment.BottomEnd).padding(underBarPadding(HOME_MARGIN, Spacing.md, HOME_MARGIN) { it.room }).size(48.dp),
@@ -411,9 +419,12 @@ private fun Link(mood: Mood, passing: () -> Passing?) {
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
+/** A shown message folds after this many lines, as on the PC. */
+private const val FOLD_LINES = 4
+
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
-private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, handler: EntryHandler, modifier: Modifier) {
+private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, handler: EntryHandler, scrollBy: (Float) -> Unit, modifier: Modifier) {
     val colors = MaterialTheme.colorScheme
     val ctx = LocalContext.current
     var menu by remember { mutableStateOf(false) }
@@ -422,11 +433,26 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
     val ink = if (mine) colors.onPrimary else colors.onSurface
     val quiet = if (mine) ink else colors.onSurfaceVariant
     val press = remember { MutableInteractionSource() }
-    val (what, more) = headline(e)
+    // A hidden message reads "Text, N characters" on one line, as on the PC.
+    val (what, more) = if (e.hidden) summary(e) to null else headline(e)
     val time = if (saysTime) clockText(e.at, zone, android.text.format.DateFormat.is24HourFormat(ctx), LocalConfiguration.current.locales[0]) else null
     // Words lie on a pane, never on the wallpaper: the time stands in the bubble.
-    val line = listOfNotNull(more, time?.let { if (mine) "sent $it" else "received $it" }).joinToString(", ").replaceFirstChar(Char::uppercase)
-    Box(modifier.fillMaxWidth(), if (mine) Alignment.CenterEnd else Alignment.CenterStart) {
+    val line = listOfNotNull(more.takeIf { e.said == null }, time?.let { if (mine) "sent $it" else "received $it" }).joinToString(", ").replaceFirstChar(Char::uppercase)
+    val said = e.said
+    var unfolded by rememberSaveable { mutableStateOf(false) }
+    var folds by remember(said) { mutableStateOf(false) }
+    // The height before "Show more": the list grows upwards, so it follows to keep the first lines where they were.
+    val height = remember { intArrayOf(0, 0) }
+    Column(
+        modifier.fillMaxWidth().onSizeChanged {
+            if (height[1] > 0 && it.height > height[1]) {
+                scrollBy((it.height - height[1]).toFloat())
+                height[1] = 0
+            }
+            height[0] = it.height
+        },
+        horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+    ) {
         Row(
             Modifier
                 .settles(press)
@@ -445,16 +471,32 @@ private fun Message(key: String, e: TlEntry, saysTime: Boolean, zone: ZoneId, ha
             Alignment.CenterVertically,
         ) {
             EntryMark(e, if (mine) ink else colors.primary, if (mine) ink.copy(alpha = 0.16f) else colors.primary.copy(alpha = 0.10f))
-            Column {
-                Text(what, color = ink, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f, fill = false)) {
+                if (said == null) Text(what, color = ink, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                else Text(
+                    said, color = ink, style = MaterialTheme.typography.titleSmall,
+                    maxLines = if (unfolded) Int.MAX_VALUE else FOLD_LINES, overflow = TextOverflow.Ellipsis,
+                    onTextLayout = { if (!unfolded) folds = it.hasVisualOverflow },
+                )
                 if (line.isNotEmpty()) Text(line, color = quiet, style = MaterialTheme.typography.bodySmall)
             }
+            if (e.hidden) EyeButton(ink) { handler.act(key, e, EntryAction.ShowText) }
             RelayMenu(expanded = menu, onDismiss = { menu = false }) {
                 entryActions(e).forEach { a ->
                     DropdownMenuItem(
                         text = { Text(actionLabel(a), color = if (a == EntryAction.Delete) colors.error else Color.Unspecified) },
                         onClick = { menu = false; handler.act(key, e, a) },
                     )
+                }
+            }
+        }
+        // Under the bubble, on a pane: the buttons keep their own colours whoever the message is from.
+        if (said != null) {
+            FlowRow(Modifier.widthIn(max = 300.dp).padding(top = Spacing.xs).pane(Radius.banner).padding(horizontal = Spacing.xs)) {
+                if (folds) RelayTextButton(onClick = { height[1] = if (unfolded) 0 else height[0]; unfolded = !unfolded }) { Text(if (unfolded) "Show less" else "Show more") }
+                CopyButton({ copyText(ctx, "text", said) })
+                listOf(EntryAction.SendAgain, EntryAction.OpenLink).filter { it in entryActions(e) }.forEach { a ->
+                    RelayTextButton(onClick = { handler.act(key, e, a) }) { Text(actionLabel(a)) }
                 }
             }
         }

@@ -16,10 +16,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /*
- * The phone's timeline: a metadata-only record of what moved between this
- * phone and its PCs. Never stored: clipboard text, links, picture bytes, file
- * contents, notification titles or bodies. Text and links keep their
- * character count, pictures their size and dimensions, files their name, size
+ * The phone's timeline: a record of what moved between this phone and its PCs.
+ * Never stored: automatic or private clipboard copies, picture bytes, file
+ * contents, notification titles or bodies. A text or link sent on purpose is
+ * stored only sealed and for as long as chosen (`KeptText.kt`). Text and links
+ * keep their character count, pictures their size and dimensions, files their name, size
  * and saved uri, notifications the app name only. Same caps and summary
  * wording as the PC (`crates/pb-tray/src/timeline.rs`).
  *
@@ -45,25 +46,13 @@ data class TlEntry(
     val width: Int? = null,
     val height: Int? = null,
     val app: String? = null,
-    /** A text sent on purpose, readable while Relay runs: in memory only, never written. */
+    /** A text sent on purpose, plain: in memory only, never written. On a screen's copy, the text it shows. */
     val said: String? = null,
+    /** [said] sealed, as it is written ([TextSeal]). */
+    val sealed: String? = null,
+    /** A screen's copy of an entry whose text is not shown. Never written. */
+    val hidden: Boolean = false,
 )
-
-/** How much of what was said is kept: this many texts and this many bytes of them. */
-const val SAID_MAX = 200
-const val SAID_BYTES = 1 shl 20
-
-/** [list] (newest first) with the texts beyond the caps let go. */
-fun capSaid(list: List<TlEntry>): List<TlEntry> {
-    var texts = 0
-    var bytes = 0L
-    return list.map { e ->
-        val said = e.said ?: return@map e
-        texts++
-        bytes += said.toByteArray().size
-        if (texts > SAID_MAX || bytes > SAID_BYTES) e.copy(said = null) else e
-    }
-}
 
 private val GAPS = Regex("\\s+")
 
@@ -141,10 +130,36 @@ fun pngDims(head: ByteArray): Pair<Int, Int>? {
     return if (w > 0 && h > 0) w to h else null
 }
 
-/** Drops entries older than 30 days, then keeps the newest 1,000 (newest first, stable). */
-fun prune(list: List<TlEntry>, nowMs: Long): List<TlEntry> {
+/**
+ * Newest first, stable. An entry with a text stays until the text's own time is up, the newest [TEXT_MAX] or
+ * [TEXT_BYTES] of them; then its text goes. Every other entry: 30 days and the newest 1,000.
+ */
+fun prune(list: List<TlEntry>, nowMs: Long, keep: KeepText = KeepText.Closed): List<TlEntry> {
     val oldest = nowMs - TL_MAX_AGE_MS
-    return list.filter { it.at >= oldest }.sortedByDescending { it.at }.take(TL_MAX_ENTRIES)
+    val firstText = keep.ms?.let { nowMs - it } ?: Long.MIN_VALUE
+    var texts = 0
+    var bytes = 0L
+    var others = 0
+    var full = false
+    return list.sortedByDescending { it.at }.mapNotNull { e ->
+        var it = e
+        val size = e.sealed?.length ?: e.said?.let(::sealedLen)
+        if (size != null) {
+            full = full || texts >= TEXT_MAX || bytes + size > TEXT_BYTES
+            if (!full && e.at >= firstText) {
+                texts++
+                bytes += size
+                return@mapNotNull e
+            }
+            it = e.copy(said = null, sealed = null)
+        }
+        if (it.at >= oldest && others < TL_MAX_ENTRIES) {
+            others++
+            it
+        } else {
+            null
+        }
+    }
 }
 
 private fun chars(n: Int?) = when (n) {
@@ -185,6 +200,7 @@ fun encode(list: List<TlEntry>): String {
         e.width?.let { o.put("w", it) }
         e.height?.let { o.put("h", it) }
         e.app?.let { o.put("app", it) }
+        e.sealed?.let { o.put("x", it) }
         arr.put(o)
     }
     return JSONObject().put("v", TL_VERSION).put("e", arr).toString()
@@ -216,6 +232,7 @@ fun decodeOrNull(s: String): List<TlEntry>? = try {
                 width = w,
                 height = h,
                 app = str("app"),
+                sealed = str("x"),
             )
         }
     }
@@ -297,6 +314,9 @@ class TimelineStore(
     private val later: (Runnable) -> Unit,
     private val log: (String) -> Unit,
     private val now: () -> Long = System::currentTimeMillis,
+    private val seal: (String) -> String? = { null },
+    /** How long texts are kept now; [KeepText.Closed] without a screen lock. */
+    private val keep: () -> KeepText = { KeepText.Closed },
 ) {
     private val lock = Any()
     private val _entries = MutableStateFlow<List<TlEntry>>(emptyList())
@@ -311,6 +331,8 @@ class TimelineStore(
     private val writeQueued = AtomicBoolean(false)
     /** The file could not be read (not just parsed): never overwrite it this session. I/O thread only. */
     private var writeLocked = false
+    /** Texts already sealed, so each is sealed once. I/O thread only. */
+    private var sealedTexts = HashMap<String, String>()
 
     /** Loads [f] (or deletes it if history is off). Entries added before this are kept and merged. */
     fun start(f: TlFile, on: Boolean) {
@@ -324,25 +346,43 @@ class TimelineStore(
     }
 
     fun add(e: TlEntry) {
+        val k = keep()
         synchronized(lock) {
             // Checked under the lock setEnabled(false) takes: an add can never land after it.
             if (!enabled) return
-            _entries.value = capSaid(prune(listOf(e) + _entries.value, now()))
+            _entries.value = prune(listOf(e) + _entries.value, now(), k)
         }
         scheduleWrite()
     }
 
     /** Removes one entry (the first equal one); false if it is not there. */
-    fun remove(e: TlEntry): Boolean {
-        val removed = synchronized(lock) {
+    fun remove(e: TlEntry): Boolean = take(e) != null
+
+    /** [remove] that hands back the stored entry, text and all: [e] may be a screen's copy of it. */
+    fun take(e: TlEntry): TlEntry? {
+        fun bare(x: TlEntry) = x.copy(said = null, hidden = false)
+        val gone = synchronized(lock) {
             val cur = _entries.value
-            val i = cur.indexOf(e)
-            if (i < 0) return false
+            val i = cur.indexOfFirst { bare(it) == bare(e) }
+            if (i < 0) return null
             _entries.value = cur.toMutableList().also { it.removeAt(i) }
-            true
+            cur[i]
         }
-        if (removed) scheduleWrite()
-        return removed
+        scheduleWrite()
+        return gone
+    }
+
+    /** "Keep message text for" or the screen lock changed, or time passed: what is over goes now, from disk too. */
+    fun keepChanged() {
+        val k = keep()
+        synchronized(lock) { _entries.value = prune(_entries.value, now(), k) }
+        scheduleWrite()
+    }
+
+    /** A sealed text that does not open is dropped; the entry stays. */
+    fun dropSealed(sealed: String) {
+        synchronized(lock) { _entries.value = _entries.value.map { if (it.sealed == sealed) it.copy(sealed = null) else it } }
+        scheduleWrite()
     }
 
     /** Puts a removed entry back (Undo), in time order; nothing while history is off. */
@@ -392,12 +432,14 @@ class TimelineStore(
             log("TIMELINE read failed: ${e.javaClass.simpleName}")
             emptyList()
         }
+        val k = keep()
         val pending = synchronized(lock) {
             // Cleared or turned off since this load was queued: the file's entries are gone.
             if (gen != generation || !enabled) return
             val cur = _entries.value
-            _entries.value = prune(cur + loaded, now())
-            cur.isNotEmpty()
+            _entries.value = prune(cur + loaded, now(), k)
+            // Texts whose time ran out while Relay was not running leave the disk now.
+            cur.isNotEmpty() || _entries.value != loaded
         }
         // Entries added before the load finished are not on disk yet.
         if (pending) scheduleWrite()
@@ -408,12 +450,30 @@ class TimelineStore(
         if (writeLocked) return
         val snapshot = synchronized(lock) { if (enabled) _entries.value else return }
         try {
-            f.write(encode(snapshot).toByteArray(Charsets.UTF_8))
+            f.write(encode(forDisk(snapshot)).toByteArray(Charsets.UTF_8))
         } catch (e: Exception) {
             // The previous file stays; the entries stay in memory for the next write.
             // Only the error's type is logged, never anything that could hold content.
             log("TIMELINE write failed: ${e.javaClass.simpleName}")
         }
+    }
+
+    /** [list] as it may be written: texts sealed, or left out under [KeepText.Closed]. */
+    private fun forDisk(list: List<TlEntry>): List<TlEntry> {
+        if (keep() == KeepText.Closed) return list.map { it.copy(sealed = null) }
+        val done = HashMap<String, String>()
+        return list.map { e ->
+            val said = e.said
+            if (e.sealed != null || said == null) return@map e
+            val x = sealedTexts[said] ?: try {
+                seal(said)
+            } catch (t: Exception) {
+                log("TIMELINE seal failed: ${t.javaClass.simpleName}")
+                null
+            }
+            if (x != null) done[said] = x
+            e.copy(sealed = x)
+        }.also { sealedTexts = done }
     }
 }
 
@@ -432,7 +492,10 @@ object Timeline {
         exec = { io.execute(it) },
         later = { io.schedule(it, WRITE_DELAY_MS, TimeUnit.MILLISECONDS) },
         log = { Log.e(TAG, it) },
+        seal = { sealer.seal(it) },
+        keep = { keepNow() },
     )
+    private val sealer = TextSeal { textKey(checkNotNull(app)) }
     @Volatile private var app: Context? = null
 
     /** Newest first. */
@@ -449,22 +512,52 @@ object Timeline {
         }
         val on = Prefs(ctx).keepHistory
         _historyOn.value = on
+        Texts.showAll(Prefs(ctx).showText)
         store.start(AtomicTlFile(AtomicFile(File(ctx.applicationContext.filesDir, FILE))), on)
     }
 
     fun add(e: TlEntry) = store.add(e)
 
-    /** Removes one entry; [restore] undoes it. */
-    fun remove(e: TlEntry) = store.remove(e)
+    /** Removes one entry and hands back what was stored; [restore] undoes it. */
+    fun take(e: TlEntry) = store.take(e)
     fun restore(e: TlEntry) = store.restore(e)
 
     /** Deletes the history (memory and file). */
-    fun clear() = store.clear()
+    fun clear() {
+        Texts.forget()
+        store.clear()
+    }
+
+    /** Whether a screen lock is set: without one no text is written. */
+    fun hasLock(ctx: Context): Boolean = ctx.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+
+    private fun keepNow(): KeepText = app?.let { if (hasLock(it)) Prefs(it).keepText else KeepText.Closed } ?: KeepText.Closed
+
+    fun setKeep(ctx: Context, k: KeepText) {
+        Prefs(ctx).keepText = k
+        store.keepChanged()
+    }
+
+    /** Relay came to the screen: texts whose time is up go (no timer runs for this). */
+    fun expire() = store.keepChanged()
+
+    /** The text of [e], opened off the caller's thread; null if there is none to read. */
+    suspend fun openText(e: TlEntry): String? = e.said ?: e.sealed?.let { x ->
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            try {
+                sealer.open(x) ?: null.also { store.dropSealed(x) }
+            } catch (t: Exception) {
+                Log.e(TAG, "TIMELINE key failed: ${t.javaClass.simpleName}")
+                null
+            }
+        }
+    }
 
     /** "Keep history": off deletes the history and stops recording; on starts again. */
     fun setEnabled(on: Boolean) {
         app?.let { Prefs(it).keepHistory = on }
         _historyOn.value = on
+        if (!on) Texts.forget()
         store.setEnabled(on)
     }
 

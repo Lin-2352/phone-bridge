@@ -72,7 +72,7 @@ suspend fun FragmentActivity.unlock(reason: String): GateResult =
     }
 
 /** What a guarded action goes through, so the gate and its grace can be tested without a screen. */
-enum class Guarded { AllowDecision, AlwaysAllow, AllowListChange, AutoAccept, AcceptFile, ConfirmPairing, Unpair, GateOff }
+enum class Guarded { AllowDecision, AlwaysAllow, AllowListChange, AutoAccept, AcceptFile, ConfirmPairing, Unpair, GateOff, ShowText }
 
 /** What to do for a guarded action. */
 enum class GateStep {
@@ -85,6 +85,9 @@ enum class GateStep {
     /** The gate is on but cannot run (the screen lock was removed): the old consent still stands. */
     ProceedNoGate,
 }
+
+/** Reading kept message text asks even with the unlock gate off (7.1). */
+fun gateOn(what: Guarded, setting: Boolean): Boolean = setting || what == Guarded.ShowText
 
 fun gateStep(enabled: Boolean, available: Boolean, graceOk: Boolean): GateStep = when {
     !enabled -> GateStep.Proceed
@@ -196,6 +199,7 @@ fun promptSubtitle(what: Guarded, reason: String): String = reason.trim().ifEmpt
         Guarded.ConfirmPairing -> "Pair a new PC"
         Guarded.Unpair -> "Remove a PC"
         Guarded.GateOff -> "Turn off the unlock gate"
+        Guarded.ShowText -> "Show message text"
     }
 }
 
@@ -208,7 +212,7 @@ suspend fun FragmentActivity.requireUnlock(what: Guarded, reason: String): Boole
     GateState.ensureLockReceiver(applicationContext)
     val secure = getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
     val prefs = dev.phonebridge.app.Prefs(this)
-    return when (gateStep(prefs.unlockGate, secure, !GateState.grace.needsUnlock())) {
+    return when (gateStep(gateOn(what, prefs.unlockGate), secure, !GateState.grace.needsUnlock())) {
         GateStep.Proceed, GateStep.ProceedNoGate -> true
         GateStep.Prompt -> when (unlock(promptSubtitle(what, reason))) {
             GateResult.Passed -> {
