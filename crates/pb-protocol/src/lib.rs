@@ -558,7 +558,8 @@ mod tests {
                 "device-state".to_string(),
                 "batch".to_string(),
                 "ring".to_string(),
-                "lock-pc".to_string()
+                "lock-pc".to_string(),
+                "start-here".to_string()
             ]
         );
         for r in RESERVED_CAPS {
