@@ -138,6 +138,8 @@ pub struct HomeModel {
     pub beside: bool,
     /// The panel is open over the page; the window says.
     pub panel_open: bool,
+    /// Ids of the messages unfolded with "Show more"; the window says.
+    pub open_texts: Vec<u32>,
     /// The shown phone's index among the paired ones, for its Remove.
     pub slot: Option<usize>,
     /// A file on its way, shown as the dot on the contact.
@@ -404,6 +406,7 @@ pub fn build(i: Inputs) -> HomeModel {
         relay: false,
         beside: false,
         panel_open: false,
+        open_texts: Vec::new(),
         slot: None,
         passing: None,
         moving: Vec::new(),

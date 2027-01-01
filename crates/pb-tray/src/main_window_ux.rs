@@ -867,7 +867,7 @@ fn cases(look: crate::look::Look, sizes: &[(f32, f32, f32)]) -> Vec<Case> {
                 follow_end(
                     &mut snap.scroll,
                     (area.bottom - area.top) / s,
-                    pages::combined::content_height(&snap.model.home),
+                    pages::combined::content_height(pw, s, &snap.model.home),
                 );
             }
             all.push(Case {

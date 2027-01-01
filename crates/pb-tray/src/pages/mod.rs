@@ -190,6 +190,8 @@ pub enum Action {
     CopyText(String),
     /// The eye on a message: its entry's id.
     Reveal(u32),
+    /// "Show more" / "Show less" under a message on Home (handled by the window): its entry's id.
+    ShowMore(u32),
 }
 
 /// What a row or a phone's menu asks of one phone.
@@ -386,7 +388,7 @@ pub fn layout(page: Page, r: RectF, view: RectF, s: f32, m: &Model) -> Vec<Hit> 
 /// always fits.
 pub fn content_height(page: Page, width: f32, s: f32, m: &Model) -> f32 {
     match page {
-        Page::Home => combined::content_height(&m.home),
+        Page::Home => combined::content_height(width, s, &m.home),
         Page::Timeline => timeline::content_height(width, s, &m.timeline),
         Page::Devices => devices::content_height(width, s, &m.devices),
         Page::Transfers => transfers::content_height(width, s, &m.transfers),

@@ -35,6 +35,7 @@ const COPY: u32 = 0x6000_0000;
 const CANCEL: u32 = 0x7000_0000;
 const RETRY: u32 = 0x1000_0000;
 const DEQUEUE: u32 = 0x2000_0000;
+const MORE_TEXT: u32 = 0x8000_0000;
 const KEY: u32 = 0x0FFF_FFFF;
 
 /// The start actions, in the dock's order.
@@ -287,11 +288,35 @@ fn picture_of(e: &timeline::Entry) -> Option<&str> {
     (e.kind == timeline::Kind::File && is_picture(path)).then_some(path)
 }
 
+/// The lines of a shown message a folded bubble holds.
+const LINES: f32 = 4.0;
+/// A folded message is measured by its start only, so a huge one is not laid out for four lines.
+const HEAD_CHARS: usize = 2_000;
+
+/// A shown message in `width` px: what is drawn, its height (logical px) and whether it is longer than [`LINES`].
+fn message(t: &str, open: bool, width: f32, s: f32) -> (&str, f32, bool) {
+    let t = t.trim();
+    let head = t.char_indices().nth(HEAD_CHARS).map_or(t, |(i, _)| &t[..i]);
+    let drawn = if open { t } else { head };
+    let (h, line) = fluent::wrapped_height(Font::BodyStrong, s, drawn, width);
+    let long = head.len() < t.len() || h > (LINES + 0.5) * line;
+    let h = if long && !open { LINES * line } else { h };
+    (drawn, h / s, long)
+}
+
+/// A bubble's width and the room for text in it (px).
+fn bubble_width(p: &Parts, s: f32) -> (f32, f32) {
+    let width = ((p.inner.right - p.inner.left) * 0.82)
+        .min(420.0 * s)
+        .floor();
+    (width, width - 2.0 * SPACE[2] * s)
+}
+
 /// The eye's name.
 const EYE: &str = "Show text";
 
 /// The conversation's rows, oldest first, each with its height (logical px).
-fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
+fn rows(m: &HomeModel, room: f32, s: f32) -> Vec<(f32, Row)> {
     use super::timeline::{day_label, local_day};
     let mut list = Vec::new();
     if m.phone.is_none() {
@@ -312,6 +337,10 @@ fn rows(m: &HomeModel) -> Vec<(f32, Row)> {
         let mut h = if buttons { 100.0 } else { 60.0 };
         if picture_of(e).is_some() {
             h += PICTURE.1 + SPACE[1];
+        }
+        if let Some(t) = &e.said {
+            // One line is in the row's height already.
+            h += (message(t, m.open_texts.contains(&e.id), room, s).1 - 20.0).max(0.0);
         }
         list.push((h, Row::Entry(k)));
     }
@@ -363,9 +392,10 @@ pub(crate) fn quick_of(kind: SessionKind) -> Quick {
     }
 }
 
-/// The rows' whole height (logical px): what the page's `Scroll` moves through.
-pub fn content_height(m: &HomeModel) -> f32 {
-    let list = rows(m);
+/// The rows' whole height (logical px) on a page `width` px wide: what the page's `Scroll` moves through.
+pub fn content_height(width: f32, s: f32, m: &HomeModel) -> f32 {
+    let p = parts(rectf(0.0, 0.0, width, 0.0), s, m);
+    let list = rows(m, bubble_width(&p, s).1, s);
     let gaps = list.len().saturating_sub(1) as f32 * SPACE[1];
     list.iter().map(|r| r.0).sum::<f32>() + gaps
 }
@@ -378,10 +408,10 @@ pub fn scroll_area(view: RectF, s: f32, m: &HomeModel) -> RectF {
 /// The rows where they are with the conversation scrolled `off` pixels; a short one reads from the top.
 fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
     let inner = p.inner;
-    let width = ((inner.right - inner.left) * 0.82).min(420.0 * s).floor();
+    let (width, room) = bubble_width(p, s);
     let mut y = inner.top - off;
     let mut out = Vec::new();
-    for (h, row) in rows(m) {
+    for (h, row) in rows(m, room, s) {
         let (mut left, mut right) = (inner.left, inner.right);
         if let Row::Entry(k) = row {
             if m.recent[k].dir == timeline::Dir::ToPhone {
@@ -431,6 +461,14 @@ fn place(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Vec<Placed> {
                                 buttons.push((COPY | key, wide, crate::copied::WORD));
                             }
                             Some(_) => buttons.push((COPY | key, first, "Copy")),
+                        }
+                        let open = m.open_texts.contains(&e.id);
+                        if e.said.as_ref().is_some_and(|t| message(t, open, room, s).2) {
+                            // Past the widest Copy ("Copied"), so it does not move under the pointer.
+                            let left = x + (96.0 + SPACE[1]) * s;
+                            let more = rectf(left, y, left + 96.0 * s, first.bottom);
+                            let word = if open { "Show less" } else { "Show more" };
+                            buttons.push((MORE_TEXT | key, more, word));
                         }
                     } else {
                         let x = first.right + SPACE[1] * s;
@@ -803,6 +841,16 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
             )
         }
         id => match id & !KEY {
+            MORE_TEXT => {
+                let e = entry(m, id)?;
+                e.said.as_ref()?;
+                let (word, hint) = if m.open_texts.contains(&e.id) {
+                    ("Show less", "Folds this message to a few lines")
+                } else {
+                    ("Show more", "Shows the whole message")
+                };
+                (d(word).title(word).hint(hint), Action::ShowMore(e.id))
+            }
             COPY => {
                 let e = entry(m, id)?;
                 match &e.said {
@@ -952,7 +1000,7 @@ fn side_control(id: u32, m: &DevicesModel) -> Option<(Desc, Action)> {
 
 /// The conversation entry this control belongs to.
 pub fn entry_of_hit(id: u32, m: &HomeModel) -> Option<&timeline::Entry> {
-    matches!(id & !KEY, OPEN | FOLDER | COPY)
+    matches!(id & !KEY, OPEN | FOLDER | COPY | MORE_TEXT)
         .then(|| entry(m, id))
         .flatten()
 }
@@ -1602,21 +1650,25 @@ fn conversation_row(c: &Canvas, x: &Placed, m: &HomeModel) {
                 fluent::icon(c, file_mark(name), mark, pal.primary);
                 title.left = mark.right + SPACE[1] * s;
             }
-            text(
-                c,
-                Font::BodyStrong,
-                &bubble_title(e),
-                title,
-                pal.text,
-                Align::Left,
-            );
+            // A shown message takes its lines; what is under it moves down by the same.
+            let mut under = 0.0;
+            if let Some(t) = &e.said {
+                let open = m.open_texts.contains(&e.id);
+                let (drawn, h, _) = message(t, open, title.right - title.left, s);
+                under = (h - 20.0).max(0.0);
+                title.bottom += under * s;
+                fluent::text_wrapped(c, Font::BodyStrong, drawn, title, pal.text, Align::Left);
+            } else {
+                let name = timeline::summary(e);
+                text(c, Font::BodyStrong, &name, title, pal.text, Align::Left);
+            }
             let word = if mine { "Sent" } else { "Received" };
             let meta = format!("{word}, {}", super::timeline::clock(e.at, m.tz));
             text(
                 c,
                 Font::Caption,
                 &meta,
-                line(32.0, 16.0, right),
+                line(32.0 + under, 16.0, right),
                 pal.text2,
                 Align::Left,
             );
@@ -1718,7 +1770,8 @@ mod tests {
     /// The row buttons' hits cut to the conversation, at the newest entry.
     fn at_end(view: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
         let area = scroll_area(view, s, m);
-        let off = (content_height(m) * s - (area.bottom - area.top)).max(0.0);
+        let off =
+            (content_height(view.right - view.left, s, m) * s - (area.bottom - area.top)).max(0.0);
         let r = rectf(view.left, view.top - off, view.right, view.bottom - off);
         layout(r, view, s, m)
     }
@@ -1793,7 +1846,7 @@ mod tests {
         m.recent = m.recent.iter().cloned().cycle().take(12).collect();
         let view = relay(1000.0, 700.0);
         let area = scroll_area(view, 1.0, &m);
-        let off = content_height(&m) - (area.bottom - area.top);
+        let off = content_height(view.right - view.left, 1.0, &m) - (area.bottom - area.top);
         assert!(off > 0.0, "more than fits");
         let placed = place(&parts(view, 1.0, &m), off, 1.0, &m);
         let last = placed.last().expect("rows");
@@ -1804,6 +1857,44 @@ mod tests {
         m.recent.truncate(1);
         let placed = place(&parts(view, 1.0, &m), 0.0, 1.0, &m);
         assert_eq!(placed[0].r.top, area.top);
+    }
+
+    /// A message sent on purpose, as long as `words` words; `shown` as the eye leaves it.
+    fn message_model(words: usize, shown: bool) -> HomeModel {
+        let mut m = base();
+        let text = "word ".repeat(words);
+        let mut e = timeline::clip_text_entry("Pixel 8", timeline::Dir::ToPc, &text, false);
+        e.kept = Some(vec![1].into());
+        e.said = shown.then(|| text.as_str().into());
+        m.recent = vec![e];
+        m
+    }
+
+    fn names(view: RectF, m: &HomeModel) -> Vec<String> {
+        layout(view, view, 1.0, m)
+            .iter()
+            .filter_map(|h| describe(h, m).map(|d| d.name.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_long_shown_message_folds_with_show_more() {
+        let view = relay(1000.0, 700.0);
+        let has = |m: &HomeModel, n: &str| names(view, m).iter().any(|x| x == n);
+        assert!(has(&message_model(200, true), "Show more"));
+        assert!(!has(&message_model(3, true), "Show more"), "a short one");
+        assert!(
+            !has(&message_model(200, false), "Show more"),
+            "a hidden one"
+        );
+
+        let tall = |m: &HomeModel| content_height(view.right - view.left, 1.0, m);
+        let mut m = message_model(200, true);
+        let folded = tall(&m);
+        assert!(folded > tall(&message_model(3, true)) + 40.0, "a few lines");
+        m.open_texts = vec![m.recent[0].id];
+        assert!(has(&m, "Show less"));
+        assert!(tall(&m) > folded + 40.0, "the whole message");
     }
 
     #[test]
@@ -1869,7 +1960,9 @@ mod tests {
         card.changed = true;
         card.connected = false;
         let said = "This phone was reset. Remove it and pair again";
-        assert!(rows(&m).iter().any(|r| r.1 == Row::Warning(said.into())));
+        assert!(rows(&m, 396.0, 1.0)
+            .iter()
+            .any(|r| r.1 == Row::Warning(said.into())));
         let view = relay(1000.0, 700.0);
         let remove = layout(view, view, 1.0, &m)
             .into_iter()
@@ -1965,7 +2058,7 @@ mod tests {
         );
         assert_eq!(hits[0].r.right - hits[0].r.left, 128.0);
         assert_eq!(field(view, 1.0, &m), None);
-        assert_eq!(content_height(&m), 0.0);
+        assert_eq!(content_height(1000.0, 1.0, &m), 0.0);
         m.paused = true;
         let hits = layout(view, view, 1.0, &m);
         assert_eq!(click(&hits[0], &m), Some(Action::Resume));
@@ -2030,16 +2123,22 @@ mod tests {
         let mut m = base();
         m.screen_pending = true;
         m.paused = true;
-        assert!(rows(&m).iter().any(|r| r.1 == Row::Asking(Quick::Screen)));
+        assert!(rows(&m, 396.0, 1.0)
+            .iter()
+            .any(|r| r.1 == Row::Asking(Quick::Screen)));
         assert_eq!(state_word(Quick::Screen, &m), "Cancel");
         let cancel = control(ASK_CANCEL, &m).expect("Cancel");
         assert!(control(ASK_CANCEL + 1, &m).is_none(), "nothing else waits");
         assert_eq!(cancel.1, Quick::Screen.action());
         m.screen_pending = false;
         m.declined = Some((SessionKind::Screen, m.now + 5));
-        assert!(rows(&m).iter().any(|r| matches!(r.1, Row::Declined(_))));
+        assert!(rows(&m, 396.0, 1.0)
+            .iter()
+            .any(|r| matches!(r.1, Row::Declined(_))));
         m.screen_pending = true;
-        assert!(!rows(&m).iter().any(|r| matches!(r.1, Row::Declined(_))));
+        assert!(!rows(&m, 396.0, 1.0)
+            .iter()
+            .any(|r| matches!(r.1, Row::Declined(_))));
     }
 
     /// Owner, 2026-12-24: buttons are the standard height and stand in the middle of their bar.
@@ -2150,7 +2249,7 @@ mod why_tests {
     fn home_says_why_the_phone_is_not_connected_with_one_button() {
         let mut m = crate::review_samples::main_model().home;
         m.why = Some(Cause::PublicNetwork);
-        let shown = rows(&m);
+        let shown = rows(&m, 396.0, 1.0);
         assert_eq!(
             shown
                 .iter()
@@ -2161,7 +2260,9 @@ mod why_tests {
         );
         // Paused: the head already says so, with Resume.
         m.why = Some(Cause::Paused);
-        assert!(!rows(&m).iter().any(|r| matches!(r.1, Row::Why(_))));
+        assert!(!rows(&m, 396.0, 1.0)
+            .iter()
+            .any(|r| matches!(r.1, Row::Why(_))));
     }
 
     #[test]

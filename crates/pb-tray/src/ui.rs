@@ -939,6 +939,8 @@ fn page_action(a: crate::pages::Action) {
         Action::SendDraft => {}
         // The window opens Home and asks for `MakeDefault`.
         Action::OpenPhone(_) => {}
+        // The window unfolds its own bubble.
+        Action::ShowMore(_) => {}
         // To the phone it names, past the "Send to" question and the default.
         Action::OnPhone(id, what) => {
             let hwnd = HWND(raw as *mut _);

@@ -3398,6 +3398,31 @@ fn run_target(hwnd: HWND, t: Target) {
     perform(hwnd, action);
 }
 
+/// Unfolds or folds a message on Home. The button stays where it was when its bubble folds, and what is being
+/// read stays put when it unfolds, also at the newest entry.
+fn show_more(hwnd: HWND, id: u32) {
+    let was = with(hwnd, |st| {
+        let open = &mut st.model.home.open_texts;
+        match open.iter().position(|&x| x == id) {
+            Some(k) => {
+                open.remove(k);
+            }
+            None => open.push(id),
+        }
+        let sc = &st.scroll[Page::Home.index()];
+        (sc.offset, sc.content)
+    });
+    fit_scroll(hwnd);
+    with(hwnd, |st| {
+        let sc = &mut st.scroll[Page::Home.index()];
+        if let Some((offset, content)) = was {
+            sc.jump(offset + (sc.content - content).min(0.0));
+            sc.clamp();
+        }
+    });
+    repaint(hwnd);
+}
+
 /// What a click or a menu entry asked for, outside the state borrow: the host posts to the tray window,
 /// and the search box sends notifications back here.
 fn perform(hwnd: HWND, action: Option<pages::Action>) {
@@ -3475,6 +3500,7 @@ fn perform(hwnd: HWND, action: Option<pages::Action>) {
             fit_scroll(hwnd);
         }
         Some(pages::Action::SendDraft) => send_draft(hwnd),
+        Some(pages::Action::ShowMore(id)) => show_more(hwnd, id),
         Some(pages::Action::StartRename(k)) => {
             let name = with(hwnd, |st| {
                 st.model.devices.devices.get(k).map(|d| d.0.clone())
@@ -5568,6 +5594,7 @@ pub fn refresh() {
         }
         (model.home.beside, model.home.panel_open) =
             (st.model.home.beside, st.model.home.panel_open);
+        model.home.open_texts = st.model.home.open_texts.clone();
         // The Settings sub-page, whether it is open and the query are the window's own.
         model.settings.open = st.model.settings.open;
         model.settings.sub = st.sub;
@@ -7829,7 +7856,7 @@ mod tests {
                     follow_end(
                         &mut scroll,
                         (area.bottom - area.top) / sc,
-                        pages::combined::content_height(&model.home),
+                        pages::combined::content_height(pw as f32, sc, &model.home),
                     );
                     let px = crate::d2d::render_surface(
                         crate::look::SurfaceKind::MainWindow,
