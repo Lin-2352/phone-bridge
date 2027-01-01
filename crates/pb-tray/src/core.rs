@@ -2085,7 +2085,7 @@ pub async fn run(
             peers.clone(),
             tokio::runtime::Handle::current(),
         );
-        crate::transfers::set_retry_handler(Box::new(move |row, cancel, info| {
+        crate::transfers::set_retry_handler(Box::new(move |row, _cancel, info| {
             use crate::transfers as tr;
             if settings.lock().map(|s| s.paused).unwrap_or(false) {
                 tr::cancel(row, tr::CancelBy::Pause);
@@ -2121,35 +2121,53 @@ pub async fn run(
                 });
                 return;
             }
-            // Retried by hand: a place it still holds in the queue goes, so it is not sent twice.
-            if let Ok(mut q) = queues().lock() {
-                q.of(&id.to_string()).drop_path(&info.path);
-            }
-            save_queues();
+            // The same token as the failed attempt, so the phone's kept bytes are used.
+            let token = retry_tokens()
+                .lock()
+                .ok()
+                .and_then(|t| t.get(&(info.peer_id.clone(), info.path.clone())).copied())
+                .unwrap_or_else(pb_transport::files::new_resume_token);
             let (node, log, ui, settings) =
                 (node.clone(), log.clone(), ui.clone(), settings.clone());
             rt.spawn(async move {
-                send_one_file(
-                    &node,
-                    &id,
-                    &name,
-                    &info.path,
-                    row,
-                    cancel,
-                    // The same token as the failed attempt, so the phone's kept bytes are used.
-                    retry_tokens()
-                        .lock()
-                        .ok()
-                        .and_then(|t| t.get(&(info.peer_id, info.path.clone())).copied())
-                        .unwrap_or_else(pb_transport::files::new_resume_token),
-                    0,
-                    None,
-                    &log,
-                    &*ui,
-                    &settings,
-                    false,
-                )
-                .await;
+                let path = info.path.clone();
+                // Only the size: a file that can't be read any more says so when its turn comes.
+                let size = tokio::task::spawn_blocking(move || {
+                    std::fs::metadata(path).map_or(0, |m| m.len())
+                })
+                .await
+                .unwrap_or(0);
+                let file = crate::queue::Found {
+                    path: info.path,
+                    name: info.name.clone(),
+                    size,
+                    modified: 0,
+                    folder: String::new(),
+                };
+                let added = queues().lock().ok().map(|mut q| {
+                    let queue = q.of(&id.to_string());
+                    let added = queue.send_again(file, token);
+                    (added, queue.is_paused())
+                });
+                let (mut waiting, mut full) = (Vec::new(), Vec::new());
+                match added {
+                    Some((Ok(()), paused)) => {
+                        // The queue lists it now: the old row would show it twice.
+                        tr::forget(row);
+                        if paused {
+                            waiting.push(info.name);
+                        }
+                    }
+                    _ => {
+                        tr::cancel(row, tr::CancelBy::User);
+                        full.push(info.name);
+                    }
+                }
+                for text in queue_notices(&name, &waiting, &full) {
+                    ui(UiEvent::Info(text));
+                }
+                save_queues();
+                drain_queue(&node, &id, &name, &log, &*ui, &settings).await;
             });
         }));
     }
@@ -3302,7 +3320,6 @@ async fn drain_queue(
             log,
             ui,
             settings,
-            true,
         )
         .await;
         let mut stop = false;
@@ -3864,8 +3881,8 @@ fn file_name_of(path: &std::path::Path) -> String {
 }
 
 /// One tracked send: progress and cancel go through the transfer registry;
-/// every outcome ends in the registry (the window) and a toast. A `queued` file whose phone is not there says
-/// nothing here: the queue keeps it and says so ([`drain_queue`]).
+/// every outcome ends in the registry (the window) and a toast. A file whose phone is not there says nothing
+/// here: the queue keeps it and says so ([`drain_queue`]).
 #[allow(clippy::too_many_arguments)]
 async fn send_one_file(
     node: &Node,
@@ -3880,7 +3897,6 @@ async fn send_one_file(
     log: &Log,
     ui: &(impl Fn(UiEvent) + ?Sized),
     settings: &SharedSettings,
-    queued: bool,
 ) -> (SendOutcome, Option<crate::transfers::Failure>) {
     use crate::transfers as tr;
     let file_name = file_name_of(path);
@@ -4051,7 +4067,7 @@ async fn send_one_file(
                     } else {
                         // A pause or cancel that raced the failure keeps its own wording.
                         let live = tr::fail(row, f.clone());
-                        if live && !(queued && outcome == SendOutcome::NotThere) {
+                        if live && outcome != SendOutcome::NotThere {
                             ui(UiEvent::Info(format!("{}. {}", f.title, f.hint)));
                         }
                     }

@@ -217,6 +217,17 @@ impl SendQueue {
         Ok(())
     }
 
+    /// Retry on a file's own row: it waits its turn again, once, with the token of the attempt before.
+    pub fn send_again(&mut self, file: Found, token: [u8; 16]) -> Result<(), EnqueueError> {
+        let sending = |i: &Item| i.path == file.path && i.state == QueueState::Sending;
+        if self.items.iter().any(sending) {
+            return Ok(());
+        }
+        self.drop_path(&file.path);
+        // A file by itself takes no set number.
+        self.enqueue_set(vec![file], 0, || token)
+    }
+
     fn set_of(&self, id: u64) -> Option<u64> {
         self.items.iter().find(|i| i.id == id)?.set_id()
     }
@@ -958,6 +969,31 @@ mod tests {
         let id = qs.of("here").next().unwrap().id;
         qs.of("here").finish(id);
         assert!(qs.any_paused());
+    }
+
+    #[test]
+    fn a_rows_retry_waits_its_turn_again_once() {
+        let mut q = SendQueue::default();
+        let (a, b) = (add(&mut q, "a"), add(&mut q, "b"));
+        q.next();
+        q.fail(a);
+        q.next();
+        let again = || Found {
+            path: PathBuf::from("C:/x/a"),
+            name: "a".into(),
+            size: 1,
+            modified: 0,
+            folder: String::new(),
+        };
+        q.send_again(again(), [7; 16]).unwrap();
+        q.send_again(again(), [7; 16]).unwrap();
+        assert_eq!(q.items().len(), 2, "its old place goes");
+        assert!(q.next().is_none(), "b is still sending");
+        q.finish(b);
+        let next = q.next().unwrap();
+        assert_eq!((next.name.as_str(), next.token), ("a", [7; 16]));
+        q.send_again(again(), [7; 16]).unwrap();
+        assert_eq!(q.items().len(), 2, "the one sending is not added twice");
     }
 
     #[test]
