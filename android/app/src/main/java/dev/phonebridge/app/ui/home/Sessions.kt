@@ -46,7 +46,16 @@ enum class SessionKind(val icon: ImageVector, val what: String) {
  * A session with [peer], shown with its Stop. [waiting]: the link is lost and nothing passes now; [quiet]: a call has the
  * sound. [onPlayPause]: PC audio only.
  */
-class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, quiet: Boolean = false, val onPlayPause: (() -> Unit)? = null, val onStop: () -> Unit) {
+class LiveSession(
+    val kind: SessionKind,
+    peer: String,
+    waiting: Boolean,
+    quiet: Boolean = false,
+    /** The PC's id; empty when not known. */
+    val peerId: String = "",
+    val onPlayPause: (() -> Unit)? = null,
+    val onStop: () -> Unit,
+) {
     val title: String = if (waiting) "Reconnecting to $peer…" else when (kind) {
         SessionKind.Control -> "$peer is controlling this phone"
         SessionKind.Screen -> "Sharing your screen with $peer"
@@ -71,16 +80,17 @@ class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, quiet: 
 @Composable
 internal fun liveSessions(): List<LiveSession> = buildList {
     Bridge.controlledBy.value?.let { add(LiveSession(SessionKind.Control, it, waiting = false) { Bridge.node?.stopControl() }) }
-    ScreenShare.sharingWith.value?.let { add(LiveSession(SessionKind.Screen, it, ScreenShare.waiting.value) { ScreenShare.stop(userStopped = true) }) }
-    CameraShare.usedBy.value?.let { add(LiveSession(SessionKind.Camera, it, CameraShare.waiting.value) { CameraShare.stop(userStopped = true) }) }
+    ScreenShare.sharingWith.value?.let { add(LiveSession(SessionKind.Screen, it, ScreenShare.waiting.value, peerId = ScreenShare.ask?.peerId.orEmpty()) { ScreenShare.stop(userStopped = true) }) }
+    CameraShare.usedBy.value?.let { add(LiveSession(SessionKind.Camera, it, CameraShare.waiting.value, peerId = CameraShare.usedById) { CameraShare.stop(userStopped = true) }) }
     val out = if (AudioShare.sharingSource.value == AudioSource.MICROPHONE) SessionKind.Microphone else SessionKind.PhoneAudio
     val audioOut = AudioShare.sharingWith.value
     // Held: the link died and the phone waits for the PC's retry.
-    (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null, quiet = AudioShare.micSilenced.value) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
+    val outId = if (audioOut != null) AudioShare.peerIdOf[AudioDirection.PHONE_TO_PC.ordinal] else AudioShare.heldPcId()
+    (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null, quiet = AudioShare.micSilenced.value, peerId = outId.orEmpty()) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
     AudioShare.playingFrom.value?.let { pc ->
         val id = AudioShare.peerIdOf[AudioDirection.PC_TO_PHONE.ordinal]
         val play: (() -> Unit)? = if (id.isNullOrEmpty()) null else ({ PhoneStarts.playPause(id, pc) })
-        add(LiveSession(SessionKind.PcAudio, pc, waiting = false, quiet = AudioShare.playingPaused.value, onPlayPause = play) { AudioShare.stop(AudioDirection.PC_TO_PHONE) })
+        add(LiveSession(SessionKind.PcAudio, pc, waiting = false, quiet = AudioShare.playingPaused.value, peerId = id.orEmpty(), onPlayPause = play) { AudioShare.stop(AudioDirection.PC_TO_PHONE) })
     }
 }
 

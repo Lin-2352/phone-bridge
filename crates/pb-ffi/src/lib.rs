@@ -373,6 +373,11 @@ pub enum PbEvent {
         sample_rate: u32,
         channels: u32,
     },
+    /// The PC this phone just asked for its audio says it will not play: no, closed, or nobody answered.
+    PcAudioRefused {
+        peer_name: String,
+        peer_id: String,
+    },
     /// An audio session ended (also after a failed start of an accepted one).
     AudioEnded {
         direction: u8,
@@ -725,6 +730,9 @@ impl PbStart {
 /// How long the phone's own tap answers for the request it asked for.
 const ARM_TIME: std::time::Duration = std::time::Duration::from_secs(15);
 
+/// How long a PC may say no to PC audio: its own question runs 60 s, and the no has to get here.
+const PC_ASK_TIME: std::time::Duration = std::time::Duration::from_secs(75);
+
 /// The last tap: that PC and that kind, until then. Only [`PbNode::start_here`] sets it, so nothing a PC sends
 /// can. It is used up by the first matching request.
 #[derive(Default)]
@@ -732,7 +740,12 @@ pub(crate) struct Arm(Mutex<Option<(pb_identity::PeerId, PbStart, std::time::Ins
 
 impl Arm {
     fn set(&self, peer: pb_identity::PeerId, what: PbStart, now: std::time::Instant) {
-        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some((peer, what, now + ARM_TIME));
+        let time = if what == PbStart::PcAudio {
+            PC_ASK_TIME
+        } else {
+            ARM_TIME
+        };
+        *self.0.lock().unwrap_or_else(|p| p.into_inner()) = Some((peer, what, now + time));
     }
 
     pub(crate) fn take(
@@ -1294,6 +1307,8 @@ struct Shared {
     screen_user_stop: Mutex<Option<Grace>>,
     audio: Arc<audio::AudioHub>,
     arm: Arc<Arm>,
+    /// PC audio this phone's tap asked a PC for: only that PC may say it will not happen.
+    pc_asked: Arm,
 }
 
 /// A picture from the PC is applied only when the user turned on clipboard
@@ -1613,6 +1628,7 @@ pub async fn start_node(
             arm.clone(),
         )),
         arm,
+        pc_asked: Arm::default(),
     });
     // A session this phone opens to send notifications is contact too ("last seen" must not lag behind the PC's view).
     {
@@ -1807,6 +1823,23 @@ async fn pump(mut s: Session, sh: Arc<Shared>) {
                     s.close_declined();
                     break "clipboard refused".to_owned();
                 }
+            }
+            Ok(Some(ControlMsg::StartRefused(r))) => {
+                let now = std::time::Instant::now();
+                // Taken from anyone, shown only for the PC just asked.
+                if r.kind == pb_protocol::control::StartKind::PcAudio as i32
+                    && sh.pc_asked.take(&s.peer, PbStart::PcAudio, now)
+                {
+                    push(
+                        &sh.events,
+                        PbEvent::PcAudioRefused {
+                            peer_name: name.clone(),
+                            peer_id: pid.clone(),
+                        },
+                    );
+                }
+                s.close_taken();
+                break "start refused".to_owned();
             }
             Ok(Some(ControlMsg::Ring(r))) => {
                 let listener = sh
@@ -2774,6 +2807,7 @@ impl PbNode {
     /// every "always allow" and pauses itself (Kotlin side).
     pub async fn disconnect_all(&self) {
         self.shared.arm.clear();
+        self.shared.pc_asked.clear();
         self.node.close_all(b"disconnect").await;
     }
 
@@ -3381,14 +3415,17 @@ impl PbNode {
     /// "declined" when the PC cannot right now.
     pub async fn start_here(&self, peer_id: String, what: PbStart) -> Result<(), PbError> {
         let peer = self.find(&peer_id)?;
-        // PC audio brings no question to this phone. The others are marked before sending: the PC's request can
-        // be here before its answer is.
-        if what != PbStart::PcAudio {
-            self.shared.arm.set(peer, what, std::time::Instant::now());
-        }
+        // PC audio brings no question to this phone, only perhaps a no. All are marked before sending: what the PC
+        // sends back can be here before its answer is.
+        let mark = if what == PbStart::PcAudio {
+            &self.shared.pc_asked
+        } else {
+            &self.shared.arm
+        };
+        mark.set(peer, what, std::time::Instant::now());
         let sent = self.node.start_here(&peer, what.wire()).await;
         if sent.is_err() {
-            self.shared.arm.take(&peer, what, std::time::Instant::now());
+            mark.take(&peer, what, std::time::Instant::now());
         }
         sent.map_err(fail)
     }
@@ -4383,6 +4420,17 @@ mod session_end_tests {
         }
     }
 
+    #[derive(Default)]
+    struct Refusals(Mutex<Vec<String>>);
+    impl EventListener for Refusals {
+        fn on_event(&self, e: PbEvent) -> Result<(), PbError> {
+            if let PbEvent::PcAudioRefused { peer_id, .. } = e {
+                self.0.lock().unwrap().push(peer_id);
+            }
+            Ok(())
+        }
+    }
+
     /// The PC takes up the phone's start.
     async fn taken(pc_ev: &mut pb_transport::NodeEvents) {
         let mut s = pc_ev.sessions.recv().await.unwrap();
@@ -4459,6 +4507,29 @@ mod session_end_tests {
         assert_eq!((what, armed), (PbStart::Camera, true));
         phone.answer_camera(id, None);
         view.await.unwrap();
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_no_to_pc_audio_is_heard_only_from_the_pc_just_asked() {
+        let refusals = Arc::new(Refusals::default());
+        let (pc, mut pc_ev, phone, dir) = paired_with(100, "start-refused", refusals.clone()).await;
+        let (pc_id, phone_id) = (pc.peer_id().to_string(), phone.node.peer_id());
+        let kind = pb_protocol::control::StartKind::PcAudio;
+        // Nothing was asked yet.
+        pc.start_refused(&phone_id, kind).await.unwrap();
+        let (sent, ()) = tokio::join!(
+            phone.start_here(pc_id.clone(), PbStart::PcAudio),
+            taken(&mut pc_ev)
+        );
+        sent.unwrap();
+        // Once for one tap.
+        pc.start_refused(&phone_id, kind).await.unwrap();
+        pc.start_refused(&phone_id, kind).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        assert_eq!(refusals.0.lock().unwrap().as_slice(), [pc_id]);
         phone.shutdown().await;
         pc.shutdown().await;
         let _ = std::fs::remove_dir_all(&dir);

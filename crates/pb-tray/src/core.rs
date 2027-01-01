@@ -4868,6 +4868,9 @@ async fn pump_session(
                 match phone_start(m.kind, &s.peer.to_string(), start_running) {
                     Some(cmd) => {
                         lines.why = "asked for a start, taken up".into();
+                        if m.kind == pb_protocol::control::StartKind::PcAudio as i32 {
+                            crate::audio::phone_asked(s.peer);
+                        }
                         ui(UiEvent::PhoneAsks(cmd));
                         s.close_taken();
                     }

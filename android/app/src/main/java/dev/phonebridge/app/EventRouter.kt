@@ -46,6 +46,7 @@ internal fun PbEvent.named(name: (String, String) -> String): PbEvent = when (th
     is PbEvent.AudioRequest -> copy(peerName = name(peerId, peerName))
     is PbEvent.AudioStarted -> copy(peerName = name(peerId, peerName))
     is PbEvent.AudioRefused -> copy(peerName = name(peerId, peerName))
+    is PbEvent.PcAudioRefused -> copy(peerName = name(peerId, peerName))
     is PbEvent.TransferProgress -> copy(peerName = name(peerId, peerName))
     else -> this
 }

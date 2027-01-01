@@ -18,7 +18,7 @@ pub const MAX_CLIPBOARD_IMAGE: usize = 10 * 1024 * 1024;
 pub struct Control {
     #[prost(
         oneof = "ControlMsg",
-        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33"
+        tags = "1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34"
     )]
     pub msg: Option<ControlMsg>,
 }
@@ -130,6 +130,9 @@ pub enum ControlMsg {
     /// the PC's own button would. Closed with 200 (taken up) or 406.
     #[prost(message, tag = "33")]
     StartHere(StartHere),
+    /// PC -> phone, to a phone with `start-here`: the start it asked for will not happen. Closed with 200.
+    #[prost(message, tag = "34")]
+    StartRefused(StartRefused),
 }
 
 #[derive(Clone, PartialEq, Message)]
@@ -143,6 +146,12 @@ pub struct LockPc {}
 
 #[derive(Clone, PartialEq, Message)]
 pub struct StartHere {
+    #[prost(enumeration = "StartKind", tag = "1")]
+    pub kind: i32,
+}
+
+#[derive(Clone, PartialEq, Message)]
+pub struct StartRefused {
     #[prost(enumeration = "StartKind", tag = "1")]
     pub kind: i32,
 }
@@ -1071,6 +1080,9 @@ mod tests {
             ControlMsg::Ring(Ring { on: true }),
             ControlMsg::LockPc(LockPc {}),
             ControlMsg::StartHere(StartHere {
+                kind: StartKind::PcAudio as i32,
+            }),
+            ControlMsg::StartRefused(StartRefused {
                 kind: StartKind::PcAudio as i32,
             }),
         ] {

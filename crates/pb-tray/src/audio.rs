@@ -164,6 +164,24 @@ impl Drop for Guard {
     }
 }
 
+/// The phone whose tap asked for PC audio, until the attempt it started takes the note.
+static PHONE_ASKED: Mutex<Option<PeerId>> = Mutex::new(None);
+
+/// A phone's start for PC audio was taken up: if this PC does not go on with it, that phone is told.
+pub fn phone_asked(peer: PeerId) {
+    *PHONE_ASKED.lock().unwrap_or_else(|p| p.into_inner()) = Some(peer);
+}
+
+/// A no, a closed question or no answer: the waiting phone hears it. In the background: the phone may be slow.
+fn tell_refused(node: Node, peer: PeerId, phone_waits: bool) {
+    if phone_waits {
+        tokio::spawn(async move {
+            let kind = pb_protocol::control::StartKind::PcAudio;
+            let _ = node.start_refused(&peer, kind).await;
+        });
+    }
+}
+
 /// Start (or refuse to start) a session with `peer`. Returns false when that
 /// direction is already asking or running.
 #[allow(clippy::too_many_arguments)]
@@ -327,6 +345,12 @@ async fn run(
     );
     let _guard = Guard { d, ui: ui.clone() };
     let word = d.log_word();
+    let phone_waits = d == Dir::PcToPhone
+        && PHONE_ASKED
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take_if(|p| *p == peer)
+            .is_some();
     let switch_on = settings
         .lock()
         .map(|s| s.audio_skip_confirm_pc_to_phone)
@@ -349,12 +373,14 @@ async fn run(
             a = tokio::time::timeout(CONFIRM_TIMEOUT, rx) => a,
             () = stop.notified() => {
                 log.line(&format!("AUDIO {word} cancelled before asking"));
+                tell_refused(node.clone(), peer, phone_waits);
                 return st::Attempt::NotStarted;
             }
         };
         if !matches!(answer, Ok(Ok(true))) {
             log.line(&format!("AUDIO {word} not confirmed on the PC"));
             crate::applog::emit(crate::applog::audio("declined_here", word, 0, ""));
+            tell_refused(node.clone(), peer, phone_waits);
             return st::Attempt::NotStarted;
         }
     }
@@ -853,6 +879,85 @@ fn session_kind(d: Dir) -> crate::pages::home::SessionKind {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_no_to_a_phones_pc_audio_reaches_that_phone_only_when_it_asked() {
+        use pb_protocol::control::{ControlMsg, StartKind, StartRefused};
+        let store = || -> pb_transport::SharedStore {
+            Arc::new(Mutex::new(pb_identity::MemoryPeerStore::default()))
+        };
+        let node = |seed: u8, store: pb_transport::SharedStore| async move {
+            let config = pb_transport::NodeConfig {
+                device_name: format!("node {seed}"),
+                port: None,
+                discovery_port: None,
+                tuning: Default::default(),
+            };
+            let identity = pb_identity::Identity::from_seed([seed; 32]);
+            Node::bind(&identity, store, config).await.unwrap()
+        };
+        let pc_store = store();
+        let (pc, mut pc_ev) = node(232, pc_store.clone()).await;
+        let (phone, mut phone_ev) = node(233, store()).await;
+        let code = pc
+            .open_pairing(vec![format!("127.0.0.1:{}", pc.port())])
+            .unwrap();
+        let joining = phone.join(&code).await.unwrap();
+        let pending = pc_ev.pairings.recv().await.unwrap();
+        let (h, j) = tokio::join!(pending.decide(true), joining.decide(true));
+        assert!(h.is_ok() && j.is_ok());
+        let id = phone.peer_id();
+        {
+            let mut store = pc_store.lock().unwrap();
+            let mut p = store.get(&id).unwrap();
+            p.addrs = vec![format!("127.0.0.1:{}", phone.port())];
+            store.pin(p);
+        }
+        let dir = std::env::temp_dir().join(format!("pb-no-audio-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = Log::open(dir.join("tray.log"));
+        // The person at the PC says no.
+        let ui: Ui = Arc::new(|e: UiEvent| {
+            if let UiEvent::AskAudioShare { reply, .. } = e {
+                reply.answer(false);
+            }
+        });
+        let settings = SharedSettings::default();
+        let ask = || {
+            run(
+                &pc,
+                &id,
+                "Pixel 8",
+                Dir::PcToPhone,
+                &log,
+                &ui,
+                &settings,
+                Arc::new(Notify::new()),
+                false,
+            )
+        };
+        let second = std::time::Duration::from_secs(1);
+        // The PC's own button: the phone hears nothing.
+        ask().await;
+        assert!(tokio::time::timeout(second, phone_ev.sessions.recv())
+            .await
+            .is_err());
+        phone_asked(id);
+        ask().await;
+        let mut s = tokio::time::timeout(5 * second, phone_ev.sessions.recv())
+            .await
+            .expect("the phone is told")
+            .unwrap();
+        let kind = StartKind::PcAudio as i32;
+        assert_eq!(
+            s.recv().await.unwrap(),
+            Some(ControlMsg::StartRefused(StartRefused { kind }))
+        );
+        s.close_taken();
+        phone.shutdown().await;
+        pc.shutdown().await;
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_refused_audio_start_says_declined() {

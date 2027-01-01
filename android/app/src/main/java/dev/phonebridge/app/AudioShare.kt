@@ -611,7 +611,7 @@ object AudioShare {
 
     private fun startPlayback(e: PbEvent.AudioStarted) {
         // Whatever comes of it, the PC said yes: Home stops waiting for one.
-        dev.phonebridge.app.ui.home.PhoneStarts.pcAudioAnswered()
+        dev.phonebridge.app.ui.home.PhoneStarts.pcAudioAnswered(e.peerId)
         val ctx = PbService.instance ?: return
         if (!sessions.tryBegin(AudioDirection.PC_TO_PHONE)) {
             // Phone audio is shared to a PC (one share at a time): the PC must not think this one plays.

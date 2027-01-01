@@ -725,6 +725,17 @@ impl Node {
         self.request(peer, pb_protocol::CAP_START_HERE, msg).await
     }
 
+    /// Tell a phone that the start it asked for will not happen.
+    pub async fn start_refused(
+        &self,
+        peer: &PeerId,
+        kind: pb_protocol::control::StartKind,
+    ) -> Result<(), Error> {
+        let kind = kind as i32;
+        let msg = ControlMsg::StartRefused(pb_protocol::control::StartRefused { kind });
+        self.request(peer, pb_protocol::CAP_START_HERE, msg).await
+    }
+
     /// One message on its own session, to a peer that lists `cap`, answered by how the reader closes.
     async fn request(&self, peer: &PeerId, cap: &str, msg: ControlMsg) -> Result<(), Error> {
         let s = self.connect(peer).await?;

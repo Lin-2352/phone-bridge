@@ -87,7 +87,7 @@ class StartRowTest {
         Bridge.links.value = mapOf("a1" to PcLink(state))
     }
 
-    private fun session(kind: SessionKind) = LiveSession(kind, "Desk PC", waiting = false) { calls += "stop $kind" }
+    private fun session(kind: SessionKind, pc: String = "a1") = LiveSession(kind, "Desk PC", waiting = false, peerId = pc) { calls += "stop $kind" }
 
     private fun show() = compose.setContent { RelayTheme { StartRow(sessions.value) } }
 
@@ -117,6 +117,24 @@ class StartRowTest {
         compose.waitUntil(5_000) { calls.count { it == "start SCREEN" } == 2 }
     }
 
+    @Test fun a_share_with_another_pc_neither_lights_nor_stops_from_this_row() {
+        sessions.value = listOf(session(SessionKind.Screen, pc = "b2"))
+        show()
+        tap("Screen")
+        awaitCall("start SCREEN")
+        assertEquals(listOf("start SCREEN"), calls.toList())
+    }
+
+    @Test fun a_no_on_the_pc_ends_the_wait_and_says_so() {
+        show()
+        tap("PC audio")
+        awaitCall("start PC_AUDIO")
+        PhoneStarts.refused("a1", "Desk PC")
+        compose.waitForIdle()
+        assertEquals(0, count("Waiting for a yes"))
+        assertEquals(1, count("Desk PC did not say yes"))
+    }
+
     @Test fun a_lost_link_leaves_only_what_still_runs() {
         sessions.value = listOf(session(SessionKind.Camera))
         link(LinkState.Away)
@@ -142,7 +160,11 @@ class StartRowTest {
         assertEquals(1, count("Waiting for a yes on Desk PC"))
         assertEquals(1, count("Play PC audio without asking"))
         assertEquals(0, count("Playing"))
-        PhoneStarts.pcAudioAnswered()
+        // Another PC's sound is not the answer.
+        PhoneStarts.pcAudioAnswered("b2")
+        compose.waitForIdle()
+        assertEquals(1, count("Waiting for a yes"))
+        PhoneStarts.pcAudioAnswered("a1")
         compose.waitForIdle()
         assertEquals(0, count("Waiting for a yes"))
     }

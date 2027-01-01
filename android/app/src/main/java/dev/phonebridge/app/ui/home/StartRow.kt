@@ -86,9 +86,15 @@ internal object PhoneStarts {
         waiting = null
     }
 
-    /** PC audio arrived (or this phone refused it): nothing is awaited any more. */
-    fun pcAudioAnswered() {
-        waiting = null
+    /** PC audio arrived from PC [id] (or this phone refused it): nothing is awaited from it any more. */
+    fun pcAudioAnswered(id: String) {
+        if (waiting?.id == id) waiting = null
+    }
+
+    /** That PC's person said no, closed the question or did not answer. The node passes this on only for a PC just asked. */
+    fun refused(id: String, name: String) {
+        pcAudioAnswered(id)
+        say("$name did not say yes")
     }
 
     fun start(id: String, name: String, what: PbStart) {
@@ -153,7 +159,9 @@ internal fun StartRow(sessions: List<LiveSession>, modifier: Modifier = Modifier
         runCatching { node?.peerSupports(id, "start-here") == true }.getOrDefault(false) to
             runCatching { node?.peerSupports(id, "lock-pc") == true }.getOrDefault(false)
     }
-    val row = pcStarts(connected, canStart, canLock, sessions.map { it.kind }.toSet())
+    // A share with another PC neither lights a button here nor is stopped by one: its own line does that.
+    val here = sessions.filter { it.peerId == id }
+    val row = pcStarts(connected, canStart, canLock, here.map { it.kind }.toSet())
     val waiting = PhoneStarts.waiting?.takeIf { Bridge.links.value[it.id]?.state == LinkState.Connected }
     val lines = listOfNotNull(
         "Start screen, camera and audio on $name. Update $APP_NAME there to start them from here".takeIf { row.startThere },
@@ -166,7 +174,7 @@ internal fun StartRow(sessions: List<LiveSession>, modifier: Modifier = Modifier
         val narrowest = 56.dp * LocalDensity.current.fontScale
         if (row.buttons.isNotEmpty()) FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.xs), Arrangement.spacedBy(Spacing.xs)) {
             row.buttons.forEach { b ->
-                val live = sessions.firstOrNull { it.kind == b.kind }
+                val live = here.firstOrNull { it.kind == b.kind }
                 val tap = {
                     when {
                         live != null -> live.onStop()

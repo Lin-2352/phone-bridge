@@ -535,6 +535,7 @@ class PbService : Service() {
             is PbEvent.AudioRequest -> asks.audio(e)
             is PbEvent.AskEnded -> asks.ended(e.id)
             is PbEvent.AudioAskEnded, is PbEvent.AudioStarted, is PbEvent.AudioEnded, is PbEvent.AudioRefused -> AudioShare.onEvent(e)
+            is PbEvent.PcAudioRefused -> dev.phonebridge.app.ui.home.PhoneStarts.refused(e.peerId, e.peerName)
             is PbEvent.Clipboard -> notes.clip(e.peerName, e.text, e.sensitive)
             is PbEvent.ClipboardPull -> PullClip.handle(this, e.peerId, e.wantImage, e.auto, e.pcChangedAgoMs.toLong())
             is PbEvent.RemoteClipboard -> {
