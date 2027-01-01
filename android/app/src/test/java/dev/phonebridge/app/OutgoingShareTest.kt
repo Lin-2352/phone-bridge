@@ -376,6 +376,39 @@ class OutgoingShareTest {
         assertEquals(listOf("f0"), asked)
     }
 
+    /** As the node reports it: bytes of [name] have moved. */
+    private fun moving(name: String) = Transfers.items.first { it.name == name }.let {
+        Transfers.feed(dev.phonebridge.app.ui.TransferSignal.Progress(it.transfer, "pc", "Studio", name, 1, 2, incoming = false, at = 1))
+    }
+
+    @Test fun a_link_that_drops_mid_file_is_tried_once_more_by_itself() {
+        knowsBatches = true
+        answer = { moving(it); if (asked.size == 1) "transport error: lost" else null }
+        send("a", "b")
+        assertEquals(listOf("a", "a", "b"), asked)
+        assertEquals(tokens[0], tokens[1])
+        assertEquals(batches[0], batches[1])
+        assertEquals(List(2) { TransferState.Done }, states())
+        asked.clear()
+        Transfers.items.clear()
+        answer = { moving(it); "transport error: lost" }
+        send("c")
+        assertEquals("once only", listOf("c", "c"), asked)
+        assertEquals(listOf(TransferState.Failed), states())
+    }
+
+    @Test fun a_pause_while_the_retry_waits_holds() {
+        val f = file("a")
+        answer = {
+            moving(it)
+            Thread { Thread.sleep(500); OutgoingShare.pause(app, f.id) }.start()
+            "transport error: lost"
+        }
+        runBlocking { OutgoingShare.send(app, node, pc, listOf(f)) }
+        assertEquals(listOf("a"), asked)
+        assertEquals(listOf(TransferState.Paused), states())
+    }
+
     @Test fun one_file_keeps_its_folder() {
         val f = File(app.cacheDir, "a").apply { writeText("x") }
         val out = OutgoingShare.Out("a", 1, "", ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY), folder = "Trip")

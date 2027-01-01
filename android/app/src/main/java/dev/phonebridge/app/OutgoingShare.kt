@@ -23,6 +23,7 @@ import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import uniffi.pb_ffi.PbBatch
 import uniffi.pb_ffi.PbNode
@@ -39,6 +40,9 @@ internal const val MAX_BATCH = 5_000
 
 /** Failed files kept open for Retry: a whole batch, so "Retry all" drops none of it. */
 private const val MAX_KEPT = MAX_BATCH
+
+/** The wait before a file whose link dropped is sent again by itself. */
+private const val RETRY_AFTER_MS = 2_000L
 
 /**
  * Opens a file another app shared or dropped, while its permission still holds. Reads its provider: never call it on the
@@ -225,7 +229,12 @@ object OutgoingShare {
                 else -> over[f.batch?.id] ?: run {
                     Transfers.feed(TransferSignal.Asked(f.id))
                     TransferNotes.show(app, incoming = false)
-                    sendOne(app, node, peer.id, pc, f)
+                    sendOne(app, node, peer.id, pc, f)?.let { why ->
+                        if (!droppedMidway(f, why, pc)) return@let why
+                        // One more try by itself, from where it stopped. A Cancel or Pause in the wait counts.
+                        delay(RETRY_AFTER_MS)
+                        if (cancelled.containsKey(f.id) || f.id in pausing) CANCELLED_HERE else sendOne(app, node, peer.id, pc, f)
+                    }
                 }
             }
             // A Cancel beats a Pause, and a file that arrived anyway is done.
@@ -268,6 +277,12 @@ object OutgoingShare {
         TransferNotes.show(app, incoming = false)
         if (tell) notifyFailed(app, note, batchNote(files.size, failed, allCancelled, pc), retryable)
     }
+
+    /** The link went while bytes of [f] were moving, and nobody has asked for it to stop. */
+    private fun droppedMidway(f: Out, reason: String, pc: String) =
+        !cancelled.containsKey(f.id) && f.id !in pausing &&
+            Transfers.items.toList().any { it.outgoing && it.transfer == f.id && it.state == TransferState.Running } &&
+            ("timed out" in reason || !sendProblem(reason, pc, f.name, LanRoute.fact).reached)
 
     /** Null: it arrived. Otherwise why it did not. */
     private suspend fun sendOne(app: Context, node: PbNode, peerId: String, pc: String, f: Out): String? = try {
