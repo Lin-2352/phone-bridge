@@ -464,10 +464,11 @@ fn text_button(row: RectF, s: f32, relay: bool, hidden: bool) -> RectF {
 }
 
 /// Whether `row` matches a search: every word in the query appears in the
-/// title or the caption, ignoring case.
+/// title, the caption or a message text that may show now, ignoring case.
 pub fn matches(row: &RowModel, query: &str) -> bool {
     let full = row.full.as_deref().unwrap_or_default();
-    words_match(&format!("{} {} {full}", row.title, row.meta), query)
+    let said = row.said.as_deref().unwrap_or_default();
+    words_match(&format!("{} {} {full} {said}", row.title, row.meta), query)
 }
 
 /// Every word of the search is somewhere in `hay`, whatever its case.
@@ -1623,6 +1624,16 @@ mod tests {
 
     /// The ellipsis was a text character, so it sat on the baseline, low in its button.
     #[cfg(windows)]
+    #[test]
+    fn search_looks_inside_message_text_only_while_it_shows() {
+        let mut e =
+            crate::timeline::clip_text_entry("Pixel 8", Dir::ToPc, "meet at the north gate", false);
+        e.kept = Some(vec![1].into());
+        assert!(!matches(&row(&e, 0), "north"), "hidden");
+        e.said = Some("meet at the north gate".into());
+        assert!(matches(&row(&e, 0), "NORTH gate pixel"));
+    }
+
     #[test]
     fn the_more_dots_stand_in_the_middle_of_their_button() {
         use crate::look::Look;
