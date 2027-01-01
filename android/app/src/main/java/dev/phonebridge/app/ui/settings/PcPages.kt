@@ -215,6 +215,17 @@ internal fun PcPage(p: PbPeer, onGone: () -> Unit) {
     }
 }
 
+/** Asks PC [id] to lock and says what it answered. */
+internal suspend fun lockAnswer(node: uniffi.pb_ffi.PbNode, id: String, name: String): String = try {
+    node.lockPc(id)
+    "$name locked"
+} catch (e: kotlinx.coroutines.CancellationException) {
+    throw e
+} catch (e: Exception) {
+    if ("declined" in e.message.orEmpty()) "$name does not allow this. Turn it on in $APP_NAME on that PC"
+    else "Couldn't reach $name"
+}
+
 /** "Lock PC", only for a PC that says it can be asked. What is said after a tap is what the PC answered. */
 @Composable
 internal fun LockRow(id: String, name: String) {
@@ -233,15 +244,7 @@ internal fun LockRow(id: String, name: String) {
             asking = true
             said = null
             scope.launch {
-                said = try {
-                    node.lockPc(id)
-                    "$name locked"
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    if ("declined" in e.message.orEmpty()) "$name does not allow this. Turn it on in $APP_NAME on that PC"
-                    else "Couldn't reach $name"
-                }
+                said = lockAnswer(node, id, name)
                 asking = false
             }
         },

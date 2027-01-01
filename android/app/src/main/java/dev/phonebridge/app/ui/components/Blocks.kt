@@ -26,6 +26,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -452,8 +453,9 @@ fun RelayTonalButton(
     shape: Shape = ButtonDefaults.filledTonalShape,
     colors: ButtonColors = ButtonDefaults.filledTonalButtonColors(),
     interactionSource: MutableInteractionSource? = null,
+    contentPadding: PaddingValues = ButtonDefaults.ContentPadding,
     content: @Composable RowScope.() -> Unit,
-) = FilledTonalButton(onClick, modifier.then(TouchHigh), enabled, shape, colors, interactionSource = interactionSource, content = content)
+) = FilledTonalButton(onClick, modifier.then(TouchHigh), enabled, shape, colors, contentPadding = contentPadding, interactionSource = interactionSource, content = content)
 
 @Composable
 fun RelayOutlinedButton(onClick: () -> Unit, modifier: Modifier = Modifier, border: BorderStroke, content: @Composable RowScope.() -> Unit) =

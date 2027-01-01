@@ -78,7 +78,6 @@ import dev.phonebridge.app.Quick
 import dev.phonebridge.app.QuickTile
 import dev.phonebridge.app.Radius
 import dev.phonebridge.app.RelayDialog
-import dev.phonebridge.app.START_FROM_PC_TITLE
 import dev.phonebridge.app.ScanActivity
 import dev.phonebridge.app.ScreenShare
 import dev.phonebridge.app.ScreenshotWatcher
@@ -90,7 +89,6 @@ import dev.phonebridge.app.heroPc
 import dev.phonebridge.app.notifyInfo
 import dev.phonebridge.app.quickTiles
 import dev.phonebridge.app.setBridgeEnabled
-import dev.phonebridge.app.startFromPcRows
 import dev.phonebridge.app.tileDisabledReason
 import dev.phonebridge.app.ui.LocalResumeCount
 import dev.phonebridge.app.ui.components.IconBadge
@@ -98,6 +96,7 @@ import dev.phonebridge.app.ui.components.LinkIndicator
 import dev.phonebridge.app.ui.components.LocalModes
 import dev.phonebridge.app.ui.components.RelaySnackbarHost
 import dev.phonebridge.app.ui.components.RelayTint
+import dev.phonebridge.app.ui.components.RelayTonalButton
 import dev.phonebridge.app.ui.components.RelayTopBar
 import dev.phonebridge.app.ui.components.pane
 import dev.phonebridge.app.ui.components.linkFlows
@@ -309,6 +308,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
             verticalArrangement = Arrangement.spacedBy(Spacing.md),
         ) {
             item(key = "hero") { HeroCard(shown.name, shown.dim, running, ready, linkUp, keysLost = prefs.identityLost, onPc = { defaultId?.let(onPc) }, sharing = listOf(screenTo, cameraTo, audioOut, audioIn, controller).any { it != null }, status = status) }
+            if (pc != null) item(key = "starts") { StartRow(sessions) }
             if (why != null) item(key = "why-not") { WhyNotRow(why, shown.name.orEmpty(), Modifier.animateItem()) { answer(why) } }
             if (list.isNotEmpty()) {
                 item(key = "needs") {
@@ -326,8 +326,7 @@ fun HomeTab(onTimeline: () -> Unit, onTransfers: () -> Unit = {}, onPc: (String)
                     }
                 }
             }
-            if (pc != null) item(key = "start-from-pc") { StartFromPcCard() }
-            items(sessions, key = { "session-${it.kind}" }) { SessionCard(it.title, it.body, Modifier.animateItem(), it.onStop) }
+            items(sessions, key = { "session-${it.kind}" }) { SessionCard(it, Modifier.animateItem()) }
             item(key = "recent-head") {
                 Row(Modifier.fillMaxWidth().padding(top = Spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                     Text("Recent", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f).padding(start = Spacing.lg))
@@ -545,7 +544,7 @@ private fun QuickCard(tile: QuickTile, modifier: Modifier, onClick: () -> Unit) 
 
 /** A live session the user can end from here. */
 @Composable
-private fun SessionCard(title: String, body: String, modifier: Modifier, onStop: () -> Unit) {
+private fun SessionCard(s: LiveSession, modifier: Modifier) {
     Row(
         modifier
             .fillMaxWidth()
@@ -556,26 +555,11 @@ private fun SessionCard(title: String, body: String, modifier: Modifier, onStop:
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleSmall)
-            Text(body, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            Text(s.title, color = MaterialTheme.colorScheme.onPrimaryContainer, style = MaterialTheme.typography.titleSmall)
+            Text(s.body, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f), style = MaterialTheme.typography.bodySmall)
+            s.onPlayPause?.let { RelayTonalButton(onClick = it) { Text("Play/Pause") } }
         }
-        RelayButton(onClick = onStop, modifier = Modifier.semantics { contentDescription = "Stop. $title" }) { Text("Stop") }
-    }
-}
-
-/** What only the PC can start, in one card: there is nothing here to tap, so nothing answers with a toast. */
-@Composable
-private fun StartFromPcCard() {
-    Card(shape = RoundedCornerShape(paneCorner()), colors = CardDefaults.cardColors(containerColor = Color.Transparent, contentColor = MaterialTheme.colorScheme.onSurface), modifier = Modifier.fillMaxWidth().pane(paneCorner())) {
-        Column(Modifier.fillMaxWidth().padding(Spacing.lg), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
-            Text(START_FROM_PC_TITLE, style = MaterialTheme.typography.titleMedium)
-            startFromPcRows().forEach { row ->
-                Column {
-                    Text(row.title, style = MaterialTheme.typography.bodyLarge)
-                    Text(row.condition, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
+        RelayButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") }
     }
 }
 

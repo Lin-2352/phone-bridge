@@ -42,8 +42,11 @@ enum class SessionKind(val icon: ImageVector, val what: String) {
     PcAudio(Icons.AutoMirrored.Filled.VolumeUp, "audio"),
 }
 
-/** A session with [peer], shown with its Stop. [waiting]: the link is lost and nothing passes now; [quiet]: a call has the sound. */
-class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, quiet: Boolean = false, val onStop: () -> Unit) {
+/**
+ * A session with [peer], shown with its Stop. [waiting]: the link is lost and nothing passes now; [quiet]: a call has the
+ * sound. [onPlayPause]: PC audio only.
+ */
+class LiveSession(val kind: SessionKind, peer: String, waiting: Boolean, quiet: Boolean = false, val onPlayPause: (() -> Unit)? = null, val onStop: () -> Unit) {
     val title: String = if (waiting) "Reconnecting to $peer…" else when (kind) {
         SessionKind.Control -> "$peer is controlling this phone"
         SessionKind.Screen -> "Sharing your screen with $peer"
@@ -74,7 +77,11 @@ internal fun liveSessions(): List<LiveSession> = buildList {
     val audioOut = AudioShare.sharingWith.value
     // Held: the link died and the phone waits for the PC's retry.
     (audioOut ?: AudioShare.heldFor.value)?.let { add(LiveSession(out, it, waiting = audioOut == null, quiet = AudioShare.micSilenced.value) { AudioShare.stop(AudioDirection.PHONE_TO_PC) }) }
-    AudioShare.playingFrom.value?.let { add(LiveSession(SessionKind.PcAudio, it, waiting = false, quiet = AudioShare.playingPaused.value) { AudioShare.stop(AudioDirection.PC_TO_PHONE) }) }
+    AudioShare.playingFrom.value?.let { pc ->
+        val id = AudioShare.peerIdOf[AudioDirection.PC_TO_PHONE.ordinal]
+        val play: (() -> Unit)? = if (id.isNullOrEmpty()) null else ({ PhoneStarts.playPause(id, pc) })
+        add(LiveSession(SessionKind.PcAudio, pc, waiting = false, quiet = AudioShare.playingPaused.value, onPlayPause = play) { AudioShare.stop(AudioDirection.PC_TO_PHONE) })
+    }
 }
 
 @Composable
@@ -88,6 +95,7 @@ internal fun SessionLine(s: LiveSession) {
         Column(Modifier.weight(1f)) {
             Text(s.title, style = MaterialTheme.typography.titleSmall)
             Text(s.body, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            s.onPlayPause?.let { RelayTextButton(onClick = it) { Text("Play/Pause") } }
         }
         RelayTextButton(onClick = s.onStop, modifier = Modifier.semantics { contentDescription = "Stop. ${s.title}" }) { Text("Stop") }
     }

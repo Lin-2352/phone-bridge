@@ -201,6 +201,7 @@ fun CombinedHome(
     Column(Modifier.fillMaxSize().statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(Spacing.sm)) {
         // A file can still be listed as running when the link is gone; then nothing moves, and the state says so.
         Head(pc, status, mood, { if (mood == Mood.Sending) passing() else null }, onTransfers.takeIf { pc != null }, onPc.takeIf { pc != null })
+        if (pc != null) StartRow(sessions, Modifier.padding(horizontal = HOME_MARGIN))
         // Several problems with large text, or on a phone on its side, are more than the screen: above the dock, they scroll.
         // Read while measuring, so the keyboard moving the dock composes nothing again.
         val dock = underBarPadding { it.room }
@@ -237,7 +238,7 @@ fun CombinedHome(
                     val hint = when {
                         !historyOn -> "So nothing is listed here."
                         pc == null -> "What you send or receive shows up here."
-                        else -> "Send a file here, or share one to $APP_NAME from any app. Screen, camera and audio start from the PC."
+                        else -> "Send a file here, or share one to $APP_NAME from any app."
                     }
                     Column(room, verticalArrangement = Arrangement.Center) {
                         EmptyState(if (historyOn) "Nothing yet" else "History is off", hint, Modifier, Icons.Filled.History, margin = 0.dp)
