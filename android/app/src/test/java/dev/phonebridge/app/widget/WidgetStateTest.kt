@@ -112,4 +112,14 @@ class WidgetStateTest {
         assertEquals(true, chooserIsButton(160f, several = true))
         assertEquals(false, chooserIsButton(240f, several = false))
     }
+
+    /** "Turn off" takes a third 48 dp place, and a fourth beside the chooser; narrower, the send buttons keep theirs. */
+    @Test
+    fun turn_off_only_where_it_gets_a_finger_too() {
+        assertFalse(offIsButton(110f, several = false))
+        assertTrue(offIsButton(160f, several = false))
+        assertFalse(offIsButton(110f, several = true))
+        assertFalse(offIsButton(211f, several = true))
+        assertTrue(offIsButton(212f, several = true))
+    }
 }

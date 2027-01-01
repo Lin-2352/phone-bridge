@@ -66,6 +66,9 @@ class WidgetSurfaceTest {
                 for (font in listOf(1f, 1.3f, 2f)) {
                     val found = buttons(DpSize(width, height), font)
                     assertEquals("$width x $height at $font: $found", listOf("Send clipboard", "Send file"), found.map { it.name })
+                    val off = targets(DpSize(width, height), font).filter { it.name == "Turn off Relay" }
+                    assertEquals("$width x $height at $font: $off", if (width >= 160.dp) 1 else 0, off.size)
+                    assertTrue("$width x $height at $font: $off", off.all { it.width >= 48f })
                     // Large text takes its room from the buttons in the small size only; they stay usable.
                     val floor = if (font > 1f && height < 84.dp) 32f else least
                     assertTrue("$width x $height at $font: $found", found.all { it.height >= floor && it.width >= 48f })
@@ -89,15 +92,30 @@ class WidgetSurfaceTest {
     @Test
     fun a_second_pc_adds_a_chooser_without_squeezing_the_others_away() {
         two_pcs()
-        for (width in listOf(160.dp, 240.dp)) {
+        // At 240 there is room for "Turn off" as a fourth.
+        for ((width, extra) in listOf(160.dp to emptyList(), 240.dp to listOf("Turn off Relay"))) {
             val found = targets(DpSize(width, 84.dp)).drop(1)
-            assertEquals("$width: $found", listOf("Send clipboard", "Send file", "Choose PC"), found.map { it.name })
+            assertEquals("$width: $found", listOf("Send clipboard", "Send file", "Choose PC") + extra, found.map { it.name })
             assertTrue("$width: $found", found.all { it.width >= 48f && it.height >= 48f && !it.cut })
         }
         // Too narrow for three: two full buttons, and the default PC is picked inside Relay.
         val narrow = targets(DpSize(110.dp, 84.dp)).drop(1)
         assertEquals("$narrow", listOf("Send clipboard", "Send file"), narrow.map { it.name })
         assertTrue("$narrow", narrow.all { it.width >= 48f && it.height >= 48f && !it.cut })
+    }
+
+    @Test
+    fun off_offers_only_turn_on() {
+        Bridge.running.value = false
+        for (width in listOf(110.dp, 160.dp, 240.dp)) {
+            for ((height, least) in listOf(64.dp to 32f, 84.dp to 48f)) {
+                for (font in listOf(1f, 1.3f, 2f)) {
+                    val found = targets(DpSize(width, height), font).drop(1)
+                    assertEquals("$width x $height at $font: $found", listOf("Turn on Relay"), found.map { it.name })
+                    assertTrue("$width x $height at $font: $found", found.all { it.height >= least && it.width >= 48f && !it.cut })
+                }
+            }
+        }
     }
 
     @Test
