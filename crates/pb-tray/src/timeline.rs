@@ -207,11 +207,13 @@ fn note_link(id: u32) {
 
 /// The sealed text's column: `l` for a web address or `t`, then the bytes in hex.
 fn kept_column(link: bool, sealed: &[u8]) -> String {
-    use std::fmt::Write;
+    // By table: 16 MB of `write!` per save was too slow.
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut o = String::with_capacity(1 + sealed.len() * 2);
     o.push(if link { 'l' } else { 't' });
     for b in sealed {
-        let _ = write!(o, "{b:02x}");
+        o.push(HEX[usize::from(b >> 4)] as char);
+        o.push(HEX[usize::from(b & 15)] as char);
     }
     o
 }
