@@ -241,6 +241,7 @@ class Prefs(context: Context) {
         // What was typed to a PC that is gone leaves the screen too, not only the store.
         Drafts.of.keys.retainAll(pairedIds.toSet())
         Outbox.keepOnly(appCtx, pairedIds)
+        OutgoingShare.keepOnly(appCtx, pairedIds)
         // All four Always lists keep only the remaining PCs, and no all-PCs pending flag survives (C1): a flag set for
         // the PCs that are gone must not hand Always to the next PC paired.
         val before = sp.all

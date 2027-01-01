@@ -456,6 +456,18 @@ class OutgoingShareTest {
         waitFor { File(app.noBackupFilesDir, "paused").list().orEmpty().none { it.endsWith(".json") } }
     }
 
+    @Test fun removing_a_pc_deletes_its_paused_files_too() {
+        pausedThenRestarted("a")
+        OutgoingShare.keepOnly(app, emptyList())
+        waitFor { onDisk() == 0 }
+    }
+
+    @Test fun a_pc_that_stays_paired_keeps_its_paused_files() {
+        pausedThenRestarted("a")
+        runBlocking { OutgoingShare.keepOnly(app, listOf(pc.id)).join() }
+        assertEquals(2, onDisk())
+    }
+
     @Test fun a_removed_file_does_not_come_back_after_a_restart() {
         pausedThenRestarted("a")
         runBlocking { OutgoingShare.restore(app).join() }

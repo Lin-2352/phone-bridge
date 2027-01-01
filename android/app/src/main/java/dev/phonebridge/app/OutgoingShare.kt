@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import uniffi.pb_ffi.PbBatch
@@ -242,6 +243,20 @@ object OutgoingShare {
         }
         // Half-written copies, and entries that no longer open.
         dir.listFiles().orEmpty().filterNot { it.name in used }.forEach { it.delete() }
+    }
+
+    /** The paused files of a PC that is no longer paired go with it: they have nowhere left to be sent. */
+    fun keepOnly(app: Context, pairedIds: List<String>): Job {
+        held.values.filter { it.peerId !in pairedIds }.forEach { remove(app, it.file.id) }
+        return Bridge.scope.launch(disk) {
+            pausedDir(app).listFiles().orEmpty().filter { it.name.endsWith(".json") }.forEach { meta ->
+                val peer = runCatching { JSONObject(meta.readText()).getString("peer") }.getOrNull()
+                if (peer != null && peer !in pairedIds) {
+                    File(meta.parentFile, meta.name.removeSuffix(".json")).delete()
+                    meta.delete()
+                }
+            }
+        }
     }
 
     /** Tests only: what a new process starts without. */
