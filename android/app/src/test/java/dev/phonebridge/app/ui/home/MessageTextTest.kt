@@ -47,7 +47,15 @@ class MessageTextTest {
 
     private fun step(ms: Long = 1_000) {
         shadowOf(android.os.Looper.getMainLooper()).idle()
+        // State written outside drawing reaches the screen through a notifier shared by every test in the run.
+        androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications()
         compose.mainClock.advanceTimeBy(ms)
+    }
+
+    /** What a tap changes is drawn some frames later, not in one fixed step. Gives up after 1 s of screen time. */
+    private fun stepUntil(there: Boolean, label: String) {
+        var tries = 0
+        while (tries++ < 10 && compose.onAllNodesWithText(label, substring = true).fetchSemanticsNodes().isNotEmpty() != there) step(100)
     }
 
     @Test
@@ -68,21 +76,25 @@ class MessageTextTest {
         compose.onNodeWithContentDescription("Show text").performClick()
         step()
         assertEquals(1, asked)
+        stepUntil(true, text)
         compose.onNodeWithText(text, substring = true).assertExists()
         compose.onNodeWithText("Show more").performClick()
         step()
+        stepUntil(true, "Show less")
         compose.onNodeWithText("Show less").assertExists()
 
         compose.onNodeWithText("Copy").performClick()
-        step(100)
+        stepUntil(true, "Copied")
         compose.onNodeWithText("Copied").assertExists()
         val clipboard = ApplicationProvider.getApplicationContext<android.app.Application>().getSystemService(ClipboardManager::class.java)
         assertEquals(text, clipboard.primaryClip!!.getItemAt(0).text.toString())
         step(1_600)
+        stepUntil(false, "Copied")
         compose.onAllNodesWithText("Copied").assertCountEquals(0)
 
         Texts.hide()
         step()
+        stepUntil(false, "Copy")
         compose.onAllNodesWithText("Copy").assertCountEquals(0)
         compose.onAllNodesWithContentDescription("Show text").assertCountEquals(1)
     }
