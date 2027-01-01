@@ -85,6 +85,8 @@ class OutgoingShareTest {
     }
 
     @After fun off() {
+        OutgoingShare.forgetAll()
+        File(app.noBackupFilesDir, "paused").deleteRecursively()
         Bridge.node = null
         Transfers.items.clear()
     }
@@ -407,6 +409,61 @@ class OutgoingShareTest {
         runBlocking { OutgoingShare.send(app, node, pc, listOf(f)) }
         assertEquals(listOf("a"), asked)
         assertEquals(listOf(TransferState.Paused), states())
+    }
+
+    @Test fun pause_all_holds_every_file_and_resume_all_sends_them() {
+        val files = listOf("a", "b", "c").map(::file)
+        answer = { if (asked.size == 1) OutgoingShare.pauseAll(app); null }
+        runBlocking { OutgoingShare.send(app, node, pc, files) }
+        assertEquals(listOf("a"), asked)
+        assertEquals(List(3) { TransferState.Paused }, states())
+        asked.clear()
+        answer = { null }
+        OutgoingShare.resumeAll(app)
+        waitFor { states().all { it == TransferState.Done } }
+        assertEquals(listOf("a", "b", "c"), asked)
+    }
+
+    private fun onDisk() = File(app.noBackupFilesDir, "paused").list().orEmpty().size
+
+    /** Sends [names] and pauses them all before they arrive, then forgets everything a process keeps in memory. */
+    private fun pausedThenRestarted(vararg names: String) {
+        answer = { if (asked.size == 1) OutgoingShare.pauseAll(app); null }
+        send(*names)
+        waitFor { onDisk() == names.size * 2 }
+        OutgoingShare.forgetAll()
+        Transfers.items.clear()
+        asked.clear()
+        answer = { null }
+    }
+
+    @Test fun a_paused_queue_survives_a_restart() {
+        knowsBatches = true
+        pausedThenRestarted("a", "b")
+        val token = tokens[0]
+        val batch = batches[0]
+        tokens.clear(); batches.clear()
+        runBlocking { OutgoingShare.restore(app).join() }
+        assertEquals(List(2) { TransferState.Paused }, states())
+        assertEquals(listOf("a", "b"), Transfers.items.map { it.name })
+        assertEquals("nothing goes by itself", emptyList<String>(), asked)
+        OutgoingShare.resumeAll(app)
+        waitFor { states().all { it == TransferState.Done } }
+        assertEquals(listOf("a", "b"), asked)
+        assertEquals(token, tokens[0])
+        assertEquals(batch, batches[0])
+        // The notes, not the copies: Windows keeps a file that is still open, Android unlinks it.
+        waitFor { File(app.noBackupFilesDir, "paused").list().orEmpty().none { it.endsWith(".json") } }
+    }
+
+    @Test fun a_removed_file_does_not_come_back_after_a_restart() {
+        pausedThenRestarted("a")
+        runBlocking { OutgoingShare.restore(app).join() }
+        OutgoingShare.remove(app, Transfers.items.single().transfer)
+        try { waitFor { onDisk() == 0 } } catch (e: AssertionError) { throw AssertionError(File(app.noBackupFilesDir, "paused").list().orEmpty().toList().toString()) }
+        OutgoingShare.forgetAll()
+        runBlocking { OutgoingShare.restore(app).join() }
+        assertEquals(emptyList<TransferState>(), states())
     }
 
     @Test fun one_file_keeps_its_folder() {

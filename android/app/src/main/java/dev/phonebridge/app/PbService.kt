@@ -153,6 +153,7 @@ class PbService : Service() {
     override fun onCreate() {
         super.onCreate()
         instance = this
+        OutgoingShare.restore(applicationContext)
         EncoderCaps.allowSoftware = applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0
         // Foreground first: the start deadline is short, and the log, timeline and stale-notice work below is not needed for it.
         val nm = getSystemService(NotificationManager::class.java)

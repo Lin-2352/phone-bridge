@@ -22,9 +22,12 @@ import dev.phonebridge.app.ui.Transfers
 import java.io.File
 import java.io.FileInputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import uniffi.pb_ffi.PbBatch
 import uniffi.pb_ffi.PbNode
 import uniffi.pb_ffi.PbPeer
@@ -129,11 +132,11 @@ object OutgoingShare {
         val modified: Long = 0,
         /** Where it sat in the folder being sent, `/` between the parts. */
         val folder: String = "",
+        val token: ByteArray = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) },
     ) {
         /** Its place among files sent together: kept for a retry, dropped once the PC said no to them. */
         var batch: PbBatch? = null
         val id = seq.getAndIncrement()
-        val token = ByteArray(16).also { java.security.SecureRandom().nextBytes(it) }
         fun close() { runCatching { file.close() } }
     }
 
@@ -153,6 +156,100 @@ object OutgoingShare {
 
     /** Paused files, open. Unlike [kept], none is ever dropped to make room. */
     private val held = ConcurrentHashMap<Long, Kept>()
+
+    /** Every read and write of [pausedDir], one at a time and in the order asked for. */
+    private val disk = Dispatchers.IO.limitedParallelism(1)
+
+    /** Where paused files are copied to: a share's permission ends with the process. Null: nothing was put there. */
+    @Volatile private var pausedDir: File? = null
+    private val restored = AtomicBoolean()
+
+    private fun pausedDir(app: Context) = File(app.noBackupFilesDir, "paused").also { pausedDir = it }
+
+    private fun Out.diskName() = token.joinToString("") { "%02x".format(it) }
+
+    /** Copies a paused file, and notes what a resume needs, unless it has moved on meanwhile. */
+    private fun keep(app: Context, k: Kept) = Bridge.scope.launch(disk) {
+        val f = k.file
+        if (held[f.id] !== k) return@launch
+        val dir = pausedDir(app)
+        val data = File(dir, f.diskName())
+        val part = File(dir, "${f.diskName()}.part")
+        try {
+            dir.mkdirs()
+            if (data.length() != f.size || !data.exists()) {
+                check(dir.usableSpace - SPACE_LEFT >= f.size) { "no room" }
+                // By position, and never closed: the descriptor stays the send's own.
+                val from = FileInputStream(f.file.fileDescriptor).channel
+                part.outputStream().use { to ->
+                    var at = 0L
+                    while (at < f.size) at += from.transferTo(at, f.size - at, to.channel).also { check(it > 0) { "cut short" } }
+                }
+                check(part.renameTo(data)) { "no rename" }
+            }
+            val json = JSONObject().put("order", f.id).put("peer", k.peerId).put("pc", k.pc).put("name", f.name)
+                .put("size", f.size).put("mime", f.mime).put("modified", f.modified).put("folder", f.folder)
+            f.batch?.let { b ->
+                json.put("batch", JSONObject().put("id", b.id.toString()).put("index", b.index.toInt()).put("count", b.count.toInt()).put("total", b.total.toLong()).put("folder", b.folder))
+            }
+            part.writeText(json.toString())
+            val meta = File(dir, "${f.diskName()}.json")
+            meta.delete()
+            check(part.renameTo(meta)) { "no rename" }
+        } catch (t: Throwable) {
+            part.delete()
+            Log.e(TAG, "SHARE could not keep a paused file: ${t.javaClass.simpleName}")
+            if (held[f.id] === k) Transfers.feed(TransferSignal.NotKept(f.id))
+        }
+    }
+
+    /** The file is done with: its copy, if any, goes. */
+    private fun forget(f: Out) {
+        val dir = pausedDir ?: return
+        Bridge.scope.launch(disk) {
+            File(dir, "${f.diskName()}.json").delete()
+            File(dir, f.diskName()).delete()
+        }
+    }
+
+    /** Lists the files that were paused when the process ended, still paused. Once per process. */
+    fun restore(app: Context) = Bridge.scope.launch(disk) {
+        if (!restored.compareAndSet(false, true)) return@launch
+        val dir = pausedDir(app)
+        val found = dir.listFiles().orEmpty().filter { it.name.endsWith(".json") }
+            .mapNotNull { meta -> runCatching { meta to JSONObject(meta.readText()) }.getOrNull() }
+            .sortedBy { it.second.optLong("order") }
+        val used = HashSet<String>()
+        for ((meta, j) in found) {
+            val name = meta.name.removeSuffix(".json")
+            runCatching {
+                val data = File(dir, name)
+                check(data.length() == j.getLong("size"))
+                val out = Out(
+                    j.getString("name"), j.getLong("size"), j.getString("mime"), ParcelFileDescriptor.open(data, ParcelFileDescriptor.MODE_READ_ONLY),
+                    j.getLong("modified"), j.getString("folder"), ByteArray(16) { name.substring(it * 2, it * 2 + 2).toInt(16).toByte() },
+                )
+                j.optJSONObject("batch")?.let { b ->
+                    out.batch = PbBatch(b.getString("id").toULong(), b.getInt("index").toUInt(), b.getInt("count").toUInt(), b.getLong("total").toULong(), b.getString("folder"))
+                }
+                val k = Kept(out, j.getString("peer"), j.getString("pc"), 300)
+                held[out.id] = k
+                Transfers.feed(TransferSignal.Queued(k.peerId, k.pc, listOf(QueuedFile(out.id, out.name, out.size))))
+                Transfers.feed(TransferSignal.Ended(out.id, incoming = false, TransferState.Paused))
+                used += meta.name
+                used += name
+            }
+        }
+        // Half-written copies, and entries that no longer open.
+        dir.listFiles().orEmpty().filterNot { it.name in used }.forEach { it.delete() }
+    }
+
+    /** Tests only: what a new process starts without. */
+    internal fun forgetAll() {
+        held.values.forEach { it.file.close() }
+        held.clear()
+        restored.set(false)
+    }
 
     /** A fresh descriptor at the file's start for each read (a resume reads the start again, then the rest). */
     private class Reopen(private val id: Long, private val file: ParcelFileDescriptor) : uniffi.pb_ffi.FileOpener {
@@ -240,12 +337,13 @@ object OutgoingShare {
             // A Cancel beats a Pause, and a file that arrived anyway is done.
             val paused = pausing.remove(f.id) && !cancelled.containsKey(f.id)
             if (paused && reason != null && (CANCELLED_HERE in reason || !sendProblem(reason, pc, f.name, LanRoute.fact).reached)) {
-                hold(mine.getValue(f.id))
+                hold(app, mine.getValue(f.id))
                 continue
             }
             if (reason == null) {
                 Transfers.feed(TransferSignal.Ended(f.id, incoming = false, TransferState.Done))
                 f.close()
+                forget(f)
                 continue
             }
             f.batch?.let { b ->
@@ -267,13 +365,17 @@ object OutgoingShare {
             } else {
                 f.close()
             }
+            forget(f)
             failed.add(f.name to p.text)
             allCancelled = allCancelled && stopped
             // Cancelled on its own row: that row already says it.
             tell = tell || cancelled[f.id] != false
         }
         // Sending these again is a new question: the old batch stays answered on the PC.
-        files.filter { it.batch?.id in over || it.batch?.id in cut }.forEach { it.batch = null }
+        files.filter { it.batch?.id in over || it.batch?.id in cut }.forEach { f ->
+            f.batch = null
+            held[f.id]?.let { keep(app, it) }
+        }
         TransferNotes.show(app, incoming = false)
         if (tell) notifyFailed(app, note, batchNote(files.size, failed, allCancelled, pc), retryable)
     }
@@ -333,6 +435,7 @@ object OutgoingShare {
     /** A file whose turn has not come ends at once, kept for Retry. False: it is not waiting. */
     private fun endWaiting(id: Long): Boolean {
         val k = waiting.remove(id) ?: return false
+        forget(k.file)
         kept.put(id, k).forEach { it.file.close() }
         val p = sendProblem(CANCELLED_HERE, k.pc, k.file.name, LanRoute.fact)
         Transfers.feed(TransferSignal.Ended(id, incoming = false, TransferState.Cancelled, p.text, p.retry))
@@ -353,13 +456,23 @@ object OutgoingShare {
         val k = waiting.remove(id)
         if (k == null) Bridge.node?.pauseTransfer(id.toULong()) else {
             pausing.remove(id)
-            hold(k)
+            hold(app, k)
         }
     }
 
-    private fun hold(k: Kept) {
+    /** [pause] for every file on its way or waiting: the waiting ones first, so none starts meanwhile. */
+    fun pauseAll(app: Context) {
+        Transfers.items.toList().filter { it.outgoing && (it.state == TransferState.Waiting || it.state == TransferState.Running) }
+            .sortedBy { it.state == TransferState.Running }
+            .forEach { pause(app, it.transfer) }
+    }
+
+    fun resumeAll(app: Context) = resume(app, held.keys.toLongArray())
+
+    private fun hold(app: Context, k: Kept) {
         held[k.file.id] = k
-        Transfers.feed(TransferSignal.Ended(k.file.id, incoming = false, TransferState.Paused, retry = true))
+        Transfers.feed(TransferSignal.Ended(k.file.id, incoming = false, TransferState.Paused))
+        keep(app, k)
     }
 
     /** Sends the paused files [ids] on, from where they stopped. */
@@ -371,13 +484,14 @@ object OutgoingShare {
         again.groupBy { it.peerId }.forEach { (peerId, files) ->
             Transfers.feed(TransferSignal.Queued(peerId, files[0].pc, files.map { QueuedFile(it.file.id, it.file.name, it.file.size) }))
         }
-        Bridge.scope.launch { sendAgain(app, again, ::hold) }
+        Bridge.scope.launch { sendAgain(app, again) { hold(app, it) } }
     }
 
     /** Forgets the paused file [id]: it is never sent. */
     fun remove(app: Context, id: Long) {
         val k = held.remove(id) ?: return
         k.file.close()
+        forget(k.file)
         Transfers.feed(TransferSignal.Removed(id))
     }
 

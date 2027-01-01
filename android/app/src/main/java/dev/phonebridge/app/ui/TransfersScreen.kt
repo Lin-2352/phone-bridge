@@ -74,8 +74,14 @@ fun TransfersScreen(onBack: () -> Unit) {
     Scaffold(
         containerColor = pageColor(),
         topBar = {
+            val app = LocalContext.current.applicationContext
+            val going by remember { derivedStateOf { Transfers.items.any { it.outgoing && (it.state == TransferState.Running || it.state == TransferState.Waiting) } } }
+            val paused by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Paused } } }
             RelayTopBar("Transfers", navigationIcon = {
                 IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+            }, actions = {
+                if (going) RelayTextButton(onClick = { OutgoingShare.pauseAll(app) }) { Text("Pause all") }
+                if (paused) RelayTextButton(onClick = { OutgoingShare.resumeAll(app) }) { Text("Resume all") }
             })
         },
     ) { pad ->
@@ -132,9 +138,16 @@ private fun TransferRow(t: TransferItem) {
                 Text(r.status, style = MaterialTheme.typography.bodySmall, color = if (t.state == TransferState.Failed) colors.error else colors.onSurfaceVariant)
             }
             when {
-                running || t.state == TransferState.Waiting -> IconButton(onClick = {
-                    if (t.outgoing) OutgoingShare.cancel(t.transfer) else Bridge.node?.cancelTransfer(t.transfer.toULong(), incoming = true)
-                }) { Icon(Icons.Filled.Close, contentDescription = "Cancel ${t.name}", tint = colors.onSurfaceVariant) }
+                running || t.state == TransferState.Waiting -> {
+                    if (t.outgoing) RelayTextButton(onClick = { OutgoingShare.pause(app, t.transfer) }) { Text("Pause") }
+                    IconButton(onClick = {
+                        if (t.outgoing) OutgoingShare.cancel(t.transfer) else Bridge.node?.cancelTransfer(t.transfer.toULong(), incoming = true)
+                    }) { Icon(Icons.Filled.Close, contentDescription = "Cancel ${t.name}", tint = colors.onSurfaceVariant) }
+                }
+                t.state == TransferState.Paused -> {
+                    RelayTextButton(onClick = { OutgoingShare.resume(app, longArrayOf(t.transfer)) }) { Text("Resume") }
+                    IconButton(onClick = { OutgoingShare.remove(app, t.transfer) }) { Icon(Icons.Filled.Close, contentDescription = "Remove ${t.name}", tint = colors.onSurfaceVariant) }
+                }
                 saved != null -> RelayTextButton(onClick = { scope.launch { toast(shareSavedFile(context, saved)) } }) { Text("Share") }
                 t.unsaved -> RelayTextButton(onClick = {
                     val path = android.net.Uri.parse(t.uri).path ?: return@RelayTextButton

@@ -32,6 +32,9 @@ sealed interface TransferSignal {
     /** That file's transfer is over: [state] is its outcome, [why] the reason to show, [retry] whether Retry is offered. */
     data class Ended(val transfer: Long, val incoming: Boolean, val state: TransferState, val why: String? = null, val retry: Boolean = false) : TransferSignal
 
+    /** A paused file that has no copy on the phone: it is gone if Relay closes. */
+    data class NotKept(val transfer: Long) : TransferSignal
+
     /** A file this phone was to send is taken off the list. */
     data class Removed(val transfer: Long) : TransferSignal
 
@@ -61,6 +64,9 @@ fun applyTransferSignal(items: List<TransferItem>, signal: TransferSignal): List
             }
             val byId = fresh.associateBy { it.id }
             items.map { byId[it.id] ?: it } + fresh.filter { it.id > newest }
+        }
+        is TransferSignal.NotKept -> items.map {
+            if (it.outgoing && it.transfer == signal.transfer && it.state == TransferState.Paused) it.copy(why = "Paused \u00b7 no room to keep it if Relay closes") else it
         }
         is TransferSignal.Removed -> items.filterNot { it.outgoing && it.transfer == signal.transfer }
         is TransferSignal.Asked -> change(signal.transfer, outgoing = true) { it.copy(asked = true) }
