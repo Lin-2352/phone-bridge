@@ -16,6 +16,7 @@ const RESUME: u32 = 2;
 const REMOVE: u32 = 3;
 const PANEL: u32 = 4;
 const SEE_ALL: u32 = 5;
+const NEWEST: u32 = 8;
 const CHOOSE: u32 = 6;
 const WHY: u32 = 7;
 /// Cancel on a waiting start's row, by its place in the dock: two can wait at once.
@@ -395,9 +396,35 @@ pub(crate) fn quick_of(kind: SessionKind) -> Quick {
 /// The rows' whole height (logical px) on a page `width` px wide: what the page's `Scroll` moves through.
 pub fn content_height(width: f32, s: f32, m: &HomeModel) -> f32 {
     let p = parts(rectf(0.0, 0.0, width, 0.0), s, m);
-    let list = rows(m, bubble_width(&p, s).1, s);
+    height(&rows(m, bubble_width(&p, s).1, s))
+}
+
+fn height(list: &[(f32, Row)]) -> f32 {
     let gaps = list.len().saturating_sub(1) as f32 * SPACE[1];
     list.iter().map(|r| r.0).sum::<f32>() + gaps
+}
+
+/// "Go to the newest", over the conversation's foot while it is scrolled `off` pixels, short of its end.
+fn newest_button(p: &Parts, off: f32, s: f32, m: &HomeModel) -> Option<RectF> {
+    if m.phone.is_none() || p.over {
+        return None;
+    }
+    let width = p.inner.right - p.inner.left;
+    let list = rows(m, bubble_width(p, s).1, s);
+    let end = height(&list) * s - (p.inner.bottom - p.inner.top);
+    let (cx, w) = (((p.inner.left + p.inner.right) / 2.0).round(), 80.0 * s);
+    let (top, w) = (p.inner.bottom - BUTTON_H * s, w.min(width / 2.0));
+    (off < end - 0.5 * s).then(|| rectf(cx - w, top, cx + w, p.inner.bottom))
+}
+
+/// Where the rows show: all of [`scroll_area`], or down to just above "Go to the newest".
+pub fn rows_area(r: RectF, view: RectF, s: f32, m: &HomeModel) -> RectF {
+    let p = parts(view, s, m);
+    let mut area = p.inner;
+    if let Some(b) = newest_button(&p, view.top - r.top, s, m) {
+        area.bottom = (b.top - SPACE[1] * s).max(area.top);
+    }
+    area
 }
 
 /// The part of the page the conversation moves in.
@@ -653,13 +680,17 @@ pub fn layout(r: RectF, view: RectF, s: f32, m: &HomeModel) -> Vec<Hit> {
                 r: *r,
             });
         }
+        let area = rows_area(r, view, s, m);
         for row in place(&p, view.top - r.top, s, m) {
             for (id, b, _) in row.buttons {
                 hits.push(Hit {
                     id,
-                    r: cut(b, p.inner),
+                    r: cut(b, area),
                 });
             }
+        }
+        if let Some(r) = newest_button(&p, view.top - r.top, s, m) {
+            hits.push(Hit { id: NEWEST, r });
         }
         if nothing_sent(m) {
             hits.push(Hit {
@@ -728,6 +759,10 @@ fn control(id: u32, m: &HomeModel) -> Option<(Desc, Action)> {
                 Action::Fix(cause),
             )
         }
+        NEWEST => (
+            d("Go to the newest").hint("Scrolls to the latest in this conversation"),
+            Action::Newest,
+        ),
         RESUME => {
             let (name, title, action) = if m.error.is_some() {
                 ("Restart Relay", "Restart", Action::Restart)
@@ -1376,7 +1411,7 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &HomeModel) {
         fluent::button(c, b, "Choose files", false);
     }
     let placed = place(&p, view.top - r.top, s, m);
-    fluent::clipped(c, p.inner, || {
+    fluent::clipped(c, rows_area(r, view, s, m), || {
         for row in placed
             .iter()
             .filter(|x| x.r.bottom > p.inner.top && x.r.top < p.inner.bottom)
@@ -1384,6 +1419,9 @@ pub fn draw(c: &mut Canvas, r: RectF, view: RectF, m: &HomeModel) {
             conversation_row(c, row, m);
         }
     });
+    if let Some(b) = newest_button(&p, view.top - r.top, s, m) {
+        fluent::button(c, b, "Go to the newest", false);
+    }
 
     for (b, ok, glyph, kind) in [
         (
@@ -1895,6 +1933,29 @@ mod tests {
         m.open_texts = vec![m.recent[0].id];
         assert!(has(&m, "Show less"));
         assert!(tall(&m) > folded + 40.0, "the whole message");
+    }
+
+    #[test]
+    fn scrolled_up_the_conversation_offers_the_newest() {
+        let mut m = base();
+        m.recent = m.recent.iter().cloned().cycle().take(12).collect();
+        for e in &mut m.recent {
+            e.path = e.name.clone();
+        }
+        let view = relay(1000.0, 700.0);
+        let newest = |hits: &[Hit]| {
+            hits.iter()
+                .find(|h| describe(h, &m).is_some_and(|d| d.name == "Go to the newest"))
+                .map(|h| (h.id, h.r))
+        };
+        assert_eq!(newest(&at_end(view, 1.0, &m)), None, "already there");
+        let up = layout(view, view, 1.0, &m);
+        let (id, b) = newest(&up).expect("scrolled up");
+        let area = scroll_area(view, 1.0, &m);
+        assert!(b.bottom <= area.bottom && b.bottom > b.top);
+        assert!(up.iter().all(|h| h.id == id || !overlap(&h.r, &b)));
+        let hit = Hit { id, r: b };
+        assert_eq!(click(&hit, &m), Some(Action::Newest));
     }
 
     #[test]

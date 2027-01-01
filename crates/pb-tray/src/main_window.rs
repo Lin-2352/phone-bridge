@@ -1769,6 +1769,8 @@ fn reveal_focus(hwnd: HWND, st: &mut State, now: Instant) {
         };
         h.r = full;
         bounds = pages::combined::scroll_area(f.content, st.scale, &st.model.home);
+        // A focused row button stops above "Go to the newest".
+        bounds.bottom -= (pages::combined::BUTTON_H + SPACE[1]) * st.scale;
     } else if h.r.bottom <= h.r.top {
         // Out of view: its hit is empty; ask the page where it really is.
         let sc = &st.scroll[st.page.index()];
@@ -3501,6 +3503,14 @@ fn perform(hwnd: HWND, action: Option<pages::Action>) {
         }
         Some(pages::Action::SendDraft) => send_draft(hwnd),
         Some(pages::Action::ShowMore(id)) => show_more(hwnd, id),
+        Some(pages::Action::Newest) => {
+            with(hwnd, |st| {
+                let sc = &mut st.scroll[Page::Home.index()];
+                sc.ease_to(sc.content - sc.view, Instant::now());
+            });
+            sync_timer(hwnd);
+            repaint(hwnd);
+        }
         Some(pages::Action::StartRename(k)) => {
             let name = with(hwnd, |st| {
                 st.model.devices.devices.get(k).map(|d| d.0.clone())
@@ -3689,14 +3699,14 @@ mod pictures {
 }
 
 /// Paints the pictures over the marks `combined` drew for them, fitted and in the middle of their boxes.
-fn draw_pictures(c: &Canvas, pr: RectF, view: RectF, content: RectF, model: &pages::Model) {
+fn draw_pictures(c: &Canvas, pr: RectF, view: RectF, model: &pages::Model) {
     let s = c.s;
     let boxes = pages::combined::pictures(pr, view, s, &model.home);
     if boxes.is_empty() {
         return;
     }
     let window = current().map(|h| h.0 as isize);
-    let area = pages::combined::scroll_area(content, s, &model.home);
+    let area = pages::combined::rows_area(pr, view, s, &model.home);
     fluent::clipped(c, area, || {
         for (r, path) in boxes {
             let Some(p) = pictures::want(&path, window) else {
@@ -4081,7 +4091,7 @@ fn draw(c: &mut Canvas, area: RectF, snap: &Snapshot) {
     }
     pages::draw(snap.page, c, pr, view, &snap.model, &hits);
     if snap.page == Page::Home {
-        draw_pictures(c, pr, view, f.content, &snap.model);
+        draw_pictures(c, pr, view, &snap.model);
     }
     if fading {
         // SAFETY: pops the layer pushed above.

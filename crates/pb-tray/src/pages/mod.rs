@@ -192,6 +192,8 @@ pub enum Action {
     Reveal(u32),
     /// "Show more" / "Show less" under a message on Home (handled by the window): its entry's id.
     ShowMore(u32),
+    /// Home's conversation, scrolled up: back to its end (handled by the window).
+    Newest,
 }
 
 /// What a row or a phone's menu asks of one phone.

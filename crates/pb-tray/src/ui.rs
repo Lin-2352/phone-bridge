@@ -941,6 +941,8 @@ fn page_action(a: crate::pages::Action) {
         Action::OpenPhone(_) => {}
         // The window unfolds its own bubble.
         Action::ShowMore(_) => {}
+        // The window scrolls its own conversation.
+        Action::Newest => {}
         // To the phone it names, past the "Send to" question and the default.
         Action::OnPhone(id, what) => {
             let hwnd = HWND(raw as *mut _);
