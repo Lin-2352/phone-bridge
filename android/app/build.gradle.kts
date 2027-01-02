@@ -82,7 +82,7 @@ dependencies {
     // Unlock gate (M7.1): BiometricPrompt needs a FragmentActivity.
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.fragment:fragment-ktx:1.9.1")
-    implementation("net.java.dev.jna:jna:5.17.0@aar")
+    implementation("net.java.dev.jna:jna:5.19.1@aar")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
 
     // UI: Jetpack Compose + Material 3 (design v2).
