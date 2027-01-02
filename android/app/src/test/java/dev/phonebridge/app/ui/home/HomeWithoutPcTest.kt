@@ -109,7 +109,8 @@ class HomeWithoutPcTest {
         val app = ApplicationProvider.getApplicationContext<android.app.Application>()
         dev.phonebridge.app.Timeline.init(app)
         dev.phonebridge.app.Timeline.clear()
-        val now = System.currentTimeMillis()
+        // A fixed noon: minutes before "now" fall on two days just after midnight, and a day's divider widens the gap.
+        val now = java.time.LocalDate.now().minusDays(1).atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
         fun add(name: String, dir: dev.phonebridge.app.TlDir, ago: Long) =
             dev.phonebridge.app.Timeline.add(dev.phonebridge.app.TlEntry(dev.phonebridge.app.TlKind.File, dir, "Desk PC", now - ago, name, 10))
         add("one.txt", dev.phonebridge.app.TlDir.ToPc, 20 * 60_000L)
