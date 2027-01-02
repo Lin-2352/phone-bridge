@@ -124,7 +124,9 @@ pub fn step_for(a: GateAvailability, what: Guarded) -> GateStep {
     let busy = a == GateAvailability::NoHello(HelloState::DeviceBusy);
     // A failed call must not lock the person in: turning the gate off still goes through.
     let failed = a == GateAvailability::NoHello(HelloState::CallFailed) && what != Guarded::GateOff;
-    if busy || failed {
+    // A message would go to the far screen, and Hello cannot ask for it there.
+    let far = a == GateAvailability::RemoteDesktop && what == Guarded::ShowText;
+    if busy || failed || far {
         GateStep::Deny
     } else {
         gate_step(true, a == GateAvailability::Available, false)
@@ -255,8 +257,25 @@ pub fn reset_grace() {
 /// Whether a guarded action would ask for Hello now (the gate is on and the last unlock is over). It does not know
 /// whether Hello can run; `guard` finds that out (`step_for`): the old consent stands when it cannot run, a busy
 /// Hello denies, and one Windows could not ask denies everything but turning the gate off.
-pub fn would_prompt(enabled: bool) -> bool {
-    enabled && grace().needs_unlock(std::time::Instant::now())
+#[cfg(windows)]
+pub fn would_prompt(what: Guarded, enabled: bool) -> bool {
+    let grace_ok = !grace().needs_unlock(std::time::Instant::now());
+    !skips_wait(what, enabled, grace_ok, crate::fluent::remote_session())
+}
+
+/// Whether the action goes ahead at once. An unlock a moment ago shows no message over Remote Desktop.
+fn skips_wait(what: Guarded, enabled: bool, grace_ok: bool, remote: bool) -> bool {
+    gate_step(enabled, true, grace_ok) == GateStep::Proceed
+        && !(remote && what == Guarded::ShowText)
+}
+
+/// The short line a refused action shows.
+fn refusal(what: Guarded, why: GateAvailability) -> &'static str {
+    if what == Guarded::ShowText && why == GateAvailability::RemoteDesktop {
+        "Not over Remote Desktop"
+    } else {
+        reason_text(&why)
+    }
 }
 
 #[cfg(windows)]
@@ -286,17 +305,22 @@ pub fn guard(
 ) {
     // Whether Hello can run is not known yet: assume it can, and let the grace and the setting decide first.
     let grace_ok = !grace().needs_unlock(std::time::Instant::now());
-    if gate_step(enabled, true, grace_ok) == GateStep::Proceed {
+    let remote = crate::fluent::remote_session();
+    if skips_wait(what, enabled, grace_ok, remote) {
         then(true);
         return;
     }
     std::thread::spawn(move || {
-        let a = current_availability();
+        let mut a = current_availability();
+        // Windows 10 over Remote Desktop reads `OldWindows`.
+        if what == Guarded::ShowText && remote {
+            a = GateAvailability::RemoteDesktop;
+        }
         let (ok, why) = decide(&GRACE_STATE, a, what, || {
             pb_platform_win::hello::verify(hwnd, &message)
         });
         if let Some(why) = why {
-            crate::ui::pill(reason_text(&why), 8);
+            crate::ui::pill(refusal(what, why), 8);
         }
         then(ok);
     });
@@ -330,6 +354,22 @@ pub fn gate(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn over_remote_desktop_a_message_is_not_shown_and_the_rest_stays_as_it_was() {
+        let remote = GateAvailability::RemoteDesktop;
+        let grace = std::sync::Mutex::new(Grace::new());
+        let shown = decide(&grace, remote, Guarded::ShowText, || panic!("no prompt"));
+        assert_eq!(shown, (false, Some(remote)));
+        assert_eq!(refusal(Guarded::ShowText, remote), "Not over Remote Desktop");
+        for other in [Guarded::AllowFile, Guarded::GateOff, Guarded::Unpair] {
+            assert_eq!(step_for(remote, other), GateStep::ProceedNoGate);
+        }
+        // An unlock a moment ago does not carry into a remote session.
+        assert!(!skips_wait(Guarded::ShowText, true, true, true));
+        assert!(skips_wait(Guarded::ShowText, true, true, false));
+        assert!(skips_wait(Guarded::AllowFile, true, true, true));
+    }
 
     /// The row read "try again in a moment" beside a switch that worked.
     #[test]

@@ -3651,7 +3651,7 @@ fn apply_settings_action(hwnd: HWND, st: &State, a: crate::settings_rows::Action
         // Showing message text asks with the gate off too.
         let enabled = what == crate::unlock::Guarded::ShowText
             || st.settings.lock().map(|s| s.unlock_gate).unwrap_or(false);
-        if crate::unlock::would_prompt(enabled) {
+        if crate::unlock::would_prompt(what, enabled) {
             let raw = hwnd.0 as isize;
             let again = a.clone();
             if !first_ask(&mut ASKING.lock().unwrap_or_else(|p| p.into_inner()), &a) {
