@@ -303,7 +303,7 @@ object OutgoingShare {
     }
 
     /** Sends [files] one after another and closes them, except those kept for Retry. What failed is told once, at the end. */
-    suspend fun send(app: Context, node: PbNode, peer: PbPeer, files: List<Out>) {
+    suspend fun send(app: Context, node: PbNode, peer: PbPeer, files: List<Out>, resumed: Boolean = false) {
         if (files.isEmpty()) return
         val pc = Bridge.pcs.value.name(peer.id) ?: peer.name
         files.filter { it.batch == null }.chunked(MAX_BATCH).filter { it.size > 1 || it[0].folder.isNotEmpty() }.forEach { group ->
@@ -351,7 +351,14 @@ object OutgoingShare {
             }
             // A Cancel beats a Pause, and a file that arrived anyway is done.
             val paused = pausing.remove(f.id) && !cancelled.containsKey(f.id)
-            if (paused && reason != null && (CANCELLED_HERE in reason || !sendProblem(reason, pc, f.name, LanRoute.fact).reached)) {
+            val unreached = reason != null && !sendProblem(reason, pc, f.name, LanRoute.fact).reached
+            // A resumed file that never got there is still paused: its copy may be the only one left.
+            val heldBack = resumed && unreached && !cancelled.containsKey(f.id)
+            if (heldBack && away == null) {
+                away = reason
+                Bridge.attemptDone(app, reached = false)
+            }
+            if (heldBack || paused && reason != null && (CANCELLED_HERE in reason || unreached)) {
                 hold(app, mine.getValue(f.id))
                 continue
             }
@@ -499,7 +506,7 @@ object OutgoingShare {
         again.groupBy { it.peerId }.forEach { (peerId, files) ->
             Transfers.feed(TransferSignal.Queued(peerId, files[0].pc, files.map { QueuedFile(it.file.id, it.file.name, it.file.size) }))
         }
-        Bridge.scope.launch { sendAgain(app, again) { hold(app, it) } }
+        Bridge.scope.launch { sendAgain(app, again, resumed = true) { hold(app, it) } }
     }
 
     /** Forgets the paused file [id]: it is never sent. */
@@ -510,11 +517,11 @@ object OutgoingShare {
         Transfers.feed(TransferSignal.Removed(id))
     }
 
-    private suspend fun sendAgain(app: Context, files: List<Kept>, unreached: (Kept) -> Unit) {
+    private suspend fun sendAgain(app: Context, files: List<Kept>, resumed: Boolean = false, unreached: (Kept) -> Unit) {
         for ((peerId, theirs) in files.groupBy { it.peerId }) {
             val to = target(app, peerId)
             if (to == null) theirs.forEach(unreached)
-            else send(app, to.first, to.second, theirs.map { it.file })
+            else send(app, to.first, to.second, theirs.map { it.file }, resumed)
         }
     }
 

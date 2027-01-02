@@ -442,6 +442,21 @@ class OutgoingShareTest {
         answer = { null }
     }
 
+    @Test fun a_resumed_file_that_never_reaches_the_pc_is_paused_again_with_its_copy() {
+        pausedThenRestarted("a", "b")
+        runBlocking { OutgoingShare.restore(app).join() }
+        answer = { "could not be reached" }
+        OutgoingShare.resumeAll(app)
+        waitFor { asked.isNotEmpty() && states() == List(2) { TransferState.Paused } }
+        assertEquals("a PC that is away is not asked for every file", listOf("a"), asked)
+        Thread.sleep(200) // the disk's queue
+        assertEquals(4, onDisk())
+        assertTrue(Bridge.attemptFailed.value)
+        answer = { null }
+        OutgoingShare.resumeAll(app)
+        waitFor { states().all { it == TransferState.Done } }
+    }
+
     @Test fun a_paused_queue_survives_a_restart() {
         knowsBatches = true
         pausedThenRestarted("a", "b")
