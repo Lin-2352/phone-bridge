@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,12 +78,18 @@ fun TransfersScreen(onBack: () -> Unit) {
             val app = LocalContext.current.applicationContext
             val going by remember { derivedStateOf { Transfers.items.any { it.outgoing && (it.state == TransferState.Running || it.state == TransferState.Waiting) } } }
             val paused by remember { derivedStateOf { Transfers.items.any { it.state == TransferState.Paused } } }
-            RelayTopBar("Transfers", navigationIcon = {
-                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
-            }, actions = {
+            val forAll: @Composable () -> Unit = {
                 if (going) RelayTextButton(onClick = { OutgoingShare.pauseAll(app) }) { Text("Pause all") }
                 if (paused) RelayTextButton(onClick = { OutgoingShare.resumeAll(app) }) { Text("Resume all") }
-            })
+            }
+            // Beside the title they squeeze it to a letter a line once text is much larger: a line of their own then.
+            val under = LocalDensity.current.fontScale > 1.15f
+            Column {
+                RelayTopBar("Transfers", navigationIcon = {
+                    IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back") }
+                }, actions = { if (!under) forAll() })
+                if (under && (going || paused)) Row(Modifier.fillMaxWidth().padding(horizontal = Spacing.lg), Arrangement.End) { forAll() }
+            }
         },
     ) { pad ->
         if (rows.isEmpty()) {

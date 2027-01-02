@@ -193,6 +193,6 @@ internal fun StartRow(sessions: List<LiveSession>, modifier: Modifier = Modifier
                 ) { Text(b.label, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), textAlign = TextAlign.Center) }
             }
         }
-        lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        lines.forEach { Text(it, Modifier.padding(horizontal = Spacing.sm, vertical = Spacing.xs), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }

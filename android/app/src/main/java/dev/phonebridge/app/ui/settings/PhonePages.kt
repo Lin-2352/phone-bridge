@@ -1,5 +1,8 @@
 package dev.phonebridge.app.ui.settings
 
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.Alignment
 import androidx.compose.foundation.layout.Row
 import dev.phonebridge.app.ui.components.RelaySegmentedButton
@@ -214,14 +217,15 @@ private fun MessageText() {
         RowDivider()
         Column(Modifier.fillMaxWidth().sought("Keep message text for").padding(horizontal = Spacing.lg, vertical = Spacing.md)) {
             Text("Keep message text for", style = MaterialTheme.typography.bodyLarge)
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = Spacing.sm)) {
+            // One height for all four: "Until closed" takes two lines where the others take one.
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(top = Spacing.sm).height(IntrinsicSize.Min)) {
                 KeepText.entries.forEachIndexed { i, k ->
                     RelaySegmentedButton(
                         // Without a screen lock nothing is saved, whatever was chosen before.
                         selected = k == if (secure) keep else KeepText.Closed,
                         onClick = { if (secure) { keep = k; dev.phonebridge.app.Timeline.setKeep(ctx, k) } },
                         shape = SegmentedButtonDefaults.itemShape(i, KeepText.entries.size),
-                        modifier = Modifier.heightIn(min = 48.dp),
+                        modifier = Modifier.fillMaxHeight().heightIn(min = 48.dp),
                     ) { Text(k.label) }
                 }
             }
