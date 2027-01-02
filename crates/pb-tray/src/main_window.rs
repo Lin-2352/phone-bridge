@@ -5563,6 +5563,7 @@ pub fn open_last() {
 /// if minimized) and switches it to `page`. UI thread only.
 pub fn open(page: Page) {
     let opened = Instant::now();
+    crate::timeline::with(|t| t.expire(crate::timeline::now_unix()));
     let Some(hwnd) = current() else {
         create(Some(page), opened);
         return;

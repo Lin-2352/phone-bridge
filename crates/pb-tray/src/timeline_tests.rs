@@ -712,3 +712,36 @@ fn save_and_load_at_the_limit() {
         s.entries().len()
     );
 }
+
+#[test]
+fn a_prune_that_leaves_no_text_still_rewrites_the_file() {
+    let d = tmpdir("all-expired");
+    let mut s = Store::open(&d, Box::new(Flip));
+    s.add(said(now_unix() - 8 * 24 * 3600, "last week"));
+    s.flush();
+    s.set_keep(Keep::Week);
+    let mut again = Store::open(&d, Box::new(Flip));
+    assert!(again.entries().iter().all(|e| e.kept.is_none()), "back after a restart");
+
+    // Entries over their 30 days at load leave the disk too.
+    let old = pic(1, 1, 1);
+    let old = Entry {
+        at: now_unix() - MAX_AGE_SECS - 60,
+        ..old
+    };
+    std::fs::write(d.join(FILE), Flip.wrap(&encode(&[old])).unwrap()).unwrap();
+    again = Store::open(&d, Box::new(Flip));
+    assert!(again.entries().is_empty());
+    assert!(again.wants_flush());
+
+    // Time passing on an idle PC: the window opening prunes.
+    let d = tmpdir("idle");
+    let mut s = Store::open(&d, Box::new(Flip));
+    s.set_keep(Keep::Week);
+    s.add(said(now_unix(), "today"));
+    s.flush();
+    s.expire(now_unix() + 8 * 24 * 3600);
+    assert!(s.entries()[0].kept.is_none());
+    let again = Store::open(&d, Box::new(Flip));
+    assert!(again.entries()[0].kept.is_none());
+}

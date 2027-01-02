@@ -491,11 +491,12 @@ mod peer_id_tests {
 
 /// Newest first. An entry with a kept text stays until that text's own time is up (`keep`), the newest
 /// [`TEXT_MAX`] or [`TEXT_BYTES`] of them; then its text goes. Every other entry: 30 days and the newest 1,000.
-pub fn prune(v: &mut Vec<Entry>, now: u64, keep: Keep) {
+pub fn prune(v: &mut Vec<Entry>, now: u64, keep: Keep) -> bool {
     let oldest = now.saturating_sub(MAX_AGE_SECS);
     let first_text = keep.secs().map_or(0, |s| now.saturating_sub(s));
     v.sort_by_key(|e| std::cmp::Reverse(e.at)); // stable: ties keep their order
     let (mut texts, mut bytes, mut others, mut full) = (0, 0, 0, false);
+    let (len, mut stripped) = (v.len(), false);
     v.retain_mut(|e| {
         if let Some(k) = &e.kept {
             full |= texts >= TEXT_MAX || bytes + k.len() > TEXT_BYTES;
@@ -505,11 +506,13 @@ pub fn prune(v: &mut Vec<Entry>, now: u64, keep: Keep) {
                 return true;
             }
             e.kept = None;
+            stripped = true;
         }
         let stays = e.at >= oldest && others < MAX_ENTRIES;
         others += usize::from(stays);
         stays
     });
+    stripped || v.len() != len
 }
 
 fn human_size(n: u64) -> String {
@@ -703,7 +706,7 @@ impl Store {
                             ));
                         }
                         s.entries = v;
-                        prune(&mut s.entries, now_unix(), Keep::Forever);
+                        s.dirty = prune(&mut s.entries, now_unix(), Keep::Forever);
                     }
                     Err(e) => {
                         // Keep the old file for a build that can read it; never delete history.
@@ -901,21 +904,28 @@ impl Store {
             return;
         }
         self.keep = keep;
-        prune(&mut self.entries, now_unix(), keep);
-        self.rewrite();
+        let pruned = prune(&mut self.entries, now_unix(), keep);
+        self.rewrite(pruned);
     }
 
     /// Whether this PC has a lock.
     pub fn set_lock(&mut self, lock: bool) {
         if self.lock != lock {
             self.lock = lock;
-            self.rewrite();
+            self.rewrite(false);
         }
     }
 
-    fn rewrite(&mut self) {
+    /// What is over by `now` goes, from disk too: an idle PC prunes only when asked.
+    pub fn expire(&mut self, now: u64) {
+        if prune(&mut self.entries, now, self.keep) {
+            self.rewrite(true);
+        }
+    }
+
+    fn rewrite(&mut self, pruned: bool) {
         self.version += 1;
-        if self.entries.iter().any(|e| e.kept.is_some()) {
+        if pruned || self.entries.iter().any(|e| e.kept.is_some()) {
             self.dirty = true;
             self.flush();
         }
@@ -1011,6 +1021,7 @@ pub fn init(
     s.set_logger(log);
     s.set_keep(keep_text);
     s.set_enabled(keep_history);
+    s.flush(); // what was over at load, whatever the "keep" choice
     s.write_in_background();
     *STORE.lock().unwrap_or_else(|p| p.into_inner()) = Some(s);
 }
