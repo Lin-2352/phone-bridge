@@ -23,6 +23,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import dev.phonebridge.app.APP_NAME
 import dev.phonebridge.app.Bridge
 import dev.phonebridge.app.LanRoute
@@ -169,7 +170,7 @@ internal fun StartRow(sessions: List<LiveSession>, modifier: Modifier = Modifier
         PhoneStarts.said,
     )
     if (row.buttons.isEmpty() && lines.isEmpty()) return
-    Column(modifier.fillMaxWidth().pane(Radius.hero).padding(horizontal = Spacing.md, vertical = Spacing.xs), Arrangement.spacedBy(Spacing.xs)) {
+    Column(modifier.fillMaxWidth().pane(Radius.hero).padding(Spacing.xs), Arrangement.spacedBy(Spacing.xs)) {
         // Equal shares of one line; a share too narrow for its label (large text) moves to the next line.
         val narrowest = 56.dp * LocalDensity.current.fontScale
         if (row.buttons.isNotEmpty()) FlowRow(Modifier.fillMaxWidth(), Arrangement.spacedBy(Spacing.xs), Arrangement.spacedBy(Spacing.xs)) {
@@ -188,8 +189,8 @@ internal fun StartRow(sessions: List<LiveSession>, modifier: Modifier = Modifier
                     enabled = live != null || b != StartButton.PcAudio || waiting == null,
                     shape = RoundedCornerShape(Radius.banner),
                     colors = if (live != null) ButtonDefaults.buttonColors() else ButtonDefaults.filledTonalButtonColors(),
-                    contentPadding = PaddingValues(Spacing.xs),
-                ) { Text(b.label, style = MaterialTheme.typography.labelMedium, textAlign = TextAlign.Center) }
+                    contentPadding = PaddingValues(vertical = Spacing.xs),
+                ) { Text(b.label, style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.sp), textAlign = TextAlign.Center) }
             }
         }
         lines.forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }

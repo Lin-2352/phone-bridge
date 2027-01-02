@@ -46,14 +46,14 @@ data class TransferListRow(val id: Long, val title: String, val status: String, 
 object Transfers {
     val items = mutableStateListOf<TransferItem>()
 
-    /** Applies a signal; safe from any thread (the list is replaced as a whole). */
+    /** Applies a signal; safe from any thread. */
     @Synchronized
     fun feed(signal: TransferSignal) {
         val next = applyTransferSignal(items.toList(), signal)
-        // In one step: a screen drawing meanwhile must never see the list empty.
+        // Only what differs is written, and the list is never emptied on the way: a screen may be reading it.
         Snapshot.withMutableSnapshot {
-            items.clear()
-            items.addAll(next)
+            next.forEachIndexed { i, row -> if (i >= items.size) items.add(row) else if (items[i] != row) items[i] = row }
+            while (items.size > next.size) items.removeAt(items.lastIndex)
         }
     }
 }
