@@ -18,6 +18,8 @@ Relay is a free, open-source app that connects an Android phone and a Windows PC
 | **Control** | Use the phone from the PC, after the phone asks you. It can also work as a touchpad for the PC. |
 | **Camera** | Use the phone as a Windows 11 webcam, seen by any app as a normal camera. |
 | **Audio** | Hear the phone on the PC, or the PC on the phone. With *Silence this phone while streaming* on (it starts off), the phone stays silent while you share its audio, and its volume keys set the level on the PC. Playing the PC's audio on the phone keeps the PC's speakers quiet until it stops. |
+| **From the phone** | Start phone audio, PC audio, screen or camera on the PC, or lock it, from the phone's Home. |
+| **Messages** | Text you send is hidden behind an eye until you unlock it, and kept encrypted for as long as you choose, or not saved at all. |
 
 ## Install
 
