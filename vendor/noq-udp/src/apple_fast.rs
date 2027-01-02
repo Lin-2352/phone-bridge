@@ -60,7 +60,6 @@ fn send_via_sendmsg_x(
             state.sendmsg_einval(),
         );
         hdrs[i].msg_datalen = chunk.len();
-        state.check_send_buffer_limit(chunk.len(), &hdrs[i])?;
         cnt += 1;
     }
     let Some(sendmsg_x) = state.resolve_apple_fast_fn(sendmsg_x_fn) else {
@@ -107,14 +106,12 @@ fn prepare_msg_x(
     if let Some(ip) = &transmit.src_ip {
         match ip {
             IpAddr::V4(v4) => {
-                let pktinfo = libc::in_pktinfo {
-                    ipi_ifindex: 0,
-                    ipi_spec_dst: libc::in_addr {
+                if encode_src_ip {
+                    let addr = libc::in_addr {
                         s_addr: u32::from_ne_bytes(v4.octets()),
-                    },
-                    ipi_addr: libc::in_addr { s_addr: 0 },
-                };
-                encoder.push(libc::IPPROTO_IP, libc::IP_PKTINFO, pktinfo);
+                    };
+                    encoder.push(libc::IPPROTO_IP, libc::IP_RECVDSTADDR, addr);
+                }
             }
             IpAddr::V6(v6) => {
                 let pktinfo = libc::in6_pktinfo {
