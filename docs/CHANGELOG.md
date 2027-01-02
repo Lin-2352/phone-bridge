@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (not released yet)
+## 0.3.0 (2027-01-02)
 
 ### Added
 - **Start things on the PC from the phone.** Under the PC's name on the phone's Home: *Phone audio*, *PC audio*, *Screen*, *Camera* and *Lock PC*. A button is lit while its share runs and a second tap stops it. A start you tapped skips only Relay's own question on the phone; *Never*, a locked phone, the unlock and Android's prompts stay. While PC audio plays, its line has *Play/Pause* (needs *Let my phone control this PC*). The PC needs this version too.
