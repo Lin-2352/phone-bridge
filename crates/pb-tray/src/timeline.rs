@@ -18,6 +18,8 @@ use std::{
 use pb_identity::vault::SeedWrapper;
 
 pub const FILE: &str = "timeline.sealed";
+/// Beside [`FILE`] while this PC is known to have no lock.
+const NO_LOCK: &str = "no_lock";
 const HEADER: &str = "tl1";
 pub const MAX_ENTRIES: usize = 1000;
 pub const MAX_AGE_SECS: u64 = 30 * 24 * 3600;
@@ -678,7 +680,8 @@ impl Store {
             enabled: true,
             // Nothing is dropped before the settings are in (`set_keep`).
             keep: Keep::Forever,
-            lock: true,
+            // The last definite answer: a start over Remote Desktop gets none.
+            lock: !dir.join(NO_LOCK).exists(),
             write_locked: false,
             dirty: false,
             version: 0,
@@ -908,10 +911,23 @@ impl Store {
         self.rewrite(pruned);
     }
 
+    pub fn has_lock(&self) -> bool {
+        self.lock
+    }
+
     /// Whether this PC has a lock.
     pub fn set_lock(&mut self, lock: bool) {
         if self.lock != lock {
             self.lock = lock;
+            let marker = self.path.with_file_name(NO_LOCK);
+            let noted = if lock {
+                std::fs::remove_file(marker)
+            } else {
+                write_atomic(&marker, b"")
+            };
+            if let Err(e) = noted {
+                (self.log)(&format!("TIMELINE couldn't note the PC's lock: {e}"));
+            }
             self.rewrite(false);
         }
     }

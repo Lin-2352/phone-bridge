@@ -31,16 +31,17 @@ pub fn availability(build: u32, remote_session: bool, hello: HelloState) -> Gate
     }
 }
 
-/// Whether this PC has a lock Relay can ask for; without one, message text is never saved. A passing state
-/// (Remote Desktop, a busy or silent Hello) is still a lock, so nothing is deleted for it.
-pub fn has_lock(a: GateAvailability) -> bool {
-    !matches!(
-        a,
+/// Whether this PC has a lock Relay can ask for; without one, message text is never saved. `None`: a passing
+/// state (Remote Desktop, a busy or silent Hello) answers nothing, and the last definite answer stands.
+pub fn has_lock(a: GateAvailability) -> Option<bool> {
+    match a {
+        GateAvailability::Available => Some(true),
         GateAvailability::OldWindows
-            | GateAvailability::NoHello(
-                HelloState::NotConfigured | HelloState::DisabledByPolicy | HelloState::Unavailable
-            )
-    )
+        | GateAvailability::NoHello(
+            HelloState::NotConfigured | HelloState::DisabledByPolicy | HelloState::Unavailable,
+        ) => Some(false),
+        GateAvailability::RemoteDesktop | GateAvailability::NoHello(_) => None,
+    }
 }
 
 /// The line the settings row shows under the switch (in English; strings move with the PC's strings table).
@@ -286,7 +287,9 @@ pub fn current_availability() -> GateAvailability {
         crate::fluent::remote_session(),
         pb_platform_win::hello::hello_state(),
     );
-    crate::timeline::with(|t| t.set_lock(has_lock(a)));
+    if let Some(lock) = has_lock(a) {
+        crate::timeline::with(|t| t.set_lock(lock));
+    }
     a
 }
 
@@ -506,10 +509,17 @@ mod tests {
         );
         let none = GateAvailability::NoHello(HelloState::NotConfigured);
         assert_eq!(step_for(none, Guarded::ShowText), GateStep::ProceedNoGate);
-        assert!(!has_lock(none) && !has_lock(GateAvailability::OldWindows));
-        assert!(has_lock(GateAvailability::Available));
-        assert!(has_lock(GateAvailability::RemoteDesktop));
-        assert!(has_lock(GateAvailability::NoHello(HelloState::DeviceBusy)));
+        assert_eq!(has_lock(none), Some(false));
+        assert_eq!(has_lock(GateAvailability::OldWindows), Some(false));
+        assert_eq!(has_lock(GateAvailability::Available), Some(true));
+        // A passing state answers nothing: the last definite answer stands.
+        for passing in [
+            GateAvailability::RemoteDesktop,
+            GateAvailability::NoHello(HelloState::DeviceBusy),
+            GateAvailability::NoHello(HelloState::CallFailed),
+        ] {
+            assert_eq!(has_lock(passing), None, "{passing:?}");
+        }
     }
 
     /// A busy Hello is not "this PC has no Hello": letting the action through would skip the gate. A PC without Hello

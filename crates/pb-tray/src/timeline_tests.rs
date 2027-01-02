@@ -745,3 +745,18 @@ fn a_prune_that_leaves_no_text_still_rewrites_the_file() {
     let again = Store::open(&d, Box::new(Flip));
     assert!(again.entries()[0].kept.is_none());
 }
+
+#[test]
+fn a_pc_known_to_have_no_lock_writes_no_text_after_a_restart() {
+    let d = tmpdir("no-lock");
+    let mut s = Store::open(&d, Box::new(Flip));
+    s.set_lock(false);
+    let mut s = Store::open(&d, Box::new(Flip));
+    assert!(!s.has_lock(), "a start over Remote Desktop gets no new answer");
+    s.add(said(now_unix(), "today"));
+    s.flush();
+    let again = Store::open(&d, Box::new(Flip));
+    assert!(again.entries()[0].kept.is_none());
+    s.set_lock(true);
+    assert!(Store::open(&d, Box::new(Flip)).has_lock());
+}

@@ -3432,7 +3432,11 @@ fn settings_model(st: &State) -> crate::settings_rows::Model {
         relay: crate::fluent::look() == crate::look::Look::Relay,
         unlock_available: avail == crate::unlock::GateAvailability::Available,
         unlock_reason: crate::unlock::row_text(&avail, n.unlock_gate),
-        no_lock: !crate::unlock::has_lock(avail),
+        no_lock: {
+            let mut lock = true;
+            crate::timeline::with(|t| lock = t.has_lock());
+            !lock
+        },
         control_taken: CONTROL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
         pull_taken: PULL_TAKEN.load(std::sync::atomic::Ordering::Relaxed),
         sendto: facts.sendto,
