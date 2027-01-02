@@ -1,10 +1,10 @@
-# noq-udp 1.3.0 from crates.io with one change, in src/windows.rs: see README.md.
+# noq-udp 1.7.0 from crates.io with one change, in src/windows.rs: see README.md.
 
 [package]
 edition = "2024"
-rust-version = "1.88"
+rust-version = "1.89"
 name = "noq-udp"
-version = "1.3.0"
+version = "1.7.0"
 build = "build.rs"
 autolib = false
 autobins = false
@@ -76,6 +76,11 @@ version = "0.2.2"
 
 [target.'cfg(not(all(target_family = "wasm", target_os = "unknown")))'.dependencies.socket2]
 version = ">=0.5, <0.7"
+
+[target.'cfg(target_vendor = "apple")'.dev-dependencies.nix]
+version = "0.31.3"
+features = ["net"]
+default-features = false
 
 [target."cfg(windows)".dependencies.windows-sys]
 version = "0.61"

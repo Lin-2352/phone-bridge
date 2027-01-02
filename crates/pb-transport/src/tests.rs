@@ -6193,6 +6193,32 @@ fn the_phone_queues_a_short_stretch_of_opus_and_the_pc_keeps_room_for_pcm() {
     );
 }
 
+/// QUIC charges every queued datagram some memory of its own against the buffer (noq 1.4.0 on), so the packets it
+/// really keeps are counted here. One thread and no await between the sends: nothing leaves while they queue.
+#[tokio::test]
+async fn the_phones_buffer_keeps_seven_opus_packets() {
+    use crate::tuning::*;
+    let (pc, mut pc_ev, _s1) = node(73, "pc").await;
+    let mut config = test_config(None, None);
+    config.tuning.datagram_send_buffer = OPUS_DATAGRAM_BUFFER;
+    let store: SharedStore = Arc::new(Mutex::new(MemoryPeerStore::default()));
+    let (phone, _ph_ev) = Node::bind(&Identity::from_seed([74; 32]), store, config)
+        .await
+        .unwrap();
+    let (h, j, _, _) = pair(&pc, &mut pc_ev, &phone, true, true).await;
+    assert!(h.is_ok() && j.is_ok());
+    let s = phone.connect(&pc.peer_id()).await.unwrap();
+    // What an empty buffer reports is its size less one packet's charge.
+    let empty = s.conn.datagram_send_buffer_space();
+    for _ in 0..20 {
+        s.conn
+            .send_datagram(vec![0u8; OPUS_TYPICAL_PACKET].into())
+            .unwrap();
+    }
+    let queued = empty - s.conn.datagram_send_buffer_space();
+    assert_eq!(queued / OPUS_TYPICAL_PACKET, 7, "{queued} bytes queued");
+}
+
 #[test]
 fn a_small_buffer_never_reaches_the_guard_that_skips_the_newest_frame() {
     const { assert!(crate::tuning::OPUS_DATAGRAM_BUFFER <= crate::audio::OPUS_SEND_BACKLOG) };

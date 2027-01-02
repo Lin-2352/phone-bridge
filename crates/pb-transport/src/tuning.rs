@@ -64,10 +64,12 @@ pub const DATAGRAM_SEND_BUFFER: usize = 20 * 1024;
 /// What one Opus packet takes in the send buffer: about 400 bytes of audio at 160 kbit/s and
 /// 20 ms frames, and the 8-byte packet header.
 pub const OPUS_TYPICAL_PACKET: usize = 408;
+/// What noq charges the send buffer for each queued datagram besides its bytes (its `Datagram` struct).
+const DATAGRAM_CHARGE: usize = 32;
 /// The phone sends Opus, and 20 KiB of it is a full second. A Wi-Fi stall left that queued and the
 /// sender then skipped the newest audio to keep the oldest, so what came after the stall was stale.
 /// With room for about 140 ms (7 packets) QUIC drops the oldest by itself and what leaves is recent.
-pub const OPUS_DATAGRAM_BUFFER: usize = 7 * OPUS_TYPICAL_PACKET;
+pub const OPUS_DATAGRAM_BUFFER: usize = 7 * (OPUS_TYPICAL_PACKET + DATAGRAM_CHARGE);
 /// How long a silent connection is kept before QUIC gives up on it. The library's 30 s ended a
 /// share at 22:33:41 on 2026-11-05 during a Wi-Fi outage of about 45 s. Both ends send a keep-alive
 /// every [`HEARTBEAT`], so a live link never comes near it.
