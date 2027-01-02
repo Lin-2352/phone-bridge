@@ -313,7 +313,6 @@ fn bubble_width(p: &Parts, s: f32) -> (f32, f32) {
     (width, width - 2.0 * SPACE[2] * s)
 }
 
-/// The eye's name.
 const EYE: &str = "Show text";
 
 /// The conversation's rows, oldest first, each with its height (logical px).

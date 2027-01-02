@@ -3577,7 +3577,6 @@ fn retry_tokens() -> &'static RetryTokens {
     T.get_or_init(Mutex::default)
 }
 
-/// The phone asked to lock this PC: `lock` runs only with the switch on. True when the PC is locked.
 /// The command a phone's `StartHere` runs: the one the PC's own button sends, at the phone that asked. `None`
 /// for an unknown kind, or when `running` says that share is already asking or on (the button would then stop it
 /// or do nothing, and a phone only ever starts).
@@ -3618,6 +3617,7 @@ fn start_running(kind: pb_protocol::control::StartKind) -> bool {
     }
 }
 
+/// The phone asked to lock this PC: `lock` runs only with the switch on. True when the PC is locked.
 fn answer_lock(allowed: bool, lock: impl FnOnce() -> bool) -> bool {
     allowed && lock()
 }
