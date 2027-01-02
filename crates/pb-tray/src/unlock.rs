@@ -364,7 +364,10 @@ mod tests {
         let grace = std::sync::Mutex::new(Grace::new());
         let shown = decide(&grace, remote, Guarded::ShowText, || panic!("no prompt"));
         assert_eq!(shown, (false, Some(remote)));
-        assert_eq!(refusal(Guarded::ShowText, remote), "Not over Remote Desktop");
+        assert_eq!(
+            refusal(Guarded::ShowText, remote),
+            "Not over Remote Desktop"
+        );
         for other in [Guarded::AllowFile, Guarded::GateOff, Guarded::Unpair] {
             assert_eq!(step_for(remote, other), GateStep::ProceedNoGate);
         }

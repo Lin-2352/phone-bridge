@@ -721,7 +721,10 @@ fn a_prune_that_leaves_no_text_still_rewrites_the_file() {
     s.flush();
     s.set_keep(Keep::Week);
     let mut again = Store::open(&d, Box::new(Flip));
-    assert!(again.entries().iter().all(|e| e.kept.is_none()), "back after a restart");
+    assert!(
+        again.entries().iter().all(|e| e.kept.is_none()),
+        "back after a restart"
+    );
 
     // Entries over their 30 days at load leave the disk too.
     let old = pic(1, 1, 1);
@@ -752,7 +755,10 @@ fn a_pc_known_to_have_no_lock_writes_no_text_after_a_restart() {
     let mut s = Store::open(&d, Box::new(Flip));
     s.set_lock(false);
     let mut s = Store::open(&d, Box::new(Flip));
-    assert!(!s.has_lock(), "a start over Remote Desktop gets no new answer");
+    assert!(
+        !s.has_lock(),
+        "a start over Remote Desktop gets no new answer"
+    );
     s.add(said(now_unix(), "today"));
     s.flush();
     let again = Store::open(&d, Box::new(Flip));
