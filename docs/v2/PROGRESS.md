@@ -428,3 +428,10 @@ Ticked tasks above that still have named pieces open. They are listed here so a 
 - Done, phone code: smoothness (nothing is drawn at rest, glass repainted only at rest), Home with room for messages, sorted Settings, movement, the critique's fixes (`design/PHONE-REVIEW-2026-12.md`), and the bugs found by the hunt and by one Opus review, each with a test where a test can show it.
 - Not installed yet: DEVICE-CHECKS "Part 25".
 - Left for later: cold-start time, the camera's Wi-Fi and wake locks (measure first), AUDIT AND-8, 9, 12, 14, 15, the "sending" colour (phone and PC together).
+
+## Part 27 (2027-01-02), finishing 0.3.0
+- Done: pause, resume and remove of phone sends; starting things on the PC from the phone; the widget's on/off; message text (hidden, kept sealed, shown after an unlock); seven everyday gaps; a look through both apps' pictures; JNA 5.19.1.
+- One review of everything since `a82b07f8`: one blocking finding (expired message text stayed on the PC's disk) and three others, all fixed with tests.
+- Libraries not taken: iroh and noq 1.7.0 pass every test but make the APK 147 KB bigger. Compose 2026.09 and later need SDK 37; 2026.06 fails a swipe test and adds 231 KB.
+- Dropped by the owner: exporting pairings, a signed update check, screenshot tests on GitHub.
+- Owed by hand: DEVICE-CHECKS "Part 27".

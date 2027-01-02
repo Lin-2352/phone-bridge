@@ -443,3 +443,11 @@ Built on the owner's PC; nothing here is installed yet, so all of it is owed.
 - [ ] Message bar on both: the clipboard button inside the field sends the clipboard, and typed text stops before it.
 - [ ] Side bar: the menu button's highlight is a circle round the glyph; folding and opening glide, also in a narrow window, with Ctrl+B and with a click outside.
 - [ ] Glass, capsules and centred icons judged by eye on the real screens, light and dark.
+
+## Part 27 (0.3.0)
+- [x] Phone: PC audio started from the phone and stopped by a second tap; Phone audio reached Android's permission prompt and Cancel left the button unlit.
+- [ ] Each button from another room: Screen, Camera, Lock PC, Play/Pause.
+- [ ] The eye with Windows Hello and with a fingerprint; texts after the phone restarts.
+- [ ] A file paused, Relay closed, opened again and resumed arrives whole.
+- [ ] The widget's button turns Relay off and on, and shows which it is.
+- [ ] On the PC, with the screen unlocked: `cargo test -p pb-platform-win clipboard` (it replaces the clipboard).
